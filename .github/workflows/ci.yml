@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install dependencies
+        run: |
+          npm install
+          npm --prefix plugin-runtime install
+      - name: Build plugin runtime and example plugin
+        run: |
+          npm run runtime:build
+          node scripts/build-example-plugin.mjs
+      - name: Frontend checks
+        run: |
+          npm run typecheck
+          npm run build
+      - name: Rust checks
+        working-directory: src-tauri
+        run: |
+          cargo test --workspace
+          cargo clippy --workspace --all-targets -- -D warnings
+      - name: Plugin runtime smoke test
+        run: node plugin-runtime/test/smoke.mjs
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install dependencies
+        run: |
+          npm install
+          npm --prefix plugin-runtime install
+      - name: Build plugin runtime and example plugin
+        run: |
+          npm run runtime:build
+          node scripts/build-example-plugin.mjs
+      - name: Frontend checks
+        run: |
+          npm run typecheck
+          npm run build
+      - name: Rust checks
+        working-directory: src-tauri
+        run: |
+          cargo test --workspace
+          cargo clippy --workspace --all-targets -- -D warnings
+      - name: Plugin runtime smoke test
+        run: node plugin-runtime/test/smoke.mjs

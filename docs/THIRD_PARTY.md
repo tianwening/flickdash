@@ -1,0 +1,39 @@
+# 第三方组件与来源记录
+
+引入或更新第三方代码前，先在本文件登记。许可证以各上游仓库为准，下表为登记时的取值。
+
+## 运行时依赖（Rust）
+
+| 组件 | 版本 | 许可证 | 用途 |
+| --- | --- | --- | --- |
+| tauri | 2.13.1 | MIT / Apache-2.0 | 桌面壳、窗口、IPC、打包 |
+| tauri-plugin-global-shortcut | 2.4.1 | MIT / Apache-2.0 | 全局热键 |
+| tauri-plugin-clipboard-manager | 2.5.0 | MIT / Apache-2.0 | 剪贴板读写（插件宿主能力） |
+| tauri-plugin-opener | 2.7.3 | MIT / Apache-2.0 | 打开链接与文件的备用通道 |
+| rusqlite / libsqlite3-sys | 0.44 / 0.41 | MIT / SQLite 公有领域 | SQLite 存储（bundled 编译） |
+| serde / serde_json | 1.0 | MIT / Apache-2.0 | 序列化 |
+| thiserror | 2.0 | MIT / Apache-2.0 | 错误类型 |
+| objc2 / objc2-app-kit / objc2-foundation | 0.6 / 0.3 | MIT | macOS 应用枚举、启动、前台应用与焦点还原 |
+| plist | 1.10 | MIT | 读取 `Info.plist` |
+| windows | 0.101 | MIT / Apache-2.0 | Windows 启动、打开与前台窗口 |
+
+## 前端与插件运行时
+
+| 组件 | 版本 | 许可证 | 用途 |
+| --- | --- | --- | --- |
+| react / react-dom | 19.3 | MIT | 界面 |
+| vite / @vitejs/plugin-react | 8.4 / 6.3 | MIT / Apache-2.0 | 前端构建 |
+| typescript | 5.9 | Apache-2.0 | 类型检查 |
+| @tauri-apps/api / @tauri-apps/cli | 2.13 | MIT / Apache-2.0 | 前端 IPC 与打包命令行 |
+| react-reconciler | 0.34 | MIT | 插件运行时把 React 树序列化为 JSON |
+| esbuild | 0.28 | MIT | 打包插件运行时与示例插件 |
+
+## 仅参考、未复制代码
+
+| 项目 | 许可证 | 说明 |
+| --- | --- | --- |
+| Tinycast（`abue-ammar/tinycast` @ 78ad5a9b） | AGPL-3.0 | 只参考设计与实现思路：搜索排序规则、插件协议（元素槽位与处理器句柄）、焦点还原。仓库内没有复制其源码。 |
+
+## 复用 Tinycast 代码的规则
+
+默认不复制。确需复用时，先在本文件记录来源文件、提交版本、改动内容、授权与所需声明，并评估 AGPL-3.0 对本项目分发方式的影响，再动手移植。

@@ -1,0 +1,251 @@
+import Reconciler from "react-reconciler";
+import { DefaultEventPriority } from "react-reconciler/constants";
+
+export const SLOT_TYPE = "__slot";
+
+let nextNodeId = 1;
+
+function createNode(type, props) {
+  return { id: nextNodeId++, type, props: props ?? {}, children: [] };
+}
+
+function createTextNode(text) {
+  return { id: nextNodeId++, type: "#text", props: {}, text: String(text), children: [] };
+}
+
+function detach(parent, child) {
+  const index = parent.children.indexOf(child);
+  if (index >= 0) parent.children.splice(index, 1);
+}
+
+function insert(parent, child, before) {
+  detach(parent, child);
+  const index = parent.children.indexOf(before);
+  if (index < 0) parent.children.push(child);
+  else parent.children.splice(index, 0, child);
+}
+
+const config = {
+  supportsMutation: true,
+  supportsPersistence: false,
+  supportsHydration: false,
+  isPrimaryRenderer: true,
+  noTimeout: -1,
+  warnsIfNotActing: false,
+
+  getRootHostContext: () => ({}),
+  getChildHostContext: (parentContext) => parentContext,
+  getPublicInstance: (instance) => instance,
+
+  createInstance: (type, props) => createNode(type, props),
+  createTextInstance: (text) => createTextNode(text),
+
+  appendInitialChild: (parent, child) => parent.children.push(child),
+  appendChild: (parent, child) => {
+    detach(parent, child);
+    parent.children.push(child);
+  },
+  appendChildToContainer: (container, child) => {
+    detach(container, child);
+    container.children.push(child);
+  },
+  insertBefore: (parent, child, before) => insert(parent, child, before),
+  insertInContainerBefore: (container, child, before) => insert(container, child, before),
+  removeChild: (parent, child) => detach(parent, child),
+  removeChildFromContainer: (container, child) => detach(container, child),
+  clearContainer: (container) => {
+    container.children.length = 0;
+  },
+
+  finalizeInitialChildren: () => false,
+  shouldSetTextContent: () => false,
+  commitUpdate: (instance, type, previousProps, nextProps) => {
+    instance.props = nextProps;
+  },
+  commitTextUpdate: (instance, previousText, nextText) => {
+    instance.text = nextText;
+  },
+  commitMount: () => {},
+  resetTextContent: () => {},
+
+  prepareForCommit: () => null,
+  resetAfterCommit: (container) => container.onCommit(),
+  preparePortalMount: () => {},
+  detachDeletedInstance: () => {},
+
+  scheduleTimeout: (callback, delay) => setTimeout(callback, delay),
+  cancelTimeout: (handle) => clearTimeout(handle),
+
+  getCurrentUpdatePriority: () => DefaultEventPriority,
+  setCurrentUpdatePriority: () => {},
+  resolveUpdatePriority: () => DefaultEventPriority,
+  getCurrentEventPriority: () => DefaultEventPriority,
+  shouldAttemptEagerTransition: () => false,
+  requestPostPaintCallback: () => {},
+  trackSchedulerEvent: () => {},
+  resolveEventType: () => null,
+  resolveEventTimeStamp: () => -1.1,
+  maySuspendCommit: () => false,
+  preloadInstance: () => true,
+  startSuspendingCommit: () => {},
+  suspendInstance: () => {},
+  waitForCommitToBeReady: () => null,
+  NotPendingTransition: null,
+  HostTransitionContext: {
+    $$typeof: Symbol.for("react.context"),
+    Provider: null,
+    Consumer: null,
+    _currentValue: null,
+    _currentValue2: null,
+    _threadCount: 0,
+  },
+  resetFormInstance: () => {},
+  bindToConsole: (method, args) => () => method.apply(console, args),
+
+  beforeActiveInstanceBlur: () => {},
+  afterActiveInstanceBlur: () => {},
+  prepareScopeUpdate: () => {},
+  getInstanceFromScope: () => null,
+  getInstanceFromNode: () => null,
+};
+
+const reconciler = Reconciler(config);
+
+export class Surface {
+  constructor({ onTree, onError }) {
+    this.handlers = new Map();
+    this.onTree = onTree;
+    this.onError = onError;
+    this.container = {
+      id: 0,
+      type: "#root",
+      props: {},
+      children: [],
+      onCommit: () => this.flush(),
+    };
+    this.root = reconciler.createContainer(
+      this.container,
+      0,
+      null,
+      false,
+      null,
+      "flickdash",
+      (error) => this.onError(error),
+      (error) => this.onError(error),
+      (error) => this.onError(error),
+      null,
+    );
+  }
+
+  render(element) {
+    reconciler.updateContainer(element, this.root, null, null);
+  }
+
+  unmount() {
+    try {
+      reconciler.updateContainer(null, this.root, null, null);
+    } catch (error) {
+      this.onError(error);
+    }
+    this.handlers.clear();
+  }
+
+  flush() {
+    this.handlers.clear();
+    const children = this.container.children
+      .map((node) => this.serialize(node))
+      .filter((node) => node !== null);
+    this.onTree({ children });
+  }
+
+  dispatch(handlerId, args, onComplete) {
+    const handler = this.handlers.get(handlerId);
+    if (!handler) return false;
+    Promise.resolve(handler(...args)).then(
+      () => onComplete?.(),
+      (error) => this.onError(error),
+    );
+    return true;
+  }
+
+  serialize(node) {
+    if (node.type === "#text") {
+      return { id: node.id, type: "#text", props: { text: String(node.text) }, children: [] };
+    }
+
+    const props = {};
+    for (const key of Object.keys(node.props)) {
+      if (key === "children") continue;
+      const value = this.encode(node.props[key], node.id, key);
+      if (value !== undefined) props[key] = value;
+    }
+
+    const children = [];
+    for (const child of node.children) {
+      if (child.type === SLOT_TYPE) {
+        const name = child.props?.name;
+        if (!name) continue;
+        const contents = child.children
+          .map((entry) => this.serialize(entry))
+          .filter((entry) => entry !== null);
+        if (contents.length === 0) continue;
+        props[name] = child.props.single === false ? contents : mergeSingle(contents);
+        continue;
+      }
+      const serialized = this.serialize(child);
+      if (serialized) children.push(serialized);
+    }
+
+    return { id: node.id, type: node.type, props, children };
+  }
+
+  encode(value, nodeId, key) {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    switch (typeof value) {
+      case "function": {
+        const handlerId = `${nodeId}:${key}`;
+        this.handlers.set(handlerId, value);
+        return { $fn: handlerId };
+      }
+      case "string":
+      case "number":
+      case "boolean":
+        return value;
+      case "bigint":
+        return Number(value);
+      case "symbol":
+        return undefined;
+      default:
+        break;
+    }
+    if (value instanceof Date) return { $date: value.toISOString() };
+    if (Array.isArray(value)) {
+      return value.map((item, index) => this.encode(item, nodeId, `${key}.${index}`) ?? null);
+    }
+    if (value.$$typeof) return undefined;
+    const encoded = {};
+    for (const name of Object.keys(value)) {
+      const item = this.encode(value[name], nodeId, `${key}.${name}`);
+      if (item !== undefined) encoded[name] = item;
+    }
+    return encoded;
+  }
+}
+
+function mergeSingle(contents) {
+  if (contents.length === 1) return contents[0];
+  const [first, ...rest] = contents;
+  if (rest.some((node) => node.type !== first.type)) return first;
+  const merged = {
+    id: first.id,
+    type: first.type,
+    props: { ...first.props },
+    children: [...first.children],
+  };
+  for (const node of rest) {
+    Object.assign(merged.props, node.props);
+    merged.children.push(...node.children);
+  }
+  return merged;
+}
