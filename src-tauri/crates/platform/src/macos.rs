@@ -1,13 +1,48 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use objc2::rc::autoreleasepool;
+use objc2::rc::{autoreleasepool, Retained};
+use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSApplicationActivationOptions, NSWorkspace};
-use objc2_foundation::{NSString, NSURL};
+use objc2_foundation::{NSBundle, NSString, NSURL};
 
 use crate::{AppEntry, FrontmostApp, PlatformError};
 
 const MAX_SCOPE_DEPTH: usize = 1;
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(value: *const core::ffi::c_void);
+    fn dlopen(filename: *const core::ffi::c_char, flags: i32) -> *mut core::ffi::c_void;
+    fn dlsym(handle: *mut core::ffi::c_void, symbol: *const core::ffi::c_char) -> *mut core::ffi::c_void;
+}
+
+type LocalizedNameFn = unsafe extern "C" fn(
+    url: *const core::ffi::c_void,
+    in_display_name: u8,
+    out_name: *mut *const core::ffi::c_void,
+) -> i32;
+
+fn localized_name_fn() -> Option<LocalizedNameFn> {
+    use std::sync::OnceLock;
+    static FUNCTION: OnceLock<Option<LocalizedNameFn>> = OnceLock::new();
+    *FUNCTION.get_or_init(|| unsafe {
+        let library = std::ffi::CString::new(
+            "/System/Library/Frameworks/CoreServices.framework/CoreServices",
+        )
+        .ok()?;
+        let handle = dlopen(library.as_ptr(), 1);
+        if handle.is_null() {
+            return None;
+        }
+        let symbol = std::ffi::CString::new("LSCopyLocalizedNameForURL").ok()?;
+        let address = dlsym(handle, symbol.as_ptr());
+        if address.is_null() {
+            return None;
+        }
+        Some(std::mem::transmute::<*mut core::ffi::c_void, LocalizedNameFn>(address))
+    })
+}
 
 pub fn default_search_scopes() -> Vec<PathBuf> {
     let mut scopes = vec![
@@ -46,15 +81,25 @@ fn string_field(dictionary: &plist::Dictionary, key: &str) -> Option<String> {
 fn app_entry(path: &Path) -> Option<AppEntry> {
     let dictionary = info_dictionary(path);
     let fallback_title = path.file_stem()?.to_string_lossy().to_string();
-    let title = dictionary
+    let display_name = dictionary
         .as_ref()
         .and_then(|value| string_field(value, "CFBundleDisplayName"))
         .or_else(|| {
             dictionary
                 .as_ref()
                 .and_then(|value| string_field(value, "CFBundleName"))
-        })
-        .unwrap_or(fallback_title);
+        });
+    let localized = localized_display_name(path);
+    let title = localized
+        .clone()
+        .or_else(|| display_name.clone())
+        .unwrap_or_else(|| fallback_title.clone());
+    let mut keywords = Vec::new();
+    for candidate in [localized, display_name, Some(fallback_title)].into_iter().flatten() {
+        if candidate != title && !keywords.contains(&candidate) {
+            keywords.push(candidate);
+        }
+    }
     Some(AppEntry {
         path: path.to_string_lossy().to_string(),
         bundle_id: dictionary
@@ -64,6 +109,57 @@ fn app_entry(path: &Path) -> Option<AppEntry> {
         version: dictionary
             .as_ref()
             .and_then(|value| string_field(value, "CFBundleShortVersionString")),
+        keywords,
+    })
+}
+
+fn localized_display_name(path: &Path) -> Option<String> {
+    let text = path.to_string_lossy().to_string();
+    autoreleasepool(|_| {
+        if let Some(name) = launch_services_name(&text) {
+            return Some(name);
+        }
+        let bundle_name = NSBundle::bundleWithPath(&NSString::from_str(&text))
+            .and_then(|bundle| bundle.localizedInfoDictionary())
+            .and_then(|info| info.objectForKey(&NSString::from_str("CFBundleDisplayName")))
+            .and_then(|value| value.downcast_ref::<NSString>().map(|value| value.to_string()));
+        if let Some(name) = bundle_name {
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&text));
+        let mut value: Option<Retained<AnyObject>> = None;
+        unsafe {
+            url.getResourceValue_forKey_error(
+                &mut value,
+                &NSString::from_str("NSURLLocalizedNameKey"),
+            )
+        }
+        .ok()?;
+        let value = value?;
+        let name = value.downcast_ref::<NSString>()?.to_string();
+        if name.is_empty() { None } else { Some(name) }
+    })
+}
+
+fn launch_services_name(path: &str) -> Option<String> {
+    let function = localized_name_fn()?;
+    autoreleasepool(|_| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+        let mut out: *const core::ffi::c_void = std::ptr::null();
+        let status =
+            unsafe { function(Retained::as_ptr(&url) as *const _, 1, &mut out) };
+        if status != 0 || out.is_null() {
+            return None;
+        }
+        let name = unsafe {
+            let object = &*(out as *const AnyObject);
+            let text = object.downcast_ref::<NSString>()?.to_string();
+            CFRelease(out);
+            text
+        };
+        if name.is_empty() { None } else { Some(name) }
     })
 }
 
@@ -168,4 +264,19 @@ pub fn activate_application(id: &str) -> Result<(), PlatformError> {
         }
         Err(PlatformError::ApplicationNotRunning(id.to_string()))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_localized_display_name() {
+        let path = Path::new("/System/Applications/Notes.app");
+        if !path.exists() {
+            return;
+        }
+        let name = localized_display_name(path).expect("localized display name");
+        assert!(!name.is_empty(), "localized name should not be empty");
+    }
 }

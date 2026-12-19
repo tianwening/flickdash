@@ -4,6 +4,7 @@ import { Highlighted } from "./components/Highlighted";
 import { PluginView } from "./components/PluginView";
 import {
   activate,
+  diagnostics,
   hideWindow,
   onEvent,
   pluginDispatch,
@@ -23,6 +24,7 @@ import {
   searchHandler,
   textProp,
 } from "./pluginTree";
+import { keyAction, nextIndex } from "./keyboard";
 import type {
   RenderPayload,
   RenderTree,
@@ -49,6 +51,7 @@ export default function App() {
   const [status, setStatus] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const toastId = useRef(0);
+  const hotkeyWarningShown = useRef(false);
 
   const pushToast = useCallback((payload: ToastPayload) => {
     toastId.current += 1;
@@ -73,6 +76,20 @@ export default function App() {
         backToRoot();
         setStatus("");
         inputRef.current?.focus();
+        if (!hotkeyWarningShown.current) {
+          hotkeyWarningShown.current = true;
+          void diagnostics()
+            .then((info) => {
+              if (info.hotkeyError) {
+                pushToast({
+                  style: "warning",
+                  title: "Global shortcut unavailable",
+                  message: info.hotkeyError,
+                });
+              }
+            })
+            .catch(() => undefined);
+        }
       }),
       onEvent<RenderPayload>("plugin://render", (payload) => {
         setTree(payload.tree);
@@ -99,6 +116,9 @@ export default function App() {
       }),
       onEvent<{ title: string }>("plugin://hud", (payload) => {
         pushToast({ style: "info", title: payload.title, message: "" });
+      }),
+      onEvent<{ title: string; message: string }>("launcher://notice", (payload) => {
+        pushToast({ style: "warning", title: payload.title, message: payload.message });
       }),
     ];
     return () => {
@@ -138,7 +158,7 @@ export default function App() {
   const move = useCallback(
     (delta: number) => {
       if (rowCount === 0) return;
-      setSelected((current) => (current + delta + rowCount) % rowCount);
+      setSelected((current) => nextIndex(current, delta, rowCount));
     },
     [rowCount],
   );
@@ -191,17 +211,17 @@ export default function App() {
 
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
-      if (composing || event.nativeEvent.isComposing || event.keyCode === 229) return;
-      if (event.key === "ArrowDown") {
+      const action = keyAction(event, composing);
+      if (action === "move-down") {
         event.preventDefault();
         move(1);
-      } else if (event.key === "ArrowUp") {
+      } else if (action === "move-up") {
         event.preventDefault();
         move(-1);
-      } else if (event.key === "Enter") {
+      } else if (action === "run") {
         event.preventDefault();
         void runPrimary();
-      } else if (event.key === "Escape") {
+      } else if (action === "escape") {
         event.preventDefault();
         void escape();
       }

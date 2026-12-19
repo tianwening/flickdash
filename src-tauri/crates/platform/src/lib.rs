@@ -35,6 +35,7 @@ pub struct AppEntry {
     pub bundle_id: Option<String>,
     pub title: String,
     pub version: Option<String>,
+    pub keywords: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

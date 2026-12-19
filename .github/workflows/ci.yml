@@ -25,6 +25,7 @@ jobs:
         run: |
           npm run typecheck
           npm run build
+          npm test
       - name: Rust checks
         working-directory: src-tauri
         run: |

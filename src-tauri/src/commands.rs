@@ -215,6 +215,7 @@ pub struct Diagnostics {
     pub plugin_runtime_running: bool,
     pub platform: String,
     pub version: String,
+    pub hotkey_error: Option<String>,
 }
 
 #[tauri::command]
@@ -232,5 +233,10 @@ pub fn diagnostics(state: State<'_, AppState>) -> Result<Diagnostics, String> {
         plugin_runtime_running: state.plugin_host.is_running(),
         platform: std::env::consts::OS.to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
+        hotkey_error: state
+            .hotkey_error
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone()),
     })
 }

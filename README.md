@@ -31,7 +31,10 @@ npm --prefix plugin-runtime install
 npm run runtime:build            # 生成 plugin-runtime/dist/runtime.cjs
 node scripts/build-example-plugin.mjs   # 生成 plugins/hello-world
 npm run app:dev                  # 开发运行
+npm run app:build                # 产出可运行的 app 包（不要用 cargo build --release 代替）
 ```
+
+> 只用 `cargo build --release` 得到的二进制不包含前端资源，运行后是空白窗口。可安装产物必须由 `npm run app:build`（`tauri build`）产出。
 
 环境变量：
 
@@ -47,6 +50,7 @@ npm run app:dev                  # 开发运行
 ```sh
 npm run typecheck
 npm run build
+npm test                         # 前端按键与输入法组合保护单测
 cd src-tauri && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings
 node plugin-runtime/test/smoke.mjs
 ```

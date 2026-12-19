@@ -49,3 +49,14 @@ export interface ToastPayload {
   title: string;
   message: string;
 }
+
+export interface Diagnostics {
+  indexSize: number;
+  pluginDir: string;
+  runtimePath: string;
+  runtimeExists: boolean;
+  pluginRuntimeRunning: boolean;
+  platform: string;
+  version: string;
+  hotkeyError: string | null;
+}

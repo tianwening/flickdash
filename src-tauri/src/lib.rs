@@ -12,7 +12,15 @@ use crate::state::AppState;
 
 const BLUR_GRACE: Duration = Duration::from_millis(300);
 
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notice {
+    pub title: String,
+    pub message: String,
+}
+
 pub fn show_window(app: &AppHandle) {
+    eprintln!("flickdash: window shown");
     let state = app.state::<AppState>();
     let previous = flickdash_platform::frontmost_application()
         .filter(|application| application.id != state::BUNDLE_ID);
@@ -30,6 +38,7 @@ pub fn show_window(app: &AppHandle) {
 }
 
 pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
+    eprintln!("flickdash: window hidden (restore_focus={restore_focus})");
     let state = app.state::<AppState>();
     if stop_session {
         plugin::stop_active_session(app);
@@ -70,6 +79,7 @@ fn register_hotkey(app: &AppHandle) -> Result<(), String> {
     app.global_shortcut()
         .on_shortcut(shortcut, |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed {
+                eprintln!("flickdash: global shortcut pressed");
                 toggle_window(app);
             }
         })
@@ -88,7 +98,21 @@ pub fn run() {
             plugin::install_sink(&handle);
             let selftest_enabled = std::env::var_os("FLICKDASH_SELFTEST").is_some();
             if !selftest_enabled {
-                register_hotkey(&handle)?;
+                if let Err(error) = register_hotkey(&handle) {
+                    eprintln!("flickdash: global shortcut unavailable: {error}");
+                    if let Ok(mut guard) = app.state::<AppState>().hotkey_error.lock() {
+                        *guard = Some(error.clone());
+                    }
+                    let _ = handle.emit(
+                        "launcher://notice",
+                        Notice {
+                            title: "Global shortcut unavailable".to_string(),
+                            message: format!(
+                                "Alt+Space is already taken by another app: {error}"
+                            ),
+                        },
+                    );
+                }
             }
             let scan_handle = handle.clone();
             std::thread::spawn(move || {

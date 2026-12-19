@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-import type { Activation, SearchResult } from "./types";
+import type { Activation, Diagnostics, SearchResult } from "./types";
 
 export const search = (query: string): Promise<SearchResult[]> =>
   invoke<SearchResult[]>("search", { query });
@@ -12,6 +12,8 @@ export const activate = (commandId: string): Promise<Activation> =>
 export const hideWindow = (): Promise<void> => invoke<void>("hide");
 
 export const rescan = (): Promise<number> => invoke<number>("rescan");
+
+export const diagnostics = (): Promise<Diagnostics> => invoke<Diagnostics>("diagnostics");
 
 export const pluginDispatch = (
   sessionId: string,

@@ -92,6 +92,11 @@ impl Command {
         }
     }
 
+    pub fn with_keywords(mut self, keywords: Vec<String>) -> Self {
+        self.keywords = keywords;
+        self
+    }
+
     pub fn plugin(
         extension: impl Into<String>,
         command: impl Into<String>,

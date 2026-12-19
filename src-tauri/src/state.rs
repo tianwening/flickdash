@@ -30,6 +30,7 @@ pub struct AppState {
     pub active_session: Mutex<Option<String>>,
     pub previous_app: Mutex<Option<FrontmostApp>>,
     pub shown_at: Mutex<Option<SystemTime>>,
+    pub hotkey_error: Mutex<Option<String>>,
 }
 
 pub fn now_seconds() -> i64 {
@@ -159,6 +160,7 @@ impl AppState {
             active_session: Mutex::new(None),
             previous_app: Mutex::new(None),
             shown_at: Mutex::new(None),
+            hotkey_error: Mutex::new(None),
         })
     }
 }
@@ -168,7 +170,8 @@ pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
     let mut seen = HashSet::new();
     let mut app_commands = Vec::new();
     for entry in flickdash_platform::scan_applications() {
-        let command = Command::app(entry.path, entry.bundle_id, entry.title);
+        let command = Command::app(entry.path, entry.bundle_id, entry.title)
+            .with_keywords(entry.keywords);
         if seen.insert(command.id.clone()) {
             app_commands.push(command);
         }

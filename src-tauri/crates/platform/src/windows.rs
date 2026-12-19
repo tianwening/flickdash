@@ -59,6 +59,7 @@ fn collect_directory(
             bundle_id: None,
             title,
             version: None,
+            keywords: Vec::new(),
         });
     }
 }
