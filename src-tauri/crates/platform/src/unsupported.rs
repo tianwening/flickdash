@@ -25,3 +25,11 @@ pub fn frontmost_application() -> Option<FrontmostApp> {
 pub fn activate_application(id: &str) -> Result<(), PlatformError> {
     Err(PlatformError::Unsupported(id.to_string()))
 }
+
+pub fn activate_self() -> Result<(), PlatformError> {
+    Ok(())
+}
+
+pub fn application_icon(_path: &str) -> Option<Vec<u8>> {
+    None
+}

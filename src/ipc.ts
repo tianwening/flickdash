@@ -1,19 +1,130 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-import type { Activation, Diagnostics, SearchResult } from "./types";
+import type {
+  Activation,
+  AliasView,
+  Diagnostics,
+  HistoryView,
+  HotkeyStatus,
+  LinkView,
+  Material,
+  MaterialStatus,
+  SearchResult,
+  TargetView,
+} from "./types";
 
 export const search = (query: string): Promise<SearchResult[]> =>
   invoke<SearchResult[]>("search", { query });
 
-export const activate = (commandId: string): Promise<Activation> =>
-  invoke<Activation>("activate", { commandId });
+/**
+ * Runs a command. The query that produced the result travels with it, so
+ * the backend decides whether the search belongs in the history.
+ */
+export const activate = (commandId: string, query?: string): Promise<Activation> =>
+  invoke<Activation>("activate", { commandId, query: query ?? null });
 
 export const hideWindow = (): Promise<void> => invoke<void>("hide");
 
 export const rescan = (): Promise<number> => invoke<number>("rescan");
 
 export const diagnostics = (): Promise<Diagnostics> => invoke<Diagnostics>("diagnostics");
+
+export const commandIcon = (id: string): Promise<string | null> =>
+  invoke<string | null>("command_icon", { id });
+
+export const reportReady = (generation: number, ready = true): Promise<number | null> =>
+  invoke<number | null>("report_ready", { generation, ready });
+
+/**
+ * The show number while the panel is visible, or null when it is hidden.
+ * A show that happens before the event listeners are installed is recovered
+ * with this query.
+ */
+export const shownGeneration = (): Promise<number | null> =>
+  invoke<number | null>("shown_generation");
+
+export const aliasList = (): Promise<AliasView[]> => invoke<AliasView[]>("alias_list");
+
+export const aliasResolve = (target: string): Promise<TargetView | null> =>
+  invoke<TargetView | null>("alias_resolve", { target });
+
+/**
+ * Applies an alias edit. The command id was confirmed in the interface
+ * before, so the alias is never attached to a command that only looked
+ * similar. The write happens in one transaction.
+ */
+export const aliasApply = (
+  alias: string,
+  commandId: string,
+  previousCommandId?: string,
+  previousAlias?: string,
+): Promise<AliasView> =>
+  invoke<AliasView>("alias_apply", {
+    alias,
+    commandId,
+    previousCommandId: previousCommandId ?? null,
+    previousAlias: previousAlias ?? null,
+  });
+
+export const aliasRemove = (commandId: string, alias: string): Promise<boolean> =>
+  invoke<boolean>("alias_remove", { commandId, alias });
+
+export const linkList = (): Promise<LinkView[]> => invoke<LinkView[]>("link_list");
+
+export const linkAdd = (title: string, target: string): Promise<LinkView> =>
+  invoke<LinkView>("link_add", { title, target });
+
+export const linkUpdate = (id: string, title: string, target: string): Promise<LinkView> =>
+  invoke<LinkView>("link_update", { id, title, target });
+
+export const linkRemove = (id: string): Promise<boolean> => invoke<boolean>("link_remove", { id });
+
+export const historyList = (limit?: number): Promise<HistoryView[]> =>
+  invoke<HistoryView[]>("history_list", { limit: limit ?? null });
+
+export const historyClear = (): Promise<void> => invoke<void>("history_clear");
+
+export const historyRemove = (query: string): Promise<boolean> =>
+  invoke<boolean>("history_remove", { query });
+
+export const settingsGet = (key: string): Promise<string | null> =>
+  invoke<string | null>("settings_get", { key });
+
+export const settingsSet = (key: string, value: string): Promise<void> =>
+  invoke<void>("settings_set", { key, value });
+
+export const hotkeySet = (spec: string): Promise<string> => invoke<string>("hotkey_set", { spec });
+
+export const hotkeyGet = (): Promise<string> => invoke<string>("hotkey_get");
+
+export const hotkeyStatus = (): Promise<HotkeyStatus> =>
+  invoke<HotkeyStatus>("hotkey_status");
+
+export const panelMaterial = (): Promise<MaterialStatus> =>
+  invoke<MaterialStatus>("panel_material");
+
+export const panelMaterialSet = (
+  material: Material,
+  solidColor?: string,
+): Promise<MaterialStatus> =>
+  invoke<MaterialStatus>("panel_material_set", {
+    material,
+    solidColor: solidColor ?? null,
+  });
+
+/**
+ * Applies a material without storing it. The stored choice of the user is
+ * not touched.
+ */
+export const panelMaterialApply = (
+  material: Material,
+  solidColor?: string,
+): Promise<MaterialStatus> =>
+  invoke<MaterialStatus>("panel_material_apply", {
+    material,
+    solidColor: solidColor ?? null,
+  });
 
 export const pluginDispatch = (
   sessionId: string,

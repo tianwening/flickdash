@@ -1,13 +1,19 @@
 mod commands;
+mod hotkey;
+mod icons;
+mod material;
+mod node;
 mod plugin;
 mod selftest;
 mod state;
 
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant};
+use std::sync::atomic::Ordering;
 
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+use crate::hotkey::HotkeyRegistry;
 use crate::state::AppState;
 
 const BLUR_GRACE: Duration = Duration::from_millis(300);
@@ -20,26 +26,80 @@ pub struct Notice {
 }
 
 pub fn show_window(app: &AppHandle) {
-    eprintln!("flickdash: window shown");
+    if !place_on_builtin_if_requested(app) {
+        return;
+    }
     let state = app.state::<AppState>();
+    // The generation is the show number: it lets a measurement run pair every
+    // report with the show it belongs to.
+    let generation = state.show_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    eprintln!("flickdash: window shown (show {generation})");
+    let own = state::own_identifier(app);
     let previous = flickdash_platform::frontmost_application()
-        .filter(|application| application.id != state::BUNDLE_ID);
+        .filter(|application| application.id != own);
     if let Ok(mut guard) = state.previous_app.lock() {
         *guard = previous;
     }
     if let Ok(mut guard) = state.shown_at.lock() {
-        *guard = Some(SystemTime::now());
+        *guard = Some(Instant::now());
     }
+    if let Ok(mut guard) = state.ready_generation.lock() {
+        *guard = None;
+    }
+    state
+        .focused_since_show
+        .store(false, Ordering::Relaxed);
     if let Some(window) = app.get_webview_window("main") {
+        if std::env::var_os("FLICKDASH_WINDOW_BUILTIN").is_none() {
+            if let Some(origin) = std::env::var_os("FLICKDASH_WINDOW_ORIGIN") {
+            let origin = origin.to_string_lossy();
+            if let Some((x, y)) = origin.split_once(',') {
+                if let (Ok(x), Ok(y)) = (x.trim().parse::<f64>(), y.trim().parse::<f64>()) {
+                    let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+                }
+            }
+            }
+        }
+        // Show first, then activate: an application that is activated while
+        // its panel is still hidden has no window on screen to switch to, so
+        // the panel can stay in the Space of a display the user is not
+        // looking at. With the window already shown the activation brings
+        // its Space forward.
         let _ = window.show();
+        if let Err(error) = flickdash_platform::activate_self() {
+            eprintln!("flickdash: could not activate application: {error}");
+        }
         let _ = window.set_focus();
+        if let Ok(mut guard) = state.focus_wait_started_at.lock() {
+            *guard = Some(Instant::now());
+        }
     }
-    let _ = app.emit("launcher://shown", ());
+    let _ = app.emit(
+        "launcher://shown",
+        serde_json::json!({ "generation": generation }),
+    );
+    if let Ok(mut guard) = state.emitted_at.lock() {
+        *guard = Some(Instant::now());
+    };
 }
 
 pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
     eprintln!("flickdash: window hidden (restore_focus={restore_focus})");
     let state = app.state::<AppState>();
+    let visible = app
+        .get_webview_window("main")
+        .and_then(|window| window.is_visible().ok())
+        .unwrap_or(false);
+    let shown = state
+        .shown_at
+        .lock()
+        .ok()
+        .and_then(|guard| *guard)
+        .is_some();
+    if !visible && !shown {
+        // Already hidden. Hiding again would restore focus a second time.
+        return;
+    }
     if stop_session {
         plugin::stop_active_session(app);
     }
@@ -49,6 +109,12 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
     if let Ok(mut guard) = state.shown_at.lock() {
         *guard = None;
     }
+    if let Ok(mut guard) = state.hotkey_pressed_at.lock() {
+        *guard = None;
+    }
+    state
+        .focused_since_show
+        .store(false, Ordering::Relaxed);
     let previous = state
         .previous_app
         .lock()
@@ -74,51 +140,285 @@ fn toggle_window(app: &AppHandle) {
     }
 }
 
-fn register_hotkey(app: &AppHandle) -> Result<(), String> {
-    let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::Space);
+/// Test-only trigger used by `scripts/latency-run.sh`.
+///
+/// Touching the file toggles the panel exactly like the global shortcut does,
+/// including the same latency timestamp. It is only installed when
+/// `FLICKDASH_TEST_TRIGGER` names a path, so normal builds have no such hook.
+fn install_test_trigger(app: &AppHandle) {
+    let Some(path) = std::env::var_os("FLICKDASH_TEST_TRIGGER") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(path);
+    let handle = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("flickdash-test-trigger".into())
+        .spawn(move || {
+            let stamp = |path: &std::path::Path| {
+                std::fs::metadata(path).ok().and_then(|meta| meta.modified().ok())
+            };
+            let mut last = stamp(&path);
+            loop {
+                std::thread::sleep(Duration::from_millis(5));
+                let current = stamp(&path);
+                if current == last {
+                    continue;
+                }
+                last = current;
+                eprintln!("flickdash: test trigger fired");
+                let owner = handle.clone();
+                let action = handle.clone();
+                let _ = owner.run_on_main_thread(move || {
+                    if let Ok(mut guard) = action.state::<AppState>().hotkey_pressed_at.lock() {
+                        *guard = Some(Instant::now());
+                    }
+                    toggle_window(&action);
+                });
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("flickdash: test trigger unavailable: {error}");
+    } else {
+        eprintln!("flickdash: test trigger ready");
+    }
+}
+
+/// Default global shortcut. `alt+space` is left free on purpose: it is the
+/// default of Raycast and several other launchers, and this launcher is meant
+/// to sit next to them.
+pub const DEFAULT_HOTKEY: &str = "ctrl+alt+space";
+
+fn register_hotkey(app: &AppHandle, spec: &str) -> Result<(), String> {
+    let (modifiers, code) = hotkey::parse(spec)?;
+    let shortcut = Shortcut::new(Some(modifiers), code);
     app.global_shortcut()
         .on_shortcut(shortcut, |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed {
                 eprintln!("flickdash: global shortcut pressed");
+                if let Ok(mut guard) = app.state::<AppState>().hotkey_pressed_at.lock() {
+                    *guard = Some(Instant::now());
+                }
                 toggle_window(app);
             }
         })
         .map_err(|error| error.to_string())
 }
 
+struct TauriHotkeyRegistry<'a>(&'a AppHandle);
+
+impl hotkey::HotkeyRegistry for TauriHotkeyRegistry<'_> {
+    fn register(&mut self, spec: &str) -> Result<(), String> {
+        register_hotkey(self.0, spec)
+    }
+
+    fn unregister(&mut self, spec: &str) -> Result<(), String> {
+        let (modifiers, code) = hotkey::parse(spec)?;
+        self.0
+            .global_shortcut()
+            .unregister(Shortcut::new(Some(modifiers), code))
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Replaces the registered global shortcut. The new shortcut is registered
+/// before the old one is released, so a rejected shortcut leaves the previous
+/// hotkey working.
+pub fn apply_hotkey(app: &AppHandle, spec: &str) -> Result<String, String> {
+    if builtin_preview() {
+        return Err("内建屏预览期间禁用全局快捷键".into());
+    }
+    let previous = state::hotkey_spec(app);
+    let mut registry = TauriHotkeyRegistry(app);
+    let change = match hotkey::switch(&mut registry, &previous, spec) {
+        Ok(change) => change,
+        Err(error) => {
+            let _ = app.emit(
+                "launcher://notice",
+                Notice {
+                    title: "快捷键不可用".to_string(),
+                    message: format!("{spec} 无法注册：{error}。{previous} 仍然有效。"),
+                },
+            );
+            return Err(error);
+        }
+    };
+    match &change {
+        hotkey::HotkeyChange::Unchanged(current) => Ok(current.clone()),
+        hotkey::HotkeyChange::Changed { next, .. } => {
+            if let Err(error) = state::set_hotkey_spec(app, next) {
+                // The new shortcut was registered but could not be stored.
+                // It has to be released again, otherwise two shortcuts would
+                // be active.
+                if let Some(rollback_error) = hotkey::rollback(&mut registry, &change) {
+                    let _ = app.emit(
+                        "launcher://notice",
+                        Notice {
+                            title: "快捷键回滚失败".to_string(),
+                            message: format!("{error}；{next} 可能仍然有效：{rollback_error}"),
+                        },
+                    );
+                    return Err(error);
+                }
+                return Err(error);
+            }
+            // The old shortcut could not be released. The new one stays
+            // active, the failure is only reported.
+            if let Some(error) = hotkey::commit(&mut registry, &change) {
+                let _ = app.emit(
+                    "launcher://notice",
+                    Notice {
+                        title: "旧快捷键未释放".to_string(),
+                        message: format!("{next} 已生效，但旧快捷键注销失败：{error}"),
+                    },
+                );
+            }
+            if let Ok(mut guard) = app.state::<AppState>().hotkey_error.lock() {
+                *guard = None;
+            }
+            state::set_registered_hotkey(app, Some(next.clone()));
+            Ok(next.clone())
+        }
+    }
+}
+
+/// Registers the stored shortcut at startup. A malformed or taken value falls
+/// back to the default shortcut so the app always keeps a way in.
+fn install_hotkey(app: &AppHandle) {
+    let stored = state::hotkey_spec(app);
+    let mut registry = TauriHotkeyRegistry(app);
+    if registry.register(&stored).is_ok() {
+        state::set_registered_hotkey(app, Some(stored));
+        return;
+    }
+    if stored != DEFAULT_HOTKEY && registry.register(DEFAULT_HOTKEY).is_ok() {
+        let _ = state::set_hotkey_spec(app, DEFAULT_HOTKEY);
+        state::set_registered_hotkey(app, Some(DEFAULT_HOTKEY.to_string()));
+        let _ = app.emit(
+            "launcher://notice",
+            Notice {
+                title: "已恢复默认快捷键".to_string(),
+                message: format!("{stored} 不可用，已改用 {DEFAULT_HOTKEY}。"),
+            },
+        );
+        return;
+    }
+    let message = format!("{stored} 已被其他应用占用或格式无效");
+    eprintln!("flickdash: global shortcut unavailable: {message}");
+    state::set_registered_hotkey(app, None);
+    if let Ok(mut guard) = app.state::<AppState>().hotkey_error.lock() {
+        *guard = Some(message.clone());
+    }
+    let _ = app.emit(
+        "launcher://notice",
+        Notice {
+            title: "全局快捷键不可用".to_string(),
+            message,
+        },
+    );
+}
+
+fn builtin_preview() -> bool {
+    std::env::var_os("FLICKDASH_BUILTIN_PREVIEW").is_some()
+}
+
+/// Moves the panel onto the built-in display before it is shown when
+/// `FLICKDASH_WINDOW_BUILTIN=1`. If the built-in display cannot be identified
+/// or the window does not fit, the show is cancelled instead of risking a
+/// window on the main display.
+fn place_on_builtin_if_requested(app: &AppHandle) -> bool {
+    if std::env::var_os("FLICKDASH_WINDOW_BUILTIN").is_none() {
+        return true;
+    }
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let pointer = match window.ns_window() {
+            Ok(pointer) => pointer,
+            Err(error) => {
+                eprintln!("flickdash: no native window for built-in placement: {error}");
+                return false;
+            }
+        };
+        match flickdash_platform::place_on_builtin(pointer) {
+            Ok((x, y, width, height)) => {
+                eprintln!(
+                    "flickdash: panel placed on built-in display at ({x:.0}, {y:.0}) {width:.0}x{height:.0}"
+                );
+                true
+            }
+            Err(error) => {
+                eprintln!("flickdash: refusing to show the window: {error}");
+                false
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        true
+    }
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    // macOS may silently kill an idle app that has no visible windows, which
+    // would leave the launcher dead but its global shortcut registered.
+    flickdash_platform::keep_alive_when_idle();
+    let mut context = tauri::generate_context!();
+    let builder = tauri::Builder::default();
+    if builtin_preview() {
+        if !cfg!(target_os = "macos") || std::env::var_os("FLICKDASH_DATA_DIR").is_none()
+            || std::env::var_os("FLICKDASH_SELFTEST").is_some() {
+            eprintln!("Preview requires macOS and isolated data without selftest");
+            return;
+        }
+        for window in &mut context.config_mut().app.windows {
+            window.visible = false;
+            window.focus = false;
+            window.focusable = false;
+        }
+    }
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let handle = app.handle().clone();
+            // A launcher lives in the background. Without this macOS treats it
+            // as a normal windowed app and ends the process once its only
+            // window hides, which kills the global shortcut with it.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let state = AppState::initialize(&handle)?;
             app.manage(state);
             plugin::install_sink(&handle);
+            install_test_trigger(&handle);
             let selftest_enabled = std::env::var_os("FLICKDASH_SELFTEST").is_some();
-            if !selftest_enabled {
-                if let Err(error) = register_hotkey(&handle) {
-                    eprintln!("flickdash: global shortcut unavailable: {error}");
-                    if let Ok(mut guard) = app.state::<AppState>().hotkey_error.lock() {
-                        *guard = Some(error.clone());
-                    }
-                    let _ = handle.emit(
-                        "launcher://notice",
-                        Notice {
-                            title: "Global shortcut unavailable".to_string(),
-                            message: format!(
-                                "Alt+Space is already taken by another app: {error}"
-                            ),
-                        },
-                    );
-                }
+            if !selftest_enabled && !builtin_preview() {
+                install_hotkey(&handle);
             }
+            // The material is applied once at startup, so the first reveal
+            // already shows the right surface.
+            let material_handle = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                let _ = crate::commands::apply_stored_material(&material_handle);
+            });
             let scan_handle = handle.clone();
             std::thread::spawn(move || {
                 let _ = state::rebuild_index(&scan_handle);
             });
-            if selftest_enabled {
+            if builtin_preview() {
+                #[cfg(target_os = "macos")]
+                {
+                    let window = handle.get_webview_window("main").ok_or("missing window")?;
+                    if let Err(error) = flickdash_platform::preview_builtin(window.ns_window()?) {
+                        eprintln!("Preview stopped: {error}");
+                        handle.state::<AppState>().quitting.store(true, Ordering::Relaxed);
+                        handle.exit(1);
+                    }
+                }
+            } else if selftest_enabled {
                 selftest::run(handle.clone());
             } else if std::env::var_os("FLICKDASH_SHOW_ON_START").is_some() {
                 show_window(&handle);
@@ -134,26 +434,99 @@ pub fn run() {
             commands::plugin_pop,
             commands::plugin_stop,
             commands::diagnostics,
+            commands::command_icon,
+            commands::report_ready,
+            commands::shown_generation,
+            commands::alias_list,
+            commands::alias_resolve,
+            commands::alias_apply,
+            commands::alias_remove,
+            commands::link_list,
+            commands::link_add,
+            commands::link_update,
+            commands::link_remove,
+            commands::history_list,
+            commands::history_remove,
+            commands::history_clear,
+            commands::settings_get,
+            commands::settings_set,
+            commands::hotkey_set,
+            commands::hotkey_get,
+            commands::hotkey_status,
+            commands::panel_material,
+            commands::panel_material_set,
+            commands::panel_material_apply,
         ])
         .on_window_event(|window, event| {
-            if let WindowEvent::Focused(false) = event {
-                let app = window.app_handle();
-                if plugin::session_active(app) {
-                    return;
+            let app = window.app_handle();
+            match event {
+                WindowEvent::Focused(true) => {
+                    app.state::<AppState>()
+                        .focused_since_show
+                        .store(true, Ordering::Relaxed);
                 }
-                let state = app.state::<AppState>();
-                let recently_shown = state
-                    .shown_at
-                    .lock()
-                    .ok()
-                    .and_then(|guard| *guard)
-                    .map(|shown_at| shown_at.elapsed().unwrap_or_default() < BLUR_GRACE)
-                    .unwrap_or(false);
-                if !recently_shown {
+                WindowEvent::Focused(false) => {
+                    if plugin::session_active(app) {
+                        return;
+                    }
+                    let state = app.state::<AppState>();
+                    // A blur before the window ever took focus is the tail of
+                    // the activation race in `show_window`, not the user
+                    // switching to another app. Hiding there closed the panel
+                    // right after the shortcut was pressed.
+                    if !state.focused_since_show.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    state.focused_since_show.store(false, Ordering::Relaxed);
+                    let recently_shown = state
+                        .shown_at
+                        .lock()
+                        .ok()
+                        .and_then(|guard| *guard)
+                        .map(|shown_at| shown_at.elapsed() < BLUR_GRACE)
+                        .unwrap_or(false);
+                    if !recently_shown {
+                        eprintln!("flickdash: window lost focus, hiding");
+                        hide_window(app, true, true);
+                    }
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    // The launcher has to stay resident. Closing the only
+                    // window would end the app and with it the global
+                    // shortcut, so treat a close request as "hide".
+                    api.prevent_close();
                     hide_window(app, true, true);
                 }
+                _ => {}
             }
         })
-        .run(tauri::generate_context!())
-        .expect("failed to run flickdash");
+        .build(context)
+        .expect("failed to build flickdash")
+        .run(|handle, event| {
+            if std::env::var_os("FLICKDASH_DEBUG").is_some() {
+                eprintln!("flickdash: run event {event:?}");
+            }
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = &event {
+                let quitting = handle
+                    .state::<AppState>()
+                    .quitting
+                    .load(Ordering::Relaxed);
+                // `code` is set only for an explicit `app.exit(..)`; macOS asks
+                // the app to terminate with `None` once its window hides.
+                if !quitting && code.is_none() {
+                    // macOS asks the application to terminate once its only
+                    // window is hidden. A launcher has to stay resident so the
+                    // global shortcut keeps working.
+                    eprintln!("flickdash: refusing implicit exit, code={code:?}");
+                    api.prevent_exit();
+                    return;
+                }
+                eprintln!("flickdash: exit requested, code={code:?}");
+            }
+            if let tauri::RunEvent::Exit = event {
+                // Stop the plugin runtime before the process goes away so a
+                // Node child is never left orphaned.
+                handle.state::<AppState>().plugin_host.shutdown();
+            }
+        });
 }

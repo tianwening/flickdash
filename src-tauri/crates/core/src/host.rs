@@ -24,6 +24,8 @@ pub enum HostError {
     NotRunning,
     #[error("failed to start plugin runtime: {0}")]
     Spawn(#[source] std::io::Error),
+    #[error("failed to start plugin runtime: {0}")]
+    SpawnDetail(String),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("serialization error: {0}")]
@@ -60,6 +62,20 @@ struct Inner {
     sink: Mutex<Option<MessageSink>>,
     generation: AtomicU64,
     session_counter: AtomicU64,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // The Node runtime is a child process: it must not outlive the host
+        // when the app quits or crashes, otherwise plugin sessions leak.
+        if let Ok(mut guard) = self.process.lock() {
+            if let Some(process) = guard.as_mut() {
+                let _ = process.child.kill();
+                let _ = process.child.wait();
+            }
+            *guard = None;
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -145,7 +161,16 @@ impl Inner {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(HostError::Spawn)?;
+            .map_err(|error| {
+                // Name both parts so the user can tell a missing interpreter
+                // apart from a missing runtime bundle.
+                HostError::SpawnDetail(format!(
+                    "{} (node: {}, runtime: {})",
+                    error,
+                    self.config.node_path.display(),
+                    self.config.runtime_path.display()
+                ))
+            })?;
         let stdin = child.stdin.take().ok_or(HostError::NotRunning)?;
         let stdout = child.stdout.take().ok_or(HostError::NotRunning)?;
         let stderr = child.stderr.take().ok_or(HostError::NotRunning)?;
@@ -246,8 +271,21 @@ impl Inner {
                 }
             }
         }
-        if let Ok(mut sessions) = self.sessions.lock() {
-            sessions.clear();
+        let abandoned: Vec<String> = match self.sessions.lock() {
+            Ok(mut sessions) => {
+                let ids = sessions.keys().cloned().collect();
+                sessions.clear();
+                ids
+            }
+            Err(_) => Vec::new(),
+        };
+        // A crashed runtime must not leave the web view stuck on a render tree
+        // that can no longer receive actions.
+        for session_id in abandoned {
+            self.emit(RuntimeMessage::Failed {
+                session_id,
+                message: "plugin runtime exited unexpectedly".into(),
+            });
         }
         self.emit(RuntimeMessage::Log {
             level: "info".into(),
@@ -675,6 +713,55 @@ lines.on("line", (line) => {
             host.dispatch("missing", "1:onAction", Vec::new()),
             Err(HostError::UnknownSession(_))
         ));
+        host.shutdown();
+    }
+
+    #[test]
+    fn a_crashed_runtime_reports_active_sessions_as_failed() {
+        const CRASHING_RUNTIME: &str = r#"
+const readline = require("readline");
+const lines = readline.createInterface({ input: process.stdin });
+lines.on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.type === "start") {
+    process.exit(7);
+  }
+});
+"#;
+        let Some(node) = node_path() else {
+            eprintln!("node not available, skipping");
+            return;
+        };
+        let directory = tempfile::tempdir().expect("tempdir");
+        let runtime = directory.path().join("runtime.cjs");
+        std::fs::write(&runtime, CRASHING_RUNTIME).expect("write runtime");
+        let host = PluginHost::new(HostConfig {
+            node_path: node,
+            runtime_path: runtime,
+            session_timeout: Duration::from_secs(30),
+            boot: BootConfig::default(),
+        });
+        let collected: Collected = Arc::new(Mutex::new(Vec::new()));
+        let sink_target = Arc::clone(&collected);
+        host.set_sink(Arc::new(move |message| {
+            if let Ok(mut messages) = sink_target.lock() {
+                messages.push(message);
+            }
+        }));
+        let session = host
+            .start_session("hello", "/plugins/hello/crash.js", PluginMode::View, Value::Null)
+            .expect("session");
+        let failed = wait_for(&collected, |message| {
+            matches!(message, RuntimeMessage::Failed { session_id, .. } if session_id == &session)
+        })
+        .expect("a crashed runtime must fail its sessions");
+        match failed {
+            RuntimeMessage::Failed { message, .. } => {
+                assert!(message.contains("exited"));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(!host.has_session(&session));
         host.shutdown();
     }
 }

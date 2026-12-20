@@ -13,6 +13,7 @@
 | rusqlite / libsqlite3-sys | 0.44 / 0.41 | MIT / SQLite 公有领域 | SQLite 存储（bundled 编译） |
 | serde / serde_json | 1.0 | MIT / Apache-2.0 | 序列化 |
 | thiserror | 2.0 | MIT / Apache-2.0 | 错误类型 |
+| base64 | 0.23 | MIT / Apache-2.0 | 把应用图标 PNG 编码成 `data:` URL 供前端显示 |
 | objc2 / objc2-app-kit / objc2-foundation | 0.6 / 0.3 | MIT | macOS 应用枚举、启动、前台应用与焦点还原 |
 | plist | 1.10 | MIT | 读取 `Info.plist` |
 | windows | 0.101 | MIT / Apache-2.0 | Windows 启动、打开与前台窗口 |

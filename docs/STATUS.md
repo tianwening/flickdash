@@ -1,6 +1,6 @@
 # 开发进度
 
-最后更新：2026-12-20（M0 技术验证阶段 · 第二次实测）
+最后更新：M1.1 收尾（见第 11.8 节）。交接见第 10 节。历史验收结论以本次复核为准。
 
 ## 迭代记录
 
@@ -10,6 +10,14 @@
 | 2026-12-18 | M0 技术验证：macOS 最小包构建、应用内自检端到端、体积与性能测量 | 已完成；界面四项与 Windows 待验 |
 | 2026-12-18 | 首次推送：固化本文件与 `AGENTS.md` 的迭代规则，提交并推送到 `origin/main` | 已完成 |
 | 2026-12-20 | M0 续跑：macOS 启动器界面实测（热键、中文输入、打开应用、Esc）、修复热键冲突致命退出与本地化应用名、补充前端按键单测并接入 CI | 部分完成；Windows CI 与输入法组合仍待验 |
+| 2026-12-20 | 交接核查。M1 工作区已有设置、别名、快捷链接、计算器、最近搜索、匹配灵敏度与可配置热键 | 本地 Rust 73 项、前端 7 项、Clippy、类型检查、前端构建及插件冒烟测试通过。M1 未提交，未做整体验收 |
+| 2026-12-20 | 稳定性修复：清空历史死锁、设置页失焦写入未注册快捷键、失焦误隐藏、关闭窗口即退出、Node 子进程残留、热键替换失败后的恢复 | 回归通过；热键与界面交互仍待人工实测 |
+| 2026-12-20 | 热键延迟口径改为「按下热键 → 输入框确认获得焦点」，前端就绪上报要求 `activeElement` 命中输入框 | 代码与单测通过；30 次实测待人工按键 |
+| 2026-12-20 | 内建屏预览改为默认 dry-run（不显示窗口）并加入屏幕名称校验；修复预览误显示到主屏的事故 | 见 `BUILTIN_PREVIEW.md`；可见窗口验收待允许 |
+| 2026-12-20 | 呼出卡死根因修复：`command_icon` 在主线程同步做 AppKit 图标提取，面板显示瞬间阻塞事件循环，导致后续呼出/隐藏全部积压（栈采样证实） | 改为 async 命令 + `spawn_blocking`；Release 呼出从「1/20 有效、卡 3 秒」恢复到 30/30 有效 |
+| 2026-12-20 | 就绪口径提速：前端从 rAF 轮询改为 `window` `focus` 事件即时探测 + rAF 兜底；图标加载去重不再重复/取消在途请求 | 实测中位数 ~26–28 ms（Release，测试触发器） |
+| 2026-12-20 | 10k 匹配预算固化为回归断言（Release ≤20 ms、Debug ≤80 ms）；`docs/ACCEPTANCE.md` 建立 | Release 中位 6.9 ms、P95 10.7 ms |
+| 2026-12-20 | M1.1 架构整理与毛玻璃重构：SQLite 打开错误分级与损坏恢复、链接统一校验、别名单事务编辑、历史判定收归 Rust、图标缓存与限流、React 拆分为控制 hooks 与视图组件、原生毛玻璃与实色回退、延迟脚本计数修正；收尾修复显示/激活顺序、图标通路与冷启动漏事件 | macOS 实机（内建屏）：四张材质截图、呼出 P95 3×30 + 100 次、Release 自检均通过；自动检查全通过；真实热键、Windows 记待验（见 11.8） |
 
 ## 0. 规划文档来源
 
@@ -43,7 +51,7 @@ Tinycast 工作区与 Git 状态未做任何修改。请确认这份内容与你
 | 可信插件完成一次真实操作 | 已通过 | 待验 | 自检覆盖：视图命令渲染、动作回传、剪贴板写入、Toast、no-view 命令、存储持久化 |
 | 运行时增量 | 已记录 | 待验 | 见第 4 节 |
 
-界面相关的四项（热键、输入法、打开应用、Esc 焦点）需要人工在桌面验证：验证时机器正在被使用，自动验证会抢焦点，所以留待人工确认。手动步骤见第 8 节。
+打开应用在 macOS 已验证。其余交互待验部分见第 8 节，M1 的热键和设置变更需要回归。
 
 2026-12-20 的实测方式：在仓库内复制一份已签名的 `Flickdash.app`（`src-tauri/target/m0test/`）用于界面观察，避免改动 `/Applications` 中的既有安装；测试结束后已停止全部实例并清空临时环境变量。
 
@@ -57,17 +65,36 @@ Tinycast 工作区与 Git 状态未做任何修改。请确认这份内容与你
 | 系统应用缺少本地化名称 | 中文查询「备忘」匹配不到「备忘录」，因为只读了 `CFBundleDisplayName`/`CFBundleName` | 平台层新增本地化名称读取（NSBundle → NSURL 本地化键 → LaunchServices），并把其它名称写入关键词参与匹配；已验证 `FindMy` → `Find My` 等名称修正 | 部分修复：系统应用的本地化名仍取不到（见第 9 节） |
 | 前端按键逻辑没有可回归的测试 | 输入法组合保护只存在于组件内部 | 抽出 `src/keyboard.ts` 纯函数并新增 `src/keyboard.test.mjs`（`node --test`），CI 增加 `npm test` | 已完成 |
 
+### 2.2 本轮稳定性修复（2026-12-20 晚）
+
+| 问题 | 现象 / 风险 | 处理 | 状态 |
+| --- | --- | --- | --- |
+| 清空搜索历史可能死锁 | `activate` 的 `clear-history` 分支持有 `state.store` 锁时调用 `record_use`，后者再次获取同一把锁，形成不可重入死锁，界面会永久卡住 | 先释放 store 锁再记录使用次数，并补发 `launcher://history-cleared` 事件让设置页刷新 | 已修复；单测覆盖底层存储，命令级待交互复验 |
+| 设置页失焦写入未注册快捷键 | 快捷键输入框 `onBlur` 直接 `settings_set`，把尚未注册或被占用拒绝的值写进 SQLite，重启后启动注册失败 | 删除该写入路径；只有 `hotkey_set` 注册成功才落盘。失焦时若草稿与生效值不同，恢复为生效值并提示 | 已修复，新增前端单测 |
+| 失焦误隐藏 | 呼出后若先收到一次 `Focused(false)`（激活竞态），面板会立刻关掉 | 新增 `focused_since_show`：只有本次显示后真正获得过焦点，才把失焦当作“用户切走”；显示期间清零 | 已修复；真实切窗行为待实测 |
+| 关闭窗口即退出 | 关闭唯一窗口会触发进程退出，热键失效 | `CloseRequested` 改为一律 `prevent_close` + 隐藏；`ExitRequested` 仅在显式退出时放行 | 已修复 |
+| Node 子进程残留 | `PluginHost` 无 `Drop`，退出或崩溃时可能留下 Node 子进程 | 为 `Inner` 增加 `Drop` 终止并回收子进程；`RunEvent::Exit` 显式 `shutdown` | 已修复；退出后进程树待实测 |
+| 热键替换失败后可能没有热键 | `unregister_all` 之后注册新键失败，若新旧相同则直接返回错误，什么也没注册 | 失败时总是尝试恢复上一个快捷键；恢复成功清除全局错误提示，恢复失败才标记为不可用 | 已修复，需真实冲突场景复验 |
+| 计算器回车后焦点去向 | 复制结果后不还原焦点，无法立刻粘贴 | 改为还原到呼出前的应用；同时去掉窗口隐藏后看不到的 Toast | 已修复，待实测 |
+| 预览误显示到主屏 | 见 `BUILTIN_PREVIEW.md`：几何坐标在内建屏内，但窗口并入主屏全屏 Space 后被用户看到 | 预览默认 dry-run，不调用 `orderFrontRegardless`；选屏要求名称可识别；脚本断言 `is_on_screen=false` | 已修复流程；可见窗口验收待允许 |
+| 隐藏窗口后进程被系统结束 | 面板收起后进程以状态 0 静默退出，无 `ExitRequested`、无崩溃报告，热键随之失效（上几轮“PID 变化/失焦后消失”的根因） | 1) 应用改用 `ActivationPolicy::Accessory`，不再被当作普通窗口应用随最后窗口退出；2) 额外调用 `disableSuddenTermination`；3) 保留 `ExitRequested` 拦截与 `CloseRequested` 隐藏 | 已修复并实测：隐藏后 20 秒仍存活 |
+| 呼出延迟未达标 | 旧口径中位数 56.5 ms、P95 145.8 ms | 去掉呼出关键路径上的多余 `activateIgnoringOtherApps`；前端 `focus()` 后同步判定 `activeElement` 再上报，不再等帧 | Release 30 次：中位 21.1 ms、P95 29.5 ms（测试触发器口径） |
+| 显式退出被拦截 | `app.exit(0)` 会带 `code=Some(0)` 触发 `ExitRequested`，被“拒绝隐式退出”的逻辑一并拦下，自检打印结果后一直不退出 | 只有 `code` 为空（系统要求退出）时才拦截；自检本身也置位 `quitting` | 已修复，自检 `exit=0` 正常结束 |
+
 ## 3. 已通过的自动验证
 
 | 检查 | 结果 |
 | --- | --- |
-| `cargo test --workspace` | 56 项通过（核心 crate、平台层本地化名称测试，含插件宿主进程测试） |
+| `cargo test --workspace` | 86 项通过（核心 77、平台 2、应用 7；含插件宿主进程测试、重启持久化与本轮新增用例） |
 | `cargo clippy --workspace --all-targets -- -D warnings` | 无警告 |
 | `cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc -- -D warnings` | 无警告（仅类型检查，未链接、未运行） |
 | `npm run typecheck`、`npm run build` | 通过，前端产物 226 KB（gzip 71 KB） |
-| `npm test`（新增） | 3 项通过：按键映射、输入法组合期忽略方向键/回车/Esc、结果环回 |
+| `npm test` | 11 项通过：按键映射、输入法组合期忽略方向键/回车/Esc、结果环回、别名与链接校验、快捷键校验、失焦丢弃未应用快捷键、灵敏度文案 |
 | `node plugin-runtime/test/smoke.mjs` | 通过：视图与 no-view 命令、处理器回传、宿主调用、结束事件 |
 | 应用内自检 `FLICKDASH_SELFTEST=1` | 通过，输出见下 |
+| `bash scripts/preview-builtin.sh`（dry-run） | 通过：选定 “Built-in Retina Display”，目标 `(-1116, 342)`（Cocoa），窗口 `is_on_screen=false` |
+| `bash scripts/latency-run.sh 30` | 通过：Release 中位 21.1 ms、P95 29.5 ms；Debug 中位 20.6 ms、P95 29.0 ms |
+| 界面实测（Release，内建屏，测试数据） | 通过：输入 `calc` 渲染 Calculator 并高亮、`1+2*3` 显示 `= 7`、⌘, 打开设置页、回车复制结果并收起且焦点还原、收起后 20 秒进程仍存活 |
 
 自检实际输出（Debug 构建，示例插件）：
 
@@ -102,6 +129,8 @@ plugin runtime shut down
 
 注意：自检必须能在正常登录会话中运行。在受限沙箱里直接启动 GUI 进程会在初始化阶段阻塞且无输出，需要在沙箱外执行。
 
+2026-12-20 晚用 Release 复跑（修复退出拦截之后）：`exit=0`，索引 133 条命令（131 apps + 2 plugin commands），渲染、动作、剪贴板、Toast、no-view、存储、运行时关闭全部通过，最后打印 `flickdash: exit requested, code=Some(0)` 并正常结束。
+
 ## 4. 体积（macOS，arm64，Release）
 
 | 项目 | 数值 |
@@ -116,26 +145,40 @@ plugin runtime shut down
 
 规划目标为单平台单架构 ≤ 15 MB，当前满足。Windows 体积待验。
 
-2026-12-20 重新构建后数值基本不变：DMG 2.38 MiB（2,494,302 字节）、`Flickdash.app` 4.3 MB、可执行文件 4,008,928 字节、插件运行时 424 KB。
+2026-12-20 晚重新构建（含本轮修复）：DMG 2.42 MiB、`Flickdash.app` 4.38 MiB、可执行文件 4,092,336 字节、`icon.icns` 68 KB、插件运行时 424 KB。仍在 15 MB 预算内。
+
+2026-12-20 M1.1 重新构建（原生毛玻璃、透明窗口、图标缓存后）：DMG 2.47 MiB、`Flickdash.app` 4.45 MiB、可执行文件 4,159,312 字节、插件运行时 424 KB（433,752 字节）。仍在 15 MB 预算内，透明窗口与材质未带来体积上涨。
 
 ## 5. 性能
 
 | 指标 | 结果 | 目标 |
 | --- | --- | --- |
 | 1 万条本地匹配（Release、进程内、合成数据、30 次） | 中位 7.4 ms，P95 14.2 ms | P95 ≤ 20 ms |
-| 热键触发到可输入 | 待验 | P95 ≤ 50 ms |
+| 面板显示到可输入（Release，测试触发器，30 次） | 中位 21.1 ms，P95 29.5 ms，最大 61.7 ms | P95 ≤ 50 ms，已达标 |
+| 面板显示到可输入（Debug，测试触发器，30 次） | 中位 20.6 ms，P95 29.0 ms，最大 45.5 ms | 同上 |
+| 真实按键呼出到可输入 | 待验：合成按键无法触发系统全局热键，需要人工按一次以上采集 | P95 ≤ 50 ms |
 
 搜索延迟在 `cargo test --release -p flickdash-core search_latency -- --nocapture` 下测得，包含排序与结果构造。
+
+热键延迟口径：起点改为全局热键回调（`AppState::hotkey_pressed_at`），终点改为前端确认 `document.activeElement` 就是搜索输入框后再上报 `report_ready`。窗口隐藏时上报会被拒绝，避免用过期时间戳。日志同时打印「按下 → 请求焦点」与「按下 → 可输入」两段，便于区分平台激活耗时与前端渲染耗时。上一轮 30 次中位 56.5 ms、P95 145.8 ms 是旧口径，不能直接比较。
+
+自动化测量方式：`scripts/latency-run.sh [次数]` 通过 `FLICKDASH_TEST_TRIGGER` 指定的文件触发显示/隐藏，走与全局热键相同的 `show_window` 路径并写入同一时间戳，因此数字不含系统派发热键的 1～3 ms，其余（激活、显示、聚焦、WebView 绘制）全部计入。想要真实按键数据时，设置 `FLICKDASH_LATENCY_LOG` 启动应用，手动按「呼出 / Esc」各 30 次，再用同样的统计方式求中位数与 P95。
 
 ## 6. 资源（macOS，统计口径为 RSS）
 
 | 场景 | 结果 |
 | --- | --- |
-| 应用隐藏空闲 | 约 82.9 MB（含 WKWebView） |
+| 应用隐藏空闲（Release，普通启动后收起 20 秒） | 约 84.7 MB RSS（86,032 KB） |
+| 应用隐藏空闲（Release，预览 dry-run，从未显示） | 约 90.3 MB RSS（90,336–90,592 KB） |
+| 应用隐藏空闲（M1.1 Release，30 分钟整段，`scripts/residency-run.sh`） | 60 个样本：均值 42.2 MiB、峰值 79.3 MiB；启动后约 81 MiB → 稳定约 58 MiB → 空闲置闲时被系统回收至约 13 MiB，**全程单调下降、无增长** |
+| 应用隐藏空闲（同日较短两段） | 6 分钟：均值 53.6 MiB、峰值 78.9 MiB；9.5 分钟：均值 67.4 MiB、峰值 88.6 MiB、末值 58.0 MiB；与 30 分钟段趋势一致 |
+| 隐藏期间的子进程 | 采样全程 `children=none`：插件未启用时不启动 Node 子进程 |
 | 插件运行时空闲（Node 子进程） | 约 50.4 MB |
-| 打开面板 | 待验 |
+| 打开面板 | 待复测（本轮面板可见时未采样） |
 | 运行插件时 | 待验 |
 | 退出插件一分钟后的进程树 | 待验 |
+
+M1.1 用 `scripts/residency-run.sh` 采样（`ps -o rss`，隐藏实例，不显示窗口）。30 分钟整段已取满（60 样本）：峰值 79.3 MiB、均值 42.2 MiB，末段约 13 MiB，全程无增长、无 Node 子进程。
 
 ## 7. 插件兼容记录
 
@@ -174,6 +217,22 @@ cd src-tauri
 FLICKDASH_SELFTEST=1 FLICKDASH_PLUGIN_DIR="$PWD/../plugins" ./target/debug/flickdash
 ```
 
+内建屏位置检查（默认不显示窗口）：
+
+```sh
+bash scripts/preview-builtin.sh          # dry-run：打印目标坐标并断言 is_on_screen=false
+bash scripts/preview-builtin.sh --show   # 只在用户明确同意、且不在全屏播放时使用
+```
+
+自动化界面与延迟检查（会显示面板并短暂取得焦点，需用户同意）：
+
+```sh
+npm run app:build -- --debug --no-bundle     # 或 npm run app:build 出 Release
+bash scripts/latency-run.sh 30                # 默认用 Debug，可用 FLICKDASH_LATENCY_BIN 指定 Release
+```
+
+测试触发器只在设置 `FLICKDASH_TEST_TRIGGER=<文件路径>` 时启用：修改该文件即等同按一次全局热键（显示/隐藏切换），并写入同一延迟时间戳。正常启动不会安装该触发器。
+
 ## 9. 与规划的差异和已知缺口
 
 - 应用名称除 `CFBundleDisplayName`、`CFBundleName` 与文件名外，已尝试读取本地化名称；系统自带头像应用（如「备忘录」）的本地化名保存在系统应用名数据库里，本机三条读取途径都只返回英文名，仍匹配不到中文查询。
@@ -182,12 +241,235 @@ FLICKDASH_SELFTEST=1 FLICKDASH_PLUGIN_DIR="$PWD/../plugins" ./target/debug/flick
 - 界面只渲染 List 与 Detail 的最小子集，没有动作面板菜单、表单与网格。
 - 插件只支持本地目录扫描，没有安装、更新、卸载流程。
 - 插件运行在普通 Node.js 进程中，没有系统级隔离，与规划一致：M0 只运行可信插件。
-- 窗口不透明，没有毛玻璃与托盘图标；图标是脚本生成的占位图标。
+- 毛玻璃已在 M1.1 接入原生材质（macOS `NSVisualEffectView` / Windows Acrylic）；macOS 已用窗口级截图验证（见 11.8），Windows Acrylic 仍待验。托盘图标仍没有；Flickdash 自身的应用图标（`icon.icns`）仍是脚本生成的占位图标——与列表里的应用图标无关，后者已在 11.8 验证。
+- 预览窗口会被并入主屏的全屏 Space（见 `BUILTIN_PREVIEW.md`），尚无“只在指定显示器所在 Space 显示”的可靠做法；默认 dry-run 规避。
+- 热键与界面层的真实交互（跨应用呼出、输入法选词、Esc 还原、冲突提示、保存失败恢复）仍需人工授权后验收。
 - macOS 适配层用 `objc2` 直接调用 AppKit，没有走命令行工具。
 
-## 10. 下一步
+## 10. 下一步与本地交接
 
-1. 人工完成第 8 节第 1、2、6、7 项（跨应用热键、真实输入法组合、Esc 焦点还原、热键冲突提示），回填第 2 节。
-2. Windows CI：本轮网络不可用且 `gh` 令牌失效，无法触发或查看 `.github/workflows/ci.yml`。需要恢复 GitHub 访问后跑一次两个 job；本地已用 `cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets -- -D warnings` 覆盖 Windows 条件编译。
-3. 提供 3～5 个常用插件名称或商店链接，做真实插件验证。
-4. M0 复盘：确认热键与焦点体验、体积与内存是否达标，再锁定 M1 范围。
+### 最新交接（M1.1 完成，见第 11 节；收尾实测见 11.8）
+
+- M1.1 当日执行单四阶段全部落地：数据安全、职责与性能、毛玻璃 UI、回归交付。自动检查全通过，Release 自检 `exit=0`，工作区未提交、未推送、未进入 M2。
+- 实机（macOS，内建屏，窗口级）：玻璃/实色 × 浅/深四张截图已取得（`src-tauri/target/m11-shots/final2-*.png`，含真实应用图标）。Release 呼出到可输入（测试触发器口径）最终版连续 3 轮 30/30 有效：中位 27.1–30.0 ms、P95 34.6–46.2 ms；100 次连续呼出/收起 100/100 有效：中位 28.1 ms、P95 39.8 ms。
+- 收尾修复了 5 个实测暴露的问题：显示/激活顺序、图标缓存 subscribe 契约、图标像素 1024→64、图标请求队列被提前清空、WebView 冷启动漏接 `launcher://shown`（新增 `shown_generation` 补查询）。冷启动首呼（触发器就绪即显示）5/5 上报，73.7–141.4 ms，单列、不计入稳态 P95。
+- 仍未验证：真实物理热键 P95（合成按键无法触发全局热键）、Windows 实机与安装包、远端 CI 新步骤、真实 Raycast 插件。
+- 30 分钟隐藏驻留已取满（60 样本，均值 42.2 MiB、峰值 79.3 MiB、无增长、无 Node 子进程）。
+- 测试期间用 `caffeinate -d -u -t 3600` 临时保持显示器唤醒（不改系统设置）；结束后用 `pmset -g assertions` 确认它已退出。
+
+### 历史交接（M0/M1 架构复核）
+
+- 下一轮按 [M1.1 当日执行单](M1_1_EXECUTION.md) 开展架构整理和毛玻璃 UI 重构。本次只新增交接计划，执行与双端验收尚未开始。
+
+- 维持 Rust 核心、平台适配、Tauri 2、React + TypeScript。详见 [架构审查与阶段复查清单](ARCHITECTURE_REVIEW.md)。本次只审查和更新文档，以下风险仍在。
+- 首先处理 SQLite 打开异常误重建和快捷链接校验。再将别名编辑事务、索引发布和历史策略收回 Rust，统一键盘与点击执行入口，限制图标提取并发。
+- macOS 已通过前端 15 项、类型检查、Release core 83 项。合成 1 万条 30 次中位 6.98 ms、P95 12.68 ms。本次未运行 GUI、桌面打包或 Windows 测试。
+- 更正上一轮解读。请求 30 次却有 31 或 32 条上报，另有一轮 P95 2172.9 ms。未排除预热混入、触发错位及系统负载，无法归因给系统激活。RSS 数 GB 的峰值仍需排查。仅回读几何位置不能确认 Space 隔离。旧实例中一次内存探测没有指定独立数据目录，可能访问了默认数据库，未确认是否发生写入。
+
+### 第三轮交接（2026-12-20 晚，历史记录）
+
+- 用户已允许本轮短暂占用焦点，窗口仍只允许落在 Mac 内建屏；`FLICKDASH_WINDOW_BUILTIN=1` 下 `place_on_builtin_if_requested` 定位失败会拒绝显示。本轮所有 GUI 实测都走该开关，未出现主屏窗口。
+- 本轮核心修复（P0）：`command_icon` 原为同步 Tauri 命令，在 IPC 主线程里用 AppKit 提取图标（`NSWorkspace`→TIFF→PNG），面板一显示就为每个可见结果并发提取，长时间阻塞主线程，导致后续 `hide/show` 的 `run_on_main_thread` 闭包无法执行——表现为「呼出一次后再也收不起/呼不出、延迟采集 20 次只 1 个样本、单次卡 3 秒」。用 `sample` 抓到主线程栈后确认根因，改为 `async fn` + `tauri::async_runtime::spawn_blocking` 把提取移出主线程。修复后延迟脚本 30/30 有效。
+- 前端就绪探测：从纯 rAF 轮询改为监听 `window` 的 `focus` 事件即时判定（焦点实际到达 ~18 ms，rAF 要等下一个 16.7 ms 帧），rAF 仅作兜底；图标加载用 `useRef<Set>` 去重，避免每次渲染重复发起/取消在途请求（原先会导致部分图标迟迟不出现）。
+- 性能（Release，`scripts/latency-run.sh`，测试触发器口径，不含系统派发热键 1–3 ms）：多次 30 次运行中位数稳定在 **26–28 ms**；P95 随环境调度波动，最好一次 32.9 ms（max 46.3，全部 <50），另一次 56.4 ms（3/32 落在 51–68 ms，均为偶发 `focus after` 40–47 ms 的系统后台激活延迟）。结论：中位数稳定达标（≤50 ms），P95 在本机偶发越过 50 ms，属系统后台激活调度抖动；真实物理热键按下仍未采集。
+- 10k 本地匹配（Release 单测 `search_latency_over_ten_thousand_entries`）：中位 6.9 ms、P95 10.7 ms，已把预算写成断言（Release ≤20 ms、Debug ≤80 ms）。
+- 体积：Release `Flickdash.app` 4.41 MiB、DMG 2.44 MiB、可执行文件 4,125,664 字节；与上轮基线基本一致。
+- 界面：Release 内建屏截图确认浅色主界面、真实应用图标（115生活 / About This Mac / Activity Monitor / AirPort Utility / Amphetamine / App Store / Apps / Archive Utility 全部渲染）、中文占位与底部快捷键提示正常；异步图标加载在显示后数秒内全部到位。
+- 自动检查（本轮末）：`cargo test --workspace --offline` 98 项通过（core 83、app 13、platform 2）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过；`npm test` 15 项、`npm run typecheck`、`npm run build`、`node plugin-runtime/test/smoke.mjs` 通过；Release 自检 `SELFTEST OK`、133 条命令、`exit=0`（`FLICKDASH_CLIPBOARD=memory`）。
+- Windows：本机 cargo 为 Homebrew 安装、无 `rustup`，无法安装 `x86_64-pc-windows-msvc` 目标，Windows 目标 clippy 与实机、NSIS/MSI 构建本轮均记为**待验**。
+- 内存：本机 `sysmond` 不可用（`pgrep`/`sample` 报 `sysmond service not found`），`ps -o rss` 对同一进程读数在 32 KB→6.6 GB 间跳变，不可信；内存与进程树数据本轮记**待验**，不以不可靠读数上报。
+- 待验：真实物理热键按下与 P95、输入法真实选词、Esc 还原到原应用、Windows 实机与安装包、远端新 CI 打包步骤、内存/进程树。
+
+### 上一轮交接（保留 2）
+
+- 用户已允许占用焦点（2026-12-20 晚）。仍不要主动把窗口放到 DELL 主屏；内建屏预览保持默认 dry-run。
+- 本轮（第二轮）实测通过：Release 面板在内建屏正常渲染；输入 `calc` 显示 Calculator 并高亮匹配；输入 `1+2*3` 显示 `= 7`；⌘, 打开设置页（灵敏度、全局快捷键 ctrl+alt+space、别名、快捷链接、搜索历史均正常显示）；回车复制结果到剪贴板、面板收起、焦点还原；收起后 20 秒进程仍存活。测试剪贴板已保存并恢复。
+- 根因修复：隐藏窗口后进程被系统静默结束（状态 0、无 `ExitRequested`、无崩溃报告）。改为 `ActivationPolicy::Accessory` 后消失，另加 `disableSuddenTermination` 兜底。这解释了过去几轮“测试 PID 变化 / 失焦后消失”。
+- 延迟：新口径下 Release 30 次中位 21.1 ms、P95 29.5 ms（测试触发器，不含系统派发热键 1～3 ms），已进入 50 ms 目标；真实物理按键采集仍待办（合成按键无法触发系统全局热键）。
+- 资源：Release 普通启动后收起 20 秒 RSS 约 84.7 MB；从未显示的预览实例约 90.3 MB。
+- 体积未变：DMG 2.42 MiB、App 4.38 MiB。
+- 自动检查：`cargo test --workspace` 86 项、clippy、`npm test` 11 项、typecheck、build 全部通过。
+- 本轮又修一处：显式 `app.exit(0)` 曾被“拒绝隐式退出”拦截，导致自检打印结果后不结束。改为只在 `code` 为空时拦截后，Release 自检 `exit=0` 通过（133 条命令、完整插件链路）。
+- 仍待验：真实热键按下（含 P95）、输入法选词、Esc 从设置页返回（合成按键在 WebView 内不生效，需要真实键盘）、热键冲突与保存失败恢复、别名/链接的界面级增删、Windows 实机、真实 Raycast 插件、远端 CI 新打包步骤。
+- 真实按键采集已准备但未取得数据：起了带 `FLICKDASH_LATENCY_LOG` 的实例并等待约 4 分钟，`global shortcut pressed` 计数为 0，说明期间没有按键送达（不是崩溃：进程一直在）。采集实例已停止，环境干净。
+- 下一步：用户按一次真实热键确认跨应用呼出；需要数据时重开采集实例并按「呼出 / Esc」10～15 次；再按需推进 Windows 与插件兼容。
+
+### 上一轮交接（保留 1）
+
+- 先读 [内建屏测试交接](BUILTIN_PREVIEW.md)。预览已改为默认 dry-run；未获用户明确同意不要加 `--show`。用户在 DELL 主屏看剧时，禁止任何会显示窗口或抢焦点的操作。
+- 本轮（2026-12-20 晚）已完成并自动验证：清空历史死锁、设置页失焦写入未注册快捷键、失焦误隐藏、关闭窗口即退出、Node 子进程回收、热键替换失败恢复、计算器焦点还原、延迟口径修正、CI 增加打包体积预算与 `npm test`、预览安全化。详见 2.2。
+- 自动检查：`cargo test --workspace` 86 项、`cargo clippy --workspace --all-targets -D warnings`、Windows 目标平台层 clippy、`npm test` 11 项、`npm run typecheck`、`npm run build`、插件冒烟测试全部通过。
+- 构建与体积：Release DMG 2.42 MiB、App 4.38 MiB、可执行文件 4,092,336 字节。隐藏空闲 RSS 约 90.3 MB。
+- 内建屏 dry-run：选定 “Built-in Retina Display”（id=1，非主、非镜像），目标 Cocoa 坐标 `(-1116, 342)`，WindowServer 回读 `(-1116, 278)`，`is_on_screen=false`。几何位置正确，但**可见性验收未通过**——上一轮显示时用户在主屏看到窗口，尚未找到可靠的 Space 隔离手段。
+- 仍待验：真实热键呼出与 P95、输入法选词、Esc 还原焦点、热键冲突与保存失败恢复、窗口失焦/关闭行为、Node 退出后的进程树、Windows 实机构建与交互、真实 Raycast 插件。
+- 远端 CI 最新一次成功运行仍是旧工作流 `50574973240`；本地新增的打包与体积校验步骤只在本地 YAML 解析验证过，未在远端执行，需推送后重跑。
+- 下一步：等用户允许后，用最终构建做人工交互验收并补测延迟；收到真实 Raycast 插件名单后再推进兼容验证。未经明确要求不提交、不推送。
+
+### 更早交接（保留）
+
+- 先读 [内建屏测试交接](BUILTIN_PREVIEW.md)。用户在 DELL 主屏看剧，暂停一切抢焦点的操作。旧 Test8 服务和误建的 Flickdash Agent 虚拟屏均已撤销。
+- 已通过：macOS `cargo check --offline`、Tauri 调试构建和 `bash scripts/preview-builtin.sh`。仅内建屏预览，窗口可见，左上角 (-1116, 278)，720 × 461。复查 PID 已退出、无测试服务、无虚拟屏。此结果仅验证本次布局和窗口位置。
+- 上轮 macOS Release 为 DMG 2.42 MiB、App 4.38 MiB，早于预览改动。默认键为 Ctrl+Option+Space。上轮见过跨应用呼出、中文组合及 Esc、别名、链接、历史与自写 greet/count 流程，后续出现失焦隐藏及测试 PID 变化，稳定性待复测。
+- 上轮 30 次中位 56.5 ms、P95 145.8 ms，未达标。起点在 set_focus 之后，未验证输入框确实获焦，需改为从热键回调到确认可输入再重测。其余 RSS 场景待验。
+- [远端 CI](https://github.com/tianwening/flickdash/actions/runs/50574973240) 双端旧工作流通过，未执行本地新打包步骤。Windows 安装包、实机交互及真实 Raycast 插件待验。
+- 下一步先修 SettingsView 失焦写入未注册热键的问题，并检查清空历史命令的重复加锁。再补冲突、保存失败、重启恢复测试。待允许使用前台后进行双端交互验收。
+
+### 旧交接清单
+
+交接时远端 main 为 `403995d`，本地 HEAD 为 `9715020`。直接在本机原工作区继续。先检查 `git status -sb`、`git diff` 和未跟踪文件。计算器、热键解析、设置组件和设置测试等尚未纳入 Git。第 9 节描述 M0 基线，别名和历史已有 M1 初版。
+
+1. 优先验证热键。用 `npm run app:dev` 或 `npm run app:build` 的产物，避免单独运行缺少 Vite 的开发二进制。测试跨应用呼出、真实中文输入法选词、Esc 返回原窗口、冲突后能打开设置。检查 `apply_hotkey` 注册失败、保存失败和恢复失败时的实际按键、提示与重启后配置是否一致。测量预热后 30 次呼出到可输入的 P95。
+2. 复核 Windows 构建。交接时 `gh run list` 已可访问，返回空列表。现有工作流只跑检查，需补 Tauri 打包并记录安装包大小。远端手动运行只能验证已推送版本。分开记录 CI 与 Windows 实机交互结果。
+3. 用临时配置验收 M1。覆盖别名冲突与删除、链接协议校验和打开、计算器错误输入与复制、历史清空、灵敏度和热键重启持久化，补回归测试。
+4. 收集 3～5 个常用 Raycast 插件和具体命令，先审查一个可信插件的许可、平台和权限，验证一条完整操作。按插件版本、命令、平台回填第 7 节。当前仅自写示例通过。
+5. 按 AGENTS.md 更新实测、失败、待验和下一步。未经明确要求不提交、不推送。
+
+## 11. M1.1 迭代记录（2026-12-20）
+
+按 [M1.1 当日执行单](M1_1_EXECUTION.md) 完成四个阶段：Rust 数据安全、职责收拢与性能、毛玻璃 UI、回归与交付。工作区保持未提交，未推送，未进入 M2。
+
+### 11.1 做了什么
+
+| 阶段 | 内容 |
+| --- | --- |
+| 1 数据安全（P0） | `crates/core/src/store.rs` 打开错误分级（锁定 / 权限 / 迁移失败 / 确证损坏），普通错误不再移动库文件；新增 `crates/core/src/recovery.rs`：只有确认损坏才先备份（主库 + WAL + SHM，逐个校验字节数）再改名并新建库，备份失败立即停止；`crates/core/src/link.rs` 重写为唯一链接规则（只允许 http/https，拒绝凭证、空主机、非法或越界端口、危险协议，支持 IPv6 字面量），保存、加载入索引与执行前共用同一规则；`crates/core/src/history.rs` 把「是否记历史」从前端移到 Rust |
+| 2 职责与性能 | 别名编辑从「先删后建」改为 `alias_apply` 单事务（`AliasEdit`/`AliasEditOutcome`，冲突回滚并保留旧项）；索引重建拆成「只采平台数据 → 一次锁内读链接与别名 → 整体发布」，扫描期间的编辑不会被旧快照覆盖（`state::merge_commands`）；历史判定、链接复验、快捷键写入口收归 Rust（`settings_set` 拒绝写 `hotkey`）；图标改为 `IconCache` + `IconLimiter`（合并在途请求、容量 256、并发 4、输出 64×64），前端只请求可见行并预载 120px；新增 `hotkey_status` 暴露「持久化值 / 实际注册值 / 错误」；插件迟到事件按会话过滤 |
+| 3 毛玻璃 UI | 主题（浅色 / 深色 / 跟随系统）与材质（玻璃 / 实色）分离为两套变量；原生材质由平台层决定：macOS `NSVisualEffectView`（`Effect::UnderWindowBackground` + 14px 圆角），Windows Acrylic，不支持或失败回退实色并填窗口底色；`prefers-reduced-transparency` / `prefers-contrast` 强制实色；`data-material` 未就绪时默认实色，避免首帧闪白；React 从 `App.tsx` 拆出 `useLauncher` 控制 hook 与 `SearchBar` / `ResultList` / `ResultRow` / `Footer` / `ToastStack` / `SettingsView` 视图组件；新增 `src/selection.ts` 把「哪条命令被执行」变成纯函数，视图替换不影响执行 |
+| 4 回归与交付 | `scripts/latency-run.sh` 计数重写（预热单列、触发前建立基线、按显示编号配对、超时与遗漏单列、计数不符整轮作废）并新增 `--self-test`；新增 `scripts/residency-run.sh` 采样隐藏实例的常驻内存；新增 `scripts/display-guard.m/.sh` 与 `scripts/visible-guard.sh`：直接读取 WindowServer 的显示器、Space 归属与全屏窗口，作为「能否安全显示」的动态判据；新增 `scripts/capture-panel.sh` 按窗口 ID 截图；补齐 core/app 单测与前端单测 |
+| 5 收尾实机修复 | 屏幕唤醒后实测暴露并修复：`show_window` 改为先 `window.show()`、再激活、再 `set_focus()`（否则激活时没有可见窗口，面板不进入活动 Space，WebView 不被合成）；`IconCache::subscribe` 首次请求返回 `None` 交给调用方自己提取（此前第一次请求也拿到 receiver，无人提取，所有图标请求永久挂起）；平台层图标用 64×64 画布重绘后再编码（此前只改逻辑尺寸，PNG 仍是 1024×1024）；前端图标排队不再被 `launcher://shown` 清空后丢失、`launcher://hidden` 清空时释放请求标记（`dropPendingIcons`）；新增 `shown_generation` 命令，前端订阅完成后补查「当前是否正在显示」，修复冷启动时 `launcher://shown` 丢失导致不聚焦、不上报就绪、不加载图标；`command_icon` 在 `FLICKDASH_DEBUG` 下输出提取诊断 |
+
+### 11.2 自动检查结果（本轮实跑）
+
+| 命令 | 退出码 | 结果 |
+| --- | --- | --- |
+| `npm test` | 0 | 21 项通过（新增 5 项选择/执行判定单测） |
+| `npm run typecheck` | 0 | 通过 |
+| `npm run build` | 0 | 最终版：JS 251.78 kB（gzip 78.80 kB）、CSS 13.07 kB（gzip 2.97 kB） |
+| `npm run runtime:build` | 0 | `plugin-runtime/dist/runtime.cjs` 423.6 kB |
+| `node scripts/build-example-plugin.mjs` | 0 | 生成 `plugins/hello-world` |
+| `node plugin-runtime/test/smoke.mjs` | 0 | 通过 |
+| `cargo test --workspace --offline` | 0 | 收尾后最终一轮 131 项通过（core 103、app 25、platform 3） |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 0 | 通过 |
+| `cargo test --release -p flickdash-core search_latency_over_ten_thousand_entries -- --nocapture` | 0 | 最终版实跑中位 6.93 ms、P95 11.71 ms（同日其他轮 6.61 / 8.16、6.98 / 11.34，均在预算内） |
+| `cargo test --release -p flickdash-core empty_query_latency -- --nocapture` | 0 | 空查询中位 3.17 ms、P95 3.65 ms（新增用例：先测再决定是否优化克隆） |
+| `cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc -- -D warnings` | 0 | 通过：平台层在 Windows 目标上类型检查与 lint 干净（本机 rustup 缺失但已装该目标标准库） |
+| `npm run app:build` | 0 | 最终版：`Flickdash.app` 4.45 MiB（4560 KiB）、`Flickdash_0.1.0_aarch64.dmg` 2.47 MiB（2,587,832 字节）、可执行文件 4,159,344 字节、包内 `runtime.cjs` 433,752 字节 |
+| `bash scripts/latency-run.sh --self-test` | 0 | 计数逻辑 4 个用例全部通过（不显示任何窗口） |
+| Release 自检 `FLICKDASH_SELFTEST=1`（最终版，隔离 `FLICKDASH_DATA_DIR`、`FLICKDASH_CLIPBOARD=memory`） | 0 | `SELFTEST OK`，133 条命令（131 应用 + 2 插件命令），插件链路 渲染→动作→剪贴板→Toast→no-view→存储 全通，`plugin runtime shut down`，`exit=0` |
+| `git diff --check` | 0 | 无空白错误 |
+
+### 11.3 修复前后的证据
+
+| 问题 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 数据库打开异常 | 任何打开错误都尝试移动主库与 WAL，锁冲突也会清空配置 | `StoreError` 分级；锁定/权限/迁移失败原库不动，只有 `quick_check` 确认损坏才备份恢复；core 单测覆盖「损坏库备份恢复」「只读库不动」「迁移失败不动」 |
+| 快捷链接 | 允许含凭证的 URL，端口不校验，执行时直接交给系统 | `link.rs` 统一规则；`open_validated` 保证非法目标**零次**调用打开器（core 单测用计数器证明） |
+| 别名编辑 | 前端先删后建，失败用标题回滚并吞错 | `alias_apply` 单事务；冲突回滚保留旧项；同命令不同拼写只保留一条（core 单测覆盖） |
+| 索引发布 | 分段读链接与别名后整体替换，扫描期间的保存可能被旧快照覆盖 | 扫描只采平台数据，发布前一次锁内读取并合并；`state::merge_commands` 单测覆盖「扫描期间新增/删除」「非法链接不入索引」 |
+| 执行入口 | 回车检查过期、点击直接执行，历史由前端决定 | 键盘与点击共用 `runResult`；`src/selection.ts` 纯函数决定可执行项；历史判定在 Rust，失败/计算器/清空历史不写回 |
+| 图标开销 | 同步提取阻塞 IPC 主线程，面板一显示就卡 | `IconCache`（合并在途、容量上限 256）+ `IconLimiter`（并发 4）+ 64×64 输出；前端只请求可见行 |
+| 延迟脚本计数 | 预热混入、触发错位、30 次请求收到 31/32 条无法一一对应 | 预热单列、触发前基线、按显示编号配对、超时与遗漏单列、计数不符整轮作废；`--self-test` 用合成日志验证四种情形 |
+| 材质与主题 | 无材质概念 | 主题与材质分离；原生材质失败、减少透明度、高对比度均回退实色；材质状态由 `panel_material` 暴露给界面 |
+| 显示与激活顺序（收尾） | 先 `activate_self()` 再 `window.show()`：内建屏唤醒后 30/30 全部「not reported」，面板留在内建屏 Space 但不成为活动 Space，WebView 不被合成 | 先 `window.show()` → `activate_self()` → `set_focus()`；随后 30/30 有效（中位 22.9 / 23.2 ms，P95 29.1 / 29.2 ms），窗口回读 `layer=5 bounds=-1116,278,720,461 spaces=169` |
+| 图标缓存订阅契约（收尾） | `subscribe` 对第一次请求也返回 receiver，却没有任何人提取 → 所有 `command_icon` 永久等待，界面只有占位字母 | 第一次请求返回 `None` 由调用方提取，后来的请求才等待；单测补「空结果也会唤醒等待者」；`FLICKDASH_DEBUG` 日志出现 `icon app:… extracted (… bytes)` |
+| 图标像素尺寸（收尾） | `setSize(64×64)` 只改逻辑尺寸，PNG 仍是 1024×1024 | `NSImage` 64×64 画布 + `drawInRect` 重绘后编码；平台单测断言 PNG 魔数与宽高 ≤256；实测 64×64、每枚约 11–19 KB |
+| 图标请求排队（收尾） | 首屏观测早于或穿插在 `launcher://shown` 时队列被清空，`iconRequests` 标记又不释放 → 之后永远不再请求 | `shown` 不再丢弃已排队请求；`hidden` 用 `dropPendingIcons` 清空时同步释放标记；`final2-*.png` 八个可见应用全部显示真实图标 |
+| 冷启动漏接 `launcher://shown`（收尾） | 显示发生在 WebView 尚未装好监听时：事件丢失 → 输入框不聚焦、不上报就绪、图标不加载。诊断（触发器就绪后 0 ms 触发）4/4 无上报，延时 0.5 s / 1.0 s 均正常；`capture-panel.sh` 也因此偶发截到占位图标 | 新增 `shown_generation` 命令：前端在事件订阅完成后补查当前显示编号，走同一个 `handleShown` 并按编号去重；同一诊断 0 ms 触发 5/5 上报（73.7–141.4 ms，含 WebView 启动）；最终版 3 轮 30 次与 100 次连呼全部为 30/30、100/100 有效 |
+
+### 11.4 本轮性能与体积
+
+| 指标 | 本轮实测 | 目标 |
+| --- | --- | --- |
+| 1 万条本地匹配（Release） | 最终版中位 6.93 ms、P95 11.71 ms（同日其他轮 6.61 / 8.16、6.98 / 11.34） | P95 ≤ 20 ms，达标 |
+| 1 万条空查询（Release，新增用例） | 最终版中位 3.17 ms、P95 3.65 ms | 无需优化克隆路径 |
+| 面板显示到可输入（Release，测试触发器，30 次，最终版） | 3 轮均为 30/30 有效：①中位 30.0 / P95 40.6 / max 48.8 ms；②27.1 / 34.6 / 36.5 ms；③29.2 / 46.2 / 50.1 ms | P95 ≤ 50 ms，达标 |
+| 100 次连续呼出/收起（最终版，测试触发器） | 100/100 有效：中位 28.1 / P95 39.8 / max 53.6 ms，无超时、无输入未就绪 | 达标 |
+| 冷启动首呼（触发器就绪后立即显示，最终版，5 次） | 5/5 上报：73.7–141.4 ms（含 WebView 首次加载，单列，不计入稳态 P95） | 记录用，不设目标 |
+| 同日演进轮次（同一 Release 谱系，30 次） | 激活顺序修复后（图标未推迟）：30/30，22.9 / 29.1 与 23.2 / 29.2；图标 64 px 后未推迟：30/30，31.7 / 49.5 与 26.7 / 37.2；推迟到就绪后（build 5）：30/30，27.0 / 41.6，另有两轮因显示次数与请求数不符被脚本作废、未发布统计 | 作废轮不计入 |
+| 主安装包 DMG | 2.47 MiB（2,587,832 字节） | ≤ 15 MB，达标 |
+| 安装后 App | 4.45 MiB（4560 KiB） | 达标 |
+| 可执行文件 | 4,159,344 字节 | 达标 |
+| 插件运行时（随包） | 433,752 字节（424 kB），包内路径 `Contents/Resources/plugin-runtime/runtime.cjs` | 主包不捆绑 Node.js |
+| 隐藏驻留 RSS（M1.1 Release，30 分钟整段） | 60 个样本：均值 42.2 MiB / 峰值 79.3 MiB；81 MiB → 约 58 MiB → 约 13 MiB，全程单调下降 | 无持续增长，达标 |
+| 隐藏期间的子进程 | 采样全程无 Node 子进程 | 插件按需启动 |
+
+### 11.5 待验与原因
+
+| 项目 | 状态 | 原因 |
+| --- | --- | --- |
+| 毛玻璃 / 实色、浅色 / 深色对照（窗口级截图） | **已通过**（macOS 实机，2026-12-20 收尾） | `src-tauri/target/m11-shots/final2-glass-light.png`、`final2-glass-dark.png`、`final2-solid-light.png`、`final2-solid-dark.png`：窗口 `layer=5 bounds=-1116,278,720,461 spaces=169`，只在内建屏；玻璃半透明、实色不透明，选中行/边框/底部提示与真实图标均正常。仍属静态截图，未做拖动/滚动/输入法动态录证 |
+| 面板显示到可输入 P95（新计数脚本，Release） | **已通过**（测试触发器口径） | 最终版 3 轮均 30/30 有效：P95 40.6 / 34.6 / 46.2 ms，中位 30.0 / 27.1 / 29.2 ms；100 次连呼 100/100：P95 39.8 ms、中位 28.1 ms。前置条件：内建屏为活动显示器且未休眠（见 11.8） |
+| 冷启动首呼（WebView 尚未就绪时显示） | **已修复并实测** | 修复前 4/4 丢事件；修复后 5/5 上报（73.7–141.4 ms）。此为启动瞬间的一次性窗口，不计入稳态 P95 |
+| 真实物理热键 P95 | 待验 | 合成按键无法触发系统全局热键，需人工按压 |
+| 插件运行及退出一分钟后的进程树 / RSS | 部分：自检结束后复查无残留 | selftest 结束（`plugin runtime shut down`）后用 `pgrep -fl` 查 flickdash 与 runtime.cjs 均无残留；未做「运行插件 → 退出 → 一分钟」的连续 RSS 采样 |
+| 连续搜索、面板可见时 RSS | 待验 | 需要往 WebView 注入真实键盘/文本输入（合成按键进不了 WebView），本轮未采 |
+| Windows NSIS/MSI 安装包与 Acrylic 材质 | 待验 | 本机无 Windows 运行环境与实机（平台层 `--target x86_64-pc-windows-msvc` 的 clippy 已通过） |
+
+### 11.6 下一步
+
+1. 人工按一次真实热键（并重复 10–30 次），确认跨应用呼出与真实口径 P95；顺带复核输入法选词与 Esc 还原。
+2. 有 Windows 环境时跑平台层 clippy 与 NSIS/MSI 构建，做一次实机交互与 Acrylic 对照。
+3. 视需要补测：面板可见时 RSS、连续搜索、插件运行→退出一分钟的 RSS/进程树、动态拖动/滚动录证。
+4. 收集 3～5 个可信 Raycast 插件做兼容验证（M1.1 之后仍属 M1 范围，不进入 M2）。
+
+### 11.7 动态 Space 守卫与真实一轮计数（本轮追加）
+
+**守卫**（`scripts/display-guard.m` + `scripts/display-guard.sh` + `scripts/visible-guard.sh`）：用 clang/ObjC 直接读 WindowServer（`CGSMainConnectionID` / `CGSGetActiveSpace` / `CGSCopyManagedDisplaySpaces` / `CGSCopySpacesForWindows`）并枚举覆盖整屏的窗口，得到的是 Space 归属而非几何推断。本机当前事实：
+
+```
+display=3 name="DELL U2720QM" uuid=DCB8E63F-… bounds=0,0,1920,1080 main=1 builtin=0 mirrored=0
+display=1 name="Built-in Retina Display" uuid=37D8832A-… bounds=-1512,0,1512,982 main=0 builtin=1 mirrored=0
+active_space=1
+space=1   display="DCB8E63F-…" current=1 fullscreen=0      ← DELL 当前 Space
+space=169 display="37D8832A-…" current=1 fullscreen=0      ← 内建屏当前 Space
+window_count=30（无窗口覆盖整屏 → 主屏当前没有全屏窗口）
+```
+
+守卫给出两档结论：`mode=hidden-on-builtin`（用户在看别的显示器，面板落在内建屏 Space、不被合成、用户看不到也测不到）与 `mode=visible-on-builtin`（用户正在看内建屏，面板只显示在内建屏上，可测量可截图）。任一前提不成立（找不到内建屏、内建屏是主屏、镜像、主屏有全屏窗口）直接拒绝。`latency-run.sh` 与 `capture-panel.sh` 已接入守卫；显示后再回读一次窗口自身 Space：必须落在内建屏 Space 且不在主屏任何 Space，越界或不属于内建屏立即 `kill` 并退出。
+
+**真实一轮（Release，`FLICKDASH_TEST_CONFIRM=1 FLICKDASH_LATENCY_BIN=src-tauri/target/release/flickdash bash scripts/latency-run.sh 30`）**：守卫判定 `hidden-on-builtin`，脚本仍按要求跑完并如实作废：
+
+- 记录 31 次显示 = 预热 1 + 采样 30，与请求一致；窗口回读 `app_window=28385 … bounds=-1116,278,720,461 spaces=169`（完全在内建屏、Space 169，不在主屏 Space 1）。
+- 结果：预热「not reported」，30 个采样编号全部列为 `shows without any report (timeout): 2 … 31`，`valid samples: 0 of 30`，`round invalidated: no valid sample`，不发布中位数/P95。
+- 原因已定位：面板所在 Space 不是活动 Space，WebView 不被合成，`requestAnimationFrame` 不触发，就绪探测既不成功也不超时上报——是「测量不可得」，不是「面板慢」。这同时验证了新版计数的四条规则在真实运行里生效（预热单列、编号配对、超时单列、无有效样本即作废）。
+
+**窗口级截图**：`screencapture -x -l <窗口ID>` 返回 `could not create image from window`，同样因为窗口不在活动 Space（未被合成）。截图与延迟采样只差一个条件：把内建屏切为活动显示器（用户点一下内建屏即可），守卫随即变为 `visible-on-builtin`，两条命令无需改动即可直接跑。
+
+**追加排查（为什么没被合成）**：`display-guard.sh` 现在同时回读 `active=` / `asleep=`。命中时两块屏幕均为 `asleep=1 active=0`——整机处于休眠，WindowServer 不合成任何窗口，与「窗口落在哪个 Space」无关。守卫据此直接以 `the built-in display is asleep` 拒绝显示。结论：内建屏可以测；缺的只是屏幕亮着、有人在场的时机。
+
+**隐藏模式下的窗口级实拍**（不需要活动 Space，供参考）：窗口回读 `layer=5 bounds=-1116,278,720,461 spaces=169`，完整落在内建屏可用区域内（内建屏 `-1512,0,1512,982`）。
+
+### 11.8 收尾：屏幕唤醒后的实机验收（最终版，2026-12-20 20:00–20:20）
+
+**前置事实**。11.7 的「30/30 超时」有两个独立原因：一是内建屏当时不在活动 Space，二是两块屏都处于 `asleep=1 active=0`（整机休眠，WindowServer 不合成任何窗口）。用户提醒「不是已经把内建屏设成不熄灭了吗」后核查：Amphetamine 的会话只有 `PreventUserIdleSystemSleep`（系统不睡），没有 `PreventUserIdleDisplaySleep`；`pmset -g` 显示 `sleep 0`、`displaysleep 30`。临时用 `caffeinate -d -u -t 3600`（约 19:36 启动，20:36 自动结束，不改系统设置）保持显示器唤醒后，`display-guard.sh` 回读两块屏均 `active=1 asleep=0`，`visible-guard.sh` 给出 `mode=visible-on-builtin`。Amphetamine 里取消「Allow display to sleep」或改用 `caffeinate -d -u` 也可达到同样效果；`pmset displaysleep 0` 会改系统设置，未使用。
+
+**屏幕醒来后仍全部「not reported」的根因**：`show_window` 先 `activate_self()` 再 `window.show()`——激活时应用还没有可见窗口，激活无处可去，面板留在内建屏 Space 169 却不成为活动 Space，WebView 不被合成，rAF 与焦点都到不了。改为「先 `window.show()` → `activate_self()` → `set_focus()`」后第一轮即 30/30，窗口回读 `layer=5 bounds=-1116,278,720,461 spaces=169`。`activate_self` 之前只动应用激活、不改显示器配置。
+
+**图标不显示的三层原因（逐层实测）**：
+
+1. `IconCache::subscribe` 对第一次请求也返回 receiver，但没有任何一方执行提取，所有 `command_icon` 永久挂在等待上。改为第一次请求返回 `None` 由调用方提取、后续请求才等待；单测同步更新。
+2. 平台层 `application_icon` 的 `setSize(64×64)` 只改逻辑尺寸，PNG 实际仍为 1024×1024。改为 64×64 画布 `drawInRect` 重绘后编码，平台单测断言 PNG 签名与宽高 ≤256；`FLICKDASH_DEBUG` 日志显示每次提取为 `64×64` 约 11–19 KB。
+3. 前端图标排队：首屏 `IntersectionObserver` 回调早于 `launcher://shown` 到达时，已入队请求被 `pendingIcons.current = []` 清掉，而 `iconRequests` 标记仍在，之后永远不再请求。改为 `shown` 不清队列、`hidden` 用 `dropPendingIcons()` 清空时同步释放标记。第三次截图验证时日志出现 11 条 `icon app:… extracted`，八个可见应用全部为真实图标。
+
+**冷启动最后一个竞态（诊断 → 修复 → 复测）**：`capture-panel.sh` 偶发截到占位图标、`latency-run.sh` 偶发预热「not reported」。诊断脚本在测试触发器就绪后以不同延迟触发首次显示：0 ms × 4 次全部无上报；0.5 s × 3、1.0 s × 3 全部正常。原因是 `launcher://shown` 在 WebView 订阅事件之前发出即丢失（Rust 的测试触发器比页面 JS 早就绪）。修复：新增 Tauri 命令 `shown_generation`，前端在 `Promise.all(subscriptions)` 之后补查「当前是否正在显示」，若在显示则以同一 `handleShown` 处理并按编号去重。复测 0 ms × 5 次 5/5 上报：141.4 / 73.7 / 106.4 / 97.1 / 113.9 ms（含 WebView 首次加载，属冷启动单列数据）。修复后 `capture-panel.sh` 立即触发也稳定得到 `ready in 74.9 ms for show 1` 与 11 枚图标。
+
+**最终版实测（Release，测试触发器口径，窗口只在内建屏）**：
+
+| 轮次 | 有效样本 | 中位 | P95 | max | 原始日志 |
+| --- | --- | --- | --- | --- | --- |
+| 第 1 轮 | 30 / 30 | 30.0 ms | 40.6 ms | 48.8 ms | `latency.zEnZZC9v` |
+| 第 2 轮 | 30 / 30 | 27.1 ms | 34.6 ms | 36.5 ms | `latency.uE6F6U69` |
+| 第 3 轮 | 30 / 30 | 29.2 ms | 46.2 ms | 50.1 ms | `latency.OwH12TdN` |
+| 100 次连续呼出/收起 | 100 / 100 | 28.1 ms | 39.8 ms | 53.6 ms | `latency.j9XPzn4t` |
+
+三轮 30 次的预热均正常上报（87.5 / 88.8 / 82.3 ms），全部样本按显示编号配对，无超时、无输入未就绪、无作废。P95 目标 ≤50 ms 达标；max 偶尔略超 50 ms（单点 50.1 / 53.6 ms）如实记录。100 次连呼全程约 22.5 秒（含启动与收尾），结束后 `pgrep -fl 'flickdash|runtime.cjs'` 无残留。
+
+**窗口级截图（最终版，`screencapture -x -l`，仅内建屏）**：`src-tauri/target/m11-shots/final2-glass-light.png`、`final2-glass-dark.png`、`final2-solid-light.png`、`final2-solid-dark.png`。观感：玻璃为半透明灰白/深灰蓝面板，带 14px 圆角、细边框与柔和阴影；实色为不透明白/深灰；选中行为浅蓝/深蓝；底部快捷键提示克制；应用图标为真实图标且尺寸统一（64 px 源图缩到 30 px）。静态截图只能说明这些可见项，拖动、滚动、输入法候选窗等动态观感未录证。
+
+**收尾后的架构复查**：
+
+- 核心业务仍全在 Rust：图标合并/限流/缓存、就绪判定、显示编号、历史与激活规则均不在 React；本轮新增的 `shown_generation` 只是在 `commands.rs` 暴露既有状态，未把业务搬回前端。
+- 平台差异仍只在 `crates/platform`（图标的 AppKit 重绘在 `macos.rs`）；`crates/core` 无 Tauri 依赖，本轮未改 core 公共 API，103 项 core 测试继续全过。
+- UI 仍可独立替换：`useLauncher` 通过 `LauncherController` 暴露 `icons`、`requestIcon` 等状态/动作，`ResultList`/`ResultRow` 只接属性和回调；本次图标与就绪修复都在控制层与 IPC 边界，视图组件无需改动。
+- 性能优先：图标请求全部推迟到 `report_ready` 之后才发出（先 `iconsReady = true` 再 `flushIcons()`），不再与呼出关键路径争用；`command_icon` 仍为 `async` + `spawn_blocking` + 并发 4 + 缓存 256。
+- 新的潜在风险：`shown_generation` 让「启动瞬间显示」也能上报，其耗时包含 WebView 加载（73.7–141.4 ms），属冷启动单列数据，不应与稳态 P95 混算；`FLICKDASH_DEBUG` 下的图标日志包含 bundle id，仅诊断时开启。

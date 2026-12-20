@@ -1,5 +1,6 @@
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use flickdash_core::model::{CommandKind, CommandPayload, PluginMode};
@@ -21,11 +22,17 @@ pub fn run(app: AppHandle) {
             Ok(report) => {
                 println!("SELFTEST OK\n{report}");
                 app.state::<AppState>().plugin_host.shutdown();
+                app.state::<AppState>()
+                    .quitting
+                    .store(true, Ordering::Relaxed);
                 app.exit(0);
             }
             Err(error) => {
                 eprintln!("SELFTEST FAILED: {error}");
                 app.state::<AppState>().plugin_host.shutdown();
+                app.state::<AppState>()
+                    .quitting
+                    .store(true, Ordering::Relaxed);
                 app.exit(1);
             }
         }
@@ -148,7 +155,12 @@ fn execute(app: &AppHandle) -> Result<String, String> {
             .read()
             .map_err(|_| "usage is poisoned".to_string())?;
         let started = Instant::now();
-        let results = index.search("greet", state.sensitivity, &usage, now_seconds(), 10);
+        let sensitivity = state
+            .sensitivity
+            .read()
+            .map_err(|_| "sensitivity is poisoned".to_string())?
+            .to_owned();
+        let results = index.search("greet", sensitivity, &usage, now_seconds(), 10);
         let elapsed = started.elapsed();
         let titles: Vec<String> = results
             .iter()
@@ -177,7 +189,12 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         plugin::handle_message(&recorder_app, message);
     }));
 
-    let previous_clipboard = app.clipboard().read_text().ok();
+    let simulate_clipboard = state.simulated_clipboard;
+    let previous_clipboard = if simulate_clipboard {
+        None
+    } else {
+        app.clipboard().read_text().ok()
+    };
 
     let (greet_entry, greet_mode) = plugin_entry(app, "plugin:hello-world/greet")?;
     if greet_mode != PluginMode::View {
@@ -239,9 +256,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         other => return Err(format!("unexpected message: {other:?}")),
     }
 
-    let clipboard = app
-        .clipboard()
-        .read_text()
+    let clipboard = crate::commands::read_clipboard(app, &state)
         .map_err(|error| format!("{error}; observed messages: {seen:?}"))?;
     if !clipboard.starts_with("Hello from Flickdash") {
         return Err(format!("unexpected clipboard content: {clipboard}"));
@@ -293,8 +308,10 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         .map_err(|error| error.to_string())?;
     report.push(format!("plugin storage greet-count = {stored:?}"));
 
-    if let Some(previous) = previous_clipboard {
+    if !simulate_clipboard {
+        if let Some(previous) = previous_clipboard {
         let _ = app.clipboard().write_text(previous);
+        }
     }
 
     state.plugin_host.shutdown();

@@ -1,5 +1,7 @@
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::{place_on_builtin, preview_builtin};
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -66,4 +68,24 @@ pub fn frontmost_application() -> Option<FrontmostApp> {
 
 pub fn activate_application(id: &str) -> Result<(), PlatformError> {
     imp::activate_application(id)
+}
+
+/// Brings the current application to the foreground. Background activations on
+/// macOS show the window but do not reliably make the process frontmost, which
+/// lets the window lose focus immediately after it appears.
+pub fn activate_self() -> Result<(), PlatformError> {
+    imp::activate_self()
+}
+
+/// PNG bytes for an application icon, when the platform can render one.
+pub fn application_icon(path: &str) -> Option<Vec<u8>> {
+    imp::application_icon(path)
+}
+
+/// Keeps the process alive while it idles with no visible window so the
+/// global shortcut keeps working. No-op on platforms without sudden
+/// termination.
+pub fn keep_alive_when_idle() {
+    #[cfg(target_os = "macos")]
+    macos::disable_sudden_termination();
 }

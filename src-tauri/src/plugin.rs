@@ -5,7 +5,6 @@ use flickdash_core::host::MessageSink;
 use flickdash_core::protocol::RuntimeMessage;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::state::AppState;
 
@@ -60,12 +59,19 @@ pub fn stop_active_session(app: &AppHandle) {
 }
 
 pub fn handle_message(app: &AppHandle, message: RuntimeMessage) {
+    let state = app.state::<AppState>();
     match message {
         RuntimeMessage::Ready { node_version } => {
             log_line("info", &format!("plugin runtime ready on node {node_version}"));
         }
         RuntimeMessage::Log { level, message } => log_line(&level, &message),
         RuntimeMessage::Render { session_id, tree } => {
+            // A tree of an older session must not replace the tree of the
+            // session the user is looking at.
+            if !crate::state::session_is_current(&state, &session_id) {
+                log_line("debug", &format!("ignoring a late render of {session_id}"));
+                return;
+            }
             let _ = app.emit(
                 "plugin://render",
                 json!({ "sessionId": session_id, "tree": tree }),
@@ -73,6 +79,9 @@ pub fn handle_message(app: &AppHandle, message: RuntimeMessage) {
         }
         RuntimeMessage::Finished { session_id } => {
             clear_session(app, &session_id);
+            if !crate::state::session_is_current(&state, &session_id) {
+                return;
+            }
             let _ = app.emit("plugin://finished", json!({ "sessionId": session_id }));
         }
         RuntimeMessage::Failed {
@@ -80,6 +89,9 @@ pub fn handle_message(app: &AppHandle, message: RuntimeMessage) {
             message,
         } => {
             clear_session(app, &session_id);
+            if !crate::state::session_is_current(&state, &session_id) {
+                return;
+            }
             let _ = app.emit(
                 "plugin://failed",
                 json!({ "sessionId": session_id, "message": message }),
@@ -113,19 +125,15 @@ fn execute(
     match capability {
         Capability::ClipboardCopy => {
             let text = string_argument(args, "text")?;
-            app.clipboard()
-                .write_text(text)
-                .map_err(|error| error.to_string())?;
+            crate::commands::write_clipboard(app, state, text)?;
             Ok(Value::Null)
         }
         Capability::ClipboardRead => {
-            let text = app.clipboard().read_text().map_err(|error| error.to_string())?;
+            let text = crate::commands::read_clipboard(app, state)?;
             Ok(Value::String(text))
         }
         Capability::ClipboardClear => {
-            app.clipboard()
-                .write_text(String::new())
-                .map_err(|error| error.to_string())?;
+            crate::commands::write_clipboard(app, state, String::new())?;
             Ok(Value::Null)
         }
         Capability::OpenTarget => {

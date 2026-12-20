@@ -36,6 +36,78 @@ impl CommandIndex {
         self.commands.iter().find(|command| command.id == id)
     }
 
+    /// Adds a user alias to a command, keeping the list free of duplicates.
+    pub fn attach_alias(&mut self, id: &str, alias: &str) -> bool {
+        let Some(command) = self
+            .commands
+            .iter_mut()
+            .find(|command| command.id == id)
+        else {
+            return false;
+        };
+        if command.aliases.iter().any(|value| value == alias) {
+            return true;
+        }
+        command.aliases.push(alias.to_string());
+        true
+    }
+
+    /// Removes a user alias from a command. Platform keywords are untouched.
+    pub fn detach_alias(&mut self, id: &str, alias: &str) -> bool {
+        let Some(command) = self
+            .commands
+            .iter_mut()
+            .find(|command| command.id == id)
+        else {
+            return false;
+        };
+        let before = command.aliases.len();
+        command.aliases.retain(|value| value != alias);
+        before != command.aliases.len()
+    }
+
+    /// Replaces the whole alias list of a command. Used when the index is
+    /// rebuilt from the stored aliases.
+    pub fn replace_aliases(&mut self, id: &str, aliases: Vec<String>) -> bool {
+        let Some(command) = self
+            .commands
+            .iter_mut()
+            .find(|command| command.id == id)
+        else {
+            return false;
+        };
+        command.aliases = aliases;
+        true
+    }
+
+    /// Replaces the alias list of every command with the given mapping.
+    ///
+    /// The index is published from the stored aliases, so an alias that was
+    /// renamed or removed while a scan was running is never left behind.
+    pub fn set_aliases(&mut self, aliases: &HashMap<String, Vec<String>>) {
+        for command in self.commands.iter_mut() {
+            command.aliases = aliases.get(&command.id).cloned().unwrap_or_default();
+        }
+    }
+
+    /// Inserts a command, replacing an existing one with the same id.
+    pub fn upsert(&mut self, command: Command) {
+        match self
+            .commands
+            .iter()
+            .position(|existing| existing.id == command.id)
+        {
+            Some(position) => self.commands[position] = command,
+            None => self.commands.push(command),
+        }
+    }
+
+    pub fn remove(&mut self, id: &str) -> bool {
+        let before = self.commands.len();
+        self.commands.retain(|command| command.id != id);
+        before != self.commands.len()
+    }
+
     pub fn search(
         &self,
         query: &str,
@@ -68,6 +140,7 @@ impl CommandIndex {
                 .subtitle
                 .iter()
                 .chain(command.keywords.iter())
+                .chain(command.aliases.iter())
             {
                 if let Some(result) = fuzzy::matches(trimmed, field, sensitivity) {
                     let better = match &best {
@@ -193,6 +266,119 @@ mod tests {
         let median = durations[15];
         let p95 = durations[28];
         println!("10k entries: median {median:?}, p95 {p95:?}");
-        assert!(p95 < std::time::Duration::from_millis(200), "p95 too slow: {p95:?}");
+        // The shipping target is "10k local matches P95 <= 20 ms". Unoptimized
+        // test builds are several times slower, so the debug bound is looser
+        // while the release bound enforces the real budget.
+        let budget = if cfg!(debug_assertions) { 80 } else { 20 };
+        assert!(
+            p95 < std::time::Duration::from_millis(budget),
+            "p95 too slow: {p95:?} (budget {budget} ms)"
+        );
+    }
+
+    /// The empty query clones every command before it sorts and truncates.
+    /// This measurement decides whether that copy has to be avoided: the
+    /// budget is the same as the matching path.
+    #[test]
+    fn empty_query_latency_over_ten_thousand_entries() {
+        let commands: Vec<Command> = (0..10_000)
+            .map(|index| {
+                Command::app(
+                    format!("/Applications/App{index}.app"),
+                    Some(format!("com.example.app{index}")),
+                    format!("Application Number {index}"),
+                )
+            })
+            .collect();
+        let index = CommandIndex::new(commands);
+        let usage = UsageMap::new();
+        let mut durations = Vec::new();
+        for _ in 0..30 {
+            let started = std::time::Instant::now();
+            let results = index.search("", Sensitivity::Medium, &usage, 0, 50);
+            durations.push(started.elapsed());
+            assert_eq!(results.len(), 50);
+        }
+        durations.sort();
+        let median = durations[15];
+        let p95 = durations[28];
+        println!("10k entries, empty query: median {median:?}, p95 {p95:?}");
+        let budget = if cfg!(debug_assertions) { 80 } else { 20 };
+        assert!(
+            p95 < std::time::Duration::from_millis(budget),
+            "empty query p95 too slow: {p95:?} (budget {budget} ms)"
+        );
+    }
+
+    #[test]
+    fn aliases_can_be_attached_and_detached() {
+        let mut index = index();
+        assert!(index.attach_alias("app:com.apple.dt.Xcode", "编程"));
+        assert!(index.attach_alias("app:com.apple.dt.Xcode", "编程"));
+        assert!(index.detach_alias("app:com.apple.dt.Xcode", "编程"));
+        assert!(!index.detach_alias("app:com.apple.dt.Xcode", "编程"));
+        assert!(!index.attach_alias("app:missing", "x"));
+    }
+
+    #[test]
+    fn attached_aliases_take_part_in_matching() {
+        let mut index = index();
+        index.attach_alias("app:com.apple.dt.Xcode", "编程");
+        let results = index.search("编程", Sensitivity::Medium, &UsageMap::new(), 0, 10);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].command.title, "Xcode");
+    }
+
+    #[test]
+    fn detaching_an_alias_keeps_platform_keywords() {
+        let mut index = index();
+        index.attach_alias("plugin:hello/greet", "hello");
+        assert!(index.detach_alias("plugin:hello/greet", "hello"));
+        let command = index.find("plugin:hello/greet").expect("command");
+        assert_eq!(command.keywords, vec!["hello".to_string()]);
+        assert!(command.aliases.is_empty());
+    }
+
+    #[test]
+    fn aliases_can_be_replaced_wholesale() {
+        let mut index = index();
+        assert!(index.replace_aliases(
+            "app:com.apple.dt.Xcode",
+            vec!["编程".to_string(), "ide".to_string()]
+        ));
+        assert!(!index.replace_aliases("app:missing", Vec::new()));
+        let results = index.search("ide", Sensitivity::Medium, &UsageMap::new(), 0, 10);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].command.title, "Xcode");
+    }
+
+    #[test]
+    fn aliases_can_be_published_in_one_go() {
+        let mut index = index();
+        let mut aliases = HashMap::new();
+        aliases.insert(
+            "app:com.apple.dt.Xcode".to_string(),
+            vec!["编程".to_string()],
+        );
+        index.set_aliases(&aliases);
+        let command = index.find("app:com.apple.dt.Xcode").expect("command");
+        assert_eq!(command.aliases, vec!["编程".to_string()]);
+        // A command without an entry loses its old aliases.
+        index.set_aliases(&HashMap::new());
+        let command = index.find("app:com.apple.dt.Xcode").expect("command");
+        assert!(command.aliases.is_empty());
+    }
+
+    #[test]
+    fn commands_can_be_upserted_and_removed() {
+        let mut index = index();
+        let link = Command::link("link:1", "Docs", "https://example.com", vec![]);
+        index.upsert(link.clone());
+        assert_eq!(index.len(), 4);
+        index.upsert(link);
+        assert_eq!(index.len(), 4);
+        assert!(index.remove("link:1"));
+        assert_eq!(index.len(), 3);
+        assert!(!index.remove("link:1"));
     }
 }

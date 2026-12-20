@@ -126,3 +126,11 @@ pub fn activate_application(id: &str) -> Result<(), PlatformError> {
         }
     }
 }
+
+pub fn activate_self() -> Result<(), PlatformError> {
+    Ok(())
+}
+
+pub fn application_icon(_path: &str) -> Option<Vec<u8>> {
+    None
+}

@@ -1,7 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Mutex, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use flickdash_core::fuzzy::Sensitivity;
 use flickdash_core::host::{HostConfig, PluginHost};
@@ -12,25 +14,134 @@ use flickdash_core::protocol::BootConfig;
 use flickdash_core::storage::PluginStorage;
 use flickdash_core::store::Store;
 use flickdash_platform::FrontmostApp;
-use tauri::path::BaseDirectory;
-use tauri::{AppHandle, Manager};
 
-pub const BUNDLE_ID: &str = "dev.flickdash.app";
+use crate::icons::{self, IconCache, IconLimiter};
+use tauri::path::BaseDirectory;
+use tauri::{AppHandle, Emitter, Manager};
+
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(180);
+pub const HOTKEY_SETTING: &str = "hotkey";
+pub const SENSITIVITY_SETTING: &str = "search.sensitivity";
+pub const HISTORY_SETTING: &str = "history.enabled";
+pub const MATERIAL_SETTING: &str = "appearance.material";
+pub const THEME_SETTING: &str = "appearance";
+
+/// The bundle identifier of the running application. It is read from the
+/// Tauri configuration so test copies with a different identifier are also
+/// excluded from the "previous application" lookup.
+pub fn own_identifier(app: &AppHandle) -> String {
+    app.config().identifier.clone()
+}
+
+/// Built-in commands always present in the index so they can be reached by
+/// typing instead of only through the settings view.
+pub fn builtin_commands() -> Vec<Command> {
+    vec![
+        Command::builtin(
+            "settings",
+            "Settings",
+            Some("打开设置".to_string()),
+            vec![
+                "settings".to_string(),
+                "preferences".to_string(),
+                "设置".to_string(),
+                "偏好".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "rescan",
+            "Rescan applications",
+            Some("重新扫描已安装应用".to_string()),
+            vec![
+                "rescan".to_string(),
+                "refresh".to_string(),
+                "重新扫描".to_string(),
+                "刷新".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "clear-history",
+            "Clear search history",
+            Some("清空搜索历史".to_string()),
+            vec![
+                "clear".to_string(),
+                "history".to_string(),
+                "清空".to_string(),
+                "历史".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "quit",
+            "Quit Flickdash",
+            Some("退出 Flickdash".to_string()),
+            vec![
+                "quit".to_string(),
+                "exit".to_string(),
+                "退出".to_string(),
+            ],
+        ),
+    ]
+}
 
 pub struct AppState {
     pub store: Mutex<Store>,
     pub index: RwLock<CommandIndex>,
     pub usage: RwLock<UsageMap>,
-    pub sensitivity: Sensitivity,
+    pub sensitivity: RwLock<Sensitivity>,
     pub plugin_host: PluginHost,
     pub plugin_storage: PluginStorage,
     pub plugin_dir: PathBuf,
     pub runtime_path: PathBuf,
     pub active_session: Mutex<Option<String>>,
     pub previous_app: Mutex<Option<FrontmostApp>>,
-    pub shown_at: Mutex<Option<SystemTime>>,
+    pub shown_at: Mutex<Option<Instant>>,
+    /// Set in the global shortcut callback. It is the start of the latency
+    /// measurement: everything from the key press until the web view input is
+    /// actually able to receive text.
+    pub hotkey_pressed_at: Mutex<Option<Instant>>,
+    /// Set when the window reported focus at least once after the last show.
+    /// A blur that arrives before that is an activation race, not the user
+    /// switching away, and must not hide the panel.
+    pub focused_since_show: std::sync::atomic::AtomicBool,
+    /// Marks when the native side asked the window to take focus. Latency
+    /// reporting waits until the web view actually owns keyboard focus.
+    pub focus_wait_started_at: Mutex<Option<Instant>>,
+    /// Set right after the "shown" event was emitted, so the delay between the
+    /// native side and the web view can be measured separately.
+    pub emitted_at: Mutex<Option<Instant>>,
+    /// Monotonic id of the current show. Every panel reveal gets a new id so a
+    /// late readiness report from an earlier show can be rejected.
+    pub show_generation: AtomicU64,
+    /// The show id whose readiness was already recorded. One sample per show.
+    pub ready_generation: Mutex<Option<u64>>,
+    /// Number of shows where the input never became ready in time.
+    pub ready_failures: AtomicU64,
+    /// Milliseconds between the global shortcut being pressed and the web view
+    /// reporting that the input is ready.
+    pub last_ready_ms: Mutex<Option<f64>>,
     pub hotkey_error: Mutex<Option<String>>,
+    /// Application icons rendered as data URLs, keyed by command id. The
+    /// cache is bounded and merges requests that are already running.
+    pub icon_cache: IconCache,
+    /// Limits how many icons are extracted at the same time.
+    pub icon_limiter: Arc<IconLimiter>,
+    /// The shortcut that is currently registered with the system. It is
+    /// separate from the stored value, so a shortcut that failed to
+    /// register is not reported as active.
+    pub registered_hotkey: Mutex<Option<String>>,
+    /// The highest plugin session number that was started. A late event of
+    /// an older session is ignored.
+    pub session_order: AtomicU64,
+    /// The material that is in effect.
+    pub material_status: Mutex<Option<crate::material::MaterialStatus>>,
+    /// When set (`FLICKDASH_CLIPBOARD=memory`), clipboard writes stay in
+    /// memory so automated checks never touch the real clipboard.
+    pub simulated_clipboard: bool,
+    pub clipboard_mirror: Mutex<String>,
+    /// Set when the user asked the launcher to quit. It distinguishes an
+    /// explicit quit from the termination macOS requests once the only window
+    /// is hidden.
+    pub quitting: AtomicBool,
 }
 
 pub fn now_seconds() -> i64 {
@@ -38,6 +149,128 @@ pub fn now_seconds() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|value| value.as_secs() as i64)
         .unwrap_or(0)
+}
+
+fn system_locale() -> String {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(value) = std::env::var(key) {
+            if value.to_ascii_lowercase().contains("zh") {
+                return "zh-CN".to_string();
+            }
+        }
+    }
+    "en".to_string()
+}
+
+/// Opens the database.
+///
+/// Only a file that is confirmed to be corrupt is recovered. A locked or a
+/// read-only database is reported as an error and left exactly where it is,
+/// and a failed backup stops the start with a clear message instead of
+/// losing the user's settings.
+fn open_store(data_dir: &Path) -> Result<Store, String> {
+    let path = data_dir.join("flickdash.sqlite3");
+    match flickdash_core::recovery::open_recovering(&path) {
+        Ok((store, flickdash_core::store::OpenOutcome::Opened)) => Ok(store),
+        Ok((store, flickdash_core::store::OpenOutcome::Recovered { backup })) => {
+            eprintln!(
+                "flickdash: the database was damaged and has been backed up to {}",
+                backup.display()
+            );
+            Ok(store)
+        }
+        Err(error) => Err(format!("数据库无法打开：{error}")),
+    }
+}
+
+pub fn hotkey_spec(app: &AppHandle) -> String {
+    let state = app.state::<AppState>();
+    state
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.get_setting(HOTKEY_SETTING).ok().flatten())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| crate::DEFAULT_HOTKEY.to_string())
+}
+
+/// The number of a plugin session.
+///
+/// The plugin host hands out the numbers in the order the sessions are
+/// started, so the number tells whether an event belongs to the newest
+/// session or to an older one that finished late.
+pub fn session_number(session_id: &str) -> Option<u64> {
+    session_id.strip_prefix('s').and_then(|value| value.parse().ok())
+}
+
+/// Remembers the newest plugin session.
+pub fn note_session(app: &AppHandle, session_id: &str) {
+    let Some(number) = session_number(session_id) else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    state
+        .session_order
+        .fetch_max(number, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// True when an event of this session still belongs to the newest session.
+///
+/// A late event of an older session must not change the interface: it would
+/// replace the tree of the session the user is looking at.
+pub fn session_is_current(state: &AppState, session_id: &str) -> bool {
+    session_is_current_number(&state.session_order, session_id)
+}
+
+/// The same decision, without the application state.
+///
+/// A session that starts later becomes the current one, and every event of
+/// an older session is refused from then on.
+pub fn session_is_current_number(order: &AtomicU64, session_id: &str) -> bool {
+    let Some(number) = session_number(session_id) else {
+        return false;
+    };
+    let current = order.load(std::sync::atomic::Ordering::SeqCst);
+    if number < current {
+        return false;
+    }
+    if number > current {
+        order.store(number, std::sync::atomic::Ordering::SeqCst);
+    }
+    true
+}
+
+/// Records the shortcut that is registered with the system.
+///
+/// The stored value and the registered value are kept apart: a shortcut
+/// that could not be registered is stored but not active, and the interface
+/// has to show that difference.
+pub fn set_registered_hotkey(app: &AppHandle, spec: Option<String>) {
+    let state = app.state::<AppState>();
+    if let Ok(mut guard) = state.registered_hotkey.lock() {
+        *guard = spec;
+    };
+}
+
+/// The shortcut that is registered with the system, when there is one.
+pub fn registered_hotkey(app: &AppHandle) -> Option<String> {
+    let state = app.state::<AppState>();
+    state
+        .registered_hotkey
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+}
+
+pub fn set_hotkey_spec(app: &AppHandle, spec: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
+    store
+        .set_setting(HOTKEY_SETTING, spec)
+        .map_err(|error| error.to_string())
 }
 
 fn resolve_runtime_path(app: &AppHandle) -> PathBuf {
@@ -103,13 +336,15 @@ fn plugin_commands(directory: &Path) -> Vec<Command> {
 
 impl AppState {
     pub fn initialize(app: &AppHandle) -> Result<Self, String> {
-        let data_dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
+        let data_dir = match std::env::var_os("FLICKDASH_DATA_DIR") {
+            Some(path) => PathBuf::from(path),
+            None => app.path().app_data_dir().map_err(|error| error.to_string())?,
+        };
         std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
-        let store =
-            Store::open(&data_dir.join("flickdash.sqlite3")).map_err(|error| error.to_string())?;
+        let store = open_store(&data_dir)?;
 
         let sensitivity = match store
-            .get_setting("search.sensitivity")
+            .get_setting(SENSITIVITY_SETTING)
             .ok()
             .flatten()
             .as_deref()
@@ -126,10 +361,12 @@ impl AppState {
         let node_path = std::env::var_os("FLICKDASH_NODE")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                PathBuf::from(if cfg!(target_os = "windows") {
-                    "node.exe"
-                } else {
-                    "node"
+                crate::node::resolve().unwrap_or_else(|| {
+                    PathBuf::from(if cfg!(target_os = "windows") {
+                        "node.exe"
+                    } else {
+                        "node"
+                    })
                 })
             });
 
@@ -142,7 +379,7 @@ impl AppState {
             session_timeout: SESSION_TIMEOUT,
             boot: BootConfig {
                 platform: Platform::current().manifest_name().to_string(),
-                locale: "en".into(),
+                locale: system_locale(),
                 app_version: env!("CARGO_PKG_VERSION").into(),
                 data_dir: Some(data_dir.to_string_lossy().to_string()),
             },
@@ -152,7 +389,7 @@ impl AppState {
             store: Mutex::new(store),
             index: RwLock::new(CommandIndex::new(cached)),
             usage: RwLock::new(usage),
-            sensitivity,
+            sensitivity: RwLock::new(sensitivity),
             plugin_host,
             plugin_storage: PluginStorage::new(data_dir.join("plugin-storage")),
             plugin_dir,
@@ -160,15 +397,43 @@ impl AppState {
             active_session: Mutex::new(None),
             previous_app: Mutex::new(None),
             shown_at: Mutex::new(None),
+            hotkey_pressed_at: Mutex::new(None),
+            focused_since_show: AtomicBool::new(false),
+            focus_wait_started_at: Mutex::new(None),
+            emitted_at: Mutex::new(None),
+            show_generation: AtomicU64::new(0),
+            ready_generation: Mutex::new(None),
+            ready_failures: AtomicU64::new(0),
+            last_ready_ms: Mutex::new(None),
             hotkey_error: Mutex::new(None),
+            icon_cache: IconCache::new(),
+            icon_limiter: Arc::new(IconLimiter::new(icons::ICON_CONCURRENCY)),
+            registered_hotkey: Mutex::new(None),
+            session_order: AtomicU64::new(0),
+            material_status: Mutex::new(None),
+            simulated_clipboard: std::env::var("FLICKDASH_CLIPBOARD")
+                .map(|value| value == "memory")
+                .unwrap_or(false),
+            clipboard_mirror: Mutex::new(String::new()),
+            quitting: AtomicBool::new(false),
         })
     }
 }
 
+/// Rebuilds the command index.
+///
+/// The scan only collects platform data. The user data (quick links and
+/// aliases) is read after the scan and merged into the published index, so a
+/// link or an alias that was changed while the scan was running is never
+/// overwritten by an old snapshot.
+///
+/// A quick link with an invalid target is kept in the database so the user
+/// can correct it, but it is not put into the index: it must not show up in
+/// the list and it must not reach the operating system.
 pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
     let state = app.state::<AppState>();
-    let mut seen = HashSet::new();
     let mut app_commands = Vec::new();
+    let mut seen = HashSet::new();
     for entry in flickdash_platform::scan_applications() {
         let command = Command::app(entry.path, entry.bundle_id, entry.title)
             .with_keywords(entry.keywords);
@@ -176,12 +441,19 @@ pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
             app_commands.push(command);
         }
     }
-    let mut commands = app_commands.clone();
-    for command in plugin_commands(&state.plugin_dir) {
-        if seen.insert(command.id.clone()) {
-            commands.push(command);
-        }
-    }
+    let mut extras = builtin_commands();
+    extras.extend(plugin_commands(&state.plugin_dir));
+
+    // One lock for the whole user data: the links and the aliases are read
+    // from the same snapshot.
+    let (links, aliases) = {
+        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+        let links = store.links().map_err(|error| error.to_string())?;
+        let aliases = store.aliases().map_err(|error| error.to_string())?;
+        (links, aliases)
+    };
+    let commands = merge_commands(app_commands.clone(), extras, &links);
+
     let count = commands.len();
     {
         let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
@@ -189,10 +461,207 @@ pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
             .replace_command_cache("app", &app_commands, now_seconds())
             .map_err(|error| error.to_string())?;
     }
-    state
+    {
+        let mut index = state
+            .index
+            .write()
+            .map_err(|_| "index is poisoned".to_string())?;
+        index.replace(commands);
+        index.set_aliases(&alias_map(&aliases));
+    }
+    let _ = app.emit("launcher://index-updated", count);
+    Ok(count)
+}
+
+/// Merges the platform scan with the user data into the command list.
+///
+/// The scan only produces the platform commands. The user data is read
+/// after the scan, so a link that was added, changed or removed while the
+/// scan was running is never overwritten by an old snapshot.
+///
+/// A quick link with an invalid target is kept in the database so the user
+/// can correct it, but it is not put into the index: it must not show up in
+/// the list and it must not reach the operating system.
+pub fn merge_commands(
+    app_commands: Vec<Command>,
+    extras: Vec<Command>,
+    links: &[flickdash_core::store::QuickLink],
+) -> Vec<Command> {
+    let mut seen = HashSet::new();
+    let mut commands = Vec::new();
+    for command in app_commands
+        .into_iter()
+        .chain(extras)
+        .chain(links.iter().filter_map(|link| {
+            if !flickdash_core::link::is_valid(&link.target) {
+                None
+            } else {
+                Some(Command::link(
+                    link.id.clone(),
+                    link.title.clone(),
+                    link.target.clone(),
+                    vec![link.target.clone()],
+                ))
+            }
+        }))
+    {
+        if seen.insert(command.id.clone()) {
+            commands.push(command);
+        }
+    }
+    commands
+}
+
+/// Groups the stored aliases by the command they belong to.
+pub fn alias_map(aliases: &[flickdash_core::store::AliasEntry]) -> HashMap<String, Vec<String>> {
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    for entry in aliases {
+        let list = map.entry(entry.command_id.clone()).or_default();
+        if !list.iter().any(|value| value == &entry.alias) {
+            list.push(entry.alias.clone());
+        }
+    }
+    map
+}
+
+/// Publishes the stored aliases into the live index.
+///
+/// The aliases are read in one go and written to the index in one go, so a
+/// renamed alias never stays behind and a removed alias never lingers.
+pub fn refresh_aliases(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let aliases = {
+        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+        store.aliases().map_err(|error| error.to_string())?
+    };
+    let map = alias_map(&aliases);
+    let mut index = state
         .index
         .write()
-        .map_err(|_| "index is poisoned".to_string())?
-        .replace(commands);
-    Ok(count)
+        .map_err(|_| "index is poisoned".to_string())?;
+    index.set_aliases(&map);
+    Ok(())
+}
+
+/// Adds a quick link to the live index so it takes part in matching right
+/// away. A link with an invalid target is refused.
+pub fn insert_link(app: &AppHandle, link: &flickdash_core::store::QuickLink) -> Result<(), String> {
+    let target = flickdash_core::link::validate_target(&link.target)
+        .map_err(|error| error.to_string())?;
+    let state = app.state::<AppState>();
+    let mut index = state
+        .index
+        .write()
+        .map_err(|_| "index is poisoned".to_string())?;
+    let mut command = Command::link(
+        link.id.clone(),
+        link.title.clone(),
+        target,
+        vec![link.target.clone()],
+    );
+    // A rename must not drop the aliases the user attached to the link.
+    command.aliases = index
+        .find(&link.id)
+        .map(|existing| existing.aliases.clone())
+        .unwrap_or_default();
+    index.upsert(command);
+    Ok(())
+}
+
+/// Removes a quick link from the live index.
+pub fn remove_link(app: &AppHandle, id: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let mut index = state
+        .index
+        .write()
+        .map_err(|_| "index is poisoned".to_string())?;
+    index.remove(id);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(id: &str, target: &str) -> flickdash_core::store::QuickLink {
+        flickdash_core::store::QuickLink {
+            id: id.to_string(),
+            title: id.to_string(),
+            target: target.to_string(),
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn a_link_that_was_added_during_the_scan_is_merged_in() {
+        let apps = vec![Command::app("/Applications/One.app", None, "One")];
+        let links = vec![link("link:1", "https://example.com")];
+        let commands = merge_commands(apps, Vec::new(), &links);
+        assert!(commands.iter().any(|command| command.id == "link:1"));
+    }
+
+    #[test]
+    fn a_link_that_was_removed_during_the_scan_stays_removed() {
+        let apps = vec![Command::app("/Applications/One.app", None, "One")];
+        let commands = merge_commands(apps, Vec::new(), &[]);
+        assert!(!commands.iter().any(|command| command.id == "link:1"));
+    }
+
+    #[test]
+    fn an_invalid_link_is_not_part_of_the_index() {
+        let links = vec![
+            link("link:good", "https://example.com"),
+            link("link:bad", "https://user:secret@example.com"),
+        ];
+        let commands = merge_commands(Vec::new(), Vec::new(), &links);
+        assert!(commands.iter().any(|command| command.id == "link:good"));
+        assert!(!commands.iter().any(|command| command.id == "link:bad"));
+    }
+
+    #[test]
+    fn the_same_command_is_only_merged_once() {
+        let apps = vec![Command::app("/Applications/One.app", None, "One")];
+        let extras = vec![Command::app("/Applications/One.app", None, "One")];
+        let commands = merge_commands(apps, extras, &[]);
+        assert_eq!(commands.len(), 1);
+    }
+
+    #[test]
+    fn aliases_are_grouped_by_command() {
+        let aliases = vec![
+            flickdash_core::store::AliasEntry {
+                command_id: "app:one".to_string(),
+                alias: "first".to_string(),
+                created_at: 0,
+            },
+            flickdash_core::store::AliasEntry {
+                command_id: "app:one".to_string(),
+                alias: "first".to_string(),
+                created_at: 0,
+            },
+            flickdash_core::store::AliasEntry {
+                command_id: "app:two".to_string(),
+                alias: "second".to_string(),
+                created_at: 0,
+            },
+        ];
+        let map = alias_map(&aliases);
+        assert_eq!(map.get("app:one").map(Vec::as_slice), Some(&["first".to_string()][..]));
+        assert_eq!(map.get("app:two").map(Vec::as_slice), Some(&["second".to_string()][..]));
+    }
+
+    #[test]
+    fn a_late_event_of_an_older_session_is_refused() {
+        let order = AtomicU64::new(0);
+        // The first session is the current one.
+        assert!(session_is_current_number(&order, "s1"));
+        // A session that starts later takes over.
+        assert!(session_is_current_number(&order, "s2"));
+        // The event of the older session arrives late and must be ignored.
+        assert!(!session_is_current_number(&order, "s1"));
+        // The current session still gets through.
+        assert!(session_is_current_number(&order, "s2"));
+        // A session id that is not a number belongs to no session.
+        assert!(!session_is_current_number(&order, "abc"));
+    }
 }
