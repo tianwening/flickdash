@@ -6,7 +6,7 @@
 
 | 组件 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
-| tauri | 2.13.1 | MIT / Apache-2.0 | 桌面壳、窗口、IPC、打包 |
+| tauri | 2.13.1 | MIT / Apache-2.0 | 桌面壳、窗口、IPC、打包。可选 `tray` feature（本项目默认关闭）复用其内置 `tray-icon` 0.27.0 / `muda` 0.22.3（MIT / Apache-2.0，随 tauri 锁定于 Cargo.lock，未新增顶层依赖） |
 | tauri-plugin-global-shortcut | 2.4.1 | MIT / Apache-2.0 | 全局热键 |
 | tauri-plugin-clipboard-manager | 2.5.0 | MIT / Apache-2.0 | 剪贴板读写（插件宿主能力） |
 | tauri-plugin-opener | 2.7.3 | MIT / Apache-2.0 | 打开链接与文件的备用通道 |
@@ -16,9 +16,11 @@
 | base64 | 0.23 | MIT / Apache-2.0 | 把应用图标 PNG 编码成 `data:` URL 供前端显示 |
 | objc2 / objc2-app-kit / objc2-foundation | 0.6 / 0.3 | MIT | macOS 应用枚举、启动、前台应用与焦点还原 |
 | plist | 1.10 | MIT | 读取 `Info.plist` |
-| windows | 0.101 | MIT / Apache-2.0 | Windows 启动、打开与前台窗口 |
+| windows | 0.101 | MIT / Apache-2.0 | Windows 启动、打开、前台窗口、`.lnk` 图标提取（GDI/DIB）、进程名查询；本轮新增 `Win32_Graphics_Gdi`、`Win32_Storage_FileSystem`、`Win32_System_Threading` features，未新增 crate |
 
 ## 前端与插件运行时
+
+测试依赖另记：Rust crates.io `tempfile` 3.27.0（MIT / Apache-2.0），用于 core 与 platform 的隔离测试夹具（本轮起 platform dev-dependencies 亦使用）。
 
 | 组件 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
@@ -29,11 +31,17 @@
 | react-reconciler | 0.34 | MIT | 插件运行时把 React 树序列化为 JSON |
 | esbuild | 0.28 | MIT | 打包插件运行时与示例插件 |
 
+## 随包数据（非代码依赖）
+
+| 数据 | 版本 | 许可证 | 用途 |
+| --- | --- | --- | --- |
+| Unicode Unihan Database · `Unihan_Readings.txt`（仅取 `kHanyuPinlu` / `kMandarin` / `kXHC1983` / `kTGHZ2013` 字段） | Unicode 18.0.0 | Unicode Terms of Use / Unicode Data License（允许再分发，非 copyleft） | 生成 `src-tauri/crates/core/src/index/pinyin_table.rs`：GB2312 6763 个汉字的无声调音节表（约 62 KB rodata），供中文应用名的全拼与首字母匹配。派生表只存 ASCII 音节，不含词典原文；生成脚本 `scripts/generate_pinyin_table.py`。未引入任何第三方 crate。 |
+
 ## 仅参考、未复制代码
 
 | 项目 | 许可证 | 说明 |
 | --- | --- | --- |
-| Tinycast（`abue-ammar/tinycast` @ 78ad5a9b） | AGPL-3.0 | 只参考设计与实现思路：搜索排序规则、插件协议（元素槽位与处理器句柄）、焦点还原。仓库内没有复制其源码。 |
+| Tinycast（`abue-ammar/tinycast` @ 78ad5a9b） | AGPL-3.0 | 只读参考设计与实现思路，不复制源码。已参考搜索排序、插件协议（元素槽位与处理器句柄）、焦点还原。后续还将对照其 Raycast API 兼容层、插件安装与宿主能力，详见 [TINYCAST_COMPATIBILITY.md](TINYCAST_COMPATIBILITY.md)。 |
 
 ## 复用 Tinycast 代码的规则
 

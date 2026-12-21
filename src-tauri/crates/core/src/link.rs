@@ -47,7 +47,10 @@ pub fn validate_target(target: &str) -> Result<String, LinkError> {
     if trimmed.is_empty() {
         return Err(LinkError::Empty);
     }
-    if trimmed.chars().any(|value| value.is_whitespace() || value.is_control()) {
+    if trimmed
+        .chars()
+        .any(|value| value.is_whitespace() || value.is_control())
+    {
         return Err(LinkError::IllegalCharacter);
     }
     if trimmed.len() > MAX_TARGET_LENGTH {
@@ -221,10 +224,7 @@ mod tests {
             validate_target("javascript:alert(1)"),
             Err(LinkError::UnsupportedScheme)
         );
-        assert_eq!(
-            validate_target("https://"),
-            Err(LinkError::MissingHost)
-        );
+        assert_eq!(validate_target("https://"), Err(LinkError::MissingHost));
         assert_eq!(
             validate_target("https://bad host.com"),
             Err(LinkError::IllegalCharacter)

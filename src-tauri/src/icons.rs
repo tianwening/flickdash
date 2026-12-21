@@ -9,6 +9,11 @@
 //! * The cache is bounded. When it is full the oldest entries are dropped.
 //! * At most a few extractions run in parallel, so the window thread stays
 //!   free.
+//! * A rescan bumps the cache generation: cached icons are dropped, and an
+//!   extraction that started before the rescan never re-enters the cache,
+//!   so a rebuilt index cannot be served a stale icon. Waiters of such an
+//!   in-flight extraction are woken with no value, and the front end asks
+//!   again once the new index is published.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -34,11 +39,42 @@ struct Inner {
     order: Vec<String>,
     /// The waiting requests of an extraction that is already running.
     pending: HashMap<String, Vec<Sender<Option<String>>>>,
+    /// Increased on every invalidation. Extractions record the generation
+    /// they started at and may only cache under that same generation.
+    generation: u64,
 }
 
 impl IconCache {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The current cache generation. Callers record it before starting an
+    /// extraction and pass it back to [`IconCache::store_at`].
+    pub fn generation(&self) -> u64 {
+        self.inner.lock().map(|inner| inner.generation).unwrap_or(0)
+    }
+
+    /// Drops every cached icon and moves to a new generation. Returns the
+    /// new generation number. Waiters of in-flight extractions are woken
+    /// with no value so nobody hangs, and the results of extractions that
+    /// started earlier are no longer cached.
+    pub fn invalidate(&self) -> u64 {
+        let waiters = {
+            let Ok(mut inner) = self.inner.lock() else {
+                return self.generation();
+            };
+            inner.generation += 1;
+            inner.entries.clear();
+            inner.order.clear();
+            std::mem::take(&mut inner.pending)
+        };
+        for senders in waiters.into_values() {
+            for sender in senders {
+                let _ = sender.send(None);
+            }
+        }
+        self.generation()
     }
 
     /// Returns the cached icon when it is already known.
@@ -73,20 +109,24 @@ impl IconCache {
     }
 
     /// Stores the result of an extraction and wakes up everyone who waited
-    /// for it.
-    pub fn store(&self, id: &str, icon: Option<String>) {
+    /// for it. The result is only cached when `generation` is still current:
+    /// after a rescan the extraction read an icon that may belong to the
+    /// previous index, and a later request must re-extract instead.
+    pub fn store_at(&self, id: &str, generation: u64, icon: Option<String>) {
         let waiters = {
             let Ok(mut inner) = self.inner.lock() else {
                 return;
             };
             let key = id.to_string();
-            let is_new = inner.entries.insert(key.clone(), icon.clone()).is_none();
-            if is_new {
-                inner.order.push(key);
-            }
-            while inner.order.len() > ICON_CACHE_LIMIT {
-                let oldest = inner.order.remove(0);
-                inner.entries.remove(&oldest);
+            if inner.generation == generation {
+                let is_new = inner.entries.insert(key.clone(), icon.clone()).is_none();
+                if is_new {
+                    inner.order.push(key);
+                }
+                while inner.order.len() > ICON_CACHE_LIMIT {
+                    let oldest = inner.order.remove(0);
+                    inner.entries.remove(&oldest);
+                }
             }
             inner.pending.remove(id).unwrap_or_default()
         };
@@ -97,9 +137,11 @@ impl IconCache {
 
     /// The number of cached icons.
     pub fn len(&self) -> usize {
-        self.inner.lock().map(|inner| inner.entries.len()).unwrap_or(0)
+        self.inner
+            .lock()
+            .map(|inner| inner.entries.len())
+            .unwrap_or(0)
     }
-
 }
 
 /// Limits how many icon extractions run at the same time.
@@ -153,6 +195,15 @@ impl Drop for IconSlot<'_> {
 mod tests {
     use super::*;
 
+    /// Stores under whatever generation is current. Production callers must
+    /// use `store_at` with the generation they recorded before extracting.
+    impl IconCache {
+        fn store(&self, id: &str, icon: Option<String>) {
+            let generation = self.generation();
+            self.store_at(id, generation, icon);
+        }
+    }
+
     #[test]
     fn a_second_request_waits_for_the_running_extraction() {
         let cache = IconCache::new();
@@ -162,11 +213,11 @@ mod tests {
         // A caller that arrives while the extraction runs waits for it.
         let second = cache.subscribe("app:one").expect("second waits");
         cache.store("app:one", Some("data:icon".to_string()));
-        assert_eq!(second.recv().expect("result"), Some("data:icon".to_string()));
         assert_eq!(
-            cache.get("app:one"),
-            Some(Some("data:icon".to_string()))
+            second.recv().expect("result"),
+            Some("data:icon".to_string())
         );
+        assert_eq!(cache.get("app:one"), Some(Some("data:icon".to_string())));
         // A request after the result is known does not wait.
         assert!(cache.subscribe("app:one").is_none());
     }
@@ -190,7 +241,9 @@ mod tests {
         }
         assert_eq!(cache.len(), ICON_CACHE_LIMIT);
         assert!(cache.get("app:0").is_none(), "the oldest entry is dropped");
-        assert!(cache.get(&format!("app:{}", ICON_CACHE_LIMIT + 9)).is_some());
+        assert!(cache
+            .get(&format!("app:{}", ICON_CACHE_LIMIT + 9))
+            .is_some());
     }
 
     #[test]
@@ -202,5 +255,61 @@ mod tests {
         drop(slot);
         drop(other);
         assert_eq!(*limiter.state.lock().expect("state"), 0);
+    }
+
+    #[test]
+    fn invalidation_drops_cached_icons_and_bumps_the_generation() {
+        let cache = IconCache::new();
+        cache.store("app:one", Some("data:old".to_string()));
+        assert_eq!(cache.get("app:one"), Some(Some("data:old".to_string())));
+        let next = cache.invalidate();
+        assert_eq!(next, 1);
+        assert_eq!(cache.len(), 0);
+        assert_eq!(cache.get("app:one"), None);
+        // A request after the rescan extracts again and caches under the
+        // new generation.
+        assert!(cache.subscribe("app:one").is_none());
+        cache.store("app:one", Some("data:new".to_string()));
+        assert_eq!(cache.get("app:one"), Some(Some("data:new".to_string())));
+    }
+
+    #[test]
+    fn an_in_flight_result_from_an_older_generation_is_not_cached() {
+        let cache = IconCache::new();
+        // The extraction starts under generation 0.
+        let started = cache.generation();
+        assert!(cache.subscribe("app:slow").is_none());
+        let waiter = cache.subscribe("app:slow").expect("second waits");
+        // A rescan happens while the extraction runs.
+        cache.invalidate();
+        // The waiter is woken with no value instead of hanging.
+        assert_eq!(waiter.recv().expect("wake"), None);
+        // The old extraction finishes with a stale icon.
+        cache.store_at("app:slow", started, Some("data:stale".to_string()));
+        // The stale icon never enters the cache of the new generation.
+        assert_eq!(cache.get("app:slow"), None);
+        assert_eq!(cache.len(), 0);
+        // A fresh request under the new generation extracts again.
+        assert!(cache.subscribe("app:slow").is_none());
+    }
+
+    #[test]
+    fn invalidation_clears_pending_claims_so_a_rescan_can_extract() {
+        let cache = IconCache::new();
+        // An extraction was claimed but never finished (its thread died).
+        assert!(cache.subscribe("app:dead").is_none());
+        // Without invalidation a new caller would wait forever on the dead
+        // claim; after a rescan the first caller again claims the work.
+        cache.invalidate();
+        assert!(
+            cache.subscribe("app:dead").is_none(),
+            "claim resets with the generation"
+        );
+        let waiter = cache.subscribe("app:dead").expect("second waits again");
+        cache.store("app:dead", Some("data:fresh".to_string()));
+        assert_eq!(
+            waiter.recv().expect("result"),
+            Some("data:fresh".to_string())
+        );
     }
 }

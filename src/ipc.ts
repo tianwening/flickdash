@@ -1,4 +1,25 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ToolStatus, ClipAction, Clip, Snippet, Layout, LocalPlugin, ExpandedSnippet } from "./types";
+
+export const listPlugins = () => invoke<LocalPlugin[]>("list_plugins");
+export const installPlugin = (source: string) => invoke<LocalPlugin>("install_plugin", { source });
+export const setPluginEnabled = (id: string, enabled: boolean) =>
+  invoke<void>("set_plugin_enabled", { id, enabled });
+export const uninstallPlugin = (id: string) => invoke<void>("uninstall_plugin", { id });
+export const pluginPreferences = (id: string, values: Record<string, unknown> | null = null) =>
+  invoke<Record<string, unknown>>("plugin_preferences", { id, values });
+
+export const toolsStatus = () => invoke<ToolStatus>("tools_status");
+export const clipHistory = (action: ClipAction) => invoke<Clip[]>("clip_history", { action });
+export const snippetList = () => invoke<Snippet[]>("snippet_list");
+export const snippetSave = (draft: Snippet) => invoke<void>("snippet_save", { ...draft });
+export const snippetRemove = (id: string) => invoke<boolean>("snippet_remove", { id });
+export const snippetExpand = (keyword: string, copy: boolean, now = new Date()) =>
+  invoke<ExpandedSnippet>("snippet_expand", {
+    keyword, copy, date: now.toLocaleDateString(), time: now.toLocaleTimeString(),
+  });
+export const fileSearch = (query: string) => invoke<{path: string}[]>("file_search", { query });
+export const layoutPreview = (command: string) => invoke<Layout>("layout_preview", { command });
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type {

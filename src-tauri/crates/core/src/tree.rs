@@ -246,10 +246,7 @@ mod tests {
                 vec![],
             )],
         };
-        assert!(matches!(
-            validate(&tree),
-            Err(TreeError::InvalidHandle(_))
-        ));
+        assert!(matches!(validate(&tree), Err(TreeError::InvalidHandle(_))));
     }
 
     #[test]

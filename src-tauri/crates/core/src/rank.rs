@@ -53,7 +53,13 @@ mod tests {
     use super::*;
     use crate::model::Command;
 
-    fn ranked(title: &str, score: i32, exact: bool, frecency: f64, kind: crate::model::CommandKind) -> RankedCommand {
+    fn ranked(
+        title: &str,
+        score: i32,
+        exact: bool,
+        frecency: f64,
+        kind: crate::model::CommandKind,
+    ) -> RankedCommand {
         let mut command = Command::builtin("test", title, None, Vec::new());
         command.kind = kind;
         RankedCommand {
@@ -103,7 +109,10 @@ mod tests {
             ranked("gamma", 10, false, 2.0, crate::model::CommandKind::Plugin),
         ];
         sort_ranked(&mut items);
-        let titles: Vec<&str> = items.iter().map(|item| item.command.title.as_str()).collect();
+        let titles: Vec<&str> = items
+            .iter()
+            .map(|item| item.command.title.as_str())
+            .collect();
         assert_eq!(titles, vec!["gamma", "beta", "alpha", "zulu"]);
     }
 }

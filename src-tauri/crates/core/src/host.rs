@@ -113,10 +113,7 @@ impl Inner {
     }
 
     fn send(&self, message: &HostMessage) -> Result<(), HostError> {
-        let mut guard = self
-            .process
-            .lock()
-            .map_err(|_| HostError::NotRunning)?;
+        let mut guard = self.process.lock().map_err(|_| HostError::NotRunning)?;
         let Some(process) = guard.as_mut() else {
             return Err(HostError::NotRunning);
         };
@@ -142,10 +139,7 @@ impl Inner {
     }
 
     fn ensure_process(self: &Arc<Self>) -> Result<(), HostError> {
-        let mut guard = self
-            .process
-            .lock()
-            .map_err(|_| HostError::NotRunning)?;
+        let mut guard = self.process.lock().map_err(|_| HostError::NotRunning)?;
         if let Some(process) = guard.as_mut() {
             if matches!(process.child.try_wait(), Ok(None)) {
                 return Ok(());
@@ -219,10 +213,9 @@ impl Inner {
                 if !self.session_alive(&session_id) {
                     return;
                 }
-                let allowed = capabilities::resolve(&api, &method)
-                    .and_then(|capability| {
-                        capabilities::validate_args(capability, &args).map(|_| capability)
-                    });
+                let allowed = capabilities::resolve(&api, &method).and_then(|capability| {
+                    capabilities::validate_args(capability, &args).map(|_| capability)
+                });
                 match allowed {
                     Ok(_) => self.emit(RuntimeMessage::HostCall {
                         session_id,
@@ -429,11 +422,11 @@ impl PluginHost {
     }
 
     pub fn session_extension(&self, session_id: &str) -> Option<String> {
-        self.inner
-            .sessions
-            .lock()
-            .ok()
-            .and_then(|sessions| sessions.get(session_id).map(|session| session.extension.clone()))
+        self.inner.sessions.lock().ok().and_then(|sessions| {
+            sessions
+                .get(session_id)
+                .map(|session| session.extension.clone())
+        })
     }
 
     pub fn start_session(
@@ -579,7 +572,7 @@ lines.on("line", (line) => {
 
     fn host_with_fake_runtime() -> Option<(PluginHost, Collected, tempfile::TempDir)> {
         let node = node_path()?;
-        let directory = tempfile::tempdir().ok()?;
+        let directory = crate::fixture_dir();
         let runtime = directory.path().join("runtime.cjs");
         std::fs::write(&runtime, FAKE_RUNTIME).ok()?;
         let host = PluginHost::new(HostConfig {
@@ -622,7 +615,12 @@ lines.on("line", (line) => {
         };
 
         let session = host
-            .start_session("hello", "/plugins/hello/greet.js", PluginMode::View, Value::Null)
+            .start_session(
+                "hello",
+                "/plugins/hello/greet.js",
+                PluginMode::View,
+                Value::Null,
+            )
             .expect("session");
         assert!(host.has_session(&session));
         assert_eq!(host.session_extension(&session).as_deref(), Some("hello"));
@@ -649,7 +647,12 @@ lines.on("line", (line) => {
         })
         .expect("host call");
         match host_call {
-            RuntimeMessage::HostCall { api, method, call_id, .. } => {
+            RuntimeMessage::HostCall {
+                api,
+                method,
+                call_id,
+                ..
+            } => {
                 assert_eq!(api, "Clipboard");
                 assert_eq!(method, "copy");
                 assert_eq!(call_id, 1);
@@ -657,9 +660,10 @@ lines.on("line", (line) => {
             other => panic!("unexpected: {other:?}"),
         }
 
-        let denied = wait_for(&collected, |message| {
-            matches!(message, RuntimeMessage::Log { message, .. } if message.contains("hostResult:2:false"))
-        });
+        let denied = wait_for(
+            &collected,
+            |message| matches!(message, RuntimeMessage::Log { message, .. } if message.contains("hostResult:2:false")),
+        );
         assert!(denied.is_some(), "denied capability should be answered");
 
         let failed = wait_for(&collected, |message| {
@@ -683,17 +687,15 @@ lines.on("line", (line) => {
 
         let messages = collected.lock().expect("collected").clone();
         assert!(
-            !messages.iter().any(|message| matches!(
-                message,
-                RuntimeMessage::HostCall { call_id: 3, .. }
-            )),
+            !messages
+                .iter()
+                .any(|message| matches!(message, RuntimeMessage::HostCall { call_id: 3, .. })),
             "host calls for unknown sessions must be dropped"
         );
         assert!(
-            !messages.iter().any(|message| matches!(
-                message,
-                RuntimeMessage::HostCall { call_id: 2, .. }
-            )),
+            !messages
+                .iter()
+                .any(|message| matches!(message, RuntimeMessage::HostCall { call_id: 2, .. })),
             "denied capabilities must not reach the host"
         );
         host.shutdown();
@@ -732,7 +734,7 @@ lines.on("line", (line) => {
             eprintln!("node not available, skipping");
             return;
         };
-        let directory = tempfile::tempdir().expect("tempdir");
+        let directory = crate::fixture_dir();
         let runtime = directory.path().join("runtime.cjs");
         std::fs::write(&runtime, CRASHING_RUNTIME).expect("write runtime");
         let host = PluginHost::new(HostConfig {
@@ -749,7 +751,12 @@ lines.on("line", (line) => {
             }
         }));
         let session = host
-            .start_session("hello", "/plugins/hello/crash.js", PluginMode::View, Value::Null)
+            .start_session(
+                "hello",
+                "/plugins/hello/crash.js",
+                PluginMode::View,
+                Value::Null,
+            )
             .expect("session");
         let failed = wait_for(&collected, |message| {
             matches!(message, RuntimeMessage::Failed { session_id, .. } if session_id == &session)

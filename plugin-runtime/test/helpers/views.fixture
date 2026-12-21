@@ -1,0 +1,30 @@
+const { createElement: h } = require("react");
+const { Form, Action, ActionPanel, Grid, Detail, List, getPreferenceValues, showHUD } = require("@raycast/api");
+const initial = getPreferenceValues();
+
+module.exports = ({ view, preferences }) => {
+  const submit = (values) => showHUD(JSON.stringify({
+    values, date: values.day instanceof Date, initial, preferences, current: getPreferenceValues(),
+  }));
+  const actions = h(ActionPanel, null, h(Action.SubmitForm, { onSubmit: submit }));
+  if (view === "grid") {
+    return h(Grid, { searchBarAccessory: h(Grid.Dropdown, null,
+      h(Grid.Dropdown.Section, null, h(Grid.Dropdown.Item, { value: "one" }))) },
+      h(Grid.Section, null, h(Grid.Item, { actions, title: "Tile" })),
+      h(Grid.EmptyView, { title: "Empty" }));
+  }
+  if (view === "list") {
+    const metadata = h(Detail.Metadata, null,
+      h(Detail.Metadata.Label, { title: "Test" }), h(Detail.Metadata.Separator),
+      h(Detail.Metadata.Link, { text: "Site" }),
+      h(Detail.Metadata.TagList, null, h(Detail.Metadata.TagList.Item, { text: "Tag" })));
+    return h(List, null, h(List.Item, { detail: h(List.Item.Detail, { metadata }) }));
+  }
+  return h(Form, { actions, onSubmit: submit },
+    h(Form.TextField, { id: "name", defaultValue: "demo", accessory: h(Form.LinkAccessory) }),
+    h(Form.PasswordField, { id: "secret" }), h(Form.TextArea, { id: "notes" }),
+    h(Form.Checkbox, { id: "flag" }), h(Form.DatePicker, { id: "day" }),
+    h(Form.Dropdown, { id: "choice" }, h(Form.Dropdown.Item, { value: "one" })),
+    h(Form.TagPicker, { id: "tags" }, h(Form.TagPicker.Item, { value: "tag" })),
+    h(Form.FilePicker, { id: "files" }), h(Form.Separator), h(Form.Description));
+};

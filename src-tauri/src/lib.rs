@@ -4,11 +4,14 @@ mod icons;
 mod material;
 mod node;
 mod plugin;
+mod preferences;
 mod selftest;
 mod state;
+mod tools;
+mod tray;
 
-use std::time::{Duration, Instant};
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
@@ -35,8 +38,8 @@ pub fn show_window(app: &AppHandle) {
     let generation = state.show_generation.fetch_add(1, Ordering::SeqCst) + 1;
     eprintln!("flickdash: window shown (show {generation})");
     let own = state::own_identifier(app);
-    let previous = flickdash_platform::frontmost_application()
-        .filter(|application| application.id != own);
+    let previous =
+        flickdash_platform::frontmost_application().filter(|application| application.id != own);
     if let Ok(mut guard) = state.previous_app.lock() {
         *guard = previous;
     }
@@ -46,18 +49,16 @@ pub fn show_window(app: &AppHandle) {
     if let Ok(mut guard) = state.ready_generation.lock() {
         *guard = None;
     }
-    state
-        .focused_since_show
-        .store(false, Ordering::Relaxed);
+    state.focused_since_show.store(false, Ordering::Relaxed);
     if let Some(window) = app.get_webview_window("main") {
         if std::env::var_os("FLICKDASH_WINDOW_BUILTIN").is_none() {
             if let Some(origin) = std::env::var_os("FLICKDASH_WINDOW_ORIGIN") {
-            let origin = origin.to_string_lossy();
-            if let Some((x, y)) = origin.split_once(',') {
-                if let (Ok(x), Ok(y)) = (x.trim().parse::<f64>(), y.trim().parse::<f64>()) {
-                    let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+                let origin = origin.to_string_lossy();
+                if let Some((x, y)) = origin.split_once(',') {
+                    if let (Ok(x), Ok(y)) = (x.trim().parse::<f64>(), y.trim().parse::<f64>()) {
+                        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+                    }
                 }
-            }
             }
         }
         // Show first, then activate: an application that is activated while
@@ -112,9 +113,7 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
     if let Ok(mut guard) = state.hotkey_pressed_at.lock() {
         *guard = None;
     }
-    state
-        .focused_since_show
-        .store(false, Ordering::Relaxed);
+    state.focused_since_show.store(false, Ordering::Relaxed);
     let previous = state
         .previous_app
         .lock()
@@ -155,7 +154,9 @@ fn install_test_trigger(app: &AppHandle) {
         .name("flickdash-test-trigger".into())
         .spawn(move || {
             let stamp = |path: &std::path::Path| {
-                std::fs::metadata(path).ok().and_then(|meta| meta.modified().ok())
+                std::fs::metadata(path)
+                    .ok()
+                    .and_then(|meta| meta.modified().ok())
             };
             let mut last = stamp(&path);
             loop {
@@ -368,8 +369,10 @@ pub fn run() {
     let mut context = tauri::generate_context!();
     let builder = tauri::Builder::default();
     if builtin_preview() {
-        if !cfg!(target_os = "macos") || std::env::var_os("FLICKDASH_DATA_DIR").is_none()
-            || std::env::var_os("FLICKDASH_SELFTEST").is_some() {
+        if !cfg!(target_os = "macos")
+            || std::env::var_os("FLICKDASH_DATA_DIR").is_none()
+            || std::env::var_os("FLICKDASH_SELFTEST").is_some()
+        {
             eprintln!("Preview requires macOS and isolated data without selftest");
             return;
         }
@@ -391,6 +394,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let state = AppState::initialize(&handle)?;
+            app.manage(tools::Tools::from_env());
             app.manage(state);
             plugin::install_sink(&handle);
             install_test_trigger(&handle);
@@ -404,6 +408,11 @@ pub fn run() {
             let _ = handle.run_on_main_thread(move || {
                 let _ = crate::commands::apply_stored_material(&material_handle);
             });
+            // The tray icon is off by default on both axes: the `tray`
+            // feature is not compiled into the release build, and even with
+            // it the stored setting must say "true". Takes effect at the next
+            // start; runtime enabling is intentionally not wired yet.
+            tray::install_if_enabled(&handle);
             let scan_handle = handle.clone();
             std::thread::spawn(move || {
                 let _ = state::rebuild_index(&scan_handle);
@@ -414,7 +423,10 @@ pub fn run() {
                     let window = handle.get_webview_window("main").ok_or("missing window")?;
                     if let Err(error) = flickdash_platform::preview_builtin(window.ns_window()?) {
                         eprintln!("Preview stopped: {error}");
-                        handle.state::<AppState>().quitting.store(true, Ordering::Relaxed);
+                        handle
+                            .state::<AppState>()
+                            .quitting
+                            .store(true, Ordering::Relaxed);
                         handle.exit(1);
                     }
                 }
@@ -427,6 +439,19 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::search,
+            plugin::list_plugins,
+            plugin::install_plugin,
+            plugin::set_plugin_enabled,
+            plugin::uninstall_plugin,
+            preferences::plugin_preferences,
+            tools::tools_status,
+            tools::clip_history,
+            tools::snippet_list,
+            tools::snippet_save,
+            tools::snippet_remove,
+            tools::snippet_expand,
+            tools::file_search,
+            tools::layout_preview,
             commands::activate,
             commands::hide,
             commands::rescan,
@@ -507,10 +532,7 @@ pub fn run() {
                 eprintln!("flickdash: run event {event:?}");
             }
             if let tauri::RunEvent::ExitRequested { api, code, .. } = &event {
-                let quitting = handle
-                    .state::<AppState>()
-                    .quitting
-                    .load(Ordering::Relaxed);
+                let quitting = handle.state::<AppState>().quitting.load(Ordering::Relaxed);
                 // `code` is set only for an explicit `app.exit(..)`; macOS asks
                 // the app to terminate with `None` once its window hides.
                 if !quitting && code.is_none() {

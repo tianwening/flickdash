@@ -3,6 +3,42 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::model::PluginMode;
+use serde_json::{Map, Value};
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PreferenceType {
+    Textfield,
+    Password,
+    Checkbox,
+    Dropdown,
+    File,
+    Directory,
+    #[serde(rename = "appPicker")]
+    AppPicker,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Preference {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: PreferenceType,
+    #[serde(default)]
+    pub required: bool,
+    pub default: Option<Value>,
+    pub label: Option<String>,
+    pub placeholder: Option<String>,
+}
+
+impl Preference {
+    fn accepts(&self, value: &Value) -> bool {
+        match self.kind {
+            PreferenceType::Checkbox => value.is_boolean(),
+            PreferenceType::AppPicker => value.is_string() || value.is_object(),
+            _ => value.is_string(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
@@ -48,6 +84,8 @@ pub struct ManifestCommand {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionManifest {
+    #[serde(default)]
+    pub preferences: Vec<Preference>,
     pub name: String,
     #[serde(default)]
     pub title: Option<String>,
@@ -61,6 +99,10 @@ pub struct ExtensionManifest {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ManifestError {
+    #[error("invalid preference: {0}")]
+    InvalidPreference(String),
+    #[error("missing required preference: {0}")]
+    MissingPreference(String),
     #[error("invalid manifest json: {0}")]
     Json(#[from] serde_json::Error),
     #[error("invalid command name: {0}")]
@@ -85,10 +127,48 @@ fn validate_command_name(name: &str) -> Result<(), ManifestError> {
 impl ExtensionManifest {
     pub fn parse(json: &str) -> Result<Self, ManifestError> {
         let manifest: ExtensionManifest = serde_json::from_str(json)?;
+        let mut names = std::collections::HashSet::new();
+        for field in &manifest.preferences {
+            if field.name.trim().is_empty()
+                || !names.insert(&field.name)
+                || field
+                    .default
+                    .as_ref()
+                    .is_some_and(|value| !field.accepts(value))
+            {
+                return Err(ManifestError::InvalidPreference(field.name.clone()));
+            }
+        }
         for command in &manifest.commands {
             validate_command_name(&command.name)?;
         }
         Ok(manifest)
+    }
+
+    pub fn resolve_preferences(
+        &self,
+        supplied: &Map<String, Value>,
+    ) -> Result<Map<String, Value>, ManifestError> {
+        let mut result = Map::new();
+        for field in &self.preferences {
+            let value = supplied
+                .get(&field.name)
+                .filter(|value| !value.is_null())
+                .or(field.default.as_ref());
+            if let Some(value) = value {
+                if !field.accepts(value) {
+                    return Err(ManifestError::InvalidPreference(field.name.clone()));
+                }
+                if !field.required || !value.as_str().is_some_and(|text| text.trim().is_empty()) {
+                    result.insert(field.name.clone(), value.clone());
+                    continue;
+                }
+            }
+            if field.required {
+                return Err(ManifestError::MissingPreference(field.name.clone()));
+            }
+        }
+        Ok(result)
     }
 
     pub fn display_title(&self) -> &str {
@@ -110,11 +190,7 @@ impl ExtensionManifest {
         }
     }
 
-    pub fn command_supports_platform(
-        &self,
-        command: &ManifestCommand,
-        platform: Platform,
-    ) -> bool {
+    pub fn command_supports_platform(&self, command: &ManifestCommand, platform: Platform) -> bool {
         if !self.supports_platform(platform) {
             return false;
         }
@@ -143,6 +219,50 @@ impl ExtensionManifest {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn preference_defaults_and_overrides() {
+        let manifest = ExtensionManifest::parse(
+            r#"{"name":"demo","preferences":[
+            {"name":"enabled","type":"checkbox","required":true,"default":false},
+            {"name":"note","type":"textfield","label":"Note","placeholder":"Enter"}
+        ]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            manifest.resolve_preferences(&Map::new()).unwrap()["enabled"],
+            false
+        );
+        let mut values = Map::new();
+        values.insert("enabled".into(), Value::Bool(true));
+        assert_eq!(
+            manifest.resolve_preferences(&values).unwrap()["enabled"],
+            true
+        );
+        values.insert("enabled".into(), Value::String("true".into()));
+        assert!(manifest.resolve_preferences(&values).is_err());
+    }
+
+    #[test]
+    fn required_preference_missing() {
+        let manifest = ExtensionManifest::parse(
+            r#"{"name":"demo","preferences":[
+            {"name":"token","type":"textfield","required":true}]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            manifest.resolve_preferences(&Map::new()),
+            Err(ManifestError::MissingPreference(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_unknown_preference_type_and_invalid_default() {
+        for kind in ["unknown", "checkbox"] {
+            let json = serde_json::json!({"name":"demo","preferences":[
+                {"name":"flag","type":kind,"default":"bad"}]});
+            assert!(ExtensionManifest::parse(&json.to_string()).is_err());
+        }
+    }
     use super::*;
 
     const MANIFEST: &str = r#"{
@@ -195,10 +315,9 @@ mod tests {
 
     #[test]
     fn rejects_path_traversal_command_names() {
-        let error = ExtensionManifest::parse(
-            r#"{"name":"evil","commands":[{"name":"../escape"}]}"#,
-        )
-        .expect_err("invalid");
+        let error =
+            ExtensionManifest::parse(r#"{"name":"evil","commands":[{"name":"../escape"}]}"#)
+                .expect_err("invalid");
         assert!(matches!(error, ManifestError::InvalidCommandName(_)));
     }
 

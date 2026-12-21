@@ -1,8 +1,8 @@
 use flickdash_core::model::{CommandKind, CommandPayload, PluginMode};
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::state::{now_seconds, AppState};
 
@@ -69,7 +69,10 @@ fn kind_name(kind: CommandKind) -> &'static str {
 fn record_use(state: &AppState, command_id: &str) -> Result<(), String> {
     let now = now_seconds();
     {
-        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store is poisoned".to_string())?;
         store
             .record_use(command_id, now)
             .map_err(|error| error.to_string())?;
@@ -169,7 +172,12 @@ pub fn activate(
         write_clipboard(&app, &state, result)?;
         // A calculation is a copy action, not a search. It never becomes
         // part of the history.
-        record_history(&state, "calculator", &command_id, query.as_deref().unwrap_or(""));
+        record_history(
+            &state,
+            "calculator",
+            &command_id,
+            query.as_deref().unwrap_or(""),
+        );
         // The result is meant to be pasted, so the focus goes back to the
         // application the user came from.
         crate::hide_window(&app, true, true);
@@ -234,10 +242,15 @@ pub fn activate(
             });
             let session_id = state
                 .plugin_host
-                .start_session(&extension, &entry, mode, context)
+                .start_session(&state, &extension, &entry, mode, context)
                 .map_err(|error| error.to_string())?;
             record_use(&state, &command.id)?;
-            record_history(&state, "plugin", &command.id, query.as_deref().unwrap_or(""));
+            record_history(
+                &state,
+                "plugin",
+                &command.id,
+                query.as_deref().unwrap_or(""),
+            );
             // From now on this session is the newest one. Events of older
             // sessions are ignored.
             crate::state::note_session(&app, &session_id);
@@ -263,7 +276,12 @@ pub fn activate(
             "rescan" => {
                 crate::state::rebuild_index(&app)?;
                 record_use(&state, &command.id)?;
-                record_history(&state, "builtin", &command.id, query.as_deref().unwrap_or(""));
+                record_history(
+                    &state,
+                    "builtin",
+                    &command.id,
+                    query.as_deref().unwrap_or(""),
+                );
                 Ok(Activation {
                     kind: "builtin".into(),
                     session_id: None,
@@ -287,7 +305,12 @@ pub fn activate(
             }
             "settings" => {
                 record_use(&state, &command.id)?;
-                record_history(&state, "builtin", &command.id, query.as_deref().unwrap_or(""));
+                record_history(
+                    &state,
+                    "builtin",
+                    &command.id,
+                    query.as_deref().unwrap_or(""),
+                );
                 let _ = app.emit("launcher://settings", ());
                 Ok(Activation {
                     kind: "builtin".into(),
@@ -310,7 +333,12 @@ pub fn activate(
                 }
                 record_use(&state, &command.id)?;
                 // Clearing the history must not write itself back into it.
-                record_history(&state, "builtin", &command.id, query.as_deref().unwrap_or(""));
+                record_history(
+                    &state,
+                    "builtin",
+                    &command.id,
+                    query.as_deref().unwrap_or(""),
+                );
                 let _ = app.emit("launcher://history-cleared", ());
                 Ok(Activation {
                     kind: "builtin".into(),
@@ -415,11 +443,7 @@ pub fn diagnostics(app: AppHandle, state: State<'_, AppState>) -> Result<Diagnos
             .and_then(|guard| guard.clone()),
         hotkey_registered: crate::state::registered_hotkey(&app),
         icon_cache_size: state.icon_cache.len(),
-        last_ready_ms: state
-            .last_ready_ms
-            .lock()
-            .ok()
-            .and_then(|guard| *guard),
+        last_ready_ms: state.last_ready_ms.lock().ok().and_then(|guard| *guard),
         ready_failures: state
             .ready_failures
             .load(std::sync::atomic::Ordering::Relaxed),
@@ -445,67 +469,87 @@ pub async fn command_icon(
     id: String,
 ) -> Result<Option<String>, String> {
     let debug = std::env::var_os("FLICKDASH_DEBUG").is_some();
-    if let Some(cached) = state.icon_cache.get(&id) {
-        if debug {
-            eprintln!(
-                "flickdash: icon {id} cached ({} bytes)",
-                cached.as_deref().map(str::len).unwrap_or(0)
-            );
-        }
-        return Ok(cached);
-    }
-    // A request that arrives while the icon is being extracted waits for
-    // that result instead of doing the work twice.
-    if let Some(waiter) = state.icon_cache.subscribe(&id) {
-        // Waiting happens on a blocking thread: the runtime worker must
-        // stay free for the other commands.
-        let icon = tauri::async_runtime::spawn_blocking(move || waiter.recv().unwrap_or(None))
-            .await
-            .unwrap_or(None);
-        return Ok(icon);
-    }
-    let path = {
-        let index = state
-            .index
-            .read()
-            .map_err(|_| "index is poisoned".to_string())?;
-        match index.find(&id).map(|command| command.payload.clone()) {
-            Some(CommandPayload::App { path, .. }) => Some(path),
-            _ => None,
-        }
-    };
-    let icon = match path {
-        Some(path) => {
-            let limiter = state.icon_limiter.clone();
-            let bytes = tauri::async_runtime::spawn_blocking(move || {
-                let _slot = limiter.acquire();
-                flickdash_platform::application_icon(&path)
-            })
-            .await
-            .ok()
-            .flatten();
+    // A rescan can land while this request waits or extracts. One retry
+    // after such a wake-up lets the front end show an icon without waiting
+    // for the next request; a second invalidation simply returns what the
+    // re-search of the new index will fetch anyway.
+    let mut retried = false;
+    loop {
+        if let Some(cached) = state.icon_cache.get(&id) {
             if debug {
                 eprintln!(
-                    "flickdash: icon {id} extracted ({} bytes)",
-                    bytes.as_ref().map(Vec::len).unwrap_or(0)
+                    "flickdash: icon {id} cached ({} bytes)",
+                    cached.as_deref().map(str::len).unwrap_or(0)
                 );
             }
-            bytes.map(|bytes| {
-                const PREFIX: &str = "data:image/png;base64,";
-                use base64::Engine;
-                format!(
-                    "{PREFIX}{}",
-                    base64::engine::general_purpose::STANDARD.encode(bytes)
-                )
-            })
+            return Ok(cached);
         }
-        None => None,
-    };
-    if debug && icon.is_none() {
-        eprintln!("flickdash: icon {id} has no application path or no bytes");
+        let generation = state.icon_cache.generation();
+        // A request that arrives while the icon is being extracted waits for
+        // that result instead of doing the work twice.
+        if let Some(waiter) = state.icon_cache.subscribe(&id) {
+            // Waiting happens on a blocking thread: the runtime worker must
+            // stay free for the other commands.
+            let icon = tauri::async_runtime::spawn_blocking(move || waiter.recv().unwrap_or(None))
+                .await
+                .unwrap_or(None);
+            if icon.is_some() || state.icon_cache.generation() == generation {
+                return Ok(icon);
+            }
+            // A rescan woke the waiter with no value. Check the cache once
+            // more and, if it is still empty, claim the extraction below.
+            if retried {
+                return Ok(state.icon_cache.get(&id).unwrap_or(None));
+            }
+            retried = true;
+            continue;
+        }
+        let path = {
+            let index = state
+                .index
+                .read()
+                .map_err(|_| "index is poisoned".to_string())?;
+            match index.find(&id).map(|command| command.payload.clone()) {
+                Some(CommandPayload::App { path, .. }) => Some(path),
+                _ => None,
+            }
+        };
+        let icon = match path {
+            Some(path) => {
+                let limiter = state.icon_limiter.clone();
+                let bytes = tauri::async_runtime::spawn_blocking(move || {
+                    let _slot = limiter.acquire();
+                    flickdash_platform::application_icon(&path)
+                })
+                .await
+                .ok()
+                .flatten();
+                if debug {
+                    eprintln!(
+                        "flickdash: icon {id} extracted ({} bytes)",
+                        bytes.as_ref().map(Vec::len).unwrap_or(0)
+                    );
+                }
+                bytes.map(|bytes| {
+                    const PREFIX: &str = "data:image/png;base64,";
+                    use base64::Engine;
+                    format!(
+                        "{PREFIX}{}",
+                        base64::engine::general_purpose::STANDARD.encode(bytes)
+                    )
+                })
+            }
+            None => None,
+        };
+        if debug && icon.is_none() {
+            eprintln!("flickdash: icon {id} has no application path or no bytes");
+        }
+        // Only cache under the generation the extraction started at: if a
+        // rescan happened while it ran, the icon may belong to the old
+        // index, and the next request should re-extract.
+        state.icon_cache.store_at(&id, generation, icon.clone());
+        return Ok(icon);
     }
-    state.icon_cache.store(&id, icon.clone());
-    Ok(icon)
 }
 
 /// Called by the web view once the search input is painted and focused. The
@@ -531,7 +575,11 @@ pub fn report_ready(
     if !visible {
         return Ok(None);
     }
-    if generation != state.show_generation.load(std::sync::atomic::Ordering::SeqCst) {
+    if generation
+        != state
+            .show_generation
+            .load(std::sync::atomic::Ordering::SeqCst)
+    {
         return Ok(None);
     }
     {
@@ -554,11 +602,7 @@ pub fn report_ready(
     }
     // The measurement starts when the shortcut was pressed, not when the
     // window asked for focus: the user waits for the whole path.
-    let pressed_at = state
-        .hotkey_pressed_at
-        .lock()
-        .ok()
-        .and_then(|guard| *guard);
+    let pressed_at = state.hotkey_pressed_at.lock().ok().and_then(|guard| *guard);
     let focus_started = state
         .focus_wait_started_at
         .lock()
@@ -724,7 +768,10 @@ fn resolve_target(state: &AppState, target: &str) -> Result<String, String> {
 #[tauri::command]
 pub fn alias_list(state: State<'_, AppState>) -> Result<Vec<AliasView>, String> {
     let aliases = {
-        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store is poisoned".to_string())?;
         store.aliases().map_err(|error| error.to_string())?
     };
     Ok(aliases
@@ -798,7 +845,10 @@ pub fn alias_apply(
         previous_alias,
     };
     {
-        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store is poisoned".to_string())?;
         let outcome = store
             .apply_alias_edit(&edit, now_seconds())
             .map_err(|error| error.to_string())?;
@@ -824,7 +874,10 @@ pub fn alias_remove(
     alias: String,
 ) -> Result<bool, String> {
     let removed = {
-        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store is poisoned".to_string())?;
         store
             .remove_alias(&command_id, &alias)
             .map_err(|error| error.to_string())?
@@ -838,7 +891,10 @@ pub fn alias_remove(
 
 #[tauri::command]
 pub fn link_list(state: State<'_, AppState>) -> Result<Vec<LinkView>, String> {
-    let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
     let links = store.links().map_err(|error| error.to_string())?;
     Ok(links
         .into_iter()
@@ -865,13 +921,16 @@ pub fn link_add(
     target: String,
 ) -> Result<LinkView, String> {
     let title = title.trim().to_string();
-    let target = flickdash_core::link::validate_target(&target)
-        .map_err(|error| error.to_string())?;
+    let target =
+        flickdash_core::link::validate_target(&target).map_err(|error| error.to_string())?;
     if title.is_empty() {
         return Err("链接标题不能为空".to_string());
     }
     let link = {
-        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store is poisoned".to_string())?;
         store
             .add_link(&title, &target, now_seconds())
             .map_err(|error| error.to_string())?
@@ -897,13 +956,16 @@ pub fn link_update(
     target: String,
 ) -> Result<LinkView, String> {
     let title = title.trim().to_string();
-    let target = flickdash_core::link::validate_target(&target)
-        .map_err(|error| error.to_string())?;
+    let target =
+        flickdash_core::link::validate_target(&target).map_err(|error| error.to_string())?;
     if title.is_empty() {
         return Err("链接标题不能为空".to_string());
     }
     let updated = {
-        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store is poisoned".to_string())?;
         store
             .update_link(&id, &title, &target)
             .map_err(|error| error.to_string())?
@@ -928,17 +990,19 @@ pub fn link_update(
 }
 
 #[tauri::command]
-pub fn link_remove(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<bool, String> {
+pub fn link_remove(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<bool, String> {
     let removed = {
-        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store is poisoned".to_string())?;
         store.remove_link(&id).map_err(|error| error.to_string())?
     };
     {
-        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store is poisoned".to_string())?;
         store
             .remove_aliases_for_command(&id)
             .map_err(|error| error.to_string())?;
@@ -948,9 +1012,15 @@ pub fn link_remove(
 }
 
 #[tauri::command]
-pub fn history_list(state: State<'_, AppState>, limit: Option<usize>) -> Result<Vec<HistoryView>, String> {
+pub fn history_list(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<HistoryView>, String> {
     let limit = limit.unwrap_or(10).clamp(1, 200);
-    let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
     let history = store
         .search_history(limit)
         .map_err(|error| error.to_string())?;
@@ -966,7 +1036,10 @@ pub fn history_list(state: State<'_, AppState>, limit: Option<usize>) -> Result<
 
 #[tauri::command]
 pub fn history_remove(state: State<'_, AppState>, query: String) -> Result<bool, String> {
-    let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
     store
         .remove_search_history(&query)
         .map_err(|error| error.to_string())
@@ -974,7 +1047,10 @@ pub fn history_remove(state: State<'_, AppState>, query: String) -> Result<bool,
 
 #[tauri::command]
 pub fn history_clear(state: State<'_, AppState>) -> Result<(), String> {
-    let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
     store
         .clear_search_history()
         .map_err(|error| error.to_string())
@@ -982,7 +1058,10 @@ pub fn history_clear(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 pub fn settings_get(state: State<'_, AppState>, key: String) -> Result<Option<String>, String> {
-    let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
     store.get_setting(&key).map_err(|error| error.to_string())
 }
 
@@ -993,14 +1072,15 @@ pub fn settings_set(
     key: String,
     value: String,
 ) -> Result<(), String> {
-    if key == crate::state::HOTKEY_SETTING {
-        // The shortcut has to be registered with the system first. Writing
-        // it here would store a shortcut that is not active.
-        return Err("快捷键只能通过“应用”写入".to_string());
-    }
+    flickdash_core::settings::validate(&key, &value)?;
     {
-        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
-        store.set_setting(&key, &value).map_err(|error| error.to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store is poisoned".to_string())?;
+        store
+            .set_setting(&key, &value)
+            .map_err(|error| error.to_string())?;
     }
     if key == crate::state::SENSITIVITY_SETTING {
         let sensitivity = match value.as_str() {
@@ -1033,7 +1113,10 @@ pub fn hotkey_get(app: AppHandle) -> Result<String, String> {
 
 /// The material that is in effect.
 #[tauri::command]
-pub fn panel_material(app: AppHandle, state: State<'_, AppState>) -> Result<crate::material::MaterialStatus, String> {
+pub fn panel_material(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::material::MaterialStatus, String> {
     let stored = state
         .material_status
         .lock()
@@ -1059,9 +1142,13 @@ pub fn panel_material_set(
     material: String,
     solid_color: Option<String>,
 ) -> Result<crate::material::MaterialStatus, String> {
+    flickdash_core::settings::validate_material(&material)?;
     let requested = crate::material::Material::from_name(&material);
     {
-        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store is poisoned".to_string())?;
         store
             .set_setting(crate::state::MATERIAL_SETTING, requested.name())
             .map_err(|error| error.to_string())?;
@@ -1108,7 +1195,12 @@ fn stored_material(app: &AppHandle) -> String {
         .store
         .lock()
         .ok()
-        .and_then(|store| store.get_setting(crate::state::MATERIAL_SETTING).ok().flatten())
+        .and_then(|store| {
+            store
+                .get_setting(crate::state::MATERIAL_SETTING)
+                .ok()
+                .flatten()
+        })
         .unwrap_or_else(|| crate::material::Material::Glass.name().to_string())
 }
 

@@ -1,6 +1,25 @@
+//! Pending host calls, keyed by `callId`.
+//!
+//! A call belongs to the session that made it, and only that session may settle
+//! it: `callId` is a single counter for the whole runtime, so a `hostResult`
+//! without the session it came from would otherwise be able to answer the call
+//! of an unrelated session.
 let currentSessionId = null;
 let nextCallId = 1;
 const pending = new Map();
+const bySession = new Map();
+
+//! The rejection a stopped session gets for the calls it left open.
+//!
+//! Stopping is deliberate, so this is not a plugin error: the global rejection
+//! handler must not report it, and it must not be attributed to whichever
+//! session happens to be left.
+export class SessionStoppedError extends Error {
+  constructor(reason) {
+    super(reason);
+    this.name = "SessionStoppedError";
+  }
+}
 
 export function setCurrentSession(sessionId) {
   currentSessionId = sessionId;
@@ -17,27 +36,42 @@ export function hostCall(api, method, args) {
       return;
     }
     const callId = nextCallId++;
-    pending.set(callId, { resolve, reject });
+    const sessionId = currentSessionId;
+    pending.set(callId, { resolve, reject, sessionId });
+    const calls = bySession.get(sessionId) ?? new Set();
+    bySession.set(sessionId, calls);
+    calls.add(callId);
     try {
       send({
         type: "hostCall",
-        sessionId: currentSessionId,
+        sessionId,
         callId,
         api,
         method,
         args: args ?? [],
       });
     } catch (error) {
-      pending.delete(callId);
+      forget(callId);
       reject(error);
     }
   });
 }
 
+function forget(callId) {
+  const entry = pending.get(callId);
+  pending.delete(callId);
+  if (!entry) return null;
+  const calls = bySession.get(entry.sessionId);
+  if (calls) {
+    calls.delete(callId);
+    if (calls.size === 0) bySession.delete(entry.sessionId);
+  }
+  return entry;
+}
+
 export function settle(callId, ok, value, error) {
-  const entry = pending.get(Number(callId));
+  const entry = forget(Number(callId));
   if (!entry) return;
-  pending.delete(Number(callId));
   if (ok) {
     entry.resolve(value === undefined ? null : value);
   } else {
@@ -45,9 +79,20 @@ export function settle(callId, ok, value, error) {
   }
 }
 
-export function rejectAll(reason) {
-  for (const [, entry] of pending) {
-    entry.reject(new Error(reason));
+/// Rejects the calls a single session left open.
+///
+/// Stopping one session must not break another one that is waiting for an
+/// answer: with one shared table the rejection reached every session, which
+/// reported a healthy plugin as failed.
+export function rejectAll(sessionId, reason) {
+  const calls = bySession.get(sessionId);
+  if (!calls) return 0;
+  const rejected = calls.size;
+  bySession.delete(sessionId);
+  for (const callId of calls) {
+    const entry = pending.get(callId);
+    pending.delete(callId);
+    entry?.reject(new SessionStoppedError(reason));
   }
-  pending.clear();
+  return rejected;
 }

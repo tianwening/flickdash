@@ -31,9 +31,7 @@ fn fold(value: char) -> char {
     let lowered = value.to_lowercase().next().unwrap_or(value);
     match lowered {
         '\u{3000}' => ' ',
-        '\u{FF01}'..='\u{FF5E}' => {
-            char::from_u32(lowered as u32 - 0xFEE0).unwrap_or(lowered)
-        }
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(lowered as u32 - 0xFEE0).unwrap_or(lowered),
         other => other,
     }
 }
@@ -89,7 +87,10 @@ fn points(query_index: usize, text: &[char], index: usize) -> i32 {
 }
 
 pub fn score(query: &str, text: &str) -> Option<MatchScore> {
-    let query_chars = prepare_query(query);
+    score_prepared(&prepare_query(query), text)
+}
+
+fn score_prepared(query_chars: &[char], text: &str) -> Option<MatchScore> {
     if query_chars.is_empty() {
         return Some(MatchScore {
             score: 0,
@@ -205,11 +206,19 @@ pub fn score(query: &str, text: &str) -> Option<MatchScore> {
 }
 
 pub fn matches(query: &str, text: &str, sensitivity: Sensitivity) -> Option<MatchScore> {
-    let result = score(query, text)?;
+    matches_prepared(&prepare_query(query), text, sensitivity)
+}
+
+pub(crate) fn matches_prepared(
+    query: &[char],
+    text: &str,
+    sensitivity: Sensitivity,
+) -> Option<MatchScore> {
+    let result = score_prepared(query, text)?;
     if result.exact {
         return Some(result);
     }
-    let query_len = prepare_query(query).len();
+    let query_len = query.len();
     if query_len == 0 || result.score >= threshold(sensitivity, query_len) {
         Some(result)
     } else {

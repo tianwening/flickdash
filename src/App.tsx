@@ -26,6 +26,8 @@ export default function App() {
     icons,
     items,
     pluginRoot,
+    treeGeneration,
+    sessionId,
     toasts,
     history,
     historyEnabled,
@@ -104,7 +106,17 @@ export default function App() {
                 />
               )
             ) : (
-              <PluginView root={pluginRoot} items={items} selected={selected} emptyText="没有条目" />
+              <PluginView
+                key={sessionId}
+                root={pluginRoot}
+                items={items}
+                selected={selected}
+                emptyText="没有条目"
+                sessionId={sessionId}
+                generation={treeGeneration}
+                platform={platformLabel}
+                onNotice={(message) => launcher.notify(message, "warning")}
+              />
             )}
           </div>
 

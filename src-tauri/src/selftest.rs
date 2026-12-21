@@ -1,14 +1,14 @@
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use crate::tools::{self, ClipAction, Tools};
 use flickdash_core::model::{CommandKind, CommandPayload, PluginMode};
 use flickdash_core::protocol::RuntimeMessage;
 use flickdash_core::tree::{self, RenderNode};
 use serde_json::json;
 use tauri::{AppHandle, Manager};
-use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::plugin;
 use crate::state::{self, now_seconds, AppState};
@@ -125,6 +125,53 @@ fn execute(app: &AppHandle) -> Result<String, String> {
     let mut report = Vec::new();
     let mut seen: Vec<RuntimeMessage> = Vec::new();
 
+    if !state.simulated_clipboard
+        || std::env::var_os("FLICKDASH_DATA_DIR")
+            .unwrap_or_default()
+            .is_empty()
+    {
+        return Err("isolated data and memory clipboard required".into());
+    }
+    let source = std::env::var("FLICKDASH_SELFTEST_INSTALL").ok();
+    if let Some(path) = &source {
+        let keyword = ";fixture";
+        tools::snippet_save(
+            app.state(),
+            None,
+            "Fixture".into(),
+            keyword.into(),
+            "字{cursor}{date}".into(),
+        )?;
+        let expanded = tools::snippet_expand(
+            app.state(),
+            keyword.into(),
+            "2026-12-21".into(),
+            String::new(),
+            true,
+        )?;
+        let clips = tools::clip_history(app.state(), app.state::<Tools>(), ClipAction::Capture)?;
+        if expanded.cursor != Some(1)
+            || clips.first().and_then(|entry| entry.text.as_deref()) != Some("字2026-12-21")
+        {
+            return Err("memory clip expansion failed".into());
+        }
+        let row = tools::snippet_list(app.state())?
+            .into_iter()
+            .find(|row| row.keyword == keyword)
+            .ok_or("missing snippet")?;
+        tools::snippet_remove(app.state(), row.id)?;
+        tools::clip_history(app.state(), app.state(), ClipAction::Clear)?;
+        report.push("snippet expansion, cursor and memory history verified".into());
+        let installed = plugin::install_local(app.clone(), path.clone())?;
+        if installed.enabled
+            || state.plugin_host.is_running()
+            || installed.id != "hello-world"
+            || plugin_entry(app, "plugin:hello-world/greet").is_ok()
+        {
+            return Err("invalid install state".into());
+        }
+        plugin::set_plugin_enabled(app.clone(), installed.id, true)?;
+    }
     let total = state::rebuild_index(app)?;
     let (plugin_commands, app_commands) = {
         let index = state
@@ -162,16 +209,9 @@ fn execute(app: &AppHandle) -> Result<String, String> {
             .to_owned();
         let results = index.search("greet", sensitivity, &usage, now_seconds(), 10);
         let elapsed = started.elapsed();
-        let titles: Vec<String> = results
-            .iter()
-            .take(5)
-            .map(|item| format!("{} [{}]", item.command.title, item.command.id))
-            .collect();
         report.push(format!(
-            "search 'greet': {} results in {:?} -> {}",
-            results.len(),
-            elapsed,
-            titles.join(" | ")
+            "search 'greet': {} results in {elapsed:?}",
+            results.len()
         ));
         results
             .iter()
@@ -185,16 +225,9 @@ fn execute(app: &AppHandle) -> Result<String, String> {
     let (sender, receiver) = mpsc::channel();
     let recorder_app = app.clone();
     state.plugin_host.set_sink(Arc::new(move |message| {
-        let _ = sender.send(message.clone());
-        plugin::handle_message(&recorder_app, message);
+        plugin::handle_message(&recorder_app, message.clone());
+        let _ = sender.send(message);
     }));
-
-    let simulate_clipboard = state.simulated_clipboard;
-    let previous_clipboard = if simulate_clipboard {
-        None
-    } else {
-        app.clipboard().read_text().ok()
-    };
 
     let (greet_entry, greet_mode) = plugin_entry(app, "plugin:hello-world/greet")?;
     if greet_mode != PluginMode::View {
@@ -203,6 +236,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
     let session = state
         .plugin_host
         .start_session(
+            &state,
             "hello-world",
             &greet_entry,
             PluginMode::View,
@@ -219,7 +253,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
     )?;
     let tree = match render {
         RuntimeMessage::Render { tree, .. } => tree,
-        other => return Err(format!("unexpected message: {other:?}")),
+        _ => return Err("unexpected render message".into()),
     };
     tree::validate(&tree).map_err(|error| error.to_string())?;
     let kinds: Vec<String> = tree
@@ -228,7 +262,9 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         .flat_map(|node| node.children.iter())
         .map(|node| node.kind.clone())
         .collect();
-    report.push(format!("render tree validated, top-level children: {kinds:?}"));
+    report.push(format!(
+        "render tree validated, top-level children: {kinds:?}"
+    ));
 
     let handle = find_action_handle(&tree.children[0], "Copy Greeting")
         .ok_or("copy action handle not found in render tree")?;
@@ -253,15 +289,14 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         RuntimeMessage::HostCall { api, method, .. } => {
             report.push(format!("host call observed: {api}.{method}"));
         }
-        other => return Err(format!("unexpected message: {other:?}")),
+        _ => return Err("unexpected host message".into()),
     }
 
-    let clipboard = crate::commands::read_clipboard(app, &state)
-        .map_err(|error| format!("{error}; observed messages: {seen:?}"))?;
+    let clipboard = crate::commands::read_clipboard(app, &state)?;
     if !clipboard.starts_with("Hello from Flickdash") {
-        return Err(format!("unexpected clipboard content: {clipboard}"));
+        return Err("unexpected clipboard content".into());
     }
-    report.push(format!("clipboard updated by plugin: {clipboard:?}"));
+    report.push("clipboard updated by plugin".into());
 
     wait_for(
         &receiver,
@@ -288,6 +323,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
     let second = state
         .plugin_host
         .start_session(
+            &state,
             "hello-world",
             &count_entry,
             PluginMode::NoView,
@@ -297,7 +333,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
     wait_for(
         &receiver,
         &mut seen,
-        |message| matches!(message, RuntimeMessage::Finished { .. }),
+        |message| matches!(message, RuntimeMessage::Finished { session_id } if session_id==&second),
         "no-view completion",
     )?;
     report.push(format!("no-view session {second} finished"));
@@ -306,12 +342,22 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         .plugin_storage
         .get("hello-world", "greet-count")
         .map_err(|error| error.to_string())?;
-    report.push(format!("plugin storage greet-count = {stored:?}"));
-
-    if !simulate_clipboard {
-        if let Some(previous) = previous_clipboard {
-        let _ = app.clipboard().write_text(previous);
+    if stored.is_none() {
+        return Err("missing plugin storage".into());
+    }
+    report.push("plugin storage verified".into());
+    if source.is_some() {
+        plugin::uninstall_plugin(app.clone(), "hello-world".into())?;
+        if plugin_entry(app, "plugin:hello-world/count").is_ok()
+            || state
+                .plugin_storage
+                .get("hello-world", "greet-count")
+                .map_err(|_| "storage unavailable")?
+                .is_some()
+        {
+            return Err("uninstall incomplete".into());
         }
+        report.push("local install, enable, execution and uninstall verified".into());
     }
 
     state.plugin_host.shutdown();

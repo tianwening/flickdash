@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::Arc;
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -9,8 +9,9 @@ use flickdash_core::fuzzy::Sensitivity;
 use flickdash_core::host::{HostConfig, PluginHost};
 use flickdash_core::index::{CommandIndex, UsageMap};
 use flickdash_core::manifest::{ExtensionManifest, Platform};
-use flickdash_core::model::{Command, PluginMode};
+use flickdash_core::model::{Command, CommandPayload, PluginMode};
 use flickdash_core::protocol::BootConfig;
+use flickdash_core::registry::Registry;
 use flickdash_core::storage::PluginStorage;
 use flickdash_core::store::Store;
 use flickdash_platform::FrontmostApp;
@@ -74,21 +75,77 @@ pub fn builtin_commands() -> Vec<Command> {
             "quit",
             "Quit Flickdash",
             Some("退出 Flickdash".to_string()),
-            vec![
-                "quit".to_string(),
-                "exit".to_string(),
-                "退出".to_string(),
-            ],
+            vec!["quit".to_string(), "exit".to_string(), "退出".to_string()],
         ),
     ]
 }
 
+pub struct IndexedHost {
+    host: PluginHost,
+    index: Arc<RwLock<CommandIndex>>,
+    sessions: Mutex<Vec<String>>,
+}
+
+impl std::ops::Deref for IndexedHost {
+    type Target = PluginHost;
+
+    fn deref(&self) -> &PluginHost {
+        &self.host
+    }
+}
+
+impl IndexedHost {
+    pub(crate) fn start_session(
+        &self,
+        state: &AppState,
+        extension: &str,
+        entry: &str,
+        mode: PluginMode,
+        mut context: serde_json::Value,
+    ) -> Result<String, String> {
+        let store = state.store.lock().map_err(|_| "store is poisoned")?;
+        let index = self.index.read().map_err(|_| "index is poisoned")?;
+        if !index.commands().iter().any(|command| {
+            matches!(&command.payload,
+            CommandPayload::Plugin { extension: name, entry: path, mode: kind, .. }
+                if name == extension && path == entry && *kind == mode)
+        }) {
+            return Err("plugin command is disabled or unavailable".into());
+        }
+        let root = Path::new(entry).parent().ok_or("无效插件入口")?;
+        context["preferences"] = crate::preferences::resolve(&store, extension, root, None)?;
+        drop(store);
+        let mut sessions = self.sessions.lock().map_err(|_| "sessions are poisoned")?;
+        sessions.retain(|id| self.host.has_session(id));
+        let id = self
+            .host
+            .start_session(extension, entry, mode, context)
+            .map_err(|error| error.to_string())?;
+        sessions.push(id.clone());
+        Ok(id)
+    }
+
+    pub(crate) fn stop_extension(&self, extension: &str) {
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.retain(|id| {
+                if self.host.session_extension(id).as_deref() == Some(extension) {
+                    let _ = self.host.stop_session(id);
+                    false
+                } else {
+                    self.host.has_session(id)
+                }
+            });
+        }
+    }
+}
+
 pub struct AppState {
     pub store: Mutex<Store>,
-    pub index: RwLock<CommandIndex>,
+    pub index: Arc<RwLock<CommandIndex>>,
     pub usage: RwLock<UsageMap>,
     pub sensitivity: RwLock<Sensitivity>,
-    pub plugin_host: PluginHost,
+    pub plugin_host: IndexedHost,
+    pub data_dir: PathBuf,
     pub plugin_storage: PluginStorage,
     pub plugin_dir: PathBuf,
     pub runtime_path: PathBuf,
@@ -200,7 +257,9 @@ pub fn hotkey_spec(app: &AppHandle) -> String {
 /// started, so the number tells whether an event belongs to the newest
 /// session or to an older one that finished late.
 pub fn session_number(session_id: &str) -> Option<u64> {
-    session_id.strip_prefix('s').and_then(|value| value.parse().ok())
+    session_id
+        .strip_prefix('s')
+        .and_then(|value| value.parse().ok())
 }
 
 /// Remembers the newest plugin session.
@@ -338,7 +397,10 @@ impl AppState {
     pub fn initialize(app: &AppHandle) -> Result<Self, String> {
         let data_dir = match std::env::var_os("FLICKDASH_DATA_DIR") {
             Some(path) => PathBuf::from(path),
-            None => app.path().app_data_dir().map_err(|error| error.to_string())?,
+            None => app
+                .path()
+                .app_data_dir()
+                .map_err(|error| error.to_string())?,
         };
         std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
         let store = open_store(&data_dir)?;
@@ -385,13 +447,19 @@ impl AppState {
             },
         });
 
+        let index = Arc::new(RwLock::new(CommandIndex::new(cached)));
         Ok(AppState {
             store: Mutex::new(store),
-            index: RwLock::new(CommandIndex::new(cached)),
+            index: index.clone(),
             usage: RwLock::new(usage),
             sensitivity: RwLock::new(sensitivity),
-            plugin_host,
+            plugin_host: IndexedHost {
+                host: plugin_host,
+                index,
+                sessions: Mutex::new(Vec::new()),
+            },
             plugin_storage: PluginStorage::new(data_dir.join("plugin-storage")),
+            data_dir,
             plugin_dir,
             runtime_path,
             active_session: Mutex::new(None),
@@ -435,19 +503,37 @@ pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
     let mut app_commands = Vec::new();
     let mut seen = HashSet::new();
     for entry in flickdash_platform::scan_applications() {
-        let command = Command::app(entry.path, entry.bundle_id, entry.title)
-            .with_keywords(entry.keywords);
+        let command =
+            Command::app(entry.path, entry.bundle_id, entry.title).with_keywords(entry.keywords);
         if seen.insert(command.id.clone()) {
             app_commands.push(command);
         }
     }
     let mut extras = builtin_commands();
-    extras.extend(plugin_commands(&state.plugin_dir));
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
+    let registry = Registry {
+        store: &store,
+        data: &state.data_dir,
+    };
+    extras.extend(registry.commands().map_err(|error| error.to_string())?);
+    if state.plugin_dir != state.data_dir.join("plugins") {
+        let managed = store.plugins().map_err(|error| error.to_string())?;
+        extras.extend(
+            plugin_commands(&state.plugin_dir)
+                .into_iter()
+                .filter(|command| {
+                    matches!(&command.payload, CommandPayload::Plugin { extension, .. }
+                if !managed.iter().any(|plugin| plugin.id.eq_ignore_ascii_case(extension)))
+                }),
+        );
+    }
 
     // One lock for the whole user data: the links and the aliases are read
     // from the same snapshot.
     let (links, aliases) = {
-        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
         let links = store.links().map_err(|error| error.to_string())?;
         let aliases = store.aliases().map_err(|error| error.to_string())?;
         (links, aliases)
@@ -456,7 +542,6 @@ pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
 
     let count = commands.len();
     {
-        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
         store
             .replace_command_cache("app", &app_commands, now_seconds())
             .map_err(|error| error.to_string())?;
@@ -469,6 +554,12 @@ pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
         index.replace(commands);
         index.set_aliases(&alias_map(&aliases));
     }
+    drop(store);
+    // An application may have updated its icon, and a command id that
+    // disappeared must never answer from the cache again. Drop the cached
+    // icons before the front end learns about the new index, so a
+    // re-request cannot race the invalidation.
+    state.icon_cache.invalidate();
     let _ = app.emit("launcher://index-updated", count);
     Ok(count)
 }
@@ -531,7 +622,10 @@ pub fn alias_map(aliases: &[flickdash_core::store::AliasEntry]) -> HashMap<Strin
 pub fn refresh_aliases(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let aliases = {
-        let store = state.store.lock().map_err(|_| "store is poisoned".to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store is poisoned".to_string())?;
         store.aliases().map_err(|error| error.to_string())?
     };
     let map = alias_map(&aliases);
@@ -546,8 +640,8 @@ pub fn refresh_aliases(app: &AppHandle) -> Result<(), String> {
 /// Adds a quick link to the live index so it takes part in matching right
 /// away. A link with an invalid target is refused.
 pub fn insert_link(app: &AppHandle, link: &flickdash_core::store::QuickLink) -> Result<(), String> {
-    let target = flickdash_core::link::validate_target(&link.target)
-        .map_err(|error| error.to_string())?;
+    let target =
+        flickdash_core::link::validate_target(&link.target).map_err(|error| error.to_string())?;
     let state = app.state::<AppState>();
     let mut index = state
         .index
@@ -646,8 +740,14 @@ mod tests {
             },
         ];
         let map = alias_map(&aliases);
-        assert_eq!(map.get("app:one").map(Vec::as_slice), Some(&["first".to_string()][..]));
-        assert_eq!(map.get("app:two").map(Vec::as_slice), Some(&["second".to_string()][..]));
+        assert_eq!(
+            map.get("app:one").map(Vec::as_slice),
+            Some(&["first".to_string()][..])
+        );
+        assert_eq!(
+            map.get("app:two").map(Vec::as_slice),
+            Some(&["second".to_string()][..])
+        );
     }
 
     #[test]

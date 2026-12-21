@@ -1,0 +1,6 @@
+{
+  "name": "flickdash-plugin-runtime-tests",
+  "private": true,
+  "type": "module",
+  "main": "run.mjs"
+}

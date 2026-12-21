@@ -25,7 +25,6 @@ import {
   THEME_SETTING,
   formatShortcut,
   hotkeyDraftState,
-  sensitivityLabel,
   validateAlias,
   validateHotkey,
   validateLink,
@@ -41,6 +40,12 @@ import type {
   Sensitivity,
   TargetView,
 } from "../types";
+import { GeneralPage } from "./settings/GeneralPage";
+import { HotkeyPage } from "./settings/HotkeyPage";
+import { AliasesPage } from "./settings/AliasesPage";
+import { LinksPage } from "./settings/LinksPage";
+import { HistoryPage } from "./settings/HistoryPage";
+import { AboutPage } from "./settings/AboutPage";
 
 interface SettingsViewProps {
   platform: string;
@@ -65,18 +70,7 @@ const SECTIONS: { id: Section; label: string; hint: string }[] = [
   { id: "about", label: "关于", hint: "版本与诊断" },
 ];
 
-const SENSITIVITIES: Sensitivity[] = ["low", "medium", "high"];
 const DEFAULT_HOTKEY = "ctrl+alt+space";
-const THEMES: { id: Theme; label: string }[] = [
-  { id: "auto", label: "跟随系统" },
-  { id: "light", label: "浅色" },
-  { id: "dark", label: "深色" },
-];
-
-const MATERIALS: { id: Material; label: string }[] = [
-  { id: "glass", label: "毛玻璃" },
-  { id: "solid", label: "实色" },
-];
 
 export default function SettingsView({
   platform,
@@ -386,7 +380,19 @@ export default function SettingsView({
     [],
   );
 
-  const draftState = hotkeyDraftState(hotkeyDraft, appliedHotkey);
+  function editAlias(entry: AliasView | null) {
+    setEditingAlias(entry);
+    setAlias(entry?.alias ?? "");
+    setAliasTarget(entry?.title ?? "");
+    setError("");
+  }
+
+  function editLink(entry: LinkView | null) {
+    setEditingLink(entry);
+    setLinkTitle(entry?.title ?? "");
+    setLinkTarget(entry?.target ?? "");
+    setError("");
+  }
 
   return (
     <div className="settings">
@@ -420,349 +426,78 @@ export default function SettingsView({
         {error ? <div className="settings-error">{error}</div> : null}
 
         {section === "general" ? (
-          <>
-            <section className="settings-section">
-              <h2>外观</h2>
-              <div className="settings-row">
-                <span className="settings-label">主题</span>
-                <div className="segmented">
-                  {THEMES.map((entry) => (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      className={theme === entry.id ? "segment active" : "segment"}
-                      onClick={() => void changeTheme(entry.id)}
-                    >
-                      {entry.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="settings-row">
-                <span className="settings-label">材质</span>
-                <div className="segmented">
-                  {MATERIALS.map((entry) => (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      className={material === entry.id ? "segment active" : "segment"}
-                      onClick={() => onMaterialChange(entry.id)}
-                    >
-                      {entry.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {materialStatus && !materialStatus.supported ? (
-                <p className="settings-note">此系统没有可用的桌面材质，已使用实色面板。</p>
-              ) : null}
-              {materialStatus?.reason ? (
-                <p className="settings-note">{materialStatus.reason}</p>
-              ) : null}
-              {materialStatus && materialStatus.effective !== material ? (
-                <p className="settings-note">毛玻璃没有生效，当前使用实色面板。</p>
-              ) : null}
-            </section>
-            <section className="settings-section">
-              <h2>搜索</h2>
-              <div className="settings-row">
-                <span className="settings-label">匹配灵敏度</span>
-                <div className="segmented">
-                  {SENSITIVITIES.map((value) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className={sensitivity === value ? "segment active" : "segment"}
-                      onClick={() => void changeSensitivity(value)}
-                    >
-                      {sensitivityLabel(value)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="settings-row">
-                <span className="settings-label">记录搜索历史</span>
-                <button
-                  type="button"
-                  className={historyEnabled ? "switch on" : "switch"}
-                  role="switch"
-                  aria-checked={historyEnabled}
-                  onClick={() => void changeHistoryEnabled(!historyEnabled)}
-                >
-                  <span className="switch-knob" />
-                </button>
-              </div>
-              <p className="settings-note">关闭后不再记录新的搜索词，已有记录保留在「搜索历史」中。</p>
-            </section>
-          </>
+          <GeneralPage
+            theme={theme}
+            material={material}
+            materialStatus={materialStatus}
+            sensitivity={sensitivity}
+            historyEnabled={historyEnabled}
+            changeTheme={changeTheme}
+            onMaterialChange={onMaterialChange}
+            changeSensitivity={changeSensitivity}
+            changeHistoryEnabled={changeHistoryEnabled}
+          />
         ) : null}
 
         {section === "hotkey" ? (
-          <section className="settings-section">
-            <h2>全局快捷键</h2>
-            <div className="settings-row">
-              <span className="settings-label">呼出面板</span>
-              <input
-                value={hotkeyDraft}
-                onChange={(event) => setHotkeyDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    void applyHotkey();
-                  }
-                }}
-                aria-label="全局快捷键"
-                placeholder="ctrl+alt+space"
-                spellCheck={false}
-                autoComplete="off"
-              />
-              <button
-                type="button"
-                className="button primary"
-                onClick={() => void applyHotkey()}
-                disabled={applying || !draftState.dirty}
-              >
-                {applying ? "应用中…" : "应用"}
-              </button>
-            </div>
-            {draftState.hint ? <div className="settings-hint">{draftState.hint}</div> : null}
-            <div className="settings-row">
-              <span className="settings-label">当前生效</span>
-              <span className="shortcut-display">{formatShortcut(appliedHotkey, platform)}</span>
-              <button type="button" className="button" onClick={() => void restoreDefaultHotkey()}>
-                恢复默认
-              </button>
-            </div>
-            <p className="settings-note">
-              写入格式：修饰键 + 主键，例如 ctrl+alt+space。新快捷键注册成功后才会保存；若被其他应用占用，原快捷键继续有效。
-            </p>
-          </section>
+          <HotkeyPage
+            platform={platform}
+            hotkeyDraft={hotkeyDraft}
+            appliedHotkey={appliedHotkey}
+            applying={applying}
+            setHotkeyDraft={setHotkeyDraft}
+            applyHotkey={applyHotkey}
+            restoreDefaultHotkey={restoreDefaultHotkey}
+          />
         ) : null}
 
         {section === "aliases" ? (
-          <section className="settings-section">
-            <h2>{editingAlias ? "编辑别名" : "添加别名"}</h2>
-            <div className="settings-row">
-              <input
-                value={alias}
-                onChange={(event) => setAlias(event.target.value)}
-                aria-label="别名"
-                placeholder="别名，例如 微信"
-              />
-              <input
-                value={aliasTarget}
-                onChange={(event) => setAliasTarget(event.target.value)}
-                aria-label="目标应用"
-                placeholder="目标应用名，例如 WeChat"
-              />
-              <button
-                type="button"
-                className="button primary"
-                onClick={() => void saveAlias()}
-                disabled={savingAlias}
-              >
-                {editingAlias ? "保存" : "添加"}
-              </button>
-              {editingAlias ? (
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => {
-                    setEditingAlias(null);
-                    setAlias("");
-                    setAliasTarget("");
-                    setError("");
-                  }}
-                >
-                  取消
-                </button>
-              ) : null}
-            </div>
-            {aliasTarget.trim() ? (
-              <div className="settings-hint">
-                {aliasPreview ? `将指向：${aliasPreview.title}` : "没有找到匹配的命令"}
-              </div>
-            ) : null}
-            {aliases.length === 0 ? (
-              <div className="settings-empty">还没有别名</div>
-            ) : (
-              <ul className="settings-list">
-                {aliases.map((entry) => (
-                  <li key={`${entry.commandId}:${entry.alias}`}>
-                    <span className="list-main">
-                      <span className="list-title">{entry.alias}</span>
-                      <span className={entry.missing ? "list-sub missing" : "list-sub"}>
-                        {entry.missing ? "目标已不存在" : entry.title}
-                      </span>
-                    </span>
-                    <span className="list-actions">
-                      <button
-                        type="button"
-                        className="button ghost"
-                        onClick={() => {
-                          setEditingAlias(entry);
-                          setAlias(entry.alias);
-                          setAliasTarget(entry.title);
-                          setError("");
-                        }}
-                      >
-                        编辑
-                      </button>
-                      <button type="button" className="button ghost" onClick={() => void dropAlias(entry)}>
-                        删除
-                      </button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <AliasesPage
+            aliases={aliases}
+            alias={alias}
+            aliasTarget={aliasTarget}
+            aliasPreview={aliasPreview}
+            editingAlias={editingAlias}
+            savingAlias={savingAlias}
+            setAlias={setAlias}
+            setAliasTarget={setAliasTarget}
+            saveAlias={saveAlias}
+            editAlias={editAlias}
+            dropAlias={dropAlias}
+          />
         ) : null}
 
         {section === "links" ? (
-          <section className="settings-section">
-            <h2>{editingLink ? "编辑快捷链接" : "添加快捷链接"}</h2>
-            <div className="settings-row">
-              <input
-                value={linkTitle}
-                onChange={(event) => setLinkTitle(event.target.value)}
-                aria-label="链接标题"
-                placeholder="标题，例如 文档"
-              />
-              <input
-                value={linkTarget}
-                onChange={(event) => setLinkTarget(event.target.value)}
-                aria-label="链接地址"
-                placeholder="地址，例如 https://example.com"
-              />
-              <button
-                type="button"
-                className="button primary"
-                onClick={() => void saveLink()}
-                disabled={savingLink}
-              >
-                {editingLink ? "保存" : "添加"}
-              </button>
-              {editingLink ? (
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => {
-                    setEditingLink(null);
-                    setLinkTitle("");
-                    setLinkTarget("");
-                    setError("");
-                  }}
-                >
-                  取消
-                </button>
-              ) : null}
-            </div>
-            <p className="settings-note">只接受 http:// 与 https:// 链接，保存和执行前都会校验。</p>
-            {links.length === 0 ? (
-              <div className="settings-empty">还没有快捷链接</div>
-            ) : (
-              <ul className="settings-list">
-                {links.map((entry) => (
-                  <li key={entry.id}>
-                    <span className="list-main">
-                      <span className="list-title">{entry.title}</span>
-                      <span className={entry.valid ? "list-sub" : "list-sub missing"}>
-                        {entry.valid ? entry.target : `${entry.target} · ${entry.error ?? "地址无效"}`}
-                      </span>
-                    </span>
-                    <span className="list-actions">
-                      <button
-                        type="button"
-                        className="button ghost"
-                        onClick={() => {
-                          setEditingLink(entry);
-                          setLinkTitle(entry.title);
-                          setLinkTarget(entry.target);
-                          setError("");
-                        }}
-                      >
-                        编辑
-                      </button>
-                      <button type="button" className="button ghost" onClick={() => void dropLink(entry)}>
-                        删除
-                      </button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <LinksPage
+            links={links}
+            linkTitle={linkTitle}
+            linkTarget={linkTarget}
+            editingLink={editingLink}
+            savingLink={savingLink}
+            setLinkTitle={setLinkTitle}
+            setLinkTarget={setLinkTarget}
+            saveLink={saveLink}
+            editLink={editLink}
+            dropLink={dropLink}
+          />
         ) : null}
 
         {section === "history" ? (
-          <section className="settings-section">
-            <h2>搜索历史</h2>
-            <div className="settings-row">
-              <span className="settings-label">记录搜索</span>
-              <button
-                type="button"
-                className={historyEnabled ? "switch on" : "switch"}
-                role="switch"
-                aria-checked={historyEnabled}
-                onClick={() => void changeHistoryEnabled(!historyEnabled)}
-              >
-                <span className="switch-knob" />
-              </button>
-              <button type="button" className="button ghost" onClick={() => void clearHistory()}>
-                清空全部
-              </button>
-            </div>
-            {history.length === 0 ? (
-              <div className="settings-empty">没有记录</div>
-            ) : (
-              <ul className="settings-list">
-                {history.map((entry) => (
-                  <li key={entry.query}>
-                    <span className="list-main">
-                      <span className="list-title">{entry.query}</span>
-                      <span className="list-sub">使用 {entry.useCount} 次</span>
-                    </span>
-                    <button
-                      type="button"
-                      className="button ghost"
-                      onClick={() => void removeHistoryEntry(entry)}
-                    >
-                      删除
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <HistoryPage
+            history={history}
+            historyEnabled={historyEnabled}
+            changeHistoryEnabled={changeHistoryEnabled}
+            clearHistory={clearHistory}
+            removeHistoryEntry={removeHistoryEntry}
+          />
         ) : null}
 
         {section === "about" ? (
-          <section className="settings-section">
-            <h2>Flickdash</h2>
-            <dl className="about-grid">
-              <dt>版本</dt>
-              <dd>{diagnosticsInfo?.version ?? "0.1.0"}</dd>
-              <dt>平台</dt>
-              <dd>{diagnosticsInfo?.platform ?? platform}</dd>
-              <dt>已索引命令</dt>
-              <dd>{diagnosticsInfo?.indexSize ?? "—"}</dd>
-              <dt>插件目录</dt>
-              <dd className="about-path">{diagnosticsInfo?.pluginDir ?? "—"}</dd>
-              <dt>插件运行时</dt>
-              <dd>{diagnosticsInfo?.runtimeExists ? "已就绪" : "未找到"}</dd>
-              <dt>最近呼出延迟</dt>
-              <dd>
-                {diagnosticsInfo?.lastReadyMs != null
-                  ? `${diagnosticsInfo.lastReadyMs.toFixed(1)} ms`
-                  : "尚无样本"}
-                {diagnosticsInfo?.readyFailures ? `（失败 ${diagnosticsInfo.readyFailures} 次）` : ""}
-              </dd>
-            </dl>
-            <p className="settings-note">
-              默认快捷键 {formatShortcut(DEFAULT_HOTKEY, platform)}。数据保存在本机，插件按需启动。
-            </p>
-          </section>
+          <AboutPage
+            platform={platform}
+            diagnosticsInfo={diagnosticsInfo}
+            defaultHotkey={DEFAULT_HOTKEY}
+          />
         ) : null}
       </div>
     </div>

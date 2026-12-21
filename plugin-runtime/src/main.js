@@ -5,7 +5,7 @@ import * as JSXRuntime from "react/jsx-runtime";
 
 import { NavigationRoot } from "./api.js";
 import * as raycastApi from "./api.js";
-import { rejectAll, send, setCurrentSession, settle } from "./host.js";
+import { SessionStoppedError, rejectAll, send, setCurrentSession, settle } from "./host.js";
 import { createModuleLoader } from "./loader.js";
 import { Surface } from "./reconciler.js";
 
@@ -46,9 +46,14 @@ class Session {
     this.surface = null;
     this.navigation = {};
     this.depth = 1;
+    this.stopped = false;
   }
 
   fail(error) {
+    // A session that was stopped on purpose must not report a failure: the host
+    // already dropped it, and the rejection of its own pending calls is the
+    // expected end of its life.
+    if (this.stopped) return;
     send({ type: "failed", sessionId: this.id, message: describe(error) });
     sessions.delete(this.id);
   }
@@ -70,6 +75,7 @@ class Session {
   }
 
   unmount() {
+    this.stopped = true;
     this.surface?.unmount();
     this.surface = null;
   }
@@ -77,17 +83,29 @@ class Session {
 
 function startSession(message) {
   const { sessionId, entry, mode } = message;
+  // A host message that cannot name a session or an entry is dropped instead of
+  // registering a session under `undefined`, which would report a failure
+  // without a `sessionId` the host could attribute it to.
+  if (typeof sessionId !== "string" || sessionId === "") return;
+  if (typeof entry !== "string" || entry === "") return;
   setCurrentSession(sessionId);
   const session = new Session(sessionId, entry, mode);
   sessions.set(sessionId, session);
   try {
-    const loader = createModuleLoader(entry, shims);
+    const input = message.preferences ?? message.context?.preferences;
+    const preferences = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+    const getPreferenceValues = () => raycastApi.getPreferenceValues(preferences);
+    const loader = createModuleLoader(entry, {
+      ...shims,
+      "@raycast/api": { ...raycastApi, getPreferenceValues },
+    });
     const moduleExports = loader.load(entry);
     const main = moduleExports?.default ?? moduleExports;
     const launchProps = {
       launchType: "userInitiated",
       arguments: {},
       ...(message.context ?? {}),
+      preferences: getPreferenceValues(),
     };
     if (mode === "no-view") {
       if (typeof main !== "function") {
@@ -114,6 +132,10 @@ function startSession(message) {
 function dispatch(message) {
   const session = sessions.get(message.sessionId);
   if (!session?.surface) return;
+  // A malformed host message must not kill the session: the handler signature
+  // is decided by the runtime, so anything but a list of arguments is ignored.
+  if (message.args !== undefined && !Array.isArray(message.args)) return;
+  if (typeof message.handlerId !== "string") return;
   setCurrentSession(message.sessionId);
   try {
     session.surface.dispatch(message.handlerId, message.args ?? []);
@@ -127,7 +149,7 @@ function stopSession(message) {
   if (!session) return;
   session.unmount();
   sessions.delete(message.sessionId);
-  rejectAll("session stopped");
+  rejectAll(message.sessionId, "session stopped");
 }
 
 function popNavigation(message) {
@@ -166,6 +188,10 @@ function handle(message) {
 }
 
 function attributeFailure(error) {
+  // Stopping a session rejects the calls it left open. A plugin that did not
+  // guard its own promise surfaces that as an unhandled rejection, which is the
+  // expected end of a stopped session and never the failure of another one.
+  if (error instanceof SessionStoppedError) return;
   if (sessions.size === 1) {
     const [session] = sessions.values();
     session.fail(error);

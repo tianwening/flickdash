@@ -54,7 +54,7 @@ done
 cleanup
 echo "--- summary ---" >&2
 awk -F'\t' '
-    {
+    $2 ~ /^main=[0-9]+$/ {
         split($2, main, "=")
         if (main[2] != "gone") {
             count++
@@ -63,7 +63,7 @@ awk -F'\t' '
         }
     }
     END {
-        if (count == 0) { print "no samples"; exit }
+        if (count == 0) { print "no samples"; exit 1 }
         printf "samples: %d\nmain rss mean: %.1f MiB\nmain rss peak: %.1f MiB\n",
             count, sum / count / 1024, peak / 1024
     }' "$log" >&2

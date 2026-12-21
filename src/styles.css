@@ -20,13 +20,14 @@
   --c-border: #e1e4ec;
   --c-border-strong: #cfd4e0;
   --c-text: #1c1e24;
-  --c-text-dim: #6b7280;
-  --c-text-faint: #9aa0ad;
-  --c-accent: #2563eb;
+  --c-text-dim: #505969;
+  --c-text-faint: #5e6778;
+  --c-accent: #1d50c6;
+  --c-on-accent: #ffffff;
   --c-selected: #e7eefc;
-  --c-danger: #d64545;
-  --c-success: #1f8a5b;
-  --c-warning: #d9a441;
+  --c-danger: #bf3535;
+  --c-success: #18754c;
+  --c-warning: #ab741d;
   --c-shadow: 20, 26, 45;
 
   /* The scale. */
@@ -55,9 +56,10 @@
     --c-border: #333741;
     --c-border-strong: #454b58;
     --c-text: #eceef4;
-    --c-text-dim: #9aa1b2;
-    --c-text-faint: #6f7787;
-    --c-accent: #6ea0ff;
+    --c-text-dim: #bbc2d1;
+    --c-text-faint: #a3abbc;
+    --c-accent: #79a8ff;
+    --c-on-accent: #131e34;
     --c-selected: #2c3550;
     --c-danger: #ff8f8f;
     --c-success: #7ee0a1;
@@ -78,9 +80,10 @@
   --c-border: #333741;
   --c-border-strong: #454b58;
   --c-text: #eceef4;
-  --c-text-dim: #9aa1b2;
-  --c-text-faint: #6f7787;
-  --c-accent: #6ea0ff;
+  --c-text-dim: #bbc2d1;
+  --c-text-faint: #a3abbc;
+  --c-accent: #79a8ff;
+  --c-on-accent: #131e34;
   --c-selected: #2c3550;
   --c-danger: #ff8f8f;
   --c-success: #7ee0a1;
@@ -94,14 +97,14 @@
  * system material behind the window shows through once.
  */
 :root[data-material="glass"] {
-  --bg: color-mix(in srgb, var(--c-bg) 74%, transparent);
+  --bg: color-mix(in srgb, var(--c-bg) 84%, transparent);
   --bg-elevated: color-mix(in srgb, var(--c-elevated) 62%, transparent);
   --bg-sunken: color-mix(in srgb, var(--c-sunken) 56%, transparent);
   --border: color-mix(in srgb, var(--c-border) 68%, transparent);
   --border-strong: color-mix(in srgb, var(--c-border-strong) 82%, transparent);
   --text: var(--c-text);
-  --text-dim: color-mix(in srgb, var(--c-text-dim) 88%, transparent);
-  --text-faint: color-mix(in srgb, var(--c-text-faint) 82%, transparent);
+  --text-dim: var(--c-text-dim);
+  --text-faint: var(--c-text-faint);
   --accent: var(--c-accent);
   --accent-soft: color-mix(in srgb, var(--c-accent) 14%, transparent);
   --selected: color-mix(in srgb, var(--c-selected) 78%, transparent);
@@ -139,7 +142,7 @@
  * A system that asks for less transparency or a stronger contrast gets the
  * solid surface, even when the glass was chosen.
  */
-@media (prefers-reduced-transparency: reduce) {
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root[data-material="glass"] {
     --bg: var(--c-bg);
     --bg-elevated: var(--c-elevated);
@@ -153,7 +156,7 @@
 }
 
 @media (prefers-contrast: more) {
-  :root {
+  :root[data-material], :root:not([data-material]) {
     --border: var(--c-border-strong);
     --text-dim: var(--c-text);
     --text-faint: var(--c-text-dim);
@@ -228,6 +231,7 @@ input {
 
 .search input::placeholder {
   color: var(--text-faint);
+  opacity: 1;
 }
 
 .crumb {
@@ -580,7 +584,6 @@ input {
 
 .nav-item.active .nav-hint {
   color: var(--accent);
-  opacity: 0.75;
 }
 
 .nav-close {
@@ -656,6 +659,25 @@ input {
   min-height: 28px;
 }
 
+.local-tools fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.local-tools textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  resize: vertical;
+}
+.local-tools summary { cursor: pointer; margin: 12px 0; }
+.local-tools output { display: block; white-space: pre-wrap; }
+.local-tools .button { margin: 4px 4px 4px 0; }
+
 .settings-label {
   color: var(--text-dim);
   min-width: 92px;
@@ -697,7 +719,7 @@ input {
 .button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #ffffff;
+  color: var(--c-on-accent);
 }
 
 .button.primary:disabled {
@@ -767,7 +789,7 @@ input {
 
 .switch.on .switch-knob {
   transform: translateX(14px);
-  background: #ffffff;
+  background: var(--c-on-accent);
 }
 
 .shortcut-display {

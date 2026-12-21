@@ -28,6 +28,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.23"
 
+# The tray icon stays out of the default build. With the feature compiled in,
+# the runtime still needs the stored setting `tray.enabled` to be "true".
+[features]
+tray = ["tauri/tray-icon"]
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = "0.3"

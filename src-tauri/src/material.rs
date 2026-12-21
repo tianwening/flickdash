@@ -75,11 +75,7 @@ pub fn supported() -> bool {
 /// The window is transparent, so in the solid mode the window background is
 /// filled with the given colour. The rounded corners of the panel then show
 /// the same colour instead of the desktop.
-pub fn apply(
-    app: &AppHandle,
-    requested: Material,
-    solid_color: Option<Color>,
-) -> MaterialStatus {
+pub fn apply(app: &AppHandle, requested: Material, solid_color: Option<Color>) -> MaterialStatus {
     let Some(window) = app.get_webview_window("main") else {
         return MaterialStatus {
             requested,
@@ -148,7 +144,12 @@ pub fn panel_background(app: &AppHandle) -> Option<Color> {
         .store
         .lock()
         .ok()
-        .and_then(|store| store.get_setting(crate::state::THEME_SETTING).ok().flatten())
+        .and_then(|store| {
+            store
+                .get_setting(crate::state::THEME_SETTING)
+                .ok()
+                .flatten()
+        })
         .unwrap_or_else(|| "auto".to_string());
     let dark = match theme.as_str() {
         "dark" => true,

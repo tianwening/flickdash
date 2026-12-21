@@ -3,6 +3,8 @@ name: CI
 on:
   workflow_dispatch:
   pull_request:
+  push:
+    branches: [main]
 
 jobs:
   macos:
@@ -15,6 +17,11 @@ jobs:
           # imports `settings.ts`), which needs Node's built-in type stripping.
           node-version: 24
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check Rust formatting
+        working-directory: src-tauri
+        run: cargo fmt --all -- --check
       - name: Install dependencies
         run: |
           npm install
@@ -28,20 +35,39 @@ jobs:
           npm run typecheck
           npm run build
           npm test
+      - name: Static consistency checks
+        run: |
+          node scripts/check-ipc.mjs
+          node scripts/contrast-check.mjs
       - name: Rust checks
         working-directory: src-tauri
         run: |
           cargo test --workspace
           cargo clippy --workspace --all-targets -- -D warnings
+      - name: Release performance budget
+        working-directory: src-tauri
+        run: cargo test --release -p flickdash-core -- --nocapture --test-threads=1
       - name: Windows platform layer type check
         working-directory: src-tauri
         run: |
           rustup target add x86_64-pc-windows-msvc
           cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc -- -D warnings
+      - name: Check all Windows platform targets offline
+        working-directory: src-tauri
+        run: cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings
+      - name: Plugin runtime unit tests
+        run: node --test plugin-runtime/test/*.test.mjs
       - name: Plugin runtime smoke test
         run: node plugin-runtime/test/smoke.mjs
+      - name: Latency counter self test
+        run: bash scripts/latency-run.sh --self-test
       - name: Build Tauri bundle (macOS)
         run: npm run app:build
+      - name: Sample hidden app memory for one minute
+        timeout-minutes: 3
+        run: |
+          unset FLICKDASH_SHOW_ON_START FLICKDASH_TEST_TRIGGER FLICKDASH_SELFTEST
+          bash scripts/residency-run.sh 1
       - name: Record macOS bundle size
         shell: bash
         run: |
@@ -80,6 +106,15 @@ jobs:
           limit=$((15 * 1024 * 1024))
           echo "$dmg is $size bytes (budget $limit)"
           test "$size" -le "$limit"
+      - name: Collect performance and size report
+        # The release performance budget step above already ran the timing
+        # tests, so the report only collects the bundle sizes here.
+        run: bash scripts/perf-report.sh --skip-build --skip-perf --out perf-report.md
+      - name: Upload performance report
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-perf-report
+          path: perf-report.md
 
   windows:
     runs-on: windows-latest
@@ -102,11 +137,20 @@ jobs:
           npm run typecheck
           npm run build
           npm test
+      - name: Check IPC consistency
+        run: node scripts/check-ipc.mjs
+      - name: Check color contrast
+        run: node scripts/contrast-check.mjs
       - name: Rust checks
         working-directory: src-tauri
         run: |
           cargo test --workspace
           cargo clippy --workspace --all-targets -- -D warnings
+      - name: Release performance budget
+        working-directory: src-tauri
+        run: cargo test --release -p flickdash-core -- --nocapture --test-threads=1
+      - name: Plugin runtime unit tests
+        run: node --test plugin-runtime/test/*.test.mjs
       - name: Plugin runtime smoke test
         run: node plugin-runtime/test/smoke.mjs
       - name: Build Tauri bundles (Windows)

@@ -56,7 +56,12 @@ mod tests {
 
     #[test]
     fn clearing_the_history_does_not_write_itself_back() {
-        assert!(!should_record("builtin", CLEAR_HISTORY_COMMAND, "clear", true));
+        assert!(!should_record(
+            "builtin",
+            CLEAR_HISTORY_COMMAND,
+            "clear",
+            true
+        ));
     }
 
     #[test]

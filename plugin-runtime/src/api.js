@@ -85,17 +85,45 @@ function emptyView(type) {
   };
 }
 
-function List(props) {
+function collection(type, props) {
   const rest = omit(props, ["children", "actions", "searchBarAccessory"]);
   if (rest.filtering === undefined) rest.filtering = props.onSearchTextChange === undefined;
   return h(
-    "List",
+    type,
     rest,
     slot("actions", props.actions),
     slot("searchBarAccessory", props.searchBarAccessory),
     props.children,
   );
 }
+
+function dropdown(type) {
+  return Object.assign(section(type), {
+    Item: section(`${type}.Item`),
+    Section: section(`${type}.Section`),
+  });
+}
+
+const List = (props) => collection("List", props);
+List.Dropdown = dropdown("List.Dropdown");
+
+export const Grid = (props) => collection("Grid", props);
+Grid.Item = emptyView("Grid.Item");
+Grid.Section = section("Grid.Section");
+Grid.EmptyView = emptyView("Grid.EmptyView");
+Grid.Dropdown = dropdown("Grid.Dropdown");
+
+export const Form = emptyView("Form");
+for (const name of ["TextField", "PasswordField", "TextArea", "Checkbox", "DatePicker",
+  "FilePicker", "Separator", "Description"]) {
+  Form[name] = function Field(props) {
+    return h(`Form.${name}`, omit(props, ["children", "accessory"]),
+      slot("accessory", props.accessory), props.children);
+  };
+}
+Form.Dropdown = dropdown("Form.Dropdown");
+Form.TagPicker = section("Form.TagPicker");
+Form.TagPicker.Item = section("Form.TagPicker.Item");
 
 function ListItem(props) {
   return h(
@@ -111,15 +139,33 @@ List.Item = ListItem;
 List.Section = section("List.Section");
 List.EmptyView = emptyView("List.EmptyView");
 
-function Detail(props) {
+function detail(type, props) {
   return h(
-    "Detail",
+    type,
     omit(props, ["children", "actions", "metadata"]),
     slot("actions", props.actions),
     slot("metadata", props.metadata),
     props.children,
   );
 }
+
+const Detail = (props) => detail("Detail", props);
+List.Item.Detail = (props) => detail("List.Item.Detail", props);
+Detail.Metadata = section("Detail.Metadata");
+List.Item.Detail.Metadata = Detail.Metadata;
+for (const name of ["Label", "Link", "Separator", "TagList"]) {
+  Detail.Metadata[name] = section(`Detail.Metadata.${name}`);
+}
+Detail.Metadata.TagList.Item = section("Detail.Metadata.TagList.Item");
+
+function link(type) {
+  return function Link({ target, href, ...props }) {
+    const url = target ?? href;
+    return h(type, { ...props, target: url, onOpen: url ? () => open(url) : undefined });
+  };
+}
+Form.LinkAccessory = link("Form.LinkAccessory");
+Detail.Metadata.Link = link("Detail.Metadata.Link");
 
 function ActionPanel(props) {
   return h("ActionPanel", omit(props, ["children"]), props.children);
@@ -140,6 +186,13 @@ function convenience(displayName, build) {
   Component.displayName = displayName;
   return Component;
 }
+
+Action.SubmitForm = convenience("Action.SubmitForm", ({ onSubmit, ...props }) => ({
+  ...props,
+  title: props.title ?? "Submit",
+  onAction: onSubmit,
+  submitForm: true,
+}));
 
 Action.CopyToClipboard = convenience("Action.CopyToClipboard", (props) => ({
   title: props.title ?? "Copy to Clipboard",
@@ -243,8 +296,8 @@ export async function closeMainWindow() {
   await hostCall("System", "closeMainWindow", []);
 }
 
-export function getPreferenceValues() {
-  return {};
+export function getPreferenceValues(preferences = {}) {
+  return structuredClone(preferences);
 }
 
 export { List, Detail, ActionPanel, Action };

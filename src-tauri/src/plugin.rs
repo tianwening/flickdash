@@ -2,11 +2,93 @@ use std::sync::Arc;
 
 use flickdash_core::capabilities::{self, Capability};
 use flickdash_core::host::MessageSink;
+use flickdash_core::model::CommandPayload;
+use flickdash_core::open_target;
 use flickdash_core::protocol::RuntimeMessage;
+use flickdash_core::registry::{Plugin, Registry};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::AppState;
+
+#[tauri::command]
+pub fn list_plugins(app: AppHandle) -> Result<Vec<Plugin>, String> {
+    let state = app.state::<AppState>();
+    let store = state.store.lock().map_err(|_| "store is poisoned")?;
+    store.plugins().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn install_plugin(app: AppHandle, source: String) -> Result<Plugin, String> {
+    tauri::async_runtime::spawn_blocking(move || install_local(app, source))
+        .await
+        .map_err(|_| "安装任务失败")?
+}
+
+pub(crate) fn install_local(app: AppHandle, source: String) -> Result<Plugin, String> {
+    if !std::path::Path::new(&source).is_absolute()
+        || source.starts_with("//")
+        || source.starts_with(r"\\")
+    {
+        return Err("需要本地绝对路径".into());
+    }
+    let state = app.state::<AppState>();
+    let store = state.store.lock().map_err(|_| "store is poisoned")?;
+    let registry = Registry {
+        store: &store,
+        data: &state.data_dir,
+    };
+    let plugin = registry
+        .install(std::path::Path::new(&source))
+        .map_err(|error| error.to_string())?;
+    drop(store);
+    refresh_plugin(&app, &plugin.id, Some(false))?;
+    Ok(plugin)
+}
+
+#[tauri::command]
+pub fn set_plugin_enabled(app: AppHandle, id: String, enabled: bool) -> Result<(), String> {
+    refresh_plugin(&app, &id, Some(enabled))
+}
+
+#[tauri::command]
+pub fn uninstall_plugin(app: AppHandle, id: String) -> Result<(), String> {
+    refresh_plugin(&app, &id, None)
+}
+
+fn refresh_plugin(app: &AppHandle, id: &str, enabled: Option<bool>) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let store = state.store.lock().map_err(|_| "store is poisoned")?;
+    let registry = Registry {
+        store: &store,
+        data: &state.data_dir,
+    };
+    let aliases = store.aliases().map_err(|error| error.to_string())?;
+    let mut index = state.index.write().map_err(|_| "index is poisoned")?;
+    match enabled {
+        Some(value) => registry.set_enabled(id, value),
+        None => registry.uninstall(id),
+    }
+    .map_err(|error| error.to_string())?;
+    let mut commands = index.commands().iter().filter(|command| {
+        !matches!(&command.payload, CommandPayload::Plugin { extension, .. } if extension.eq_ignore_ascii_case(id))
+    }).cloned().collect::<Vec<_>>();
+    if enabled == Some(true) {
+        commands.extend(registry.commands().map_err(|error| error.to_string())?.into_iter().filter(|command| {
+            matches!(&command.payload, CommandPayload::Plugin { extension, .. } if extension == id)
+        }));
+    } else {
+        state.plugin_host.stop_extension(id);
+    }
+    index.replace(commands);
+    index.set_aliases(&crate::state::alias_map(&aliases));
+    let count = index.len();
+    drop(index);
+    drop(store);
+    state.icon_cache.invalidate();
+    let _ = app.emit("launcher://index-updated", count);
+    Ok(())
+}
 
 fn debug_enabled() -> bool {
     std::env::var_os("FLICKDASH_DEBUG").is_some()
@@ -62,9 +144,12 @@ pub fn handle_message(app: &AppHandle, message: RuntimeMessage) {
     let state = app.state::<AppState>();
     match message {
         RuntimeMessage::Ready { node_version } => {
-            log_line("info", &format!("plugin runtime ready on node {node_version}"));
+            log_line(
+                "info",
+                &format!("plugin runtime ready on node {node_version}"),
+            );
         }
-        RuntimeMessage::Log { level, message } => log_line(&level, &message),
+        RuntimeMessage::Log { .. } => log_line("debug", "plugin log received"),
         RuntimeMessage::Render { session_id, tree } => {
             // A tree of an older session must not replace the tree of the
             // session the user is looking at.
@@ -138,7 +223,13 @@ fn execute(
         }
         Capability::OpenTarget => {
             let target = string_argument(args, "target")?;
-            flickdash_platform::open_target(&target).map_err(|error| error.to_string())?;
+            // The target is checked again right before it is handed to the
+            // system, so a value that got past the runtime boundary can never
+            // reach the opener.
+            open_target::open_validated(&target, |value| {
+                flickdash_platform::open_target(value).map_err(|error| error.to_string())
+            })
+            .map_err(|error| error.to_string())?;
             Ok(Value::Null)
         }
         Capability::ShowToast => {
@@ -172,6 +263,7 @@ fn execute(
         | Capability::StorageSet
         | Capability::StorageRemove
         | Capability::StorageAll => {
+            let _guard = state.index.read().map_err(|_| "index is poisoned")?;
             let extension = state
                 .plugin_host
                 .session_extension(session_id)
@@ -212,13 +304,8 @@ fn execute(
             }
         }
         Capability::Log => {
-            let message = string_argument(args, "message")?;
-            let level = args
-                .first()
-                .and_then(|value| value.get("level"))
-                .and_then(|value| value.as_str())
-                .unwrap_or("info");
-            log_line(level, &message);
+            string_argument(args, "message")?;
+            log_line("debug", "plugin log received");
             Ok(Value::Null)
         }
     }
@@ -248,7 +335,7 @@ fn handle_host_call(
             let _ = state.plugin_host.respond(call_id, true, Some(value), None);
         }
         Err(error) => {
-            log_line("debug", &format!("host call {api}.{method} failed: {error}"));
+            log_line("debug", "host call failed");
             let _ = state.plugin_host.respond(call_id, false, None, Some(error));
         }
     }

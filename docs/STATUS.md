@@ -1,8 +1,38 @@
 # 开发进度
 
-最后更新：M1.1 收尾（见第 11.8 节）。交接见第 10 节。历史验收结论以本次复核为准。
+最后更新于 2026-12-21 夜批次之后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
 
 ## 迭代记录
+
+**2026-12-21 优先级更新**。下一轮先做剪贴板历史、文件搜索、Raycast 插件兼容和 Raycast 数据导入，分工与验收见 [开发交接第 3 节](HANDOFF_2026-12-21.md)。Tinycast 只读对照见 [TINYCAST_COMPATIBILITY.md](TINYCAST_COMPATIBILITY.md)，导入范围见 [RAYCAST_IMPORT.md](RAYCAST_IMPORT.md)。下方 C7/C8 优先的建议已调整。
+
+### 2026-12-21 提交前复验
+
+提交固化前在 macOS（arm64）复跑 `AGENTS.md` 要求的四项检查，全部通过。
+
+- **已通过**。`cargo test --workspace` 372 项（app 45、core 251、platform 76）；`cargo clippy --workspace --all-targets -- -D warnings` 无警告；`npm run typecheck`；隔离目录 `vite build`（未清空既有 `dist`，产物 279.46 kB / gzip 87.68 kB）；`npm test` 130 项；`node --test plugin-runtime/test/` 45 项；`npm run check:ipc` 43/43；`npm run check:contrast` 77/77；`git diff --check` 无空白错误；Homebrew `rustfmt --edition 2021 --check` 干净。
+- **失败与复验**。`cargo test --workspace` 并行执行时 `generic_pinyin_search_budget` 失败一次（中位 54.45 ms、P95 84.67 ms，Debug 预算 80 ms）。单独以 `--test-threads=1` 复跑通过，串行全量复跑 372 项亦全通过。与「夜批次后续」记录的 Debug 计时波动同类，未改阈值。
+- **提交前安全核查**。未跟踪项全为仓库内源码、测试与夹具文本，最大单文件 `src-tauri/crates/core/src/index/pinyin_table.rs` 229 KB。无密钥、无真实剪贴板或用户数据；`/Users/jerry` 仅出现在文档路径说明与 `src-tauri/src/node.rs:392` 单测夹具中。`src-tauri/target/`（21 GB）与本轮隔离构建输出 `target-verify/dist/` 均被 `.gitignore` 覆盖。无新增第三方依赖，`docs/THIRD_PARTY.md` 无需更新。
+- **待验**。两端 GUI、真实物理热键、输入法、焦点还原、Windows 真机与安装包、远端 CI 仍未验证，与既有待验项一致。
+
+### 2026-12-21 夜批次后续 · 本地集成
+
+隐藏驻留脚本复测通过。Debug 一分钟 2 个样本，峰值 111.1 MiB，均无子进程。含启动瞬间样本，不作稳态对比。
+
+- **F1–F4 代码完成**。通用设置接入手动内存历史、片段增改删与关键词展开、仅注入目录清单的文件搜索、默认关闭的模拟布局。没有新增系统剪贴板监听、用户目录扫描或窗口移动。实际环境变量及 13 个新增命令见 README。
+- **C6 代码完成**。schema v4 注册表，目录、ZIP、tar.gz 本地安装，安装后禁用。显式启用才进入索引，启动前复验，禁用停止对应会话。卸载隔离归档插件与存储并清除偏好。暂存与归档保留在本机。隐藏 Debug 自检在独立目录完成片段、光标、内存历史、安装、启用、列表渲染、动作、no-view、存储与卸载，`SELFTEST OK`、退出 0。
+- **C1–C4 代码完成（最小兼容范围）**。Form 提交、Grid、详情与元数据槽位，扩展偏好验证和会话注入。FilePicker 只提供文件名，Grid 图像和 Markdown 以基础文本展示。拒绝密码偏好，凭证库接入待做。
+- **D6、D3 代码完成**。核实 core 位置已回映原文，前端过滤越界值，新增全角、分隔符与截断回归。设置拆成六页与共用控件。
+- **E2、E3、E7 本地通过**。CI 加入运行时单测、Release 预算、Windows 全目标检查、隐藏驻留与格式检查。修正驻留样本计数。使用 Homebrew `rustfmt --edition 2021` 格式化并检查，README、验收与任务清单同步。
+- **已通过**。工作区 372 项（app 45、core 251、platform 76），工作区全目标 Clippy、Windows 平台目标普通及全目标 Clippy，前端 130 项、类型检查与隔离构建，运行时构建、45 项单测及冒烟，IPC 43/43、对比度、延迟计数自检、YAML 解析及 `git diff --check`。Release core 251 项通过，万条命令 / 空查询 / 通用拼音 / 混合拼音 / 文件搜索 P95 分别为 9.22 / 6.04 / 9.43 / 8.24 / 11.23 ms。主要日志在 `src-tauri/target/after21/`。
+- **失败与复验**。并发开发中模块未就绪及 Debug 计时波动，集成后默认并行复测通过。自检使用超出 app 最低 Rust 版本的 API，已修复并通过 Clippy。
+- **待验与下一步**。两端 GUI、热键、输入法、焦点、真实插件、Windows 原生运行、安装包与远端 CI 均待验。下一步补 C7/C8 兼容夹具和进程恢复测试。本轮未提交、推送或创建分支。
+
+2026-12-21 夜（并发批次，主控集成）。P0：B6 图标缓存失效落地——Rust 侧 `IconCache` 增加代际，`rebuild_index` 发布新索引后整体失效并唤醒在途等待者，`command_icon` 按发起代际存结果、被 rescan 唤醒时重试一次；前端以图标纪元配套（`launcher://index-updated` → bump → 清空旧图标、旧纪元回包不落地）。D2 完成：`useLauncher` 抽出 `searchGuards.ts`/`toasts.ts`/`ready.ts` 纯逻辑并补 39 项单测，修复迟到失败覆盖新结果、迟到空结果清列表、隐藏后再呼出展示旧快照、隐藏期插件树漏渲染、双击 Enter 重复执行、点击行被替换后仍执行、插件子搜索乱序、toast 无上限八类缺陷。通用拼音覆盖 GB2312 全部 6763 汉字（Unihan 派生表，多音字取前 3 读音、51 个精调名保持优先），10k 万条 P95 10.7 ms 无回退。P1：Windows 平台层 B2/B3——`.lnk` 纯 Rust 解析（含 RDL/环境块/畸形输入 400 例模糊）、自写 PNG 编码器与 64×64 图标提取、前台进程名与 `activate_self`（均为 Windows 目标 clippy 编译验证，实机待验）；E6 托盘菜单模型 + `tray` feature（默认双关闭：feature 未编译且 `tray.enabled` 默认 false，未显示图标）；插件动作面板 `pluginActions.ts` 状态机 + `PluginView` ⌘K/Ctrl+K 键盘导航，`App.tsx`/`useLauncher.ts` 已接线 `treeGeneration`；C5 运行时动作/导航 40 用例并修复跨会话误伤、stop 后空树推送、非活动屏动作可派发三处真实缺陷。P2：F1 剪贴板历史、F2 文本片段、F3 文件搜索、F4 窗口布局四个 core 模型全部落地（93 项单测，schema v2→v3 迁移含数据保留回归；全程合成数据，未触碰真实剪贴板/目录/窗口）。自动验收：Rust 工作区 356 项（app 41、core 239、platform 76）、工作区与 Windows 目标 Clippy、npm test 124 项、runtime 测试 40 项、类型检查、前端隔离构建、IPC 30/30、对比度 310/310、`latency-run.sh --self-test`、Release 打包（App 4.52 MiB、DMG 2.50 MiB）与隔离数据目录端到端自检全部通过。Release 万条中位 8.11 / P95 10.72 ms，通用拼音混合 10k P95 11.29 ms，文件搜索 10k P95 10.56 ms，空查询 P95 3.56 ms。实机 GUI、输入法、Windows 真机、托盘实机行为待验。工作区未提交。
+
+2026-12-20 夜第二批，A2 设置校验、B5 常用名称子集、精确匹配排序、D4 配色已实现。搜索每次只预处理一次查询，构建及更新索引时为 51 个常用中文应用名生成全拼和首字母。测试夹具沿用仓库内保留策略。并发计时期间旧 Debug 搜索用例失败一次，三个计时用例改为互斥后保留原阈值复测通过。macOS Rust 185 项、前端 47 项、类型检查、前端隔离构建、工作区与 Windows 平台目标 Clippy、IPC 检查均通过。Release 30 次万条搜索 P95 7.69 ms，空查询 4.67 ms，含千条中文的混合拼音 5.53 ms。静态对比度 310/310 通过。GUI、Windows 实机、安装包待验。下一轮先做 B6、D2。
+
+2026-12-20 夜，首批并发修改未提交。A1、A3–A5、B1、B4、D1、D5、E8 已有实现。代理报告 macOS Rust 179 项、前端 47 项、类型检查、前端构建、Windows 平台目标 Clippy 通过。调整测试目录后复跑 Node 解析、存储、迁移及工作区 Clippy 通过。D4 仍有 77 个已知对比度问题。E1/E2 仅本地检查 YAML，E5 仅验证已有产物体积。Windows 实机、完整性能报告及远端 CI 待验。下一步先审查工作区和 A2。执行偏差包括仓库外临时文件、删除空目录，已停止派发并修正新增测试目录策略。
 
 | 日期 | 内容 | 状态 |
 | --- | --- | --- |
@@ -411,6 +441,8 @@ bash scripts/latency-run.sh 30                # 默认用 Debug，可用 FLICKDA
 2. 有 Windows 环境时跑平台层 clippy 与 NSIS/MSI 构建，做一次实机交互与 Acrylic 对照。
 3. 视需要补测：面板可见时 RSS、连续搜索、插件运行→退出一分钟的 RSS/进程树、动态拖动/滚动录证。
 4. 收集 3～5 个可信 Raycast 插件做兼容验证（M1.1 之后仍属 M1 范围，不进入 M2）。
+
+无需人工在场的机器可执行任务另列在 [机器可执行任务清单](NEXT_TASKS.md)：安全收紧（插件 `System.open`、设置白名单、Node 解析、插件存储配额、schema 迁移）、平台层可单测部分（Windows 路径/`.lnk`/焦点、macOS 本地化名、拼音匹配、图标缓存失效）、插件运行时补全（Form/Grid、偏好、动作单测、安装启用卸载、兼容夹具）、前端质量（`pluginTree` 与 `useLauncher` 纯逻辑单测、SettingsView 拆分、对比度检查）、工程化（CI 触发器与检查步骤、rustfmt、真图标、性能报告、托盘代码、IPC 一致性）与 M2 前置建模。
 
 ### 11.7 动态 Space 守卫与真实一轮计数（本轮追加）
 

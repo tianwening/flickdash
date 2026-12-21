@@ -1,3 +1,9 @@
+mod focus;
+mod icon;
+mod lnk;
+mod paths;
+mod png;
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -5,15 +11,45 @@ pub use macos::{place_on_builtin, preview_builtin};
 #[cfg(target_os = "windows")]
 mod windows;
 
+pub use paths::{
+    clean_display_name, depth_allowed, is_shortcut_file_name, is_within_max_depth, is_within_scope,
+    normalize_windows_path, normalized_key, paths_equal, scope_relative_depth,
+    shortcut_display_name, start_menu_scopes, NormalizedPath, PathPrefix, MAX_SCOPE_DEPTH,
+    START_MENU_ENV_KEYS, START_MENU_PROGRAMS,
+};
+
+pub use icon::{
+    icon_bitmaps_to_release, icon_destination, icon_natural_size, DibLayout, TARGET_SIZE,
+};
+
+pub use focus::{
+    choose_own_window, classify_window, focus_restore_window, friendly_process_name,
+    needs_input_attach, process_display_name, show_action, window_handle_from_id, ShowAction,
+    WindowChoice, WindowInfo, MAX_OWNER_HOPS,
+};
+
+pub use lnk::{
+    describe_shortcut, display_title, expand_environment, file_name, is_absolute_path,
+    join_windows_path, parent_directory, parse_shortcut, read_shortcut_bytes, scan_shortcuts,
+    search_keywords, Environment, IconSource, LocalFileSystem, ScanEntry, ScannedShortcut,
+    ShortcutFileSystem, ShortcutInfo, MAX_LNK_BYTES,
+};
+
+pub use png::{dib_to_rgba, encode_rgba, png_size};
+
+/// Width and height, in pixels, of the icon PNGs this crate returns. Both
+/// platforms render to this size so the front end can trust the shape.
+pub const ICON_SIZE: u32 = 64;
+
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod unsupported;
 
 #[cfg(target_os = "macos")]
 use macos as imp;
-#[cfg(target_os = "windows")]
-use windows as imp;
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use unsupported as imp;
+#[cfg(target_os = "windows")]
+use windows as imp;
 
 use std::path::PathBuf;
 

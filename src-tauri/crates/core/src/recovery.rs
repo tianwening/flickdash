@@ -65,11 +65,9 @@ fn sidecar(path: &Path, suffix: &str) -> PathBuf {
 fn backup_files(path: &Path, stamp: u64) -> Result<PathBuf, StoreError> {
     let backup = path.with_extension(format!("backup-{stamp}"));
     let mut copied = false;
-    for suffix in std::iter::once(String::new()).chain(
-        SIDECARS
-            .iter()
-            .map(|value| value.to_string()),
-    ) {
+    for suffix in
+        std::iter::once(String::new()).chain(SIDECARS.iter().map(|value| value.to_string()))
+    {
         let source = if suffix.is_empty() {
             path.to_path_buf()
         } else {
@@ -85,8 +83,12 @@ fn backup_files(path: &Path, stamp: u64) -> Result<PathBuf, StoreError> {
         };
         std::fs::copy(&source, &target)
             .map_err(|error| StoreError::BackupFailed(format!("{}: {error}", target.display())))?;
-        let source_size = std::fs::metadata(&source).map(|meta| meta.len()).unwrap_or(0);
-        let target_size = std::fs::metadata(&target).map(|meta| meta.len()).unwrap_or(0);
+        let source_size = std::fs::metadata(&source)
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+        let target_size = std::fs::metadata(&target)
+            .map(|meta| meta.len())
+            .unwrap_or(0);
         if source_size != target_size {
             return Err(StoreError::BackupFailed(format!(
                 "{}: the copy is incomplete",
@@ -109,11 +111,9 @@ fn backup_files(path: &Path, stamp: u64) -> Result<PathBuf, StoreError> {
 /// places.
 fn move_aside(path: &Path, stamp: u64) -> Result<(), StoreError> {
     let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-    for suffix in std::iter::once(String::new()).chain(
-        SIDECARS
-            .iter()
-            .map(|value| value.to_string()),
-    ) {
+    for suffix in
+        std::iter::once(String::new()).chain(SIDECARS.iter().map(|value| value.to_string()))
+    {
         let source = if suffix.is_empty() {
             path.to_path_buf()
         } else {
@@ -152,16 +152,18 @@ mod tests {
 
     #[test]
     fn a_healthy_database_is_opened_as_it_is() {
-        let directory = tempfile::tempdir().expect("tempdir");
+        let directory = crate::fixture_dir();
         let path = directory.path().join("flickdash.sqlite3");
         let (store, outcome) = open_recovering(&path).expect("open");
         assert_eq!(outcome, OpenOutcome::Opened);
-        store.set_setting("hotkey", "ctrl+alt+space").expect("write");
+        store
+            .set_setting("hotkey", "ctrl+alt+space")
+            .expect("write");
     }
 
     #[test]
     fn a_corrupt_database_is_backed_up_and_replaced() {
-        let directory = tempfile::tempdir().expect("tempdir");
+        let directory = crate::fixture_dir();
         let path = directory.path().join("flickdash.sqlite3");
         let original = b"this is not a sqlite database at all";
         std::fs::write(&path, original).expect("write");
@@ -176,11 +178,11 @@ mod tests {
             original.to_vec(),
             "the backup has to hold the original bytes"
         );
-        assert!(!path
-            .to_string_lossy()
-            .contains("corrupt-"));
+        assert!(!path.to_string_lossy().contains("corrupt-"));
         // The new database works.
-        store.set_setting("hotkey", "ctrl+alt+space").expect("write");
+        store
+            .set_setting("hotkey", "ctrl+alt+space")
+            .expect("write");
         assert_eq!(
             store.get_setting("hotkey").expect("read"),
             Some("ctrl+alt+space".to_string())
@@ -189,11 +191,13 @@ mod tests {
 
     #[test]
     fn a_read_only_database_is_left_alone() {
-        let directory = tempfile::tempdir().expect("tempdir");
+        let directory = crate::fixture_dir();
         let path = directory.path().join("flickdash.sqlite3");
         {
             let store = Store::open(&path).expect("open");
-            store.set_setting("hotkey", "ctrl+alt+space").expect("write");
+            store
+                .set_setting("hotkey", "ctrl+alt+space")
+                .expect("write");
         }
         let mut permissions = std::fs::metadata(&path).expect("metadata").permissions();
         #[allow(clippy::permissions_set_readonly_false)]
@@ -230,7 +234,7 @@ mod tests {
 
     #[test]
     fn a_failed_migration_is_left_alone() {
-        let directory = tempfile::tempdir().expect("tempdir");
+        let directory = crate::fixture_dir();
         let path = directory.path().join("flickdash.sqlite3");
         {
             // An index with the same name as one of the tables makes the

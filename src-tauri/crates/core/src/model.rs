@@ -87,7 +87,11 @@ pub struct Command {
 }
 
 impl Command {
-    pub fn app(path: impl Into<String>, bundle_id: Option<String>, title: impl Into<String>) -> Self {
+    pub fn app(
+        path: impl Into<String>,
+        bundle_id: Option<String>,
+        title: impl Into<String>,
+    ) -> Self {
         let path = path.into();
         let id = match &bundle_id {
             Some(bundle) => format!("app:{bundle}"),

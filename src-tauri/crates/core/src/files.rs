@@ -1,0 +1,1083 @@
+//! File search model (M2 preparation).
+//!
+//! The scanner never touches the file system. It walks a *listing* the caller
+//! injected — a map from a directory to the children the platform layer
+//! reported — so the rules (depth, hidden files, ignored names, cycle guard,
+//! entry bound) can be tested without scanning a real user directory.
+
+use std::collections::BTreeMap;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::fuzzy::{self, MatchScore, Sensitivity};
+
+/// How deep the walker descends below a root. Depth 0 keeps the root's own
+/// children, depth 1 adds their children, and so on.
+pub const DEFAULT_MAX_DEPTH: usize = 6;
+/// How many entries one scan collects at most. A user directory can hold far
+/// more, and the panel never shows more than a screenful.
+pub const DEFAULT_MAX_ENTRIES: usize = 20_000;
+/// Directory names that are never worth walking into: they are build output or
+/// caches, huge, and full of files nobody launches.
+pub const IGNORED_DIRECTORY_NAMES: &[&str] = &[
+    ".git",
+    ".hg",
+    ".svn",
+    "node_modules",
+    "target",
+    "build",
+    "dist",
+    ".gradle",
+    ".idea",
+    ".vscode",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".cache",
+    ".Trash",
+    "Library",
+];
+
+/// One child of a directory, as the platform layer reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedChild {
+    pub name: String,
+    pub is_dir: bool,
+    /// Size in bytes. `None` when the platform did not report one, which is
+    /// normal for a directory.
+    pub size: Option<u64>,
+    /// Modification time as a Unix timestamp. `None` when unknown.
+    pub modified: Option<i64>,
+}
+
+impl ListedChild {
+    pub fn file(name: impl Into<String>, size: u64, modified: i64) -> Self {
+        ListedChild {
+            name: name.into(),
+            is_dir: false,
+            size: Some(size),
+            modified: Some(modified),
+        }
+    }
+
+    pub fn directory(name: impl Into<String>, modified: i64) -> Self {
+        ListedChild {
+            name: name.into(),
+            is_dir: true,
+            size: None,
+            modified: Some(modified),
+        }
+    }
+}
+
+/// The injected file system: a directory and the children it holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DirectoryListings {
+    children: BTreeMap<PathBuf, Vec<ListedChild>>,
+}
+
+impl DirectoryListings {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds one directory listing. Children of a directory that is not in the
+    /// map are simply unknown, which is how the walker stops descending.
+    pub fn insert(&mut self, directory: impl Into<PathBuf>, children: Vec<ListedChild>) {
+        let directory = normalize(directory.into());
+        self.children.insert(directory, children);
+    }
+
+    pub fn children(&self, directory: &Path) -> Option<&[ListedChild]> {
+        self.children
+            .get(&normalize(directory.to_path_buf()))
+            .map(Vec::as_slice)
+    }
+
+    pub fn roots(&self) -> Vec<&PathBuf> {
+        self.children.keys().collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.children.is_empty()
+    }
+}
+
+/// A file or directory the search can return.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEntry {
+    /// The display name: the last path component.
+    pub name: String,
+    pub path: PathBuf,
+    pub is_dir: bool,
+    pub size: Option<u64>,
+    pub modified: Option<i64>,
+    /// How many path components the entry sits below its root. A shallow hit
+    /// is usually the one the user means.
+    pub depth: usize,
+}
+
+impl FileEntry {
+    /// The display text for a row: the name, plus the shortened path when it
+    /// adds information.
+    pub fn subtitle(&self, max_width: usize) -> String {
+        let parent = self
+            .path
+            .parent()
+            .map(|value| value.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if parent.is_empty() {
+            return String::new();
+        }
+        shorten_path(&parent, max_width)
+    }
+}
+
+/// What a scan walks and how far.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanOptions {
+    /// The directories to search. They are injected; the model never derives
+    /// them from the environment.
+    pub roots: Vec<PathBuf>,
+    pub max_depth: usize,
+    /// Whether names starting with `.` are collected. They are still never
+    /// walked into when they are directories in `IGNORED_DIRECTORY_NAMES`.
+    pub include_hidden: bool,
+    pub max_entries: usize,
+}
+
+impl Default for ScanOptions {
+    fn default() -> Self {
+        ScanOptions {
+            roots: Vec::new(),
+            max_depth: DEFAULT_MAX_DEPTH,
+            include_hidden: false,
+            max_entries: DEFAULT_MAX_ENTRIES,
+        }
+    }
+}
+
+impl ScanOptions {
+    pub fn with_roots(roots: Vec<PathBuf>) -> Self {
+        ScanOptions {
+            roots,
+            ..Self::default()
+        }
+    }
+}
+
+/// Removes a trailing separator and collapses an empty path, so a root written
+/// as `/Users/jerry/` and one written as `/Users/jerry` are the same key.
+pub fn normalize(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy().to_string();
+    let trimmed = text.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return PathBuf::from(if text.starts_with('\\') { "\\" } else { "/" });
+    }
+    // A bare drive letter means "the current directory on C:", not its root,
+    // so the separator has to stay: `C:\` and `C:` are different places.
+    if trimmed.len() == 2 && trimmed.ends_with(':') && text != trimmed {
+        return PathBuf::from(text);
+    }
+    PathBuf::from(trimmed)
+}
+
+/// The path separator a display path uses. Windows style wins when the path
+/// has no forward slash, so a UNC path is not mixed with `/`.
+fn separator_of(path: &str) -> char {
+    if path.contains('\\') && !path.contains('/') {
+        '\\'
+    } else {
+        '/'
+    }
+}
+
+/// Shortens a value to `max_width` characters by dropping characters from the
+/// middle, keeping the head and the tail. The tail is what identifies a file
+/// (the extension), the head is what identifies the folder.
+pub fn elide_middle(value: &str, max_width: usize) -> String {
+    if max_width == 0 {
+        return String::new();
+    }
+    let characters: Vec<char> = value.chars().collect();
+    if characters.len() <= max_width {
+        return value.to_string();
+    }
+    if max_width == 1 {
+        return "…".to_string();
+    }
+    let head = (max_width - 1) / 2;
+    let tail = max_width - 1 - head;
+    let mut result: String = characters[..head].iter().collect();
+    result.push('…');
+    result.extend(characters[characters.len() - tail..].iter());
+    result
+}
+
+/// Shortens a path for display: the last segments are kept whole, the leading
+/// ones are replaced by a single ellipsis, and the result never exceeds
+/// `max_width` characters.
+///
+/// `/Users/jerry/Project/flickdash/src/main.rs` at width 24 becomes
+/// `…/flickdash/src/main.rs`.
+pub fn shorten_path(path: &str, max_width: usize) -> String {
+    if max_width == 0 {
+        return String::new();
+    }
+    if path.chars().count() <= max_width {
+        return path.to_string();
+    }
+    // Below three characters there is no room for an ellipsis, a separator and
+    // a meaningful segment, so the whole path is elided instead.
+    if max_width <= 2 {
+        return elide_middle(path, max_width);
+    }
+    let separator = separator_of(path);
+    let segments: Vec<&str> = path
+        .split(separator)
+        .filter(|value| !value.is_empty())
+        .collect();
+    let Some(last) = segments.last().copied() else {
+        return elide_middle(path, max_width);
+    };
+    // Two characters are reserved for the leading ellipsis and its separator.
+    let mut budget = max_width - 2;
+    let mut kept: Vec<&str> = Vec::new();
+    for segment in segments.iter().rev() {
+        let cost = segment.chars().count() + usize::from(!kept.is_empty());
+        if cost > budget {
+            break;
+        }
+        kept.push(segment);
+        budget -= cost;
+    }
+    if kept.is_empty() {
+        // Even the last segment is too long, so it is elided on its own.
+        return elide_middle(last, max_width);
+    }
+    kept.reverse();
+    if kept.len() == segments.len() {
+        // Everything fit once the duplicated separators were dropped. The
+        // leading separators of an absolute (or UNC) path are kept, otherwise
+        // "/Users/x" would come back as "Users/x".
+        let prefix: String = path
+            .chars()
+            .take_while(|value| *value == '/' || *value == '\\')
+            .collect();
+        return format!("{prefix}{}", kept.join(&separator.to_string()));
+    }
+    format!("…{}{}", separator, kept.join(&separator.to_string()))
+}
+
+/// Whether a directory name is skipped by the walker.
+pub fn is_ignored_directory(name: &str) -> bool {
+    IGNORED_DIRECTORY_NAMES
+        .iter()
+        .any(|ignored| ignored.eq_ignore_ascii_case(name))
+}
+
+/// Whether a name is hidden (a dotfile on Unix, a name with the hidden
+/// attribute on Windows is reported the same way by the platform layer).
+pub fn is_hidden(name: &str) -> bool {
+    name.starts_with('.')
+}
+
+/// Joins a root and a child name with the separator the root already uses.
+fn join(root: &Path, name: &str) -> PathBuf {
+    let text = root.to_string_lossy().to_string();
+    if text.is_empty() {
+        return PathBuf::from(name);
+    }
+    let separator = if text.contains('\\') && !text.contains('/') {
+        "\\"
+    } else {
+        "/"
+    };
+    let trimmed = text.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return PathBuf::from(format!("{text}{name}"));
+    }
+    PathBuf::from(format!("{trimmed}{separator}{name}"))
+}
+
+/// Walks the injected listings and collects the entries.
+///
+/// Breadth-first, so a shallow hit is collected before a deep one and the
+/// entry bound drops the deepest files rather than the ones near a root. A
+/// directory that appears again below itself (a symlink loop in the real file
+/// system) is only walked once.
+pub fn scan(listings: &DirectoryListings, options: &ScanOptions) -> FileIndex {
+    let mut entries: Vec<FileEntry> = Vec::new();
+    let mut visited: Vec<PathBuf> = Vec::new();
+    let mut queue: VecDeque<(PathBuf, usize)> = VecDeque::new();
+
+    for root in &options.roots {
+        let root = normalize(root.clone());
+        queue.push_back((root, 0));
+    }
+
+    while let Some((directory, depth)) = queue.pop_front() {
+        if entries.len() >= options.max_entries {
+            break;
+        }
+        if visited.contains(&directory) {
+            continue;
+        }
+        visited.push(directory.clone());
+        let Some(children) = listings.children(&directory) else {
+            continue;
+        };
+        // A stable child order keeps the collected order independent of the
+        // order the platform reported names in.
+        let mut children: Vec<&ListedChild> = children.iter().collect();
+        children.sort_by_cached_key(|child| child.name.to_lowercase());
+        let mut next_level: Vec<(PathBuf, usize)> = Vec::new();
+        for child in children {
+            if entries.len() >= options.max_entries {
+                break;
+            }
+            if !options.include_hidden && is_hidden(&child.name) {
+                continue;
+            }
+            if child.name.trim().is_empty() || child.name.contains(['/', '\\']) {
+                // A name with a separator is not a name. Skipping it keeps a
+                // hostile listing from smuggling a path into the index.
+                continue;
+            }
+            let path = join(&directory, &child.name);
+            if child.is_dir {
+                if is_ignored_directory(&child.name) {
+                    continue;
+                }
+                entries.push(FileEntry {
+                    name: child.name.clone(),
+                    path: path.clone(),
+                    is_dir: true,
+                    size: child.size,
+                    modified: child.modified,
+                    depth,
+                });
+                if depth < options.max_depth {
+                    next_level.push((path, depth + 1));
+                }
+                continue;
+            }
+            entries.push(FileEntry {
+                name: child.name.clone(),
+                path,
+                is_dir: false,
+                size: child.size,
+                modified: child.modified,
+                depth,
+            });
+        }
+        // Breadth-first: the whole level is collected before descending, and
+        // the roots keep the order the caller gave them.
+        queue.extend(next_level);
+    }
+
+    FileIndex::new(entries)
+}
+
+/// A file hit together with its match score.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RankedFile {
+    pub entry: FileEntry,
+    pub score: i32,
+    pub exact: bool,
+    /// Match positions inside the name, for highlighting.
+    pub positions: Vec<usize>,
+}
+
+/// A hit while the search is still ranking, before the entry is copied out.
+///
+/// Ranking over thousands of entries copies nothing: only the index and the
+/// score are carried around, and the entries of the winners are materialised
+/// afterwards. Copying every match first is what pushes a long list past the
+/// latency budget.
+#[derive(Debug, Clone)]
+struct Hit {
+    index: usize,
+    score: i32,
+    exact: bool,
+    positions: Vec<usize>,
+}
+
+/// Sorts file hits: an exact name hit first, then the score, then the shallower
+/// path, then the name. The path is the last tie-break so the order never
+/// depends on the walk order.
+pub fn sort_ranked(items: &mut [RankedFile]) {
+    items.sort_by(|left, right| {
+        right
+            .exact
+            .cmp(&left.exact)
+            .then(right.score.cmp(&left.score))
+            .then(left.entry.depth.cmp(&right.entry.depth))
+            .then(
+                left.entry
+                    .name
+                    .to_lowercase()
+                    .cmp(&right.entry.name.to_lowercase()),
+            )
+            .then(left.entry.path.cmp(&right.entry.path))
+    });
+}
+
+/// A cheap rejection test run before the full matcher.
+///
+/// `fuzzy::matches_prepared` builds three character buffers per entry, and on a
+/// long list that allocation dominates. Most entries cannot match at all — the
+/// query is not even a subsequence of the path — and that can be decided with
+/// one pass over the bytes.
+///
+/// The test only applies when both sides are pure ASCII: folding full-width or
+/// accented characters is the matcher's job, and repeating it here could reject
+/// a real hit. In every other case nothing is decided and the matcher runs.
+fn cannot_match(prepared: &[char], text: &str) -> bool {
+    if prepared.is_empty() {
+        return false;
+    }
+    if !prepared.iter().all(|value| value.is_ascii()) || !text.is_ascii() {
+        return false;
+    }
+    let mut next = 0usize;
+    for byte in text.as_bytes() {
+        let character = *byte as char;
+        if fuzzy::is_separator(character) {
+            continue;
+        }
+        if character.to_ascii_lowercase() == prepared[next] {
+            next += 1;
+            if next == prepared.len() {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// The searchable file list.
+///
+/// The path text is kept next to the entries so a search does not have to
+/// rebuild it for every entry; matching a long list has to stay inside the
+/// latency budget.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileIndex {
+    entries: Vec<FileEntry>,
+    paths: Vec<String>,
+    /// The folded name of each entry, in the same order. Both the path text and
+    /// the folded name are prepared once here so a search does not rebuild them
+    /// per entry; matching a long list has to stay inside the latency budget.
+    keys: Vec<String>,
+}
+
+impl FileIndex {
+    pub fn new(entries: Vec<FileEntry>) -> Self {
+        let paths = entries
+            .iter()
+            .map(|entry| entry.path.to_string_lossy().to_string())
+            .collect();
+        let keys = entries
+            .iter()
+            .map(|entry| entry.name.to_lowercase())
+            .collect();
+        FileIndex {
+            entries,
+            paths,
+            keys,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn entries(&self) -> &[FileEntry] {
+        &self.entries
+    }
+
+    pub fn find(&self, path: &Path) -> Option<&FileEntry> {
+        let path = normalize(path.to_path_buf());
+        self.entries.iter().find(|entry| entry.path == path)
+    }
+
+    /// The most recent entries first, for the empty query.
+    pub fn recent(&self, limit: usize) -> Vec<&FileEntry> {
+        let mut entries: Vec<&FileEntry> = self.entries.iter().collect();
+        entries.sort_by(|left, right| {
+            right
+                .modified
+                .cmp(&left.modified)
+                .then(left.depth.cmp(&right.depth))
+                .then(left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+        });
+        entries.truncate(limit);
+        entries
+    }
+
+    /// Matches the query against the name first and, when the name does not
+    /// match, against the whole path. A name hit always wins: searching the
+    /// path as well would only add cost and would let a deep file with a
+    /// coincidental path outrank the file the user named.
+    pub fn search(&self, query: &str, sensitivity: Sensitivity, limit: usize) -> Vec<RankedFile> {
+        let trimmed = query.trim();
+        let prepared = fuzzy::prepare_query(trimmed);
+        if limit == 0 {
+            return Vec::new();
+        }
+        // Hits are collected by index and score only; the entries of the
+        // winners are copied out after the ranking. Copying every match first
+        // is what pushes a long list past the latency budget.
+        let mut hits: Vec<Hit> = Vec::new();
+        for (index, (entry, path_text)) in self.entries.iter().zip(self.paths.iter()).enumerate() {
+            let name_match = fuzzy::matches_prepared(&prepared, &entry.name, sensitivity);
+            let (best, positions) = match name_match {
+                Some(name) => {
+                    let positions = name.positions.clone();
+                    (Some(name), positions)
+                }
+                None => {
+                    if trimmed.is_empty() {
+                        (
+                            Some(MatchScore {
+                                score: 0,
+                                exact: false,
+                                positions: Vec::new(),
+                            }),
+                            Vec::new(),
+                        )
+                    } else if cannot_match(&prepared, path_text) {
+                        (None, Vec::new())
+                    } else {
+                        match fuzzy::matches_prepared(&prepared, path_text, sensitivity) {
+                            Some(path) => (Some(path), Vec::new()),
+                            None => (None, Vec::new()),
+                        }
+                    }
+                }
+            };
+            let Some(best) = best else { continue };
+            hits.push(Hit {
+                index,
+                positions,
+                score: best.score,
+                exact: best.exact,
+            });
+        }
+        sort_hits(&mut hits, &self.entries, &self.keys);
+        hits.truncate(limit);
+        hits.into_iter()
+            .map(|hit| RankedFile {
+                entry: self.entries[hit.index].clone(),
+                score: hit.score,
+                exact: hit.exact,
+                positions: hit.positions,
+            })
+            .collect()
+    }
+}
+
+/// Orders hits by the same rules as [`sort_ranked`], using the folded name of
+/// the entry each hit points at.
+///
+/// `keys` holds the folded names: folding them here instead of inside the
+/// comparison is what keeps sorting ten thousand hits cheap.
+fn sort_hits(hits: &mut [Hit], entries: &[FileEntry], keys: &[String]) {
+    hits.sort_by(|left, right| {
+        let left_entry = &entries[left.index];
+        let right_entry = &entries[right.index];
+        right
+            .exact
+            .cmp(&left.exact)
+            .then(right.score.cmp(&left.score))
+            .then(left_entry.depth.cmp(&right_entry.depth))
+            .then_with(|| keys[left.index].cmp(&keys[right.index]))
+            .then(left_entry.path.cmp(&right_entry.path))
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static TIMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn listings() -> DirectoryListings {
+        let mut listings = DirectoryListings::new();
+        listings.insert(
+            "/Users/tester/Project",
+            vec![
+                ListedChild::directory("flickdash", 100),
+                ListedChild::directory("node_modules", 101),
+                ListedChild::directory(".git", 102),
+                ListedChild::file("notes.txt", 12, 103),
+                ListedChild::file(".hidden", 3, 104),
+            ],
+        );
+        listings.insert(
+            "/Users/tester/Project/flickdash",
+            vec![
+                ListedChild::directory("src", 200),
+                ListedChild::directory("target", 201),
+                ListedChild::file("README.md", 40, 202),
+            ],
+        );
+        listings.insert(
+            "/Users/tester/Project/flickdash/src",
+            vec![
+                ListedChild::file("main.rs", 900, 300),
+                ListedChild::file("lib.rs", 400, 301),
+            ],
+        );
+        listings
+    }
+
+    fn names(index: &FileIndex) -> Vec<&str> {
+        index
+            .entries()
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn the_scan_walks_injected_listings_only() {
+        let options = ScanOptions::with_roots(vec![PathBuf::from("/Users/tester/Project")]);
+        let index = scan(&listings(), &options);
+        // Depth 0: flickdash, notes.txt. Depth 1: src, README.md. Depth 2:
+        // main.rs, lib.rs. node_modules, .git, target and .hidden are skipped.
+        assert_eq!(
+            names(&index),
+            vec![
+                "flickdash",
+                "notes.txt",
+                "README.md",
+                "src",
+                "lib.rs",
+                "main.rs"
+            ]
+        );
+        let main = index.find(Path::new("/Users/tester/Project/flickdash/src/main.rs"));
+        assert_eq!(main.map(|entry| entry.depth), Some(2));
+        assert_eq!(main.and_then(|entry| entry.size), Some(900));
+        assert_eq!(main.and_then(|entry| entry.modified), Some(300));
+        assert!(index
+            .find(Path::new("/Users/tester/Project/node_modules"))
+            .is_none());
+    }
+
+    #[test]
+    fn hidden_entries_can_be_included_and_the_depth_is_bounded() {
+        let listings = listings();
+        let mut options = ScanOptions::with_roots(vec![PathBuf::from("/Users/tester/Project")]);
+        options.include_hidden = true;
+        let index = scan(&listings, &options);
+        assert!(names(&index).contains(&".hidden"));
+        assert!(
+            !names(&index).contains(&".git"),
+            "an ignored directory stays out even when hidden files are shown"
+        );
+
+        options.include_hidden = false;
+        options.max_depth = 0;
+        let shallow = scan(&listings, &options);
+        assert_eq!(names(&shallow), vec!["flickdash", "notes.txt"]);
+
+        options.max_depth = 1;
+        let medium = scan(&listings, &options);
+        assert_eq!(
+            names(&medium),
+            vec!["flickdash", "notes.txt", "README.md", "src"]
+        );
+    }
+
+    #[test]
+    fn the_entry_bound_is_respected() {
+        let mut listings = DirectoryListings::new();
+        let children: Vec<ListedChild> = (0..50)
+            .map(|index| ListedChild::file(format!("file-{index}.txt"), 10, index))
+            .collect();
+        listings.insert("/data", children);
+        let mut options = ScanOptions::with_roots(vec![PathBuf::from("/data")]);
+        options.max_entries = 7;
+        let index = scan(&listings, &options);
+        assert_eq!(index.len(), 7);
+    }
+
+    #[test]
+    fn a_directory_that_repeats_itself_is_walked_once() {
+        let mut listings = DirectoryListings::new();
+        listings.insert(
+            "/loop",
+            vec![
+                ListedChild::directory("again", 1),
+                ListedChild::file("top.txt", 1, 2),
+            ],
+        );
+        // A symlink loop: the child points back at the root.
+        listings.insert("/loop/again", vec![ListedChild::directory("loop", 3)]);
+        listings.insert(
+            "/loop/again/loop",
+            vec![ListedChild::file("deep.txt", 1, 4)],
+        );
+        let options = ScanOptions::with_roots(vec![PathBuf::from("/loop")]);
+        let index = scan(&listings, &options);
+        assert_eq!(names(&index), vec!["again", "top.txt", "loop", "deep.txt"]);
+    }
+
+    #[test]
+    fn a_hostile_listing_cannot_smuggle_a_path_in() {
+        let mut listings = DirectoryListings::new();
+        listings.insert(
+            "/data",
+            vec![
+                ListedChild::file("../../etc/passwd", 1, 1),
+                ListedChild::file("a/b", 1, 1),
+                ListedChild::file("   ", 1, 1),
+                ListedChild::file("fine.txt", 1, 1),
+            ],
+        );
+        let options = ScanOptions::with_roots(vec![PathBuf::from("/data")]);
+        let index = scan(&listings, &options);
+        assert_eq!(names(&index), vec!["fine.txt"]);
+    }
+
+    #[test]
+    fn unknown_roots_produce_an_empty_index() {
+        let options = ScanOptions::with_roots(vec![PathBuf::from("/nowhere")]);
+        assert!(scan(&listings(), &options).is_empty());
+        assert!(scan(&DirectoryListings::new(), &ScanOptions::default()).is_empty());
+    }
+
+    #[test]
+    fn a_trailing_separator_does_not_change_a_root() {
+        let options = ScanOptions::with_roots(vec![PathBuf::from("/Users/tester/Project/")]);
+        assert_eq!(scan(&listings(), &options).len(), 6);
+        assert_eq!(normalize(PathBuf::from("/a/b/")), PathBuf::from("/a/b"));
+        assert_eq!(normalize(PathBuf::from("/")), PathBuf::from("/"));
+        assert_eq!(normalize(PathBuf::from("C:\\")), PathBuf::from("C:\\"));
+    }
+
+    #[test]
+    fn search_prefers_an_exact_name_hit() {
+        let options = ScanOptions::with_roots(vec![PathBuf::from("/Users/tester/Project")]);
+        let index = scan(&listings(), &options);
+        let results = index.search("main.rs", Sensitivity::Medium, 10);
+        assert_eq!(results[0].entry.name, "main.rs");
+        assert!(results[0].exact);
+        assert!(!results[0].positions.is_empty());
+
+        let results = index.search("main", Sensitivity::Medium, 10);
+        assert_eq!(results[0].entry.name, "main.rs");
+
+        // The path is a fallback: "src main" does not match the name alone.
+        let results = index.search("flickdashsrc", Sensitivity::Low, 10);
+        assert!(!results.is_empty());
+        assert!(results
+            .iter()
+            .any(|item| item.entry.path.to_string_lossy().contains("src")));
+
+        assert!(index.search("zzzz", Sensitivity::Medium, 10).is_empty());
+        assert_eq!(index.search("", Sensitivity::Medium, 3).len(), 3);
+    }
+
+    /// The cheap rejection test in front of the matcher only decides anything
+    /// for pure ASCII. A non-ASCII path has to reach the real matcher, or a
+    /// Chinese query would silently stop finding files.
+    #[test]
+    fn non_ascii_paths_are_matched_through_the_path_fallback() {
+        let mut listings = DirectoryListings::new();
+        listings.insert(
+            "/Users/tester/文稿",
+            vec![
+                ListedChild::directory("项目", 1),
+                ListedChild::file("readme.md", 10, 2),
+            ],
+        );
+        listings.insert(
+            "/Users/tester/文稿/项目",
+            vec![ListedChild::file("设计稿.md", 20, 3)],
+        );
+        let options = ScanOptions::with_roots(vec![PathBuf::from("/Users/tester/文稿")]);
+        let index = scan(&listings, &options);
+
+        // The name itself matches.
+        let results = index.search("设计稿", Sensitivity::Medium, 10);
+        assert_eq!(results[0].entry.name, "设计稿.md");
+        assert!(results[0].positions.len() == 3, "the name is highlighted");
+        // The whole name only matches with the extension, which is what makes
+        // an exact hit.
+        assert!(index.search("设计稿.md", Sensitivity::Medium, 10)[0].exact);
+
+        // The name does not match, so the path has to decide — and the path is
+        // not ASCII.
+        let results = index.search("文稿项目", Sensitivity::Medium, 10);
+        assert!(
+            !results.is_empty(),
+            "a Chinese path has to reach the matcher"
+        );
+        assert!(results.iter().all(|item| item.positions.is_empty()));
+
+        // Full-width input is folded to ASCII by the query preparation while
+        // the path stays ASCII: the pair is mixed, so nothing may be rejected
+        // early.
+        let results = index.search("ｒｅａｄｍｅ", Sensitivity::Medium, 10);
+        assert_eq!(results[0].entry.name, "readme.md");
+
+        // And a query that cannot be a subsequence of anything is still
+        // rejected without a match.
+        assert!(index
+            .search("文稿不存在", Sensitivity::Medium, 10)
+            .is_empty());
+        assert!(index.search("zzz", Sensitivity::Medium, 10).is_empty());
+    }
+
+    #[test]
+    fn the_rejection_test_never_discards_a_real_hit() {
+        // The filter only runs on pure ASCII pairs, and folding is left to the
+        // matcher.
+        assert!(cannot_match(&fuzzy::prepare_query("zzz"), "/a/b/main.rs"));
+        assert!(!cannot_match(&fuzzy::prepare_query("main"), "/a/b/main.rs"));
+        assert!(!cannot_match(&fuzzy::prepare_query(""), "/a/b/main.rs"));
+        // One side non-ASCII: nothing is decided.
+        assert!(!cannot_match(&fuzzy::prepare_query("设计"), "/a/设计.md"));
+        assert!(!cannot_match(
+            &fuzzy::prepare_query("main"),
+            "/a/设计/main.md"
+        ));
+        // Full-width query folds to ASCII, the text does not: no early decision.
+        assert!(!cannot_match(
+            &fuzzy::prepare_query("ｍａｉｎ"),
+            "/a/ＭＡＩＮ.md"
+        ));
+        // Separators in the path are skipped, as the matcher does.
+        assert!(!cannot_match(&fuzzy::prepare_query("amrs"), "/a/b/main.rs"));
+    }
+
+    #[test]
+    fn a_zero_limit_returns_nothing() {
+        let options = ScanOptions::with_roots(vec![PathBuf::from("/Users/tester/Project")]);
+        let index = scan(&listings(), &options);
+        assert!(index.search("main", Sensitivity::Medium, 0).is_empty());
+        assert!(index.search("", Sensitivity::Medium, 0).is_empty());
+    }
+
+    /// `search` ranks by index and only copies out the winners, so it does not
+    /// go through the public [`sort_ranked`]. The two orders have to agree, or
+    /// a caller sorting a list it built itself would see a different order than
+    /// the panel does.
+    #[test]
+    fn the_public_sort_agrees_with_the_order_search_produces() {
+        let entries: Vec<FileEntry> = (0..40)
+            .map(|index| FileEntry {
+                name: format!("report-{index}.md"),
+                path: PathBuf::from(format!("/data/folder-{}/report-{index}.md", index % 5)),
+                is_dir: false,
+                size: Some(index),
+                modified: Some(index as i64),
+                depth: (index % 4) as usize,
+            })
+            .collect();
+        let index = FileIndex::new(entries.clone());
+
+        for query in ["report", "report-1", "data", "folder-3", ""] {
+            let searched = index.search(query, Sensitivity::Low, 40);
+            // The same hits, put through the public helper instead.
+            let mut sorted = searched.clone();
+            // Reversed first, so a helper that did nothing would still pass.
+            sorted.reverse();
+            sort_ranked(&mut sorted);
+            assert_eq!(
+                searched, sorted,
+                "query {query:?}: sort_ranked disagrees with search"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shallower_hit_beats_a_deeper_one_at_the_same_score() {
+        let mut listings = DirectoryListings::new();
+        listings.insert("/root", vec![ListedChild::directory("deep", 1)]);
+        listings.insert("/root/deep", vec![ListedChild::file("report.md", 1, 2)]);
+        listings.insert("/other", vec![ListedChild::file("report.md", 1, 3)]);
+        let options =
+            ScanOptions::with_roots(vec![PathBuf::from("/root"), PathBuf::from("/other")]);
+        let index = scan(&listings, &options);
+        let results = index.search("report", Sensitivity::Medium, 10);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].entry.depth, 0);
+        assert_eq!(results[0].entry.path, PathBuf::from("/other/report.md"));
+    }
+
+    #[test]
+    fn recent_entries_come_first_on_an_empty_query() {
+        let options = ScanOptions::with_roots(vec![PathBuf::from("/Users/tester/Project")]);
+        let index = scan(&listings(), &options);
+        let recent: Vec<&str> = index
+            .recent(3)
+            .into_iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(recent, vec!["lib.rs", "main.rs", "README.md"]);
+        assert!(index.recent(0).is_empty());
+    }
+
+    #[test]
+    fn paths_are_shortened_from_the_front_and_keep_the_tail() {
+        let path = "/Users/jerry/Project/flickdash/src/main.rs";
+        assert_eq!(shorten_path(path, 60), path);
+        assert_eq!(shorten_path(path, path.chars().count()), path);
+        assert_eq!(shorten_path(path, 24), "…/flickdash/src/main.rs");
+        assert_eq!(shorten_path(path, 17), "…/src/main.rs");
+        assert_eq!(shorten_path(path, 12), "…/main.rs");
+        // The last segment still fits on its own at width 8, so no ellipsis is
+        // needed; below that it is elided in the middle.
+        assert_eq!(shorten_path(path, 8), "main.rs");
+        assert_eq!(shorten_path(path, 6), "ma….rs");
+        assert_eq!(shorten_path(path, 1), "…");
+        assert_eq!(shorten_path(path, 0), "");
+        for width in 1..40 {
+            assert!(
+                shorten_path(path, width).chars().count() <= width,
+                "width {width} overflowed"
+            );
+        }
+        // An absolute path keeps its leading separator when it all fits.
+        assert_eq!(shorten_path("/Users/jerry", 40), "/Users/jerry");
+        assert_eq!(shorten_path("/a/very/deep/tree", 12), "…/deep/tree");
+    }
+
+    #[test]
+    fn windows_and_unc_paths_keep_their_separator() {
+        let path = "C:\\Users\\tester\\Documents\\report.md";
+        assert_eq!(shorten_path(path, 22), "…\\Documents\\report.md");
+        assert_eq!(shorten_path(path, 12), "…\\report.md");
+        let unc = "\\\\server\\share\\team\\file.txt";
+        assert_eq!(shorten_path(unc, 16), "…\\team\\file.txt");
+        assert_eq!(separator_of("C:\\a"), '\\');
+        assert_eq!(separator_of("/a/b"), '/');
+        assert_eq!(separator_of("mixed\\and/forward"), '/');
+    }
+
+    #[test]
+    fn cjk_paths_are_counted_in_characters() {
+        let path = "/Users/tester/文稿/项目/备忘录.md";
+        assert_eq!(shorten_path(path, 12), "…/项目/备忘录.md");
+        // Eight characters are exactly "…" plus the separator plus the last
+        // segment, so the ellipsis still fits.
+        assert_eq!(shorten_path(path, 8), "…/备忘录.md");
+        assert_eq!(shorten_path(path, 7), "备忘录.md");
+        assert!(shorten_path(path, 6).chars().count() <= 6);
+        assert_eq!(elide_middle("备忘录内容测试", 5), "备忘…测试");
+        assert_eq!(elide_middle("abc", 5), "abc");
+        assert_eq!(elide_middle("abcdefgh", 5), "ab…gh");
+        // Width 2 has room for the ellipsis and one character, and the tail is
+        // the part that identifies a file.
+        assert_eq!(elide_middle("abcdefgh", 2), "…h");
+        assert_eq!(elide_middle("abcdefgh", 1), "…");
+        assert_eq!(elide_middle("abcdefgh", 0), "");
+    }
+
+    #[test]
+    fn the_subtitle_is_the_shortened_parent_path() {
+        let entry = FileEntry {
+            name: "main.rs".to_string(),
+            path: PathBuf::from("/Users/tester/Project/flickdash/src/main.rs"),
+            is_dir: false,
+            size: Some(10),
+            modified: Some(1),
+            depth: 2,
+        };
+        assert_eq!(entry.subtitle(24), "…/Project/flickdash/src");
+        assert_eq!(entry.subtitle(80), "/Users/tester/Project/flickdash/src");
+        let root_entry = FileEntry {
+            name: "main.rs".to_string(),
+            path: PathBuf::from("main.rs"),
+            is_dir: false,
+            size: None,
+            modified: None,
+            depth: 0,
+        };
+        assert_eq!(root_entry.subtitle(24), "");
+    }
+
+    #[test]
+    fn ignored_and_hidden_names_are_recognized() {
+        for name in ["node_modules", "TARGET", ".git", "Library", "__pycache__"] {
+            assert!(is_ignored_directory(name), "{name} should be ignored");
+        }
+        for name in ["src", "documents", "git"] {
+            assert!(!is_ignored_directory(name));
+        }
+        assert!(is_hidden(".zshrc"));
+        assert!(!is_hidden("zshrc"));
+        assert!(!is_hidden(""));
+    }
+
+    #[test]
+    fn entries_round_trip_through_serialization() {
+        let entry = FileEntry {
+            name: "备忘录.md".to_string(),
+            path: PathBuf::from("/Users/tester/文稿/备忘录.md"),
+            is_dir: false,
+            size: Some(128),
+            modified: Some(1_700_000_000),
+            depth: 1,
+        };
+        let json = serde_json::to_string(&entry).expect("serialize");
+        let restored: FileEntry = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(restored, entry);
+
+        let child = ListedChild::file("a.txt", 1, 2);
+        let json = serde_json::to_string(&child).expect("serialize");
+        assert_eq!(
+            serde_json::from_str::<ListedChild>(&json).expect("deserialize"),
+            child
+        );
+    }
+
+    /// The shipping budget for local matching is "10k entries P95 <= 20 ms".
+    /// The file list is matched with the same scorer as the command list, so
+    /// the same bound applies here.
+    #[test]
+    fn file_search_latency_over_ten_thousand_entries() {
+        let _guard = TIMING.lock().unwrap_or_else(|error| error.into_inner());
+        let entries: Vec<FileEntry> = (0..10_000)
+            .map(|index| FileEntry {
+                name: format!("document-{index}.md"),
+                path: PathBuf::from(format!(
+                    "/Users/tester/Project/folder-{}/document-{index}.md",
+                    index % 50
+                )),
+                is_dir: false,
+                size: Some(index as u64 * 32),
+                modified: Some(1_700_000_000 + index as i64),
+                depth: (index % 4) as usize,
+            })
+            .collect();
+        let index = FileIndex::new(entries);
+        let mut durations = Vec::new();
+        for round in 0..30 {
+            let query = format!("document-{}", (round * 7) % 1000);
+            let started = std::time::Instant::now();
+            let results = index.search(&query, Sensitivity::Medium, 50);
+            durations.push(started.elapsed());
+            assert!(!results.is_empty());
+        }
+        durations.sort();
+        let median = durations[15];
+        let p95 = durations[28];
+        println!("file search, 10k entries: median {median:?}, p95 {p95:?}");
+        let budget = if cfg!(debug_assertions) { 80 } else { 20 };
+        assert!(
+            p95 < std::time::Duration::from_millis(budget),
+            "p95 too slow: {p95:?} (budget {budget} ms)"
+        );
+    }
+}

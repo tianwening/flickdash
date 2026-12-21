@@ -1,5 +1,7 @@
 use serde_json::Value;
 
+use crate::open_target;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Capability {
     ClipboardCopy,
@@ -105,8 +107,14 @@ fn string_field(
         Some(Value::String(text)) => {
             if text.len() > max {
                 Err(invalid(capability, &format!("{key} is too long")))
-            } else if text.chars().any(|value| value.is_control() && value != '\n') {
-                Err(invalid(capability, &format!("{key} has control characters")))
+            } else if text
+                .chars()
+                .any(|value| value.is_control() && value != '\n')
+            {
+                Err(invalid(
+                    capability,
+                    &format!("{key} has control characters"),
+                ))
             } else {
                 Ok(Some(text.clone()))
             }
@@ -127,36 +135,13 @@ fn validate_key(
     Ok(key)
 }
 
-fn scheme_of(target: &str) -> Option<&str> {
-    for (index, value) in target.char_indices() {
-        if value == ':' {
-            return Some(&target[..index]);
-        }
-        if !(value.is_ascii_alphanumeric() || value == '+' || value == '-' || value == '.') {
-            return None;
-        }
-    }
-    None
-}
-
+/// Only web and mail links are accepted. The rules live in
+/// [`crate::open_target`] so the same value is checked here and again right
+/// before it is handed to the operating system.
 fn validate_target(capability: Capability, target: &str) -> Result<(), CapabilityError> {
-    if target.is_empty() {
-        return Err(invalid(capability, "target must not be empty"));
-    }
-    let Some(scheme) = scheme_of(target) else {
-        return Ok(());
-    };
-    if scheme.len() == 1 {
-        return Ok(());
-    }
-    let allowed = ["http", "https", "file", "mailto", "raycast"];
-    if allowed
-        .iter()
-        .any(|value| scheme.eq_ignore_ascii_case(value))
-    {
-        Ok(())
-    } else {
-        Err(invalid(capability, "unsupported target scheme"))
+    match open_target::validate_target(target) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(invalid(capability, &error.to_string())),
     }
 }
 
@@ -240,11 +225,7 @@ mod tests {
 
     #[test]
     fn validates_clipboard_arguments() {
-        assert!(validate_args(
-            Capability::ClipboardCopy,
-            &[json!({"text": "hello"})]
-        )
-        .is_ok());
+        assert!(validate_args(Capability::ClipboardCopy, &[json!({"text": "hello"})]).is_ok());
         assert!(validate_args(Capability::ClipboardCopy, &[json!({"text": 5})]).is_err());
         assert!(validate_args(Capability::ClipboardCopy, &[]).is_err());
         assert!(validate_args(Capability::ClipboardRead, &[]).is_ok());
@@ -257,11 +238,20 @@ mod tests {
             &[json!({"target": "https://example.com"})]
         )
         .is_ok());
+        assert!(
+            validate_args(Capability::OpenTarget, &[json!({"target": "mailto:a@b.c"})]).is_ok()
+        );
         assert!(validate_args(
             Capability::OpenTarget,
             &[json!({"target": "/Applications/Safari.app"})]
         )
-        .is_ok());
+        .is_err());
+        assert!(validate_args(Capability::OpenTarget, &[json!({"target": "whoami"})]).is_err());
+        assert!(validate_args(
+            Capability::OpenTarget,
+            &[json!({"target": "file:///etc/passwd"})]
+        )
+        .is_err());
         assert!(validate_args(
             Capability::OpenTarget,
             &[json!({"target": "javascript:alert(1)"})]
@@ -276,7 +266,18 @@ mod tests {
             Capability::OpenTarget,
             &[json!({"target": "C:\\Program Files\\App\\app.exe"})]
         )
-        .is_ok());
+        .is_err());
+        assert!(validate_args(Capability::OpenTarget, &[json!({"target": ""})]).is_err());
+        assert!(validate_args(
+            Capability::OpenTarget,
+            &[json!({"target": "https://exam\u{7f}ple.com"})]
+        )
+        .is_err());
+        assert!(validate_args(
+            Capability::OpenTarget,
+            &[json!({"target": "https://example.com/".to_string() + &"a".repeat(2100)})]
+        )
+        .is_err());
     }
 
     #[test]

@@ -114,6 +114,7 @@ const reconciler = Reconciler(config);
 export class Surface {
   constructor({ onTree, onError }) {
     this.handlers = new Map();
+    this.unmounted = false;
     this.onTree = onTree;
     this.onError = onError;
     this.container = {
@@ -142,6 +143,9 @@ export class Surface {
   }
 
   unmount() {
+    // A stopped session must not publish another tree: the host already forgot
+    // it, and an empty render would clear whatever the user is looking at.
+    this.unmounted = true;
     try {
       reconciler.updateContainer(null, this.root, null, null);
     } catch (error) {
@@ -151,9 +155,14 @@ export class Surface {
   }
 
   flush() {
+    if (this.unmounted) return;
     this.handlers.clear();
+    // Only the screen the user sees may answer a dispatch. The screens below it
+    // stay mounted, so their handles are still published (the host validates the
+    // shape of every tree), but they are not executable any more.
+    const stacked = this.container.children.some((node) => node.type === "__screen");
     const children = this.container.children
-      .map((node) => this.serialize(node))
+      .map((node) => this.serialize(node, !stacked || node.props?.active === true))
       .filter((node) => node !== null);
     this.onTree({ children });
   }
@@ -168,7 +177,7 @@ export class Surface {
     return true;
   }
 
-  serialize(node) {
+  serialize(node, executable = true) {
     if (node.type === "#text") {
       return { id: node.id, type: "#text", props: { text: String(node.text) }, children: [] };
     }
@@ -176,7 +185,7 @@ export class Surface {
     const props = {};
     for (const key of Object.keys(node.props)) {
       if (key === "children") continue;
-      const value = this.encode(node.props[key], node.id, key);
+      const value = this.encode(node.props[key], node.id, key, executable);
       if (value !== undefined) props[key] = value;
     }
 
@@ -186,26 +195,48 @@ export class Surface {
         const name = child.props?.name;
         if (!name) continue;
         const contents = child.children
-          .map((entry) => this.serialize(entry))
+          .map((entry) => this.serialize(entry, executable))
           .filter((entry) => entry !== null);
         if (contents.length === 0) continue;
         props[name] = child.props.single === false ? contents : mergeSingle(contents);
         continue;
       }
-      const serialized = this.serialize(child);
+      const serialized = this.serialize(child, executable);
       if (serialized) children.push(serialized);
     }
 
+    if (fieldDefaults.has(node.type)) {
+      props.defaultValue ??= node.type === "Form.Dropdown"
+        ? children.flatMap((child) => child.type === "Form.Dropdown.Section" ? child.children : [child])
+            .find((child) => child.type === "Form.Dropdown.Item")?.props.value ?? ""
+        : fieldDefaults.get(node.type);
+      if (executable && node.type === "Form.DatePicker" && typeof node.props.onChange === "function") {
+        this.handlers.set(`${node.id}:onChange`, (value) => node.props.onChange(formDate(value)));
+      }
+    }
+    if (node.type === "Form" && executable) {
+      const bindSubmit = (handle) => {
+        const callback = this.handlers.get(handle?.$fn);
+        if (!callback) return;
+        this.handlers.set(handle.$fn, (values) => callback(formValues(children, values)));
+      };
+      bindSubmit(props.onSubmit);
+      const visit = (action) => {
+        if (action.props.submitForm) bindSubmit(action.props.onAction);
+        action.children.forEach(visit);
+      };
+      if (props.actions) visit(props.actions);
+    }
     return { id: node.id, type: node.type, props, children };
   }
 
-  encode(value, nodeId, key) {
+  encode(value, nodeId, key, executable = true) {
     if (value === undefined) return undefined;
     if (value === null) return null;
     switch (typeof value) {
       case "function": {
         const handlerId = `${nodeId}:${key}`;
-        this.handlers.set(handlerId, value);
+        if (executable) this.handlers.set(handlerId, value);
         return { $fn: handlerId };
       }
       case "string":
@@ -221,16 +252,45 @@ export class Surface {
     }
     if (value instanceof Date) return { $date: value.toISOString() };
     if (Array.isArray(value)) {
-      return value.map((item, index) => this.encode(item, nodeId, `${key}.${index}`) ?? null);
+      return (
+        value.map((item, index) => this.encode(item, nodeId, `${key}.${index}`, executable) ?? null)
+      );
     }
     if (value.$$typeof) return undefined;
     const encoded = {};
     for (const name of Object.keys(value)) {
-      const item = this.encode(value[name], nodeId, `${key}.${name}`);
+      const item = this.encode(value[name], nodeId, `${key}.${name}`, executable);
       if (item !== undefined) encoded[name] = item;
     }
     return encoded;
   }
+}
+
+const fieldDefaults = new Map([
+  ["Form.TextField", ""], ["Form.PasswordField", ""], ["Form.TextArea", ""],
+  ["Form.Checkbox", false], ["Form.Dropdown", ""], ["Form.TagPicker", []],
+  ["Form.DatePicker", null], ["Form.FilePicker", []],
+]);
+
+function formDate(value) {
+  if (!value) return null;
+  const date = new Date(value.$date ?? value);
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
+function formValues(fields, values) {
+  return Object.fromEntries(fields.flatMap(({ type, props }) => {
+    if (!fieldDefaults.has(type) || typeof props.id !== "string") return [];
+    const value = Object.hasOwn(values ?? {}, props.id)
+      ? values[props.id] : props.value ?? props.defaultValue;
+    let result;
+    if (type === "Form.DatePicker") result = formDate(value);
+    else if (type === "Form.Checkbox") result = value === true;
+    else if (Array.isArray(fieldDefaults.get(type))) {
+      result = Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
+    } else result = typeof value === "string" ? value : "";
+    return [[props.id, result]];
+  }));
 }
 
 function mergeSingle(contents) {

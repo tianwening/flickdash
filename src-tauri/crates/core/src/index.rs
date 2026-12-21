@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+mod pinyin;
+
 use crate::fuzzy::{self, MatchScore, Sensitivity};
 use crate::model::Command;
 use crate::rank::{frecency, sort_ranked, RankedCommand};
@@ -13,11 +15,13 @@ pub struct CommandIndex {
 
 impl CommandIndex {
     pub fn new(commands: Vec<Command>) -> Self {
-        CommandIndex { commands }
+        CommandIndex {
+            commands: commands.into_iter().map(pinyin::expand).collect(),
+        }
     }
 
     pub fn replace(&mut self, commands: Vec<Command>) {
-        self.commands = commands;
+        *self = Self::new(commands);
     }
 
     pub fn len(&self) -> usize {
@@ -38,11 +42,7 @@ impl CommandIndex {
 
     /// Adds a user alias to a command, keeping the list free of duplicates.
     pub fn attach_alias(&mut self, id: &str, alias: &str) -> bool {
-        let Some(command) = self
-            .commands
-            .iter_mut()
-            .find(|command| command.id == id)
-        else {
+        let Some(command) = self.commands.iter_mut().find(|command| command.id == id) else {
             return false;
         };
         if command.aliases.iter().any(|value| value == alias) {
@@ -54,11 +54,7 @@ impl CommandIndex {
 
     /// Removes a user alias from a command. Platform keywords are untouched.
     pub fn detach_alias(&mut self, id: &str, alias: &str) -> bool {
-        let Some(command) = self
-            .commands
-            .iter_mut()
-            .find(|command| command.id == id)
-        else {
+        let Some(command) = self.commands.iter_mut().find(|command| command.id == id) else {
             return false;
         };
         let before = command.aliases.len();
@@ -69,11 +65,7 @@ impl CommandIndex {
     /// Replaces the whole alias list of a command. Used when the index is
     /// rebuilt from the stored aliases.
     pub fn replace_aliases(&mut self, id: &str, aliases: Vec<String>) -> bool {
-        let Some(command) = self
-            .commands
-            .iter_mut()
-            .find(|command| command.id == id)
-        else {
+        let Some(command) = self.commands.iter_mut().find(|command| command.id == id) else {
             return false;
         };
         command.aliases = aliases;
@@ -92,6 +84,7 @@ impl CommandIndex {
 
     /// Inserts a command, replacing an existing one with the same id.
     pub fn upsert(&mut self, command: Command) {
+        let command = pinyin::expand(command);
         match self
             .commands
             .iter()
@@ -117,6 +110,7 @@ impl CommandIndex {
         limit: usize,
     ) -> Vec<RankedCommand> {
         let trimmed = query.trim();
+        let prepared = fuzzy::prepare_query(trimmed);
         let mut results = Vec::new();
 
         for command in &self.commands {
@@ -134,7 +128,7 @@ impl CommandIndex {
                 continue;
             }
 
-            let title_match = fuzzy::matches(trimmed, &command.title, sensitivity);
+            let title_match = fuzzy::matches_prepared(&prepared, &command.title, sensitivity);
             let mut best: Option<MatchScore> = title_match.clone();
             for field in command
                 .subtitle
@@ -142,11 +136,11 @@ impl CommandIndex {
                 .chain(command.keywords.iter())
                 .chain(command.aliases.iter())
             {
-                if let Some(result) = fuzzy::matches(trimmed, field, sensitivity) {
+                if let Some(result) = fuzzy::matches_prepared(&prepared, field, sensitivity) {
                     let better = match &best {
                         None => true,
                         Some(current) => {
-                            (result.exact && !current.exact) || result.score > current.score
+                            (result.exact, result.score) > (current.exact, current.score)
                         }
                     };
                     if better {
@@ -176,9 +170,77 @@ mod tests {
     use super::*;
     use crate::model::Command;
 
+    static TIMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn localized_app_names_support_full_pinyin_and_initials() {
+        let notes = Command::app("notes", None, "Notes").with_keywords(vec!["备忘录".into()]);
+        let mut index = CommandIndex::new(vec![notes]);
+        let search = |index: &CommandIndex, query: &str| {
+            index.search(query, Sensitivity::Medium, &UsageMap::new(), 0, 5)
+        };
+        for query in ["备忘", "bwl", "beiwanglu", "BEIWANG"] {
+            let results = search(&index, query);
+            assert_eq!(results[0].command.title, "Notes");
+            assert!(results[0].positions.is_empty());
+        }
+        index.replace(vec![Command::app("wx", None, "微信")]);
+        assert!(search(&index, "bwl").is_empty());
+        index.upsert(Command::app("settings", None, "设置"));
+        for query in ["wx", "weixin", "sz", "shezhi"] {
+            assert!(search(&index, query)[0].exact);
+        }
+    }
+
+    #[test]
+    fn fuzzy_keyword_cannot_displace_exact_title() {
+        let command = Command::app("demo", None, "abcd").with_keywords(vec!["aBcDmore".into()]);
+        let index = CommandIndex::new(vec![command]);
+        assert!(index.search("abcd", Sensitivity::Medium, &UsageMap::new(), 0, 1)[0].exact);
+    }
+
+    #[test]
+    fn mixed_pinyin_search_budget() {
+        let _guard = TIMING.lock().unwrap_or_else(|error| error.into_inner());
+        let titles = ["微信", "设置", "备忘录"];
+        let commands = (0..10_000)
+            .map(|number| {
+                let title = if number % 10 == 0 {
+                    titles[number % titles.len()].to_owned()
+                } else {
+                    format!("Application Number {number}")
+                };
+                Command::app(format!("sample-{number}"), None, title)
+            })
+            .collect();
+        let index = CommandIndex::new(commands);
+        let queries = ["wx", "sz", "bwl", "weixin", "shezhi", "beiwanglu"];
+        let usage = UsageMap::new();
+        let mut durations = Vec::new();
+        for query in queries.iter().cycle().take(30) {
+            let start = std::time::Instant::now();
+            let results = index.search(query, Sensitivity::Medium, &usage, 0, 50);
+            durations.push(start.elapsed());
+            assert_eq!(results.len(), 50);
+            assert!(results.iter().all(|entry| entry.exact));
+        }
+        durations.sort();
+        println!(
+            "Mixed pinyin median {:?}, P95 {:?}",
+            durations[15], durations[28]
+        );
+        if !cfg!(debug_assertions) {
+            assert!(durations[28] <= std::time::Duration::from_millis(20));
+        }
+    }
+
     fn index() -> CommandIndex {
         CommandIndex::new(vec![
-            Command::app("/Applications/Xcode.app", Some("com.apple.dt.Xcode".into()), "Xcode"),
+            Command::app(
+                "/Applications/Xcode.app",
+                Some("com.apple.dt.Xcode".into()),
+                "Xcode",
+            ),
             Command::app(
                 "/Applications/Visual Studio Code.app",
                 Some("com.microsoft.VSCode".into()),
@@ -242,7 +304,29 @@ mod tests {
     }
 
     #[test]
+    fn highlights_use_original_title_code_points() {
+        let long = format!("{}ＡＢZ", "😀".repeat(254));
+        for (query, title, expected) in [
+            ("ＡＢ", "😀Ab", [1, 2]),
+            ("ab", "A- _／Ｂ", [0, 5]),
+            ("ab", long.as_str(), [254, 255]),
+        ] {
+            let command = Command::app("demo", None, title).with_keywords(vec!["ab".into()]);
+            let index = CommandIndex::new(vec![command]);
+            let results = index.search(query, Sensitivity::Medium, &UsageMap::new(), 0, 1);
+            let positions = &results[0].positions;
+            assert_eq!(positions, &expected);
+            assert!(positions.iter().all(|&pos| pos < title.chars().count()));
+        }
+        let index = CommandIndex::new(vec![Command::app("demo", None, long)]);
+        assert!(index
+            .search("z", Sensitivity::Low, &UsageMap::new(), 0, 1)
+            .is_empty());
+    }
+
+    #[test]
     fn search_latency_over_ten_thousand_entries() {
+        let _guard = TIMING.lock().unwrap_or_else(|error| error.into_inner());
         let commands: Vec<Command> = (0..10_000)
             .map(|index| {
                 Command::app(
@@ -281,6 +365,7 @@ mod tests {
     /// budget is the same as the matching path.
     #[test]
     fn empty_query_latency_over_ten_thousand_entries() {
+        let _guard = TIMING.lock().unwrap_or_else(|error| error.into_inner());
         let commands: Vec<Command> = (0..10_000)
             .map(|index| {
                 Command::app(

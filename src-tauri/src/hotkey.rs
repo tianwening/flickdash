@@ -116,7 +116,10 @@ fn parse_code(part: &str) -> Result<Code, String> {
         "backspace" => return Ok(Code::Backspace),
         _ => {}
     }
-    if let Some(digit) = lower.strip_prefix('f').and_then(|rest| rest.parse::<u8>().ok()) {
+    if let Some(digit) = lower
+        .strip_prefix('f')
+        .and_then(|rest| rest.parse::<u8>().ok())
+    {
         if (1..=12).contains(&digit) {
             return Ok(match digit {
                 1 => Code::F1,
@@ -388,7 +391,8 @@ mod tests {
                 return Err("unparseable".into());
             };
             let normalized = format(modifiers, code);
-            self.registered.retain(|value| value != &normalized && value != spec);
+            self.registered
+                .retain(|value| value != &normalized && value != spec);
             Ok(())
         }
     }
@@ -404,7 +408,10 @@ mod tests {
                 next: "ctrl+alt+k".into()
             }
         );
-        assert!(registry.registered.iter().any(|value| value == "ctrl+alt+k"));
+        assert!(registry
+            .registered
+            .iter()
+            .any(|value| value == "ctrl+alt+k"));
         // The old key is still registered until the setting was persisted.
         assert!(registry
             .registered
@@ -415,7 +422,10 @@ mod tests {
             .registered
             .iter()
             .any(|value| value == "ctrl+alt+space"));
-        assert_eq!(registry.calls.first().map(String::as_str), Some("register:ctrl+alt+k"));
+        assert_eq!(
+            registry.calls.first().map(String::as_str),
+            Some("register:ctrl+alt+k")
+        );
     }
 
     #[test]
@@ -447,7 +457,10 @@ mod tests {
         let mut registry = FakeRegistry::new("ctrl+alt+space", &[]);
         let change = switch(&mut registry, "ctrl+alt+space", "ctrl+alt+k").expect("switch");
         assert!(rollback(&mut registry, &change).is_none());
-        assert!(!registry.registered.iter().any(|value| value == "ctrl+alt+k"));
+        assert!(!registry
+            .registered
+            .iter()
+            .any(|value| value == "ctrl+alt+k"));
         assert!(registry
             .registered
             .iter()
@@ -461,6 +474,9 @@ mod tests {
         // The old value cannot be released, so the failure is reported. It
         // must not undo the new registration.
         assert!(commit(&mut registry, &change).is_some());
-        assert!(registry.registered.iter().any(|value| value == "ctrl+alt+k"));
+        assert!(registry
+            .registered
+            .iter()
+            .any(|value| value == "ctrl+alt+k"));
     }
 }

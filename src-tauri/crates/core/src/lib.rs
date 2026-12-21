@@ -1,5 +1,7 @@
-pub mod capabilities;
 pub mod calculator;
+pub mod capabilities;
+pub mod clipboard;
+pub mod files;
 pub mod fuzzy;
 pub mod history;
 pub mod host;
@@ -7,9 +9,23 @@ pub mod index;
 pub mod link;
 pub mod manifest;
 pub mod model;
+pub mod open_target;
 pub mod protocol;
 pub mod rank;
 pub mod recovery;
-pub mod store;
+pub mod registry;
+pub mod settings;
+pub mod snippet;
 pub mod storage;
+pub mod store;
 pub mod tree;
+pub mod window_layout;
+
+#[cfg(test)]
+fn fixture_dir() -> tempfile::TempDir {
+    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    tempfile::Builder::new()
+        .disable_cleanup(true)
+        .tempdir_in(target)
+        .unwrap()
+}
