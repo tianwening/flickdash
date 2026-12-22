@@ -1,7 +1,14 @@
 use crate::state::{now_seconds, AppState};
 use flickdash_core::{
-    clipboard::{ClipboardEntry, ClipboardHistory, PushOutcome},
-    files::{self, DirectoryListings, FileIndex, ListedChild, ScanOptions},
+    clipboard::{
+        AdmitOutcome, ClipboardEntry, ClipboardHistory, ClipboardPolicy, ClipboardPrivacy,
+        PushOutcome, SourceApp,
+    },
+    files::{
+        self, AuthorizedRoots, DirectoryListings, FileChange, FileIndex, IgnoreRules, ListedChild,
+        ScanOptions,
+    },
+    fuzzy::Sensitivity,
     snippet::{Expansion, ExpansionContext, Snippet, SnippetOutcome},
     store::Store,
     window_layout::{layout_on, Insets, LayoutCommand, Rect, Screen},
@@ -13,8 +20,87 @@ use tauri::State;
 #[derive(Default)]
 pub struct Tools {
     history: Mutex<ClipboardHistory>,
+    privacy: Mutex<ClipboardPrivacy>,
     files: FileIndex,
+    authorized_roots: Mutex<AuthorizedRoots>,
+    ignore_rules: Mutex<IgnoreRules>,
+    incremental_files: Mutex<FileIndex>,
     preview: bool,
+}
+
+/// Snapshot of the clipboard privacy state for settings UI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardPrivacySnapshot {
+    pub policy: ClipboardPolicy,
+    pub paused: bool,
+}
+
+impl ClipboardPrivacySnapshot {
+    pub fn from_privacy(privacy: &ClipboardPrivacy) -> Self {
+        Self {
+            policy: privacy.policy().clone(),
+            paused: privacy.is_paused(),
+        }
+    }
+}
+
+/// Applies a privacy policy update in memory.
+pub fn update_privacy_policy(
+    privacy: &mut ClipboardPrivacy,
+    policy: ClipboardPolicy,
+) -> ClipboardPrivacySnapshot {
+    privacy.set_policy(policy);
+    ClipboardPrivacySnapshot::from_privacy(privacy)
+}
+
+/// Evaluates the privacy policy and stores a simulated clipboard entry if allowed.
+pub fn admit_simulated(
+    memory: bool,
+    privacy: &ClipboardPrivacy,
+    history: &mut ClipboardHistory,
+    mirror: &str,
+    source: &SourceApp,
+    now: i64,
+) -> Result<AdmitOutcome, String> {
+    if !memory {
+        return Err("仅支持内存剪贴板".into());
+    }
+    if mirror.len() > history.limits().max_bytes {
+        return Err("内存剪贴板已超限".into());
+    }
+    Ok(privacy.admit(history, ClipboardEntry::text(mirror, now), now, source))
+}
+
+/// Applies retention rules to the in-memory clipboard history.
+pub fn apply_retention_now(
+    privacy: &ClipboardPrivacy,
+    history: &mut ClipboardHistory,
+    now: i64,
+) -> usize {
+    privacy.apply_retention(history, now).len()
+}
+
+/// Filters and merges synthetic incremental file changes against authorized roots
+/// and ignore rules without scanning any real directory.
+pub fn merge_authorized_changes(
+    roots: &AuthorizedRoots,
+    rules: &IgnoreRules,
+    index: &FileIndex,
+    changes: &[FileChange],
+) -> FileIndex {
+    let accepted: Vec<FileChange> = changes
+        .iter()
+        .filter(|change| match change {
+            FileChange::Added(entry) | FileChange::Modified(entry) => {
+                roots.validate_lexical(&entry.path).is_ok()
+                    && !rules.is_ignored(&entry.name, entry.is_dir)
+            }
+            FileChange::Deleted(path) => roots.validate_lexical(path).is_ok(),
+        })
+        .cloned()
+        .collect();
+    index.apply_changes(&accepted)
 }
 
 fn injected(raw: &str) -> Result<FileIndex, String> {
@@ -39,6 +125,11 @@ fn injected(raw: &str) -> Result<FileIndex, String> {
 }
 
 impl Tools {
+    /// The injected listing, so a caller outside this module can search it.
+    pub fn files(&self) -> &FileIndex {
+        &self.files
+    }
+
     pub fn from_env() -> Self {
         Self {
             files: std::env::var("FLICKDASH_FILE_LISTINGS")
@@ -56,6 +147,13 @@ pub struct Status {
     memory: bool,
     files: usize,
     layouts: Vec<(&'static str, &'static str)>,
+}
+
+impl Status {
+    /// How many files the injected listing holds.
+    pub fn files(&self) -> usize {
+        self.files
+    }
 }
 
 #[tauri::command]
@@ -219,19 +317,60 @@ pub fn snippet_expand(
     Ok(result)
 }
 
+/// One file row as the panel draws it.
+///
+/// The name plus the path is what lets the interface tell two files with the
+/// same name apart. The subtitle is shortened here, by the same rules the core
+/// applies everywhere else, so the frontend never has to walk a path itself.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRow {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub subtitle: String,
+    pub size: Option<u64>,
+    pub modified: Option<i64>,
+    pub depth: usize,
+}
+
+/// How much of the parent path a row may spend on its subtitle.
+pub const FILE_SUBTITLE_WIDTH: usize = 56;
+
+impl FileRow {
+    pub fn from_entry(entry: files::FileEntry) -> Self {
+        Self {
+            subtitle: entry.subtitle(FILE_SUBTITLE_WIDTH),
+            name: entry.name,
+            path: entry.path.to_string_lossy().to_string(),
+            is_dir: entry.is_dir,
+            size: entry.size,
+            modified: entry.modified,
+            depth: entry.depth,
+        }
+    }
+}
+
+/// Searches the injected listing and maps the hits onto what the panel draws.
+///
+/// The bound on the query length is the core's: a second limit here would be a
+/// second rule, and the two would disagree about what a search is.
+pub fn search_rows(index: &FileIndex, query: &str, sensitivity: Sensitivity) -> Vec<FileRow> {
+    index
+        .search(query, sensitivity, 50)
+        .into_iter()
+        .map(|hit| FileRow::from_entry(hit.entry))
+        .collect()
+}
+
 #[tauri::command]
 pub fn file_search(
     state: State<'_, AppState>,
     tools: State<'_, Tools>,
     query: String,
-) -> Result<Vec<files::FileEntry>, String> {
+) -> Result<Vec<FileRow>, String> {
     let sensitivity = *state.sensitivity.read().map_err(|_| "搜索不可用")?;
-    Ok(tools
-        .files
-        .search(&query, sensitivity, 50)
-        .into_iter()
-        .map(|hit| hit.entry)
-        .collect())
+    Ok(search_rows(&tools.files, &query, sensitivity))
 }
 
 fn preview(enabled: bool, command: &str) -> Result<Rect, String> {
@@ -252,9 +391,152 @@ pub fn layout_preview(tools: State<'_, Tools>, command: String) -> Result<Rect, 
     preview(tools.preview, &command)
 }
 
+#[tauri::command]
+pub fn clip_privacy_get(tools: State<'_, Tools>) -> Result<ClipboardPrivacySnapshot, String> {
+    let privacy = tools.privacy.lock().map_err(|_| "隐私策略不可用")?;
+    Ok(ClipboardPrivacySnapshot::from_privacy(&privacy))
+}
+
+#[tauri::command]
+pub fn clip_privacy_set(
+    tools: State<'_, Tools>,
+    policy: ClipboardPolicy,
+) -> Result<ClipboardPrivacySnapshot, String> {
+    let mut privacy = tools.privacy.lock().map_err(|_| "隐私策略不可用")?;
+    Ok(update_privacy_policy(&mut privacy, policy))
+}
+
+#[tauri::command]
+pub fn clip_privacy_pause(
+    tools: State<'_, Tools>,
+    paused: bool,
+) -> Result<ClipboardPrivacySnapshot, String> {
+    let mut privacy = tools.privacy.lock().map_err(|_| "隐私策略不可用")?;
+    if paused {
+        privacy.pause();
+    } else {
+        privacy.resume();
+    }
+    Ok(ClipboardPrivacySnapshot::from_privacy(&privacy))
+}
+
+#[tauri::command]
+pub fn clip_admit_simulated(
+    state: State<'_, AppState>,
+    tools: State<'_, Tools>,
+    source: SourceApp,
+) -> Result<AdmitOutcome, String> {
+    let privacy = tools.privacy.lock().map_err(|_| "隐私策略不可用")?;
+    let mut history = tools.history.lock().map_err(|_| "历史不可用")?;
+    let mirror = state
+        .clipboard_mirror
+        .lock()
+        .map_err(|_| "内存剪贴板不可用")?;
+    admit_simulated(
+        state.simulated_clipboard,
+        &privacy,
+        &mut history,
+        &mirror,
+        &source,
+        now_seconds(),
+    )
+}
+
+#[tauri::command]
+pub fn clip_apply_retention(tools: State<'_, Tools>) -> Result<usize, String> {
+    let privacy = tools.privacy.lock().map_err(|_| "隐私策略不可用")?;
+    let mut history = tools.history.lock().map_err(|_| "历史不可用")?;
+    Ok(apply_retention_now(&privacy, &mut history, now_seconds()))
+}
+
+#[tauri::command]
+pub fn file_roots_add_canonical(
+    tools: State<'_, Tools>,
+    root: String,
+) -> Result<Vec<String>, String> {
+    if root.trim().is_empty() {
+        return Err("目录为空".into());
+    }
+    if files::has_parent_traversal(std::path::Path::new(&root)) {
+        return Err("目录不能包含 ..".into());
+    }
+    let mut roots = tools
+        .authorized_roots
+        .lock()
+        .map_err(|_| "目录白名单不可用")?;
+    roots.add_canonical_root(root);
+    Ok(roots
+        .roots()
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .collect())
+}
+
+/// The directories the user authorized.
+#[tauri::command]
+pub fn file_roots_list(tools: State<'_, Tools>) -> Result<Vec<String>, String> {
+    let roots = tools
+        .authorized_roots
+        .lock()
+        .map_err(|_| "目录白名单不可用")?;
+    Ok(roots
+        .roots()
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .collect())
+}
+
+/// Withdraws the authorization of one directory.
+#[tauri::command]
+pub fn file_roots_remove(tools: State<'_, Tools>, root: String) -> Result<Vec<String>, String> {
+    let mut roots = tools
+        .authorized_roots
+        .lock()
+        .map_err(|_| "目录白名单不可用")?;
+    let wanted = files::normalize(std::path::PathBuf::from(&root));
+    let kept: Vec<std::path::PathBuf> = roots
+        .roots()
+        .iter()
+        .filter(|path| **path != wanted)
+        .cloned()
+        .collect();
+    let mut next = AuthorizedRoots::new();
+    for path in kept {
+        next.add_canonical_root(path);
+    }
+    *roots = next;
+    Ok(roots
+        .roots()
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .collect())
+}
+
+#[tauri::command]
+pub fn file_apply_changes_simulated(
+    tools: State<'_, Tools>,
+    changes: Vec<FileChange>,
+) -> Result<usize, String> {
+    let roots = tools
+        .authorized_roots
+        .lock()
+        .map_err(|_| "目录白名单不可用")?;
+    let rules = tools.ignore_rules.lock().map_err(|_| "忽略规则不可用")?;
+    let mut index = tools
+        .incremental_files
+        .lock()
+        .map_err(|_| "文件索引不可用")?;
+    *index = merge_authorized_changes(&roots, &rules, &index, &changes);
+    Ok(index.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flickdash_core::clipboard::{default_sensitive_rules, CaptureDecision, RetentionPolicy};
+    use flickdash_core::files::FileEntry;
+    use std::path::PathBuf;
+
     #[test]
     fn clip_is_opt_in_and_pins_survive_clear() {
         let mut history = ClipboardHistory::default();
@@ -282,5 +564,139 @@ mod tests {
         assert!(preview(false, name).is_err());
         assert!(preview(true, name).is_ok());
         assert!(preview(true, "unknown").is_err());
+    }
+
+    /// A listing with two files of the same name in different directories.
+    fn duplicated() -> FileIndex {
+        injected(
+            r#"{"a":[{"name":"report.pdf","is_dir":false}],"b":[{"name":"report.pdf","is_dir":false}]}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn rows_of_the_same_name_carry_the_path_that_tells_them_apart() {
+        let rows = search_rows(&duplicated(), "report", Sensitivity::Medium);
+        assert_eq!(rows.len(), 2);
+        let subtitles: Vec<&str> = rows.iter().map(|row| row.subtitle.as_str()).collect();
+        assert_ne!(subtitles[0], subtitles[1]);
+        assert!(rows.iter().all(|row| row.name == "report.pdf"));
+        assert!(rows.iter().all(|row| !row.is_dir));
+    }
+
+    #[test]
+    fn a_paste_is_not_a_search() {
+        // The bound belongs to the core matcher: a query it refuses yields no
+        // row here either, and the app layer adds no rule of its own.
+        let index = duplicated();
+        assert_eq!(search_rows(&index, "report", Sensitivity::Medium).len(), 2);
+        let paste = "r".repeat(4096);
+        assert!(search_rows(&index, &paste, Sensitivity::Medium).is_empty());
+    }
+
+    #[test]
+    fn an_illegal_child_never_becomes_a_row() {
+        let index = injected(
+            r#"{"demo":[{"name":"report","is_dir":false},{"name":"../escape","is_dir":false}]}"#,
+        )
+        .unwrap();
+        let rows = search_rows(&index, "escape", Sensitivity::Medium);
+        assert!(rows.is_empty());
+        assert_eq!(search_rows(&index, "report", Sensitivity::Medium).len(), 1);
+    }
+
+    #[test]
+    fn privacy_policy_gates_sensitive_apps_pause_and_retention() {
+        let mut privacy = ClipboardPrivacy::default();
+        let mut history = ClipboardHistory::default();
+        let normal = SourceApp::new("com.example.notes");
+        let vault = SourceApp::new("com.1password.app");
+
+        let disabled =
+            admit_simulated(true, &privacy, &mut history, "hello", &normal, 100).unwrap();
+        assert_eq!(disabled, AdmitOutcome::Skipped(CaptureDecision::Disabled));
+
+        let policy = ClipboardPolicy {
+            enabled: true,
+            rules: default_sensitive_rules(),
+            retention: RetentionPolicy {
+                max_age_seconds: 60,
+                max_items: 10,
+            },
+        };
+        update_privacy_policy(&mut privacy, policy);
+
+        let blocked = admit_simulated(true, &privacy, &mut history, "secret", &vault, 100).unwrap();
+        assert!(matches!(
+            blocked,
+            AdmitOutcome::Skipped(CaptureDecision::Excluded { .. })
+        ));
+
+        privacy.pause();
+        let paused = admit_simulated(true, &privacy, &mut history, "hello", &normal, 100).unwrap();
+        assert_eq!(paused, AdmitOutcome::Skipped(CaptureDecision::Paused));
+
+        privacy.resume();
+        let stored = admit_simulated(true, &privacy, &mut history, "hello", &normal, 100).unwrap();
+        assert!(stored.is_stored());
+        assert_eq!(history.len(), 1);
+
+        let dropped = apply_retention_now(&privacy, &mut history, 200);
+        assert_eq!(dropped, 1);
+        assert!(history.is_empty());
+    }
+
+    #[test]
+    fn incremental_merge_respects_roots_and_ignore_rules() {
+        let mut roots = AuthorizedRoots::new();
+        roots.add_canonical_root("/virtual/workspace");
+        let rules = IgnoreRules::default_rules();
+        let base = FileIndex::default();
+
+        let allowed = FileEntry {
+            name: "notes.md".into(),
+            path: PathBuf::from("/virtual/workspace/notes.md"),
+            is_dir: false,
+            size: Some(12),
+            modified: Some(10),
+            depth: 1,
+        };
+        let ignored = FileEntry {
+            name: "draft.tmp".into(),
+            path: PathBuf::from("/virtual/workspace/draft.tmp"),
+            is_dir: false,
+            size: Some(4),
+            modified: Some(10),
+            depth: 1,
+        };
+        let outside = FileEntry {
+            name: "secret.txt".into(),
+            path: PathBuf::from("/outside/secret.txt"),
+            is_dir: false,
+            size: Some(9),
+            modified: Some(10),
+            depth: 1,
+        };
+
+        let merged = merge_authorized_changes(
+            &roots,
+            &rules,
+            &base,
+            &[
+                FileChange::Added(allowed.clone()),
+                FileChange::Added(ignored),
+                FileChange::Added(outside),
+            ],
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged.entries()[0].name, "notes.md");
+
+        let after_delete = merge_authorized_changes(
+            &roots,
+            &rules,
+            &merged,
+            &[FileChange::Deleted(allowed.path)],
+        );
+        assert!(after_delete.is_empty());
     }
 }

@@ -125,7 +125,170 @@ export interface LocalPlugin { id: string; version: string | null; enabled: bool
 export interface ExpandedSnippet { text: string; cursor: number | null }
 export interface Layout { x: number; y: number; width: number; height: number }
 export interface Snippet { id: string | null; name: string; keyword: string; body: string }
-export interface Clip { id: string; text: string; pinned: boolean }
+/** One entry exactly as the backend serialises `ClipboardEntry`. */
+export interface ClipRaw {
+  id: string;
+  kind: string;
+  content_hash: string;
+  text: string | null;
+  byte_size: number;
+  pinned: boolean;
+  created_at: number;
+  last_used: number;
+}
+/** One entry as the views use it. Placeholders without text never reach it. */
+export interface Clip {
+  id: string;
+  text: string;
+  pinned: boolean;
+  kind: string;
+  byteSize: number;
+  createdAt: number;
+  lastUsed: number;
+}
 export type ClipAction = { op: "list" | "capture" | "clear" }
   | { op: "pin"; id: string; pinned: boolean }
   | { op: "remove" | "restore"; id: string };
+
+/**
+ * One file of the injected listing, as the panel draws it.
+ *
+ * The subtitle is shortened by the backend, so the view never has to walk a
+ * path to tell two files with the same name apart.
+ */
+export interface FileRow {
+  name: string;
+  path: string;
+  isDir: boolean;
+  subtitle: string;
+  size: number | null;
+  modified: number | null;
+  /** How deep below its root the entry sits. Absent in an older payload. */
+  depth?: number;
+}
+
+/** The three categories a Raycast import offers in the first batch. */
+export type ImportCategory = "snippets" | "quicklinks" | "aliases";
+
+/** What to do with a record whose key is already taken. */
+export type ConflictPolicy = "skip" | "rename" | "overwrite";
+
+/** The status core gave one record of an export. */
+export type ImportItemStatus =
+  | "new"
+  | "duplicate"
+  | "conflict"
+  | "partial"
+  | "unsupported"
+  | "pending";
+
+/** What happened to one record during the write. */
+export type ReportOutcome = "created" | "updated" | "skipped" | "failed";
+
+/** One row of a preview. An identifier and a reason, never what the user wrote. */
+export interface ImportPreviewItem {
+  category: ImportCategory;
+  key: string;
+  status: ImportItemStatus;
+  reason: string | null;
+  notes: string[];
+}
+
+/** The counts of one category. Complete even when `items` was cut. */
+export interface ImportCategorySummary {
+  category: ImportCategory;
+  total: number;
+  importable: number;
+  duplicates: number;
+  conflicts: number;
+  partial: number;
+  unsupported: number;
+  pending: number;
+}
+
+/** An alias that did not match exactly one command. */
+export interface PendingAlias {
+  alias: string;
+  command: string;
+  reason: string;
+  candidates: { id: string; title: string }[];
+}
+
+/** What `raycast_import_preview` returns. */
+export interface ImportPreview {
+  id: string;
+  /** The file name only: a full path is user data and is never reported. */
+  sourceFile: string;
+  format: string;
+  /** True for a `.rayconfig` archive, which is recognized and refused. */
+  encrypted: boolean;
+  categories: ImportCategorySummary[];
+  items: ImportPreviewItem[];
+  truncated: boolean;
+  pendingAliases: PendingAlias[];
+  parsedAt: number;
+}
+
+/** One line of an import report. */
+export interface ReportEntry {
+  category: ImportCategory;
+  key: string;
+  outcome: ReportOutcome;
+  reason: string | null;
+}
+
+/** What `raycast_import_commit` returns. */
+export interface ImportReport {
+  id: string;
+  previewId: string;
+  sourceFile: string;
+  policy: ConflictPolicy;
+  selectedCategories: ImportCategory[];
+  created: number;
+  updated: number;
+  skipped: number;
+  failed: number;
+  committed: boolean;
+  rolledBack: boolean;
+  /** Set when a rollback could not be completed. */
+  rollbackError: string | null;
+  entries: ReportEntry[];
+  finishedAt: number;
+}
+
+export interface ConfirmRequest {
+  sessionId: string;
+  callId: number;
+  title: string;
+  message: string;
+  primaryTitle: string;
+  primaryStyle: string;
+  dismissTitle: string;
+}
+
+/** One rule that keeps the contents of an application out of the history. */
+export interface SensitiveAppRule {
+  id: string;
+  action: "exclude" | "allow_only";
+  priority: number;
+  patterns: ({ Exact: string } | { Contains: string } | { Glob: string })[];
+}
+
+/** How long and how much the clipboard history keeps. */
+export interface RetentionPolicy {
+  max_items: number;
+  max_age_seconds: number;
+}
+
+/** The whole clipboard privacy configuration. */
+export interface ClipboardPolicy {
+  enabled: boolean;
+  rules: SensitiveAppRule[];
+  retention: RetentionPolicy;
+}
+
+/** The state of the privacy engine, as the settings page sees it. */
+export interface ClipboardPrivacySnapshot {
+  policy: ClipboardPolicy;
+  paused: boolean;
+}

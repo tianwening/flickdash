@@ -12,11 +12,13 @@ use flickdash_core::manifest::{ExtensionManifest, Platform};
 use flickdash_core::model::{Command, CommandPayload, PluginMode};
 use flickdash_core::protocol::BootConfig;
 use flickdash_core::registry::Registry;
+use flickdash_core::secrets::SecretStore;
 use flickdash_core::storage::PluginStorage;
 use flickdash_core::store::Store;
 use flickdash_platform::FrontmostApp;
 
 use crate::icons::{self, IconCache, IconLimiter};
+use crate::oauth_host::OAuthHost;
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -77,6 +79,61 @@ pub fn builtin_commands() -> Vec<Command> {
             Some("退出 Flickdash".to_string()),
             vec!["quit".to_string(), "exit".to_string(), "退出".to_string()],
         ),
+        Command::builtin(
+            "clipboard-history",
+            "Clipboard history",
+            Some("查看内存剪贴板历史".to_string()),
+            vec![
+                "clipboard".to_string(),
+                "剪贴板".to_string(),
+                "粘贴板".to_string(),
+                "历史".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "file-search",
+            "Search files",
+            Some("搜索已注入清单中的文件".to_string()),
+            vec![
+                "file".to_string(),
+                "files".to_string(),
+                "文件".to_string(),
+                "查找文件".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "import",
+            "Import Raycast data",
+            Some("从 Raycast 导出文件导入片段、链接与别名".to_string()),
+            vec![
+                "import".to_string(),
+                "raycast".to_string(),
+                "导入".to_string(),
+                "迁移".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "snippets",
+            "Snippets",
+            Some("搜索并预览文本片段".to_string()),
+            vec![
+                "snippet".to_string(),
+                "snippets".to_string(),
+                "片段".to_string(),
+                "文本片段".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "window-layout",
+            "Window layout preview",
+            Some("窗口布局模拟预览与快捷键冲突检查".to_string()),
+            vec![
+                "window".to_string(),
+                "layout".to_string(),
+                "窗口".to_string(),
+                "布局".to_string(),
+            ],
+        ),
     ]
 }
 
@@ -113,7 +170,12 @@ impl IndexedHost {
             return Err("plugin command is disabled or unavailable".into());
         }
         let root = Path::new(entry).parent().ok_or("无效插件入口")?;
-        context["preferences"] = crate::preferences::resolve(&store, extension, root, None)?;
+        context["preferences"] = crate::preferences::resolve_for_runtime(
+            &store,
+            state.secret_store.as_ref(),
+            extension,
+            root,
+        )?;
         drop(store);
         let mut sessions = self.sessions.lock().map_err(|_| "sessions are poisoned")?;
         sessions.retain(|id| self.host.has_session(id));
@@ -125,17 +187,25 @@ impl IndexedHost {
         Ok(id)
     }
 
-    pub(crate) fn stop_extension(&self, extension: &str) {
+    pub(crate) fn stop_extension(&self, extension: &str) -> Vec<String> {
+        let mut stopped = Vec::new();
         if let Ok(mut sessions) = self.sessions.lock() {
             sessions.retain(|id| {
-                if self.host.session_extension(id).as_deref() == Some(extension) {
+                let matches = self
+                    .host
+                    .session_extension(id)
+                    .map(|name| name.eq_ignore_ascii_case(extension))
+                    .unwrap_or(false);
+                if matches {
                     let _ = self.host.stop_session(id);
+                    stopped.push(id.clone());
                     false
                 } else {
                     self.host.has_session(id)
                 }
             });
         }
+        stopped
     }
 }
 
@@ -199,6 +269,28 @@ pub struct AppState {
     /// explicit quit from the termination macOS requests once the only window
     /// is hidden.
     pub quitting: AtomicBool,
+    /// The credential store that holds the secrets of the extensions.
+    ///
+    /// The default backend keeps everything in process memory, so a secret
+    /// never reaches the disk and never leaves the machine. A system
+    /// keychain backend is only used when one is configured and reports
+    /// itself as supported.
+    pub secret_store: Arc<dyn SecretStore>,
+    /// One OAuth coordinator per extension.
+    ///
+    /// The map is keyed by extension id, so two extensions never share a
+    /// flow and a token of one extension is invisible to another.
+    pub oauth_hosts: Mutex<HashMap<String, OAuthHost>>,
+    /// The application the host reports as being in front.
+    ///
+    /// A test sets this to a fixed value, so the capability can be checked
+    /// without moving the focus of the machine.
+    pub frontmost_override: Mutex<Option<FrontmostApp>>,
+    /// How many commands a plugin session has launched.
+    ///
+    /// The counter is what keeps two plugins that launch each other from
+    /// spinning forever.
+    pub launch_depth: Mutex<HashMap<String, u16>>,
 }
 
 pub fn now_seconds() -> i64 {
@@ -484,6 +576,10 @@ impl AppState {
                 .unwrap_or(false),
             clipboard_mirror: Mutex::new(String::new()),
             quitting: AtomicBool::new(false),
+            secret_store: Arc::new(crate::secret_backend::KeyringSecretStore::open_configured()),
+            oauth_hosts: Mutex::new(HashMap::new()),
+            frontmost_override: Mutex::new(None),
+            launch_depth: Mutex::new(HashMap::new()),
         })
     }
 }
@@ -763,5 +859,34 @@ mod tests {
         assert!(session_is_current_number(&order, "s2"));
         // A session id that is not a number belongs to no session.
         assert!(!session_is_current_number(&order, "abc"));
+    }
+
+    #[test]
+    fn the_subview_builtins_are_indexed_with_distinct_ids() {
+        let commands = builtin_commands();
+        let ids: Vec<&str> = commands.iter().map(|command| command.id.as_str()).collect();
+        assert!(ids.contains(&"builtin:clipboard-history"));
+        assert!(ids.contains(&"builtin:file-search"));
+        // Two commands with the same id would collide in the index.
+        let unique: std::collections::HashSet<&str> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len());
+    }
+
+    #[test]
+    fn each_subview_builtin_is_reachable_by_a_chinese_and_an_english_keyword() {
+        let commands = builtin_commands();
+        let keywords_of = |action: &str| {
+            commands
+                .iter()
+                .find(|command| command.id == format!("builtin:{action}"))
+                .map(|command| command.keywords.clone())
+                .unwrap_or_default()
+        };
+        let clipboard = keywords_of("clipboard-history");
+        assert!(clipboard.iter().any(|word| word == "clipboard"));
+        assert!(clipboard.iter().any(|word| word.contains("剪贴板")));
+        let files = keywords_of("file-search");
+        assert!(files.iter().any(|word| word == "file"));
+        assert!(files.iter().any(|word| word.contains("文件")));
     }
 }

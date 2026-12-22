@@ -5,7 +5,17 @@ import * as JSXRuntime from "react/jsx-runtime";
 
 import { NavigationRoot } from "./api.js";
 import * as raycastApi from "./api.js";
-import { SessionStoppedError, rejectAll, send, setCurrentSession, settle } from "./host.js";
+import * as raycastUtils from "./utils.js";
+import { createFormState, setCurrentForm } from "./forms.js";
+import {
+  SessionStoppedError,
+  rejectAll,
+  runInSession,
+  send,
+  setCurrentSession,
+  settle,
+} from "./host.js";
+import { packageContext } from "./icons.js";
 import { createModuleLoader } from "./loader.js";
 import { Surface } from "./reconciler.js";
 
@@ -25,6 +35,7 @@ const shims = {
   "react/jsx-runtime": jsxModule,
   "react/jsx-dev-runtime": jsxModule,
   "@raycast/api": raycastApi,
+  "@raycast/utils": raycastUtils,
 };
 
 const sessions = new Map();
@@ -47,6 +58,11 @@ class Session {
     this.navigation = {};
     this.depth = 1;
     this.stopped = false;
+    // Where the plugin lives. An icon may only point inside it, so the tree the
+    // host validates never carries a path the host did not judge.
+    this.assets = packageContext(entry);
+    //! Values, refusals and secret fields of the form this session shows.
+    this.form = createFormState();
   }
 
   fail(error) {
@@ -59,9 +75,12 @@ class Session {
   }
 
   mount(element) {
+    setCurrentForm(this.form);
     this.surface = new Surface({
       onTree: (tree) => send({ type: "render", sessionId: this.id, tree }),
       onError: (error) => this.fail(error),
+      assets: this.assets,
+      form: this.form,
     });
     this.surface.render(
       createElement(NavigationRoot, {
@@ -91,7 +110,8 @@ function startSession(message) {
   setCurrentSession(sessionId);
   const session = new Session(sessionId, entry, mode);
   sessions.set(sessionId, session);
-  try {
+  runInSession(sessionId, () => {
+    try {
     const input = message.preferences ?? message.context?.preferences;
     const preferences = input && typeof input === "object" && !Array.isArray(input) ? input : {};
     const getPreferenceValues = () => raycastApi.getPreferenceValues(preferences);
@@ -124,9 +144,10 @@ function startSession(message) {
       throw new Error("a view command must default-export a component");
     }
     session.mount(createElement(main, launchProps));
-  } catch (error) {
-    session.fail(error);
-  }
+    } catch (error) {
+      session.fail(error);
+    }
+  });
 }
 
 function dispatch(message) {
@@ -137,17 +158,23 @@ function dispatch(message) {
   if (message.args !== undefined && !Array.isArray(message.args)) return;
   if (typeof message.handlerId !== "string") return;
   setCurrentSession(message.sessionId);
-  try {
-    session.surface.dispatch(message.handlerId, message.args ?? []);
-  } catch (error) {
-    session.fail(error);
-  }
+  setCurrentForm(session.form);
+  runInSession(message.sessionId, () => {
+    try {
+      session.surface.dispatch(message.handlerId, message.args ?? []);
+    } catch (error) {
+      session.fail(error);
+    }
+  });
 }
 
 function stopSession(message) {
   const session = sessions.get(message.sessionId);
   if (!session) return;
   session.unmount();
+  // The values of an ended session are gone with it: a later session of the same
+  // plugin starts from its own defaults, and a draft cannot outlive its screen.
+  session.form.reset();
   sessions.delete(message.sessionId);
   rejectAll(message.sessionId, "session stopped");
 }
@@ -155,7 +182,11 @@ function stopSession(message) {
 function popNavigation(message) {
   const session = sessions.get(message.sessionId);
   if (!session || session.depth <= 1) return;
-  session.navigation.pop?.();
+  setCurrentSession(session.id);
+  setCurrentForm(session.form);
+  runInSession(session.id, () => {
+    session.navigation.pop?.();
+  });
 }
 
 function handle(message) {
@@ -171,7 +202,7 @@ function handle(message) {
       dispatch(message);
       break;
     case "hostResult":
-      settle(message.callId, message.ok, message.value, message.error);
+      settle(message.callId, message.ok, message.value, message.error, message.sessionId);
       break;
     case "popNavigation":
       popNavigation(message);

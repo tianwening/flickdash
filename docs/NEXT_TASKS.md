@@ -1,6 +1,41 @@
 # 机器可执行任务清单（无需人工在场）
 
-**下一轮从 [开发交接第 3 节](HANDOFF_2026-12-21.md) 开始。** 第一批依次集成剪贴板历史、文件搜索、Raycast 插件兼容和 Raycast 数据导入。Tinycast 只读对照见 [TINYCAST_COMPATIBILITY.md](TINYCAST_COMPATIBILITY.md)，导入范围见 [RAYCAST_IMPORT.md](RAYCAST_IMPORT.md)。本文保留原始任务定义与历史批次记录。
+**第二批全部 P0 + P1（[开发交接第 4 节](HANDOFF_2026-12-21.md)）已于 2026-12-22 完成并通过统一验收。** 下一轮可推进 P2（E4 正式图标与隔离打包检查）或进入第 5 节需要人工/实机权限的 macOS 回归与 Windows 真机验收。Tinycast 只读对照见 [TINYCAST_COMPATIBILITY.md](TINYCAST_COMPATIBILITY.md)，导入范围见 [RAYCAST_IMPORT.md](RAYCAST_IMPORT.md)。本文保留原始任务定义与历史批次记录。
+
+### 第四批完成情况（2026-12-23，R1–R5 + 共享文件收口）
+
+| 编号 | 任务 | 状态 | 主要交付 | 遗留 |
+| --- | --- | --- | --- | --- |
+| R1 | 凭证库 + 密码偏好 + OAuth | 完成 | `crates/platform/src/keyring.rs`、`src-tauri/src/secret_backend.rs`、`src-tauri/src/preferences.rs`、`src-tauri/src/oauth_host.rs` | 真实系统 Keychain 接入、OAuth 真实授权服务器往返 |
+| R2 | `@raycast/utils` + 宿主查询 API + C7 升级 | 完成 | `plugin-runtime/src/{main,api,utils}.js`、`scripts/plugin-compat.mjs`、4 个新夹具、`plugin-runtime/test/host-api.test.mjs` | 真实商店插件 |
+| R3 | 剪贴板隐私 + 文件增量 + 窗口几何 | 完成 | `src-tauri/src/tools.rs`、`crates/platform/src/window_ops.rs`、`src/components/settings/PrivacyAndFilesPage.tsx` | 真实剪贴板、真实目录索引、真实窗口移动 |
+| R4 | 混沌压测 + 隐藏自检升级 | 完成 | `crates/core/tests/fuzz_and_chaos.rs`（6 项）、`src-tauri/src/selftest.rs` | 无 |
+| R5 | E4 图标 + Release 打包实测 | 完成 | `scripts/make-icon.mjs`、`src-tauri/icons/`、Release 体积与 10k P95 数据 | Windows 安装包实机 |
+| 主控 | 共享文件收口 | 完成 | `crates/core/src/capabilities.rs`（+10 项能力）、`src-tauri/src/{plugin,state,tools,lib}.rs`、`src/{types,ipc,privacyPolicy,pluginPreferencesTarget}.ts`、`src/components/{SettingsView,PluginManager}.tsx`、`src/hooks/useLauncher.ts` | 无 |
+
+下一轮机器可执行建议：把「隐私与文件」设置页的策略与目录授权做成可回归的端到端脚本；给 `OAuth` 宿主补一个不联网的伪授权服务器夹具；给 `launchCommand` 补跨扩展调度的双夹具回归；把 `window_ops.rs` 的几何计算接到 `window_layout` 模型上复用。
+
+### 第二批完成情况（2026-12-22，未含 P2）
+
+| 交接编号 | 任务 | 状态 | 主要交付 | 遗留 |
+| --- | --- | --- | --- | --- |
+| P0 · C8 | 运行时异常恢复 | 完成 | `src-tauri/crates/core/src/host.rs`（修复 7 处缺陷，14/14 通过） | 非 Unix PID 退出校验 |
+| P0 · C7 | 插件兼容报告脚本 | 完成 | `scripts/plugin-compat.mjs`、`scripts/fixtures/plugin-compat/`、报告在 `src-tauri/target/handoff.zRwBNcOl/plugin-compat/` | 真实商店插件与 Windows 真机 |
+| P0 · C6 | 注册表边界回归 | 完成 | `src-tauri/crates/core/src/registry.rs`（修复 4 处缺陷，18/18 通过） | Windows 目录硬链接与 `tar.exe -tvf` |
+| P0 · 主控 | 生命周期联调 | 完成 | `src-tauri/src/{state,plugin,selftest}.rs`、`SELFTEST OK` 退出 0 | GUI 关闭事件实机表现 |
+| P1 | 插件偏好表单 | 完成 | `src/components/PluginPreferences.tsx`、`src/pluginPreferences.test.mjs`（7/7）、`src-tauri/src/preferences.rs`（3/3） | 拉取扩展 manifest 的独立 IPC |
+| P1 | 文本片段独立入口 | 完成 | `src/components/SnippetsView.tsx`、`src/snippetsView.test.mjs`（9/9）、主面板子视图接线 | 真实系统剪贴板写入 |
+| P1 | 窗口布局预览 | 完成 | `src/components/WindowLayoutView.tsx`、`src/windowLayoutView.test.mjs`（7/7）、主面板子视图接线 | 真实窗口移动与热键注册 |
+
+### 第一批完成情况（2026-12-21）
+
+| 交接编号 | 任务 | 状态 | 主要交付 | 遗留 |
+| --- | --- | --- | --- | --- |
+| P0-1 | 剪贴板历史 | 完成 | `src/components/ClipboardHistory.tsx`、`src/clipboardHistory.test.mjs`（13 项）、`src-tauri/src/tools.rs` 内存历史接线 | 真实系统剪贴板、跨应用粘贴、敏感应用排除 |
+| P0-2 | 文件搜索 | 完成 | `src/components/FileSearch.tsx`、`src/fileSearch.test.mjs`（18 项）、`tools.rs` 的 `FileRow` 与 `search_rows()` | 授权目录索引、增量更新 |
+| P0-3 | Raycast 插件兼容 | 完成（最小兼容范围） | `plugin-runtime/src/{forms,icons,markdown,validation}.js`、`api.js` 扩展、`src/pluginTree.ts`、`src/components/PluginView.tsx`、`plugin-runtime/test/compat.test.mjs`（25 项） | 模态确认、系统应用与选区、窗口管理、OAuth、外部资源、`@raycast/utils`、`PluginView.tsx` 直接渲染测试 |
+| P0-4 | Raycast 数据导入 | 完成（不含解密） | `src-tauri/crates/core/src/raycast_import.rs`、`src-tauri/src/import.rs`、`src/components/ImportView.tsx`、`src/components/settings/ImportPage.tsx`、`scripts/raycast-import-*.mjs` | `.rayconfig` 解密、真实 Raycast 导出文件 |
+| 主控 | 接线与统一验收 | 完成 | `src/{App.tsx,ipc.ts,types.ts,subviews.ts,styles.css}`、`src/hooks/useLauncher.ts`、`src-tauri/src/{commands,state,lib,selftest}.rs`、三个文档 | 两端 GUI、Windows 真机与安装包 |
 
 2026-12-20 夜整理 · 依据 [PLAN.md](PLAN.md)、[STATUS.md](STATUS.md) 第 9–11 节、[ACCEPTANCE.md](ACCEPTANCE.md)、[ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md)
 

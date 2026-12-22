@@ -40,6 +40,8 @@ pub enum HostMessage {
         args: Vec<Value>,
     },
     HostResult {
+        #[serde(rename = "sessionId")]
+        session_id: String,
         #[serde(rename = "callId")]
         call_id: u64,
         ok: bool,
@@ -159,6 +161,7 @@ mod tests {
     #[test]
     fn host_result_omits_absent_fields() {
         let message = HostMessage::HostResult {
+            session_id: "s1".into(),
             call_id: 7,
             ok: false,
             value: None,
@@ -166,7 +169,27 @@ mod tests {
         };
         let encoded = serde_json::to_value(&message).expect("encode");
         assert_eq!(encoded["callId"], 7);
+        assert_eq!(encoded["sessionId"], "s1");
         assert!(encoded.get("value").is_none());
         assert_eq!(encoded["error"], "denied");
+    }
+
+    #[test]
+    fn a_host_result_carries_the_session_that_owns_the_call() {
+        // The runtime counts its calls with one counter per process, and that
+        // counter starts over when the runtime restarts. A result without the
+        // session it belongs to could therefore answer the call of an
+        // unrelated session.
+        let message = HostMessage::HostResult {
+            session_id: "s9".into(),
+            call_id: 1,
+            ok: true,
+            value: Some(json!(true)),
+            error: None,
+        };
+        let encoded = serde_json::to_value(&message).expect("encode");
+        assert_eq!(encoded["sessionId"], "s9");
+        let decoded: HostMessage = serde_json::from_value(encoded).expect("decode");
+        assert_eq!(decoded, message);
     }
 }

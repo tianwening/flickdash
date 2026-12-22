@@ -1,0 +1,23 @@
+{
+  "name": "compat-password-pref-fixture",
+  "title": "Compat Password Pref Fixture",
+  "version": "1.0.0",
+  "description": "Self-written fixture exercising password preference handling.",
+  "preferences": [
+    {
+      "name": "apiToken",
+      "title": "API Token",
+      "type": "password",
+      "required": true,
+      "description": "Synthetic password preference for compat testing."
+    }
+  ],
+  "commands": [
+    {
+      "name": "check-pref",
+      "title": "Check Pref",
+      "mode": "no-view",
+      "entry": "index.cjs"
+    }
+  ]
+}

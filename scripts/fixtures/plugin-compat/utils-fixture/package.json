@@ -1,0 +1,14 @@
+{
+  "name": "compat-utils-fixture",
+  "title": "Compat Utils Fixture",
+  "version": "1.0.0",
+  "description": "Self-written fixture using require('@raycast/utils') useCachedPromise and useForm.",
+  "commands": [
+    {
+      "name": "utils-flow",
+      "title": "Utils Flow",
+      "mode": "view",
+      "entry": "index.cjs"
+    }
+  ]
+}

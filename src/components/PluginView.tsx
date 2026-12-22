@@ -21,8 +21,10 @@ import {
   type SessionContext,
 } from "../pluginActions";
 import {
-  actionsOf, actionSourcesOf, fieldOptions, fieldValue, formArguments, handlerOf,
-  itemSubtitle, itemTitle, nodeProp, primaryAction, textProp, type FormDraft,
+  actionsOf, actionSourcesOf, fieldOptions, fieldValue, formArguments, formProblems,
+  handlerOf, iconOf, itemSubtitle, itemTitle, markdownBlocks, nodeProp, primaryAction,
+  textProp, formKeyDecision, formScope, iconGlyph, submitPlan, type FormDraft,
+  type MarkdownNode, type PluginActionRow, type PluginIcon,
 } from "../pluginTree";
 import type { RenderNode, RenderValue } from "../types";
 
@@ -50,6 +52,13 @@ interface Props {
   onRunAction?: (request: ActionRunRequest) => boolean | Promise<boolean>;
   /** Reports a refused or failed run. */
   onNotice?: (message: string) => void;
+  /**
+   * Opens a link of a plugin document. The launcher owns this: the runtime
+   * already refused every scheme but `http`, `https`, `mailto` and `tel`, and
+   * the host applies its own rules before anything is opened. Without it a link
+   * is shown as text, and clicking it reports that opening is not wired.
+   */
+  onOpenLink?: (href: string) => void;
 }
 
 const REJECTION_MESSAGE: Record<ActionRejection, string> = {
@@ -93,6 +102,91 @@ const hintStyle: CSSProperties = {
   fontSize: "var(--font-xs)",
 };
 
+
+//! A plugin document.
+const mdStyle: CSSProperties = {
+  color: "var(--text-dim)",
+  fontSize: "var(--font-sm)",
+  overflowWrap: "anywhere",
+};
+
+const mdParagraphStyle: CSSProperties = { margin: "0 0 var(--space-2)" };
+const mdHeadingStyle: CSSProperties = {
+  margin: "var(--space-3) 0 var(--space-2)",
+  fontSize: "var(--font-md)",
+  fontWeight: 600,
+  color: "var(--text)",
+};
+const mdCodeStyle: CSSProperties = { fontFamily: "var(--font-mono, monospace)" };
+const mdPreStyle: CSSProperties = {
+  margin: "0 0 var(--space-2)",
+  padding: "var(--space-2)",
+  background: "var(--bg-elevated)",
+  border: "1px solid var(--border)",
+  borderRadius: "var(--radius-xs)",
+  whiteSpace: "pre-wrap",
+  fontFamily: "var(--font-mono, monospace)",
+  fontSize: "var(--font-xs)",
+};
+const mdQuoteStyle: CSSProperties = {
+  margin: "0 0 var(--space-2)",
+  paddingLeft: "var(--space-3)",
+  borderLeft: "2px solid var(--border-strong)",
+};
+const mdDividerStyle: CSSProperties = {
+  margin: "var(--space-3) 0",
+  border: "none",
+  borderTop: "1px solid var(--border)",
+};
+const mdLinkStyle: CSSProperties = {
+  border: "none",
+  background: "transparent",
+  padding: 0,
+  color: "var(--accent)",
+  cursor: "default",
+  font: "inherit",
+};
+const mdImageStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6 };
+//! A link the runtime refused (an unallowed scheme) reads as text, not as a link
+//! the panel would pretend to open.
+const mdBlockedStyle: CSSProperties = { textDecoration: "line-through", color: "var(--text-faint)" };
+
+const formFieldStyle: CSSProperties = {
+  display: "grid",
+  gap: 6,
+  marginBottom: 12,
+};
+const formLabelStyle: CSSProperties = { fontSize: "var(--font-sm)" };
+const requiredStyle: CSSProperties = { color: "var(--danger)" };
+const formControlStyle: CSSProperties = { display: "flex", gap: "var(--space-2)", minWidth: 0 };
+const formErrorStyle: CSSProperties = { color: "var(--danger)", fontSize: "var(--font-xs)" };
+const formInfoStyle: CSSProperties = { color: "var(--text-faint)", fontSize: "var(--font-xs)" };
+
+const gridTileStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "var(--space-2)",
+  minHeight: 44,
+  padding: "var(--space-2) 0",
+};
+const gridContentStyle: CSSProperties = { overflowWrap: "anywhere" };
+
+//! How a row of the panel reads: a disabled row is dimmed, a destructive one
+//! wears the danger colour.
+function rowStyleOf(disabled: boolean, destructive: boolean): CSSProperties | undefined {
+  if (disabled) return { opacity: 0.5 };
+  if (destructive) return { color: "var(--danger)" };
+  return undefined;
+}
+
+//! The picture of a grid tile. Raycast spells it `content`; Flickdash keeps a
+//! descriptor there, so either prop may carry the icon.
+function gridIcon(entry: RenderNode): PluginIcon {
+  const icon = iconOf(entry);
+  return icon.kind === "none" ? iconOf(entry, "content") : icon;
+}
+
 const listStyle: CSSProperties = {
   flex: 1,
   overflowY: "auto",
@@ -112,15 +206,174 @@ function asLauncherKey(event: KeyboardEvent) {
   return {
     key: event.key,
     keyCode: event.keyCode,
+    metaKey: event.metaKey,
+    ctrlKey: event.ctrlKey,
+    repeat: event.repeat,
     nativeEvent: { isComposing: event.isComposing },
   };
 }
 
-function detailBody(node: RenderNode, renderLink: (field: RenderNode) => ReactNode) {
+/** A React key event in the shape `pluginTree.ts` reads, so one rule covers
+ * both listeners. */
+function syntheticKey(event: React.KeyboardEvent) {
+  return {
+    key: event.key,
+    keyCode: event.keyCode,
+    metaKey: event.metaKey,
+    ctrlKey: event.ctrlKey,
+    repeat: event.repeat,
+    nativeEvent: { isComposing: event.nativeEvent?.isComposing === true },
+  };
+}
+
+//! A glyph the panel draws for a plugin icon lives in `pluginTree.ts`, next to
+//! the icon descriptor it resolves, so the mapping is testable without a window.
+
+//! Styles of the plugin surface. Inline, so the panel does not depend on the
+//! shared stylesheet knowing about markdown, grid tiles or form fields.
+const tileStyle: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  flex: "none",
+  width: "var(--row-icon)",
+  height: "var(--row-icon)",
+  borderRadius: 8,
+  border: "1px solid var(--border)",
+  background: "var(--bg-elevated)",
+  fontSize: "var(--font-base)",
+  lineHeight: 1,
+};
+
+/**
+//! The icon tile of one item.
+//!
+//! `label` is the accessible name, so a screen reader says what the tile stands
+//! for instead of a glyph. A blocked source reports its reason in the title, so
+//! the refusal is visible rather than silent.
+*/
+function IconTile({ icon, label }: { icon: PluginIcon; label: string }) {
+  if (icon.kind === "none") return null;
+  const style: CSSProperties = {
+    ...tileStyle,
+    ...(icon.kind === "symbol" && icon.tint ? { color: icon.tint, borderColor: icon.tint } : {}),
+    ...(icon.kind === "symbol" && icon.mask === "circle" ? { borderRadius: "50%" } : {}),
+    ...(icon.kind === "blocked" ? { color: "var(--text-faint)" } : {}),
+  };
+  const title = icon.kind === "blocked" ? `图标不可用（${icon.reason}）` : icon.kind === "symbol" ? icon.name : undefined;
+  return (
+    <span className="row-icon plugin-icon" style={style} role="img" aria-label={label} title={title}>
+      {iconGlyph(icon)}
+    </span>
+  );
+}
+
+//! One inline run of a whitelisted markdown document.
+function inlineNodes(nodes: readonly MarkdownNode[], onOpen: (href: string) => void): ReactNode[] {
+  return nodes.map((node, index) => {
+    const key = `${node.type}-${index}`;
+    switch (node.type) {
+      case "text":
+        return <span key={key}>{node.text}</span>;
+      case "strong":
+        return <strong key={key}>{inlineNodes(node.children ?? [], onOpen)}</strong>;
+      case "emphasis":
+        return <em key={key}>{inlineNodes(node.children ?? [], onOpen)}</em>;
+      case "strike":
+        return <s key={key}>{inlineNodes(node.children ?? [], onOpen)}</s>;
+      case "code":
+        return <code key={key} className="md-code" style={mdCodeStyle}>{node.text}</code>;
+      case "link": {
+        const children = inlineNodes(node.children ?? [], onOpen);
+        // A link whose scheme was refused keeps its text and loses its target.
+        const href = typeof node.href === "string" ? node.href : null;
+        if (!href) return <span key={key} className="md-blocked" style={mdBlockedStyle}>{children}</span>;
+        return (
+          <button key={key} type="button" className="md-link" style={mdLinkStyle} title={href}
+            onClick={() => onOpen(href)}>
+            {children}
+          </button>
+        );
+      }
+      case "image": {
+        // Never an <img>: a remote source was refused by the runtime, and a
+        // local asset needs a host capability the panel does not have. The alt
+        // text stands in, so the document still reads.
+        const icon: PluginIcon = typeof node.asset === "string"
+          ? { kind: "asset", path: node.asset, tint: node.tint ?? null, mask: node.mask ?? null }
+          : { kind: "blocked", reason: node.blocked ?? "no-source" };
+        return (
+          <span key={key} className="md-image" style={mdImageStyle} title={node.alt || undefined}>
+            <IconTile icon={icon} label={node.alt || "图片"} />
+            {node.alt ? <span className="md-image-alt">{node.alt}</span> : null}
+          </span>
+        );
+      }
+      default:
+        return null;
+    }
+  });
+}
+
+const HEADING_TAG = { 1: "h1", 2: "h2", 3: "h3", 4: "h4", 5: "h5", 6: "h6" } as const;
+
+//! A whitelisted markdown document, rendered as elements the panel knows.
+function Markdown({ blocks, onOpen }: { blocks: readonly MarkdownNode[]; onOpen: (href: string) => void }) {
+  if (blocks.length === 0) return null;
+  return (
+    <div className="markdown" style={mdStyle}>
+      {blocks.map((block, index) => {
+        const key = `${block.type}-${index}`;
+        switch (block.type) {
+          case "heading": {
+            const Tag = HEADING_TAG[(block.level ?? 1) as keyof typeof HEADING_TAG] ?? "h3";
+            return (
+              <Tag key={key} className={`md-h md-h${block.level ?? 1}`} style={mdHeadingStyle}>
+                {inlineNodes(block.children ?? [], onOpen)}
+              </Tag>
+            );
+          }
+          case "paragraph":
+            return <p key={key} className="md-p" style={mdParagraphStyle}>
+              {inlineNodes(block.children ?? [], onOpen)}
+            </p>;
+          case "code":
+            return (
+              <pre key={key} className="md-pre" style={mdPreStyle}>
+                <code>{block.text}</code>
+              </pre>
+            );
+          case "quote":
+            return (
+              <blockquote key={key} className="md-quote" style={mdQuoteStyle}>
+                <Markdown blocks={block.children ?? []} onOpen={onOpen} />
+              </blockquote>
+            );
+          case "divider":
+            return <hr key={key} className="md-divider" style={mdDividerStyle} />;
+          case "list": {
+            const items = (block.items ?? []).map((item, position) => (
+              <li key={`li-${position}`}>{inlineNodes(item.children ?? [], onOpen)}</li>
+            ));
+            return block.ordered ? <ol key={key} className="md-list">{items}</ol> : <ul key={key} className="md-list">{items}</ul>;
+          }
+          default:
+            return null;
+        }
+      })}
+    </div>
+  );
+}
+
+function detailBody(
+  node: RenderNode,
+  renderLink: (field: RenderNode) => ReactNode,
+  openDocument: (href: string) => void,
+) {
   return (
     <div className="detail" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
       <div className="detail-title">{textProp(node, "title")}</div>
-      <pre className="detail-body">{textProp(node, "markdown")}</pre>
+      <Markdown blocks={markdownBlocks(node)} onOpen={openDocument} />
       {nodeProp(node, "metadata")?.children.map((entry) =>
         entry.type.endsWith(".Separator") ? <hr key={entry.id} /> :
           <p key={entry.id}>
@@ -133,20 +386,36 @@ function detailBody(node: RenderNode, renderLink: (field: RenderNode) => ReactNo
   );
 }
 
-function fieldControl(field: RenderNode, value: RenderValue, change: (next: RenderValue) => void) {
+//! One control of a form field.
+//!
+//! `composing` reports the IME: while a composition is running the form must
+//! not treat Enter as a submit, and the launcher must not treat it as a key.
+function fieldControl(
+  field: RenderNode,
+  value: RenderValue,
+  change: (next: RenderValue) => void,
+  composing?: (next: boolean) => void,
+) {
   const text = typeof value === "string" ? value : "";
   const common = {
     placeholder: textProp(field, "placeholder"),
     autoFocus: field.props.autoFocus === true,
     disabled: field.props.disabled === true,
     required: field.props.required === true,
+    ...(composing
+      ? {
+        onCompositionStart: () => composing(true),
+        onCompositionEnd: () => composing(false),
+      }
+      : {}),
   };
   switch (field.type) {
     case "Form.Checkbox":
       return <span><input {...common} type="checkbox" checked={value === true}
         onChange={(event) => change(event.target.checked)} />{textProp(field, "label")}</span>;
     case "Form.TextArea":
-      return <textarea {...common} value={text} onChange={(event) => change(event.target.value)} />;
+      return <textarea {...common} aria-invalid={field.props.error ? true : undefined}
+        value={text} onChange={(event) => change(event.target.value)} />;
     case "Form.DatePicker":
       return <input {...common} type="date" value={text.slice(0, 10)}
         onChange={(event) => change(event.target.value || null)} />;
@@ -167,16 +436,27 @@ function fieldControl(field: RenderNode, value: RenderValue, change: (next: Rend
           <option key={option.id} value={textProp(option, "value")}>{itemTitle(option)}</option>)}
       </select>;
     case "Form.TextField":
-    case "Form.PasswordField":
-      return <input {...common} type={field.type === "Form.PasswordField" ? 'password' : "text"}
+    case "Form.PasswordField": {
+      // A password is never echoed anywhere but the control itself: it stays out
+      // of the tree (the runtime redacts it), out of the panel and out of any
+      // message, and `autoComplete="new-password"` keeps a browser from
+      // offering to fill one in.
+      const secret = field.type === "Form.PasswordField";
+      return <input {...common} type={secret ? "password" : "text"}
+        aria-invalid={field.props.error ? true : undefined}
+        autoComplete={secret ? "new-password" : "off"}
         value={text} onChange={(event) => change(event.target.value)} />;
+    }
     default:
       return <span>{textProp(field, "text")} {textProp(field, "target")}</span>;
   }
 }
 
 export function PluginView(props: Props) {
-  return <PluginScreen key={`${props.sessionId}:${props.root?.id}`} {...props} />;
+  // One mount per session and per root node: the draft of a form is component
+  // state, so a new session — or a screen the plugin replaced — starts empty.
+  // That is what keeps session A's draft out of session B's fields.
+  return <PluginScreen key={formScope(props.sessionId ?? null, props.root)} {...props} />;
 }
 
 function PluginScreen({
@@ -190,6 +470,7 @@ function PluginScreen({
   builtinActions = [],
   onRunAction,
   onNotice,
+  onOpenLink,
 }: Props) {
   const item = items[selected] ?? null;
   // A Detail screen has no items but carries its own action panel, and a list
@@ -198,10 +479,21 @@ function PluginScreen({
   const actionSource = item ?? (empty && nodeProp(empty, "actions") ? empty : root);
   const [draft, setDraft] = useState<FormDraft>({});
   const formRef = useRef<HTMLFormElement>(null);
+  //! True while a submission is on its way, so a doubled Enter sends once.
+  const submitting = useRef(false);
   const send = (handler: string | null, args: unknown[]) => {
     if (handler && sessionId) {
       void pluginDispatch(sessionId, handler, args).catch(() => onNotice?.("插件操作失败"));
     }
+  };
+  //! Opens a link of a plugin document. Without the launcher wiring it, the
+  //! click says so instead of doing nothing at all.
+  const openDocument = (href: string) => {
+    if (onOpenLink) {
+      onOpenLink(href);
+      return;
+    }
+    onNotice?.("打开链接需要宿主支持");
   };
   const renderLink = (field: RenderNode) => (
     <button type="button" title={textProp(field, "target")}
@@ -212,8 +504,10 @@ function PluginScreen({
   const control = (field: RenderNode) => field.type === "Form.LinkAccessory" ?
     renderLink(field) : fieldControl(field, fieldValue(field, draft), (next) => {
     setDraft((previous) => ({ ...previous, [field.id]: next }));
-    send(handlerOf(field, "onChange"), [next]);
-  });
+    // A value the plugin declared as a secret is reported as "changed" only:
+    // the handler belongs to the session, which already has the value.
+    send(handlerOf(field, "onChange"), field.props.secret === true ? [] : [next]);
+  }, (next) => { composingRef.current = next; });
 
   // The view counts the trees it has seen when the controller does not hand
   // over its own number. A new tree invalidates the handler ids of the old
@@ -248,14 +542,24 @@ function PluginScreen({
   const notice = useRef(onNotice);
   notice.current = onNotice;
 
+  //! The plugin rows of the panel that is open, by the id the panel uses.
+  //!
+  //! `pluginActions.ts` models the rows it was given; the two flags the view
+  //! paints — `disabled` and `destructive` — are read back from the tree nodes
+  //! the rows came from, so no shared model has to change for them.
+  const rowFlags = useRef(new Map<string, PluginActionRow>());
+
   const snapshotFor = useCallback(
-    (target: RenderNode | null): ActionPanelSnapshot =>
-      buildActionPanel({
-        sources: actionSourcesOf(target, "动作"),
+    (target: RenderNode | null): ActionPanelSnapshot => {
+      const sources = actionSourcesOf(target, "动作");
+      rowFlags.current = new Map(sources.map((row) => [`plugin:${row.id}`, row]));
+      return buildActionPanel({
+        sources,
         context: contextRef.current,
         builtins: builtinActions,
         platform,
-      }),
+      });
+    },
     [builtinActions, platform],
   );
 
@@ -317,6 +621,12 @@ function PluginScreen({
         return;
       }
       if (!run) return;
+      // A row the plugin declared disabled may not run, whatever key was
+      // pressed. The panel keeps its state so the user can pick another row.
+      if (rowFlags.current.get(run.actionId)?.disabled) {
+        notice.current?.("该动作当前不可用");
+        return;
+      }
       const finish = (ok: boolean) => {
         apply({ type: "run-finished", actionId: run.actionId, ok });
         if (ok) {
@@ -374,7 +684,12 @@ function PluginScreen({
               ["text", 'password', "search"].includes(event.target.type))) {
           event.preventDefault();
           event.stopPropagation();
-          if (!event.repeat) formRef.current.requestSubmit();
+          // A held Enter submits once, and a composition never submits: the rule
+          // is the one the form itself applies, so both paths agree.
+          if (formKeyDecision(asLauncherKey(event), composingRef.current,
+            { inFlight: submitting.current }) === "submit") {
+            formRef.current.requestSubmit();
+          }
         }
         return;
       }
@@ -409,6 +724,12 @@ function PluginScreen({
   }, [apply, close, open, panelAvailable, startRun]);
 
   // The filter field owns the keyboard while the panel is open.
+  // A tree that moved on is a new form: the submission of the old one is over,
+  // and the draft belongs to the fields of that tree.
+  useEffect(() => {
+    submitting.current = false;
+  }, [root]);
+
   useEffect(() => {
     if (!panel.open) return;
     filterRef.current?.focus();
@@ -497,13 +818,23 @@ function PluginScreen({
                 {group.actions.map((action) => {
                   const index = rowIndex.get(action.id) ?? 0;
                   const active = highlighted?.id === action.id;
+                  const flags = rowFlags.current.get(action.id);
+                  const disabled = flags?.disabled === true;
+                  const destructive = flags?.destructive === true;
+                  const classes = [
+                    active ? "row selected" : "row",
+                    disabled ? "row-disabled" : "",
+                    destructive ? "row-destructive" : "",
+                  ].filter((name) => name !== "").join(" ");
                   return (
                     <div
                       key={action.id}
-                      className={active ? "row selected" : "row"}
+                      className={classes}
+                      style={rowStyleOf(disabled, destructive)}
                       data-action-index={index}
                       role="option"
                       aria-selected={active}
+                      aria-disabled={disabled || undefined}
                       onMouseEnter={() => apply({ type: "select", index })}
                       onClick={() => {
                         apply({ type: "select", index });
@@ -536,28 +867,77 @@ function PluginScreen({
   } else if (root.type === "Form") {
     const submit = actionsOf(root).find((action) => action.props.submitForm === true);
     const handler = (submit && handlerOf(submit, "onAction")) ?? handlerOf(root, "onSubmit");
+    // The rules the plugin declared, read from the tree. A submission that
+    // breaks one is refused here and the reason is shown on the field, so the
+    // plugin is never called with a value it said it needs.
+    const problems = formProblems(root, draft);
+    const problemOf = new Map(problems.map((problem) => [problem.id, problem]));
     body = (
-      <form ref={formRef} className="detail" autoComplete="off"
-        onKeyDown={(event) => { if (event.key !== "Escape") event.stopPropagation(); }}
+      <form ref={formRef} className="detail" autoComplete="off" noValidate
+        onKeyDown={(event) => {
+          if (event.key === "Escape") return;
+          event.stopPropagation();
+          // An IME that is composing owns Enter: it confirms the candidate, not
+          // the form.
+          if (formKeyDecision(syntheticKey(event), composingRef.current,
+            { inFlight: submitting.current }) === "ignore") {
+            event.preventDefault();
+          }
+        }}
         onSubmit={(event) => {
           event.preventDefault();
-          if (handler) send(handler, formArguments(root, handler, draft));
+          const plan = submitPlan(root, handler, draft, submitting.current);
+          if (plan.refusal === "invalid") {
+            const first = plan.problems[0];
+            notice.current?.(`${first.label}：${first.message}`);
+            return;
+          }
+          if (plan.refusal !== null || plan.args === null) return;
+          // One submit at a time: a doubled Enter or a held button sends the
+          // values once, and the next tree clears the flag.
+          submitting.current = true;
+          send(handler, plan.args);
         }}>
         {root.children.map((field) => {
-          if (field.type === "Form.Separator") return <hr key={field.id} />;
+          if (field.type === "Form.Separator") return <hr key={field.id} className="form-divider" />;
+          if (field.type === "Form.Description") {
+            return <p key={field.id} className="form-description">{textProp(field, "text")}</p>;
+          }
           const accessory = nodeProp(field, "accessory");
-          return <label key={field.id} style={{ display: "grid", gap: 6, marginBottom: 12 }}>
-            {textProp(field, "title")}
-            {control(field)}
-            {accessory && control(accessory)}
-            <small>{textProp(field, "error") || textProp(field, "info")}</small>
-          </label>;
+          const problem = problemOf.get(field.id);
+          return (
+            <label key={field.id} className="form-field" style={formFieldStyle}
+              data-invalid={problem ? "true" : undefined}>
+              <span className="form-label" style={formLabelStyle}>
+                {textProp(field, "title")}
+                {field.props.required === true ? (
+                  <span className="form-required" style={requiredStyle}> *</span>
+                ) : null}
+              </span>
+              <span className="form-control" style={formControlStyle}>
+                {control(field)}
+                {accessory && control(accessory)}
+              </span>
+              {problem ? (
+                <small className="form-error" style={formErrorStyle} role="alert">
+                  {problem.label}：{problem.message}
+                </small>
+              ) : null}
+              <small className="form-info" style={formInfoStyle}>
+                {textProp(field, "error") || textProp(field, "info")}
+              </small>
+            </label>
+          );
         })}
-        {handler && <button type="submit">{submit ? itemTitle(submit) : "提交"}</button>}
+        {handler ? (
+          <button type="submit" disabled={problems.length > 0}>
+            {submit ? itemTitle(submit) : "提交"}
+          </button>
+        ) : null}
       </form>
     );
   } else if (root.type === "Detail") {
-    body = detailBody(root, renderLink);
+    body = detailBody(root, renderLink, openDocument);
   } else if (items.length === 0) {
     body = <div className="empty">{empty ? <div>{itemTitle(empty)} {itemSubtitle(empty)}</div> : emptyText}</div>;
   } else {
@@ -583,7 +963,11 @@ function PluginScreen({
               className={index === selected ? "row selected" : "row"}
               data-index={index}
             >
-              {grid && content && <span style={{ overflowWrap: "anywhere" }}>{content}</span>}
+              {!grid && <IconTile icon={iconOf(entry)} label={itemTitle(entry)} />}
+              {grid && <span className="grid-tile" style={gridTileStyle}>
+                <IconTile icon={gridIcon(entry)} label={itemTitle(entry)} />
+                {content && <span className="grid-content" style={gridContentStyle}>{content}</span>}
+              </span>}
               <div className="row-main">
                 <span className="row-title">{itemTitle(entry)}</span>
                 {itemSubtitle(entry) ? (
@@ -595,7 +979,7 @@ function PluginScreen({
           ];
         })}
       </ul>
-      {detail && detailBody(detail, renderLink)}
+      {detail && detailBody(detail, renderLink, openDocument)}
       </div>
     );
   }

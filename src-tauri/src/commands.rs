@@ -347,6 +347,44 @@ pub fn activate(
                     hidden: false,
                 })
             }
+            // A subview of the panel. The native side only says which one the
+            // user asked for; what it shows is decided by the interface, and
+            // the data itself comes from its own command.
+            "clipboard-history" | "file-search" | "snippets" | "window-layout" => {
+                record_use(&state, &command.id)?;
+                record_history(
+                    &state,
+                    "builtin",
+                    &command.id,
+                    query.as_deref().unwrap_or(""),
+                );
+                let _ = app.emit(format!("launcher://{action}").as_str(), ());
+                Ok(Activation {
+                    kind: "builtin".into(),
+                    session_id: None,
+                    mode: None,
+                    hidden: false,
+                })
+            }
+            // The import is a page of the settings, because it needs a path and
+            // a password field, and the panel has one input field only. The
+            // event carries which page to open.
+            "import" => {
+                record_use(&state, &command.id)?;
+                record_history(
+                    &state,
+                    "builtin",
+                    &command.id,
+                    query.as_deref().unwrap_or(""),
+                );
+                let _ = app.emit("launcher://settings-section", "import");
+                Ok(Activation {
+                    kind: "builtin".into(),
+                    session_id: None,
+                    mode: None,
+                    hidden: false,
+                })
+            }
             other => Err(format!("unsupported builtin action: {other}")),
         },
     }

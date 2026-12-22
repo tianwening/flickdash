@@ -1,0 +1,5 @@
+{
+  "name": "flickdash-runtime-test-fixtures",
+  "private": true,
+  "description": "Self-written plugin fixtures. Not tests: run.mjs collects only *.test.mjs."
+}

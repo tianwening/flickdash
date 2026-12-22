@@ -1,12 +1,17 @@
 mod commands;
 mod hotkey;
 mod icons;
+mod import;
 mod material;
 mod node;
+mod oauth_host;
 mod plugin;
 mod preferences;
+mod secret_backend;
 mod selftest;
 mod state;
+#[cfg(test)]
+mod test_support;
 mod tools;
 mod tray;
 
@@ -396,6 +401,10 @@ pub fn run() {
             let state = AppState::initialize(&handle)?;
             app.manage(tools::Tools::from_env());
             app.manage(state);
+            // The reports of an import live for the session only: an import is
+            // one run, and a report that described it is not user data worth
+            // persisting.
+            app.manage(import::Reports::default());
             plugin::install_sink(&handle);
             install_test_trigger(&handle);
             let selftest_enabled = std::env::var_os("FLICKDASH_SELFTEST").is_some();
@@ -452,12 +461,25 @@ pub fn run() {
             tools::snippet_expand,
             tools::file_search,
             tools::layout_preview,
+            tools::clip_privacy_get,
+            tools::clip_privacy_set,
+            tools::clip_privacy_pause,
+            tools::clip_admit_simulated,
+            tools::clip_apply_retention,
+            tools::file_roots_add_canonical,
+            tools::file_roots_list,
+            tools::file_roots_remove,
+            tools::file_apply_changes_simulated,
+            import::raycast_import_preview,
+            import::raycast_import_commit,
+            import::raycast_import_report,
             commands::activate,
             commands::hide,
             commands::rescan,
             commands::plugin_dispatch,
             commands::plugin_pop,
             commands::plugin_stop,
+            plugin::plugin_confirm_reply,
             commands::diagnostics,
             commands::command_icon,
             commands::report_ready,

@@ -19,6 +19,12 @@
       "title": "Count",
       "description": "Increment a stored counter",
       "mode": "no-view"
+    },
+    {
+      "name": "hostquery",
+      "title": "Host Query",
+      "description": "Ask the host about the machine and about an OAuth token",
+      "mode": "no-view"
     }
   ],
   "dependencies": {

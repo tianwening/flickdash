@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import * as ipc from "../ipc";
+import {
+  onPluginPreferencesRequest,
+  pluginPreferencesTarget,
+} from "../pluginPreferencesTarget";
 import type { LocalPlugin } from "../types";
+import { PluginPreferences } from "./PluginPreferences";
 
 export function PluginManager() {
   const [plugins, setPlugins] = useState<LocalPlugin[]>([]);
@@ -9,12 +14,32 @@ export function PluginManager() {
   const [error, setError] = useState("");
   const [editing, setEditing] = useState("");
   const [json, setJson] = useState("{}");
+  const [savedValues, setSavedValues] = useState<Record<string, unknown>>({});
 
   useEffect(() => {
     let active = true;
     ipc.listPlugins().then(rows => { if (active) setPlugins(rows); })
       .catch(() => { if (active) setError("读取插件列表失败"); });
     return () => { active = false; };
+  }, []);
+
+  // A plugin may ask the host to open its preferences. The request can
+  // arrive before this view exists, so the pending one is read on mount.
+  useEffect(() => {
+    const open = (extensionId: string) => {
+      setEditing(extensionId);
+      setJson("{}");
+      ipc.pluginPreferences(extensionId)
+        .then(loaded => {
+          setSavedValues(loaded);
+          setJson(JSON.stringify(loaded, null, 2));
+        })
+        .catch(() => setError("读取插件偏好失败"));
+    };
+    const stop = onPluginPreferencesRequest(open);
+    const pending = pluginPreferencesTarget();
+    if (pending) open(pending);
+    return stop;
   }, []);
 
   async function run(action: () => Promise<void>) {
@@ -50,7 +75,9 @@ export function PluginManager() {
         <button className="button" onClick={() => void run(async () => {
           setEditing(id);
           setJson("{}");
-          setJson(JSON.stringify(await ipc.pluginPreferences(id), null, 2));
+          const loaded = await ipc.pluginPreferences(id);
+          setSavedValues(loaded);
+          setJson(JSON.stringify(loaded, null, 2));
         })}>偏好</button>
         <button className="button" onClick={() => void run(async () => {
           await ipc.uninstallPlugin(id);
@@ -58,6 +85,20 @@ export function PluginManager() {
         })}>卸载</button>
       </div>
       {editing === id && <>
+        <PluginPreferences
+          extensionId={id}
+          manifest={{ name: id, preferences: [] }}
+          initialValues={savedValues}
+          busy={busy}
+          error={error}
+          onSave={async (extensionId, values) => {
+            await run(async () => {
+              await ipc.pluginPreferences(extensionId, values);
+              setEditing("");
+            });
+          }}
+          onClose={() => setEditing("")}
+        />
         <p className="settings-hint">仅填写清单声明的非敏感 JSON 偏好，切勿输入凭证。保存后下次启动命令生效。</p>
         <textarea aria-label={`${id} 偏好`} value={json} onChange={event => setJson(event.target.value)}/>
         <button className="button" onClick={() => void run(async () => {

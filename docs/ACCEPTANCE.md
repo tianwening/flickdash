@@ -4,6 +4,67 @@ M0/M1 架构复核见 [阶段审查](ARCHITECTURE_REVIEW.md)。以下功能的�
 
 环境：macOS 27.3（26C62）arm64 / Tauri 2.13.1 / React 19.3 / Rust 1.100.1。Windows 无实机。交叉目标检查使用 rustup 工具链，格式化使用 Homebrew rustfmt。
 
+## 2026-12-23 第四批补充验收 · Fake OAuth Server / 跨扩展 `launchCommand` 回归
+
+| 项目 | 代码 | macOS 本地自动验收 | Windows |
+| --- | --- | --- | --- |
+| Fake Loopback OAuth Server | 完成 | 通过。`src-tauri/src/test_support.rs` 非阻塞回环服务器 + `oauth_host::tests::the_full_flow_works_against_a_fake_authorization_server`（`oauth_host` 3/3） | 真实授权服务器往返待验 |
+| 跨会话 `hostCall` 隔离（`AsyncLocalStorage`） | 完成 | 通过。修复并发 `launchCommand` 时 `currentSessionId` 被覆盖导致的超时；`runtime.cjs` 456.5 kB；`compat.test.mjs` 25/25 | 真机待验 |
+| 跨扩展 `launchCommand` 回归 | 完成 | 通过。隔离自检同时安装 `hello-world` 与 `other-world`，确认 `cross extension launch verified`、`same extension launch refused`、`SELFTEST OK`（退出码 0） | 真机待验 |
+| 统一验收 | 完成 | 通过。Rust 工作区串行 **554 passed, 0 failed**（app 68、core 396、fuzz 6、platform 84）、`typecheck`、`plugin-compat.mjs`（9 entries, `unexpectedFailures=0`, `activeChildCount=0`）、`git diff --check` | 真机待验 |
+
+## 2026-12-23 第四批验收 · R1–R5（凭证库/密码偏好、OAuth 宿主、宿主查询 API、剪贴板隐私与目录授权、混沌压测、E4 图标）+ 共享文件接线
+
+本节优先于下方历史记录。全部使用合成夹具与隔离目录，无联网、无显示窗口、无抢焦点、未监听真实剪贴板、未扫描用户目录、未读写本机 Keychain。
+
+| 项目 | 代码 | macOS 本地自动验收 | Windows |
+| --- | --- | --- | --- |
+| R1 · 凭证库与密码偏好 | 完成 | 通过。`platform::keyring` 双端薄适配（默认内存后端，OS 后端报 `NotSupported`，绝不触碰 Keychain）+ `src-tauri/src/secret_backend.rs` 桥接 `core::secrets::SecretStore`；设置页只见布尔值、SQLite 无明文、卸载联动擦除；`preferences` 4 项 + `secret_backend` 1 项 | 平台层目标 Clippy 通过，真机 Keychain 待验 |
+| R1 · OAuth 宿主 | 完成 | 通过。`OAuthHost` 走 `core::oauth` 状态机：授权请求 → 回调 → 令牌存取 → 撤销清理；`oauth_host` 2 项 + 自检 `preferences secret isolation and OAuthHost state machine verified` | 真实授权服务器往返待验 |
+| R2 · `@raycast/utils` 与宿主查询 API | 完成 | 通过。运行时 shim 接入 `require("@raycast/utils")`；`api.js` 补齐 `OAuth.PKCEClient` 与 5 项宿主查询；运行时 83/83（新增 `host-api.test.mjs`）；C7 报告 9 entries、0 非预期失败、0 残留子进程 | 真机待验 |
+| R3 · 剪贴板隐私与目录授权 | 完成 | 通过。`tools.rs` 接入隐私策略与授权目录增量合并（全程内存/合成目录）；9 个隐私与目录命令注册并被前端调用；前端 9 项纯逻辑回归 | 真实系统剪贴板与真实目录索引待验 |
+| R3 · 平台窗口几何薄适配 | 完成 | 通过。`window_ops.rs` 默认门控关闭、只算不移动；4 项几何与参数校验单测 | Windows 目标 Clippy 通过，真机窗口移动待验 |
+| R4 · 混沌压测 | 完成 | 通过。新增 `fuzz_and_chaos.rs` 6 项：协议畸形/截断/超长、树深嵌套与节点洪泛、能力与打开目标绕过载荷、恶意 JSON 与超长字段、归档炸弹与路径穿越、50 路并发 `HostResult` 隔离与取消 | 无平台差异 |
+| R4 · 隐藏自检升级 | 完成 | 通过。隔离目录自检新增密码偏好隔离与 OAuth 状态机验证，并新增 `host capabilities verified: apps=129 front=… builtin=refused token=… cleared=true`（真实运行时 → 宿主链路） | 真机待验 |
+| R5 · E4 原创多尺寸图标 | 完成 | 通过。32/64/128/256/512 PNG（均带透明通道）、`icon.icns` 544,739 B、`icon.ico` 45,832 B（6 档 32-bit RGBA） | Windows 图标实机待验 |
+| R5 · Release 体积与性能 | 完成 | 通过。DMG 2.5 MB、`Flickdash.app` 4.5 MB、可执行文件 4.0 MB、运行时 456.3 kB，均 ≤15 MB；Release core 396 项，10k P95 全部 ≤20 ms | Windows 安装包待验 |
+| 主控收口与统一验收 | 完成 | 通过。Rust 串行 553 项（app 67、core 396、fuzz 6、platform 84）、Release core 396 项、前端 250 项、运行时 83 项、IPC 56/56、对比度 310/310、双端 Clippy、rustfmt、隔离构建、`git diff --check`、隔离自检 `SELFTEST OK` | 平台层目标 Clippy 通过，真机待验 |
+
+失败与复验：见 [STATUS.md 首条迭代记录](STATUS.md) 的「失败与复测」。其中隐藏自检首轮「保存失败」的根因是上一轮验收运行的是 `cargo test` 之前的旧二进制，已改为真实安装假扩展后复测通过。
+
+待验：两端 GUI 与新增「隐私与文件」设置页实机交互、真实物理热键与输入法、焦点还原、真实系统剪贴板与跨应用粘贴、授权目录真实索引、真实系统 Keychain、Windows 真机与安装包、真实 Raycast 导出与 `.rayconfig` 解密、OAuth 真实往返、`launchCommand` 跨扩展真实调度。本轮无新增第三方依赖。
+
+## 2026-12-22 第二批验收 · P0（C8/C7/C6/生命周期）+ P1（偏好/片段/布局预览）
+
+本节优先于下方历史记录。全部使用合成夹具与隔离目录（`src-tauri/target/handoff.zRwBNcOl/`），无联网、无显示窗口、无抢焦点、未监听真实剪贴板或扫描用户目录。
+
+| 项目 | 代码 | macOS 本地自动验收 | Windows |
+| --- | --- | --- | --- |
+| P0 · C8 运行时异常恢复 | 完成 | 通过。`host` 14/14（含代际隔离、错序会话、crash/EOF 自动重启、超时回收、关闭回收与 PID 退出校验）；修复 7 处真实缺陷 | 非 Unix PID 退出校验待验 |
+| P0 · C7 插件兼容报告脚本 | 完成 | 通过。`scripts/plugin-compat.mjs` 输出 JSON/MD 报告至 `src-tauri/target/handoff.zRwBNcOl/plugin-compat/`，`ok: 3, partial: 1, unsupported: 1, failed: 0, activeChildCount=0`；非预期失败探测退出 1 | 模拟平台标记已验证，真机待验 |
+| P0 · C6 注册表边界回归 | 完成 | 通过。`registry` 18/18（路径越界、软硬链接、重复/冲突条目、字节/数量/深度上限、失败回滚、重装与归档隔离）；修复 `tar -tvf` 与硬链接等 4 处缺陷 | 目录硬链接与 `tar.exe -tvf` 待验 |
+| P0 · 生命周期联调 | 完成 | 通过。隐藏自检 `SELFTEST OK`（退出 0、无残留运行时），覆盖运行中禁用/卸载清理 `active_session`、旧命令拒绝、重扫一致性与重启用恢复 | 待验 |
+| P1 · 插件偏好表单 | 完成 | 通过。前端 7/7 + app `preferences` 3/3；密码字段拒绝明文存储、扩展隔离、保存失败保留输入与重启读取已覆盖 | 待验 |
+| P1 · 文本片段独立入口 | 完成 | 通过。前端 9/9；搜索、Unicode 光标预览、键盘导航与禁用剪贴板守卫已覆盖，并已接入主面板子视图 | 待验 |
+| P1 · 窗口布局预览 | 完成 | 通过。前端 7/7；仅 `FLICKDASH_WINDOW_LAYOUT=preview` 开启模拟预览，含跨屏 DPI 与快捷键冲突检测，未注册热键或移动窗口 | 待验 |
+| 统一验收 | 完成 | 通过。Rust 串行 466 项、Release core 331 项（空闲复测全部 ≤20 ms）、前端 237 项（空闲复测 ≤20 ms）、运行时 70 项、IPC 46/46、对比度 310/310、双端 Clippy、rustfmt、隔离构建、`git diff --check` | 平台层目标 Clippy 通过，真机待验 |
+
+## 2026-12-21 第一批验收 · 剪贴板历史 / 文件搜索 / Raycast 插件兼容 / Raycast 数据导入
+
+本节优先于下方历史记录。全部用合成数据与隔离目录，未监听真实剪贴板、未扫描用户目录、未联网、未显示窗口、未抢焦点、未启用托盘。
+
+| 项目 | 代码 | macOS 本地自动验收 | Windows |
+| --- | --- | --- | --- |
+| P0-1 剪贴板历史 | 完成 | 通过。13 项前端回归 + 隐藏自检「clipboard 0 entries」。筛选、置顶保留、去重、空状态、关闭后清空查询均覆盖，Enter 恢复到内存剪贴板 | 待验 |
+| P0-2 文件搜索 | 完成 | 通过。18 项前端回归 + 隐藏自检文件清单注入。名称/类型/路径副标题、无清单提示、空结果、同名文件、非法子项、旧结果丢弃均覆盖；万条 P95 9.7 ms ≤20 ms | 待验 |
+| P0-3 Raycast 插件兼容 | 完成（最小兼容范围） | 通过。运行时 70 项（兼容 25、动作 40、表单 5）+ 前端树回归 33 项 + 隐藏自检「view 会话渲染 → 动作回传 → 剪贴板写入 → Toast → no-view → 存储 → 卸载」。未校验 HTML、脚本与外部资源不加载 | 待验；真实商店插件未测 |
+| P0-4 Raycast 数据导入 | 完成（不含 `.rayconfig` 解密） | 通过。core 64 项 + app 7 项 + 前端 26 项 + 夹具脚本 19/19。预览、确认、冲突策略（跳过/覆盖/保留）、取消与回滚均覆盖；隐藏自检「10 previewed, 5 created」。`.rayconfig` 加密包即使口令正确也拒绝解密 | 待验 |
+| 主控接线与统一验收 | 完成 | 通过。子视图模式切换、旧结果丢弃、Esc 返回后恢复选择；Rust 工作区 448 项、Release core 315 项、前端 214 项、运行时 70 项、IPC 46/46、对比度 310/310、类型检查、隔离构建、Clippy（含 Windows 目标平台层）、rustfmt、延迟自检、`git diff --check` 全部通过 | 平台层目标 Clippy 通过，真机待验 |
+
+失败与复验：`rustfmt --check` 首轮在主控新增的 `src-tauri/src/import.rs`、`src-tauri/src/selftest.rs`、`src-tauri/src/lib.rs`、`src-tauri/crates/core/src/raycast_import.rs` 上报格式差异，已格式化后复检通过。运行时兼容测试有一条复选框必填文案断言与 `validation.js` 的刻意设计冲突，已改断言、保留其余全部断言。
+
+待验：两端 GUI、真实物理热键与输入法、焦点还原、真实系统剪贴板与跨应用粘贴、授权目录索引、Windows 真机与安装包、真实 Raycast 导出文件、`.rayconfig` 解密、菜单栏与托盘实机行为、`PluginView.tsx` 的直接渲染测试（前端测试只覆盖纯逻辑，无 TSX 渲染夹具）、C7 兼容报告脚本。本轮无新增第三方依赖。
+
 ## 2026-12-21 夜批次后续验收
 
 本节优先于下方历史记录。自动检查使用合成夹具，所有实机交互均待验。

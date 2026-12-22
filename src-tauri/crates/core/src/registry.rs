@@ -11,6 +11,8 @@ use crate::store::Store;
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 512;
+const MAX_LISTING_BYTES: u64 = 262_144;
+const MAX_DETAIL_LISTING_BYTES: u64 = 524_288;
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
@@ -72,6 +74,19 @@ fn write_entry(target: &Path, reader: impl Read, remaining: &mut u64) -> io::Res
     file.flush()
 }
 
+fn is_hardlink(path: &Path) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(fs::symlink_metadata(path)?.nlink() > 1)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(false)
+    }
+}
+
 fn copy_directory(source: &Path, stage: &Path) -> io::Result<()> {
     let mut remaining = MAX_BYTES;
     let mut count = 0;
@@ -91,7 +106,11 @@ fn copy_directory(source: &Path, stage: &Path) -> io::Result<()> {
             if kind.is_dir() {
                 pending.push((item.path(), target, depth + 1));
             } else if kind.is_file() {
-                write_entry(&target, File::open(item.path())?, &mut remaining)?;
+                let entry_path = item.path();
+                if is_hardlink(&entry_path)? {
+                    return Err(io::Error::other("links and special files are unsupported"));
+                }
+                write_entry(&target, File::open(entry_path)?, &mut remaining)?;
             } else {
                 return Err(io::Error::other("links and special files are unsupported"));
             }
@@ -110,13 +129,12 @@ fn tar() -> Process {
 
 fn archive_stream(
     source: &Path,
+    flag: &str,
     member: Option<&str>,
     read: impl FnOnce(std::process::ChildStdout) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut process = tar();
-    process
-        .arg(if member.is_some() { "-xOf" } else { "-tf" })
-        .arg(source);
+    process.arg(flag).arg(source);
     if let Some(name) = member {
         process.arg("--").arg(name);
     }
@@ -137,25 +155,54 @@ fn archive_stream(
     Ok(())
 }
 
-fn copy_archive(source: &Path, stage: &Path) -> io::Result<()> {
+fn read_archive_listing(source: &Path, flag: &str, limit: u64) -> io::Result<String> {
     let mut listing = String::new();
-    archive_stream(source, None, |output| {
-        if output.take(262145).read_to_string(&mut listing)? > 262144 {
+    archive_stream(source, flag, None, |output| {
+        if output.take(limit + 1).read_to_string(&mut listing)? as u64 > limit {
             return Err(io::Error::other("archive listing too large"));
         }
         Ok(())
     })?;
+    Ok(listing)
+}
+
+fn copy_archive(source: &Path, stage: &Path) -> io::Result<()> {
+    let listing = read_archive_listing(source, "-tf", MAX_LISTING_BYTES)?;
+    let details = read_archive_listing(source, "-tvf", MAX_DETAIL_LISTING_BYTES)?;
+    let names: Vec<&str> = listing.lines().collect();
+    let detail_lines: Vec<&str> = details.lines().collect();
+    if names.len() != detail_lines.len() {
+        return Err(io::Error::other("invalid plugin archive"));
+    }
     let mut remaining = MAX_BYTES;
-    for (index, name) in listing.lines().enumerate() {
+    let mut count = 0;
+    let mut seen_files = HashSet::new();
+    let mut seen_dirs = HashSet::new();
+    for (name, detail) in names.into_iter().zip(detail_lines) {
+        let is_dir = match detail.as_bytes().first() {
+            Some(b'd') => true,
+            Some(b'-') if !name.ends_with('/') => false,
+            _ => return Err(io::Error::other("links and special files are unsupported")),
+        };
         if name == "./" {
             continue;
         }
-        if index >= MAX_ENTRIES {
+        count += 1;
+        if count > MAX_ENTRIES {
             return Err(io::Error::other("invalid archive path"));
         }
         let relative = archive_path(name)?;
-        if !name.ends_with('/') {
-            archive_stream(source, Some(name), |output| {
+        let key = relative.to_ascii_lowercase();
+        if is_dir {
+            if seen_files.contains(&key) {
+                return Err(io::Error::other("duplicate archive entry"));
+            }
+            seen_dirs.insert(key);
+        } else {
+            if seen_dirs.contains(&key) || !seen_files.insert(key) {
+                return Err(io::Error::other("duplicate archive entry"));
+            }
+            archive_stream(source, "-xOf", Some(name), |output| {
                 write_entry(&stage.join(relative), output, &mut remaining)
             })?;
         }
@@ -248,6 +295,9 @@ impl Registry<'_> {
 
     pub fn install(&self, source: &Path) -> io::Result<Plugin> {
         let metadata = fs::symlink_metadata(source)?;
+        if !metadata.is_dir() && !(metadata.is_file() && metadata.len() <= MAX_BYTES) {
+            return Err(io::Error::other("invalid plugin source"));
+        }
         let source = source.canonicalize()?;
         if metadata.is_dir() {
             self.check_conflict(&manifest(&source)?.1.id)?;
@@ -258,10 +308,8 @@ impl Registry<'_> {
                 return Err(io::Error::other("source includes staging directory"));
             }
             copy_directory(&source, &stage)?;
-        } else if metadata.is_file() && metadata.len() <= MAX_BYTES {
-            copy_archive(&source, &stage)?;
         } else {
-            return Err(io::Error::other("invalid plugin source"));
+            copy_archive(&source, &stage)?;
         }
         let root = if stage.join("package.json").try_exists()? {
             stage
@@ -580,5 +628,546 @@ mod tests {
         assert!(!registry.install(&archive).unwrap().enabled);
         registry.set_enabled("fixture", true).unwrap();
         assert_eq!(search(&registry), 1);
+    }
+
+    fn tar_entry(archive: &mut Vec<u8>, name: &str, typeflag: u8, body: &[u8]) {
+        let mut header = [0u8; 512];
+        let name_bytes = name.as_bytes();
+        header[..name_bytes.len()].copy_from_slice(name_bytes);
+        header[100..108].copy_from_slice(if typeflag == b'5' {
+            b"0000755\0"
+        } else {
+            b"0000644\0"
+        });
+        header[108..116].copy_from_slice(b"0000000\0");
+        header[116..124].copy_from_slice(b"0000000\0");
+        let size_field = format!("{:011o}\0", body.len());
+        header[124..136].copy_from_slice(size_field.as_bytes());
+        header[136..148].copy_from_slice(b"00000000000\0");
+        header[148..156].copy_from_slice(b"        ");
+        header[156] = typeflag;
+        header[257..263].copy_from_slice(b"ustar\0");
+        header[263..265].copy_from_slice(b"00");
+        let checksum: u32 = header.iter().map(|byte| *byte as u32).sum();
+        let checksum_field = format!("{checksum:06o}\0 ");
+        header[148..156].copy_from_slice(checksum_field.as_bytes());
+        archive.extend_from_slice(&header);
+        if !body.is_empty() {
+            archive.extend_from_slice(body);
+            let remainder = body.len() % 512;
+            if remainder != 0 {
+                archive.resize(archive.len() + (512 - remainder), 0);
+            }
+        }
+    }
+
+    fn build_tar(entries: &[(&str, u8, &[u8])]) -> Vec<u8> {
+        let mut archive = Vec::new();
+        for (name, typeflag, body) in entries {
+            tar_entry(&mut archive, name, *typeflag, body);
+        }
+        archive.resize(archive.len() + 1024, 0);
+        archive
+    }
+
+    type TarEntry<'a> = (&'a str, u8, &'a [u8]);
+
+    fn manifest_with_id_and_version(id: &str, version: &str, title: &str) -> String {
+        format!(
+            r#"{{"name":"{id}","version":"{version}","commands":[{{"name":"greet","title":"{title}"}}]}}"#
+        )
+    }
+
+    #[test]
+    fn archive_path_depth_and_component_boundaries() {
+        let deep_16 = (0..15)
+            .map(|level| format!("d{level}"))
+            .chain(std::iter::once("file.js".to_owned()))
+            .collect::<Vec<_>>()
+            .join("/");
+        let deep_17 = format!("extra/{deep_16}");
+        assert_eq!(archive_path(&deep_16).unwrap(), deep_16);
+        assert!(archive_path(&deep_17).is_err());
+        for bad in [
+            r"dir\file.js",
+            "dir/file.",
+            "dir/file ",
+            "dir/CON",
+            "dir/LPT1.js",
+            "dir/./file.js",
+            "dir/a\0b.js",
+            "",
+            ".",
+        ] {
+            assert!(archive_path(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rejects_traversal_entries_in_tar_archive() {
+        let root = fixture();
+        let registry = Registry {
+            store: &Store::open_in_memory().unwrap(),
+            data: &root,
+        };
+        for evil in [
+            "../escape.js",
+            "./../escape.js",
+            "sub/../../escape.js",
+            "/etc/escape.js",
+            r"sub\..\escape.js",
+        ] {
+            let archive = root.join(format!("evil-{}.tar", NEXT.fetch_add(1, Ordering::Relaxed)));
+            let bytes = build_tar(&[
+                ("package.json", b'0', PACKAGE.as_bytes()),
+                ("greet.js", b'0', b"module.exports = () => 1"),
+                (evil, b'0', b"boom"),
+            ]);
+            fs::write(&archive, bytes).unwrap();
+            assert!(registry.install(&archive).is_err(), "{evil}");
+        }
+        assert!(registry.store.plugins().unwrap().is_empty());
+        assert!(!root.join("plugins/fixture").exists());
+        assert!(!root.join("escape.js").exists());
+        assert_eq!(search(&registry), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinks_and_hardlinks_in_directory_source() {
+        use std::os::unix::fs::symlink;
+
+        let root = fixture();
+        let registry = Registry {
+            store: &Store::open_in_memory().unwrap(),
+            data: &root,
+        };
+        let outside = root.join("outside.txt");
+        fs::write(&outside, "secret").unwrap();
+
+        let source_symlink = root.join("source-symlink");
+        symlink(root.join("source"), &source_symlink).unwrap();
+        assert!(registry.install(&source_symlink).is_err());
+        assert!(!root.join("plugin-staging").exists());
+
+        let sym_file = root.join("source/sym.js");
+        symlink(&outside, &sym_file).unwrap();
+        assert!(registry.install(&root.join("source")).is_err());
+        fs::remove_file(&sym_file).unwrap();
+
+        let sym_dir = root.join("source/symdir");
+        symlink(&root, &sym_dir).unwrap();
+        assert!(registry.install(&root.join("source")).is_err());
+        fs::remove_file(&sym_dir).unwrap();
+
+        let hard_file = root.join("source/hard.js");
+        fs::hard_link(&outside, &hard_file).unwrap();
+        assert!(registry.install(&root.join("source")).is_err());
+        fs::remove_file(&hard_file).unwrap();
+
+        assert!(registry.store.plugins().unwrap().is_empty());
+        assert!(!root.join("plugins/fixture").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinks_hardlinks_and_special_entries_in_archives() {
+        use std::os::unix::fs::symlink;
+
+        let root = fixture();
+        let registry = Registry {
+            store: &Store::open_in_memory().unwrap(),
+            data: &root,
+        };
+        let outside = root.join("outside.txt");
+        fs::write(&outside, "secret").unwrap();
+
+        let sym_source = root.join("sym-src");
+        fs::create_dir(&sym_source).unwrap();
+        fs::write(sym_source.join("package.json"), PACKAGE).unwrap();
+        fs::write(sym_source.join("greet.js"), "ok").unwrap();
+        symlink(&outside, sym_source.join("leak.js")).unwrap();
+
+        let tar_sym = root.join("sym.tar.gz");
+        assert!(tar()
+            .arg("-czf")
+            .arg(&tar_sym)
+            .arg("-C")
+            .arg(&sym_source)
+            .args(["package.json", "greet.js", "leak.js"])
+            .status()
+            .unwrap()
+            .success());
+        assert!(registry.install(&tar_sym).is_err());
+
+        let zip_sym = root.join("sym.zip");
+        assert!(tar()
+            .args(["--format=zip", "-cf"])
+            .arg(&zip_sym)
+            .arg("-C")
+            .arg(&sym_source)
+            .args(["package.json", "greet.js", "leak.js"])
+            .status()
+            .unwrap()
+            .success());
+        assert!(registry.install(&zip_sym).is_err());
+
+        let hard_source = root.join("hard-src");
+        fs::create_dir(&hard_source).unwrap();
+        fs::write(hard_source.join("package.json"), PACKAGE).unwrap();
+        fs::write(hard_source.join("greet.js"), "ok").unwrap();
+        fs::hard_link(hard_source.join("greet.js"), hard_source.join("alias.js")).unwrap();
+        let tar_hard = root.join("hard.tar.gz");
+        assert!(tar()
+            .arg("-czf")
+            .arg(&tar_hard)
+            .arg("-C")
+            .arg(&hard_source)
+            .args(["package.json", "greet.js", "alias.js"])
+            .status()
+            .unwrap()
+            .success());
+        assert!(registry.install(&tar_hard).is_err());
+
+        let fifo_tar = root.join("fifo.tar");
+        let fifo_bytes = build_tar(&[
+            ("package.json", b'0', PACKAGE.as_bytes()),
+            ("greet.js", b'0', b"ok"),
+            ("pipe", b'6', b""),
+        ]);
+        fs::write(&fifo_tar, fifo_bytes).unwrap();
+        assert!(registry.install(&fifo_tar).is_err());
+
+        assert!(registry.store.plugins().unwrap().is_empty());
+        assert!(!root.join("plugins/fixture").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commands_ignores_symlinked_plugins_directory() {
+        use std::os::unix::fs::symlink;
+
+        let root = fixture();
+        let real_data = root.join("data");
+        let fake_plugins = root.join("fake-plugins");
+        fs::create_dir(&real_data).unwrap();
+        fs::create_dir(&fake_plugins).unwrap();
+        let store = Store::open_in_memory().unwrap();
+        store
+            .register_plugin(&Plugin {
+                id: "fixture".into(),
+                version: Some("1.0.0".into()),
+                enabled: true,
+            })
+            .unwrap();
+        symlink(&fake_plugins, real_data.join("plugins")).unwrap();
+        let registry = Registry {
+            store: &store,
+            data: &real_data,
+        };
+        assert!(registry.commands().unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejects_duplicate_and_colliding_archive_entries() {
+        let root = fixture();
+        let registry = Registry {
+            store: &Store::open_in_memory().unwrap(),
+            data: &root,
+        };
+        let cases: Vec<(&str, Vec<TarEntry<'_>>)> = vec![
+            (
+                "exact-dup.tar",
+                vec![
+                    ("package.json", b'0', PACKAGE.as_bytes()),
+                    ("greet.js", b'0', b"first"),
+                    ("greet.js", b'0', b"second"),
+                ],
+            ),
+            (
+                "normalized-dup.tar",
+                vec![
+                    ("package.json", b'0', PACKAGE.as_bytes()),
+                    ("./greet.js", b'0', b"first"),
+                    ("greet.js", b'0', b"second"),
+                ],
+            ),
+            (
+                "case-dup.tar",
+                vec![
+                    ("package.json", b'0', PACKAGE.as_bytes()),
+                    ("Greet.js", b'0', b"first"),
+                    ("greet.js", b'0', b"second"),
+                ],
+            ),
+            (
+                "dir-then-file.tar",
+                vec![
+                    ("package.json", b'0', PACKAGE.as_bytes()),
+                    ("greet.js", b'0', b"ok"),
+                    ("asset/", b'5', b""),
+                    ("asset", b'0', b"collision"),
+                ],
+            ),
+            (
+                "file-then-dir.tar",
+                vec![
+                    ("package.json", b'0', PACKAGE.as_bytes()),
+                    ("greet.js", b'0', b"ok"),
+                    ("asset", b'0', b"collision"),
+                    ("asset/", b'5', b""),
+                ],
+            ),
+        ];
+        for (filename, entries) in cases {
+            let archive = root.join(filename);
+            fs::write(&archive, build_tar(&entries)).unwrap();
+            assert!(registry.install(&archive).is_err(), "{filename}");
+        }
+        assert!(registry.store.plugins().unwrap().is_empty());
+        assert!(!root.join("plugins/fixture").exists());
+    }
+
+    #[test]
+    fn enforces_write_entry_byte_limit_and_oversized_source_rejection() {
+        let root = fixture();
+        let mut remaining = 10;
+        write_entry(&root.join("ok1.bin"), &b"12345"[..], &mut remaining).unwrap();
+        assert_eq!(remaining, 5);
+        write_entry(&root.join("ok2.bin"), &b"67890"[..], &mut remaining).unwrap();
+        assert_eq!(remaining, 0);
+        assert!(write_entry(&root.join("over.bin"), &b"x"[..], &mut remaining).is_err());
+
+        let mut single_remaining = 8;
+        assert!(write_entry(
+            &root.join("too-big.bin"),
+            &b"123456789"[..],
+            &mut single_remaining
+        )
+        .is_err());
+
+        let sparse = root.join("oversized.tar.gz");
+        let file = File::create(&sparse).unwrap();
+        file.set_len(MAX_BYTES + 1).unwrap();
+        let registry = Registry {
+            store: &Store::open_in_memory().unwrap(),
+            data: &root,
+        };
+        assert!(registry.install(&sparse).is_err());
+        assert!(!root.join("plugin-staging").exists());
+    }
+
+    #[test]
+    fn enforces_entry_count_and_depth_limits_for_directory_and_archive() {
+        let root = fixture();
+        let registry = Registry {
+            store: &Store::open_in_memory().unwrap(),
+            data: &root,
+        };
+
+        let max_dir = root.join("dir-512");
+        fs::create_dir(&max_dir).unwrap();
+        fs::write(
+            max_dir.join("package.json"),
+            manifest_with_id_and_version("cap-ok", "1.0.0", "CapOk"),
+        )
+        .unwrap();
+        fs::write(max_dir.join("greet.js"), "ok").unwrap();
+        for index in 0..(MAX_ENTRIES - 2) {
+            fs::write(max_dir.join(format!("f{index}.txt")), "x").unwrap();
+        }
+        assert_eq!(registry.install(&max_dir).unwrap().id, "cap-ok");
+
+        fs::write(max_dir.join("overflow.txt"), "x").unwrap();
+        fs::write(
+            max_dir.join("package.json"),
+            manifest_with_id_and_version("cap-over", "1.0.0", "CapOver"),
+        )
+        .unwrap();
+        assert!(registry.install(&max_dir).is_err());
+        assert!(!root.join("plugins/cap-over").exists());
+
+        let deep_ok = root.join("deep-ok");
+        fs::create_dir(&deep_ok).unwrap();
+        fs::write(
+            deep_ok.join("package.json"),
+            manifest_with_id_and_version("deep-ok", "1.0.0", "DeepOk"),
+        )
+        .unwrap();
+        fs::write(deep_ok.join("greet.js"), "ok").unwrap();
+        let mut nested = deep_ok.clone();
+        for level in 0..15 {
+            nested = nested.join(format!("d{level}"));
+        }
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("leaf.js"), "ok").unwrap();
+        assert_eq!(registry.install(&deep_ok).unwrap().id, "deep-ok");
+
+        let extra_dir = nested.join("d15");
+        fs::create_dir(&extra_dir).unwrap();
+        fs::write(extra_dir.join("too-deep.js"), "no").unwrap();
+        fs::write(
+            deep_ok.join("package.json"),
+            manifest_with_id_and_version("deep-over", "1.0.0", "DeepOver"),
+        )
+        .unwrap();
+        assert!(registry.install(&deep_ok).is_err());
+        assert!(!root.join("plugins/deep-over").exists());
+
+        let archive_ok = root.join("cap-ok.tar");
+        let mut entries_data = vec![
+            ("./".to_owned(), b'5', Vec::new()),
+            (
+                "package.json".to_owned(),
+                b'0',
+                manifest_with_id_and_version("arc-ok", "1.0.0", "ArcOk").into_bytes(),
+            ),
+            ("greet.js".to_owned(), b'0', b"ok".to_vec()),
+        ];
+        for index in 0..(MAX_ENTRIES - 2) {
+            entries_data.push((format!("f{index}.txt"), b'0', b"x".to_vec()));
+        }
+        let borrowed: Vec<(&str, u8, &[u8])> = entries_data
+            .iter()
+            .map(|(name, kind, body)| (name.as_str(), *kind, body.as_slice()))
+            .collect();
+        fs::write(&archive_ok, build_tar(&borrowed)).unwrap();
+        assert_eq!(registry.install(&archive_ok).unwrap().id, "arc-ok");
+
+        let archive_over = root.join("cap-over.tar");
+        entries_data[1].2 =
+            manifest_with_id_and_version("arc-over", "1.0.0", "ArcOver").into_bytes();
+        entries_data.push(("overflow.txt".to_owned(), b'0', b"x".to_vec()));
+        let borrowed_over: Vec<(&str, u8, &[u8])> = entries_data
+            .iter()
+            .map(|(name, kind, body)| (name.as_str(), *kind, body.as_slice()))
+            .collect();
+        fs::write(&archive_over, build_tar(&borrowed_over)).unwrap();
+        assert!(registry.install(&archive_over).is_err());
+        assert!(!root.join("plugins/arc-over").exists());
+    }
+
+    #[test]
+    fn rolls_back_files_when_store_registration_fails() {
+        let root = fixture();
+        let db = root.join("rollback.db");
+        let store = Store::open(&db).unwrap();
+        let raw = rusqlite::Connection::open(&db).unwrap();
+        raw.execute_batch(
+            "CREATE TRIGGER fail_plugin_insert BEFORE INSERT ON plugins \
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+        )
+        .unwrap();
+        let registry = Registry {
+            store: &store,
+            data: &root,
+        };
+        assert!(registry.install(&root.join("source")).is_err());
+        assert!(!root.join("plugins/fixture").exists());
+        assert!(registry.store.plugins().unwrap().is_empty());
+        assert_eq!(search(&registry), 0);
+    }
+
+    #[test]
+    fn reinstall_upgrade_and_archive_isolation_preserve_other_plugins() {
+        let root = fixture();
+        let registry = Registry {
+            store: &Store::open_in_memory().unwrap(),
+            data: &root,
+        };
+        let source_v1 = root.join("source");
+        let source_v2 = root.join("source-v2");
+        fs::create_dir(&source_v2).unwrap();
+        fs::write(
+            source_v2.join("package.json"),
+            manifest_with_id_and_version("fixture", "2.0.0", "Greeting"),
+        )
+        .unwrap();
+        fs::write(source_v2.join("greet.js"), "v2").unwrap();
+
+        let source_other = root.join("source-other");
+        fs::create_dir(&source_other).unwrap();
+        fs::write(
+            source_other.join("package.json"),
+            manifest_with_id_and_version("other", "1.0.0", "OtherCmd"),
+        )
+        .unwrap();
+        fs::write(source_other.join("greet.js"), "other").unwrap();
+
+        registry.install(&source_v1).unwrap();
+        registry.set_enabled("fixture", true).unwrap();
+        registry.install(&source_other).unwrap();
+        registry.set_enabled("other", true).unwrap();
+
+        let storage = PluginStorage::new(root.join("plugin-storage"));
+        storage.set("fixture", "ver", "v1").unwrap();
+        storage.set("other", "keep", "alive").unwrap();
+
+        assert!(registry.install(&source_v2).is_err());
+        let case_conflict = root.join("source-upper");
+        fs::create_dir(&case_conflict).unwrap();
+        fs::write(
+            case_conflict.join("package.json"),
+            manifest_with_id_and_version("FIXTURE", "2.0.0", "Greeting"),
+        )
+        .unwrap();
+        fs::write(case_conflict.join("greet.js"), "upper").unwrap();
+        assert!(registry.install(&case_conflict).is_err());
+        assert_eq!(
+            fs::read_to_string(root.join("plugins/fixture/greet.js")).unwrap(),
+            "module.exports = () => 42"
+        );
+        assert_eq!(
+            storage.get("fixture", "ver").unwrap().as_deref(),
+            Some("v1")
+        );
+
+        registry.uninstall("fixture").unwrap();
+        assert_eq!(
+            storage.get("other", "keep").unwrap().as_deref(),
+            Some("alive")
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("plugins/other/greet.js")).unwrap(),
+            "other"
+        );
+        assert_eq!(registry.commands().unwrap()[0].id, "plugin:other/greet");
+
+        let installed_v2 = registry.install(&source_v2).unwrap();
+        assert!(!installed_v2.enabled);
+        assert_eq!(installed_v2.version.as_deref(), Some("2.0.0"));
+        assert!(storage.all("fixture").unwrap().is_empty());
+        storage.set("fixture", "ver", "v2").unwrap();
+        registry.uninstall("fixture").unwrap();
+
+        let mut archives: Vec<PathBuf> = fs::read_dir(root.join("plugin-archive"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        archives.sort();
+        assert_eq!(archives.len(), 2);
+        assert_ne!(archives[0], archives[1]);
+        assert!(archives[0].join("package/greet.js").is_file());
+        assert!(archives[1].join("package/greet.js").is_file());
+        let mut versions: Vec<String> = archives
+            .iter()
+            .map(|dir| {
+                let text = fs::read_to_string(dir.join("storage.json")).unwrap();
+                serde_json::from_str::<serde_json::Value>(&text).unwrap()["ver"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        versions.sort();
+        assert_eq!(versions, vec!["v1".to_owned(), "v2".to_owned()]);
+        assert_eq!(
+            storage.get("other", "keep").unwrap().as_deref(),
+            Some("alive")
+        );
+
+        let reinstalled_same = registry.install(&source_v2).unwrap();
+        assert!(!reinstalled_same.enabled);
+        assert_eq!(reinstalled_same.version.as_deref(), Some("2.0.0"));
     }
 }

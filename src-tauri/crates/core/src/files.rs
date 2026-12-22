@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -146,6 +146,9 @@ pub struct ScanOptions {
     /// walked into when they are directories in `IGNORED_DIRECTORY_NAMES`.
     pub include_hidden: bool,
     pub max_entries: usize,
+    /// Extra ignore rules. `None` keeps the historical behaviour: only the
+    /// built-in ignored directory names are skipped.
+    pub ignore_rules: Option<IgnoreRules>,
 }
 
 impl Default for ScanOptions {
@@ -155,6 +158,7 @@ impl Default for ScanOptions {
             max_depth: DEFAULT_MAX_DEPTH,
             include_hidden: false,
             max_entries: DEFAULT_MAX_ENTRIES,
+            ignore_rules: None,
         }
     }
 }
@@ -351,6 +355,13 @@ pub fn scan(listings: &DirectoryListings, options: &ScanOptions) -> FileIndex {
                 if is_ignored_directory(&child.name) {
                     continue;
                 }
+                if options
+                    .ignore_rules
+                    .as_ref()
+                    .is_some_and(|rules| rules.is_ignored(&child.name, true))
+                {
+                    continue;
+                }
                 entries.push(FileEntry {
                     name: child.name.clone(),
                     path: path.clone(),
@@ -362,6 +373,13 @@ pub fn scan(listings: &DirectoryListings, options: &ScanOptions) -> FileIndex {
                 if depth < options.max_depth {
                     next_level.push((path, depth + 1));
                 }
+                continue;
+            }
+            if options
+                .ignore_rules
+                .as_ref()
+                .is_some_and(|rules| rules.is_ignored(&child.name, false))
+            {
                 continue;
             }
             entries.push(FileEntry {
@@ -379,6 +397,289 @@ pub fn scan(listings: &DirectoryListings, options: &ScanOptions) -> FileIndex {
     }
 
     FileIndex::new(entries)
+}
+
+// ---------------------------------------------------------------------------
+// Authorized roots, ignore rules and incremental merge (M2 preconditions)
+// ---------------------------------------------------------------------------
+
+/// Why a path was rejected by [`AuthorizedRoots`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RootError {
+    /// The path contains a parent traversal segment (`..`).
+    Traversal,
+    /// The path or root could not be resolved on disk.
+    Unresolvable { message: String },
+    /// A root was a symlink whose real target lies outside every allowed root.
+    SymlinkRoot { path: PathBuf },
+    /// The resolved real path lies outside every authorized root.
+    OutsideRoot { path: PathBuf },
+    /// No authorized roots were configured.
+    NoRoots,
+}
+
+/// A whitelist of authorized directories.
+///
+/// Roots are canonicalized when registered so a symlink root pointing outside
+/// is caught up front. Every candidate path is checked for `..` traversal
+/// before resolution and checked against the canonicalized roots after
+/// resolution, preventing symlink escapes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuthorizedRoots {
+    roots: Vec<PathBuf>,
+}
+
+impl AuthorizedRoots {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the canonicalized roots in registration order.
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.roots.is_empty()
+    }
+
+    /// Registers a directory as an authorized root.
+    ///
+    /// Rejects paths containing `..`, paths that cannot be resolved, and
+    /// symlinks whose target differs from their own parent-resolved location
+    /// (unless the target is already inside an existing authorized root).
+    pub fn add_root(&mut self, root: impl AsRef<Path>) -> Result<PathBuf, RootError> {
+        let root = root.as_ref();
+        if has_parent_traversal(root) {
+            return Err(RootError::Traversal);
+        }
+        let meta = std::fs::symlink_metadata(root).map_err(|error| RootError::Unresolvable {
+            message: error.to_string(),
+        })?;
+        let canonical = std::fs::canonicalize(root).map_err(|error| RootError::Unresolvable {
+            message: error.to_string(),
+        })?;
+        if meta.file_type().is_symlink() {
+            let inside_existing = self
+                .roots
+                .iter()
+                .any(|existing| canonical.starts_with(existing));
+            if !inside_existing {
+                return Err(RootError::SymlinkRoot {
+                    path: root.to_path_buf(),
+                });
+            }
+        }
+        if !self.roots.contains(&canonical) {
+            self.roots.push(canonical.clone());
+        }
+        Ok(canonical)
+    }
+
+    /// Adds an already-canonicalized root (useful for pure unit tests that do
+    /// not touch the file system).
+    pub fn add_canonical_root(&mut self, root: impl Into<PathBuf>) {
+        let root = normalize(root.into());
+        if !self.roots.contains(&root) {
+            self.roots.push(root);
+        }
+    }
+
+    /// Validates a candidate path against the whitelist on disk.
+    ///
+    /// Rejects `..` traversal before touching the filesystem, then resolves
+    /// symlinks with `std::fs::canonicalize` and verifies the real path is
+    /// inside one of the authorized roots.
+    pub fn validate(&self, path: impl AsRef<Path>) -> Result<PathBuf, RootError> {
+        if self.roots.is_empty() {
+            return Err(RootError::NoRoots);
+        }
+        let path = path.as_ref();
+        if has_parent_traversal(path) {
+            return Err(RootError::Traversal);
+        }
+        let canonical = std::fs::canonicalize(path).map_err(|error| RootError::Unresolvable {
+            message: error.to_string(),
+        })?;
+        if self.roots.iter().any(|root| canonical.starts_with(root)) {
+            Ok(canonical)
+        } else {
+            Err(RootError::OutsideRoot { path: canonical })
+        }
+    }
+
+    /// Pure lexical check without touching the filesystem. Rejects `..` and
+    /// verifies the normalized path starts with one of the registered roots.
+    pub fn validate_lexical(&self, path: impl AsRef<Path>) -> Result<PathBuf, RootError> {
+        if self.roots.is_empty() {
+            return Err(RootError::NoRoots);
+        }
+        let path = path.as_ref();
+        if has_parent_traversal(path) {
+            return Err(RootError::Traversal);
+        }
+        let normalized = normalize(path.to_path_buf());
+        if self.roots.iter().any(|root| normalized.starts_with(root)) {
+            Ok(normalized)
+        } else {
+            Err(RootError::OutsideRoot { path: normalized })
+        }
+    }
+}
+
+/// Whether a path tries to leave the directory it was given with `..`.
+pub fn has_parent_traversal(path: &Path) -> bool {
+    path.components()
+        .any(|component| matches!(component, Component::ParentDir))
+}
+
+/// Whether an ignore rule applies to files, directories, or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IgnoreTarget {
+    Both,
+    FileOnly,
+    DirOnly,
+}
+
+/// One ignore rule with a glob-like pattern over the entry name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IgnoreRule {
+    /// Glob-like pattern (`*` for any run of chars, `?` for one char),
+    /// matched case-insensitively against the entry's basename.
+    pub pattern: String,
+    pub target: IgnoreTarget,
+    /// Higher priority rules are evaluated first. Ties break by pattern text
+    /// so evaluation order is always deterministic.
+    pub priority: i32,
+    /// When `true`, matching this rule *un-ignores* the entry (negation rule).
+    pub negate: bool,
+}
+
+impl IgnoreRule {
+    pub fn ignore(pattern: impl Into<String>, target: IgnoreTarget, priority: i32) -> Self {
+        IgnoreRule {
+            pattern: pattern.into(),
+            target,
+            priority,
+            negate: false,
+        }
+    }
+
+    pub fn allow(pattern: impl Into<String>, target: IgnoreTarget, priority: i32) -> Self {
+        IgnoreRule {
+            pattern: pattern.into(),
+            target,
+            priority,
+            negate: true,
+        }
+    }
+
+    pub fn matches(&self, name: &str, is_dir: bool) -> bool {
+        let target_ok = match self.target {
+            IgnoreTarget::Both => true,
+            IgnoreTarget::FileOnly => !is_dir,
+            IgnoreTarget::DirOnly => is_dir,
+        };
+        target_ok && name_glob_matches(&self.pattern, name)
+    }
+}
+
+/// Deterministic ordered collection of [`IgnoreRule`]s.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IgnoreRules {
+    rules: Vec<IgnoreRule>,
+}
+
+impl IgnoreRules {
+    pub fn new(mut rules: Vec<IgnoreRule>) -> Self {
+        sort_ignore_rules(&mut rules);
+        IgnoreRules { rules }
+    }
+
+    pub fn default_rules() -> Self {
+        let mut rules: Vec<IgnoreRule> = IGNORED_DIRECTORY_NAMES
+            .iter()
+            .map(|name| IgnoreRule::ignore(*name, IgnoreTarget::DirOnly, 100))
+            .collect();
+        rules.push(IgnoreRule::ignore("*.tmp", IgnoreTarget::FileOnly, 50));
+        rules.push(IgnoreRule::ignore("*.swp", IgnoreTarget::FileOnly, 50));
+        rules.push(IgnoreRule::ignore(".DS_Store", IgnoreTarget::FileOnly, 50));
+        IgnoreRules::new(rules)
+    }
+
+    pub fn add(&mut self, rule: IgnoreRule) {
+        self.rules.push(rule);
+        sort_ignore_rules(&mut self.rules);
+    }
+
+    pub fn rules(&self) -> &[IgnoreRule] {
+        &self.rules
+    }
+
+    /// Evaluates the rules in priority order (highest first, then pattern
+    /// text). The first matching rule wins.
+    pub fn is_ignored(&self, name: &str, is_dir: bool) -> bool {
+        for rule in &self.rules {
+            if rule.matches(name, is_dir) {
+                return !rule.negate;
+            }
+        }
+        false
+    }
+}
+
+fn sort_ignore_rules(rules: &mut [IgnoreRule]) {
+    rules.sort_by(|left, right| {
+        right
+            .priority
+            .cmp(&left.priority)
+            .then_with(|| left.pattern.cmp(&right.pattern))
+    });
+}
+
+fn name_glob_matches(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
+    let text: Vec<char> = text.to_lowercase().chars().collect();
+    let (mut pattern_index, mut text_index) = (0usize, 0usize);
+    let mut star: Option<usize> = None;
+    let mut star_text = 0usize;
+    while text_index < text.len() {
+        let matched = match pattern.get(pattern_index) {
+            Some('*') => false,
+            Some('?') => true,
+            Some(expected) => *expected == text[text_index],
+            None => false,
+        };
+        if matched {
+            pattern_index += 1;
+            text_index += 1;
+        } else if pattern.get(pattern_index) == Some(&'*') {
+            star = Some(pattern_index);
+            star_text = text_index;
+            pattern_index += 1;
+        } else if let Some(star_index) = star {
+            pattern_index = star_index + 1;
+            star_text += 1;
+            text_index = star_text;
+        } else {
+            return false;
+        }
+    }
+    while pattern.get(pattern_index) == Some(&'*') {
+        pattern_index += 1;
+    }
+    pattern_index == pattern.len()
+}
+
+/// One incremental change to apply to a [`FileIndex`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FileChange {
+    Added(FileEntry),
+    Modified(FileEntry),
+    Deleted(PathBuf),
 }
 
 /// A file hit together with its match score.
@@ -519,6 +820,33 @@ impl FileIndex {
         });
         entries.truncate(limit);
         entries
+    }
+
+    /// Applies a batch of incremental changes deterministically.
+    ///
+    /// `Added` and `Modified` replace any existing entry with the same
+    /// normalized path; `Deleted` removes it. The resulting index is sorted by
+    /// normalized path so the order never depends on the order changes arrived.
+    pub fn apply_changes(&self, changes: &[FileChange]) -> FileIndex {
+        let mut map: BTreeMap<PathBuf, FileEntry> = self
+            .entries
+            .iter()
+            .map(|entry| (normalize(entry.path.clone()), entry.clone()))
+            .collect();
+        for change in changes {
+            match change {
+                FileChange::Added(entry) | FileChange::Modified(entry) => {
+                    let key = normalize(entry.path.clone());
+                    let mut normalized_entry = entry.clone();
+                    normalized_entry.path = key.clone();
+                    map.insert(key, normalized_entry);
+                }
+                FileChange::Deleted(path) => {
+                    map.remove(&normalize(path.clone()));
+                }
+            }
+        }
+        FileIndex::new(map.into_values().collect())
     }
 
     /// Matches the query against the name first and, when the name does not
@@ -1079,5 +1407,152 @@ mod tests {
             p95 < std::time::Duration::from_millis(budget),
             "p95 too slow: {p95:?} (budget {budget} ms)"
         );
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    fn entry(path: &str, name: &str, modified: i64) -> FileEntry {
+        FileEntry {
+            name: name.to_string(),
+            path: PathBuf::from(path),
+            is_dir: false,
+            size: Some(10),
+            modified: Some(modified),
+            depth: 1,
+        }
+    }
+
+    #[test]
+    fn authorized_roots_rejects_traversal_and_outside_paths() {
+        let mut roots = AuthorizedRoots::new();
+        assert_eq!(
+            roots.validate_lexical("/allowed/a.txt"),
+            Err(RootError::NoRoots)
+        );
+        roots.add_canonical_root("/allowed");
+        assert_eq!(
+            roots.validate_lexical("/allowed/../secret/a.txt"),
+            Err(RootError::Traversal)
+        );
+        assert!(matches!(
+            roots.validate_lexical("/other/a.txt"),
+            Err(RootError::OutsideRoot { .. })
+        ));
+        assert_eq!(
+            roots.validate_lexical("/allowed/sub/a.txt"),
+            Ok(PathBuf::from("/allowed/sub/a.txt"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn authorized_roots_rejects_symlink_escape_and_symlink_root() {
+        let temp = crate::fixture_dir();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let allowed = base.join("allowed");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&allowed).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let secret_file = outside.join("secret.txt");
+        std::fs::write(&secret_file, b"synthetic").unwrap();
+        let escape_link = allowed.join("escape.txt");
+        std::os::unix::fs::symlink(&secret_file, &escape_link).unwrap();
+        let symlink_root = base.join("symlink_root");
+        std::os::unix::fs::symlink(&outside, &symlink_root).unwrap();
+
+        let mut roots = AuthorizedRoots::new();
+        assert!(matches!(
+            roots.add_root(&symlink_root),
+            Err(RootError::SymlinkRoot { .. })
+        ));
+        let canonical_allowed = roots.add_root(&allowed).unwrap();
+        assert!(canonical_allowed.ends_with("allowed"));
+
+        let good_file = allowed.join("ok.txt");
+        std::fs::write(&good_file, b"ok").unwrap();
+        assert!(roots.validate(&good_file).is_ok());
+        assert!(matches!(
+            roots.validate(&escape_link),
+            Err(RootError::OutsideRoot { .. })
+        ));
+        assert_eq!(
+            roots.validate(allowed.join("../outside/secret.txt")),
+            Err(RootError::Traversal)
+        );
+    }
+
+    #[test]
+    fn ignore_rules_order_and_precedence() {
+        let rules = IgnoreRules::new(vec![
+            IgnoreRule::ignore("*.tmp", IgnoreTarget::FileOnly, 50),
+            IgnoreRule::allow("keep.tmp", IgnoreTarget::FileOnly, 100),
+            IgnoreRule::ignore("node_modules", IgnoreTarget::DirOnly, 100),
+        ]);
+        assert!(rules.is_ignored("scratch.tmp", false));
+        assert!(!rules.is_ignored("scratch.tmp", true));
+        assert!(!rules.is_ignored("keep.tmp", false));
+        assert!(rules.is_ignored("node_modules", true));
+        assert!(!rules.is_ignored("node_modules", false));
+        assert!(!rules.is_ignored("README.md", false));
+
+        let reversed = IgnoreRules::new(rules.rules().iter().rev().cloned().collect());
+        assert_eq!(rules.rules(), reversed.rules());
+    }
+
+    #[test]
+    fn scan_respects_custom_ignore_rules() {
+        let mut listings = DirectoryListings::new();
+        listings.insert(
+            "/proj",
+            vec![
+                ListedChild::file("notes.md", 10, 1),
+                ListedChild::file("cache.tmp", 5, 2),
+                ListedChild::file("keep.tmp", 5, 3),
+                ListedChild::directory("scratch", 4),
+            ],
+        );
+        listings.insert("/proj/scratch", vec![ListedChild::file("inner.md", 1, 5)]);
+        let mut options = ScanOptions::with_roots(vec![PathBuf::from("/proj")]);
+        options.ignore_rules = Some(IgnoreRules::new(vec![
+            IgnoreRule::ignore("*.tmp", IgnoreTarget::FileOnly, 50),
+            IgnoreRule::allow("keep.tmp", IgnoreTarget::FileOnly, 100),
+            IgnoreRule::ignore("scratch", IgnoreTarget::DirOnly, 50),
+        ]));
+        let index = scan(&listings, &options);
+        let names: Vec<&str> = index.entries().iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["keep.tmp", "notes.md"]);
+    }
+
+    #[test]
+    fn apply_changes_merges_deterministically_and_removes_deleted() {
+        let base = FileIndex::new(vec![
+            entry("/root/a.txt", "a.txt", 1),
+            entry("/root/b.txt", "b.txt", 2),
+            entry("/root/stale.txt", "stale.txt", 3),
+        ]);
+        let changes = vec![
+            FileChange::Added(entry("/root/c.txt", "c.txt", 4)),
+            FileChange::Modified(entry("/root/b.txt", "b.txt", 20)),
+            FileChange::Deleted(PathBuf::from("/root/stale.txt")),
+        ];
+        let merged = base.apply_changes(&changes);
+        let names: Vec<&str> = merged.entries().iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["a.txt", "b.txt", "c.txt"]);
+        assert_eq!(
+            merged
+                .find(Path::new("/root/b.txt"))
+                .and_then(|e| e.modified),
+            Some(20)
+        );
+        assert!(merged.find(Path::new("/root/stale.txt")).is_none());
+        assert!(merged.search("stale", Sensitivity::Medium, 10).is_empty());
+
+        let mut reversed_changes = changes;
+        reversed_changes.reverse();
+        let merged_rev = base.apply_changes(&reversed_changes);
+        assert_eq!(merged, merged_rev);
     }
 }

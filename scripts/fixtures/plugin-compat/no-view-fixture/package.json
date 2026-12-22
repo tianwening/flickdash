@@ -1,0 +1,14 @@
+{
+  "name": "compat-no-view-fixture",
+  "title": "Compat No-View Fixture",
+  "version": "1.0.0",
+  "description": "Self-written no-view fixture verifying toast and HUD host calls.",
+  "commands": [
+    {
+      "name": "quick-status",
+      "title": "Quick Status",
+      "mode": "no-view",
+      "entry": "index.cjs"
+    }
+  ]
+}

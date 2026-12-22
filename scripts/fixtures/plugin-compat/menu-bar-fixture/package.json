@@ -1,0 +1,14 @@
+{
+  "name": "compat-menu-bar-fixture",
+  "title": "Compat Menu Bar Fixture",
+  "version": "1.0.0",
+  "description": "Self-written menu-bar fixture verifying MenuBarExtra runtime rendering and capability boundary.",
+  "commands": [
+    {
+      "name": "status-bar",
+      "title": "Status Menu Bar",
+      "mode": "menu-bar",
+      "entry": "index.cjs"
+    }
+  ]
+}

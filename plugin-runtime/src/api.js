@@ -3,12 +3,15 @@ import {
   createElement as h,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 
 import { hostCall } from "./host.js";
+import { currentForm } from "./forms.js";
+import { COLOR_HEX, ICON_NAMES, Color } from "./icons.js";
 import { SLOT_TYPE } from "./reconciler.js";
 
 function slot(name, element, single = true) {
@@ -33,6 +36,80 @@ export function useNavigation() {
 }
 
 export const Navigation = { useNavigation };
+
+//! PascalCase key of one canonical icon name, `copy-clipboard` → `CopyClipboard`.
+function iconKey(name) {
+  return name
+    .split("-")
+    .map((part) => (part.length <= 2 ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1)))
+    .join("");
+}
+
+export const Icon = Object.freeze({
+  ...Object.fromEntries(ICON_NAMES.map((name) => [iconKey(name), name])),
+  // Names a shipped bundle reaches for that the catalogue spells differently.
+  CopyClipboard: "copy-clipboard",
+  Clipboard: "clipboard",
+  Dot: "dot",
+  CircleFilled: "circle-filled",
+  CircleProgress75: "circle-progress-75",
+  Finder: "folder",
+  Snippets: "text",
+  Text: "text",
+  EyeDisabled: "eye-disabled",
+  TwoPerson: "add-person",
+});
+
+export { Color, COLOR_HEX };
+
+export const Image = Object.freeze({
+  Mask: Object.freeze({ Circle: "circle", RoundedRectangle: "roundedRectangle" }),
+});
+
+export const ActionStyle = Object.freeze({ Regular: "regular", Destructive: "destructive" });
+
+export const Alert = Object.freeze({
+  ActionStyle: Object.freeze({ Default: "default", Cancel: "cancel", Destructive: "destructive" }),
+});
+
+export const GridFit = Object.freeze({ Contain: "contain", Fill: "fill" });
+export const GridInset = Object.freeze({
+  None: "none", Small: "small", Medium: "medium", Large: "large" });
+export const GridItemSize = Object.freeze({ Small: "S", Medium: "M", Large: "L" });
+export const GridAspectRatio = Object.freeze({
+  One: "1", ThreeToTwo: "3/2", TwoToThree: "2/3", FourToThree: "4/3",
+  ThreeToFour: "3/4", SixteenToNine: "16/9", NineToSixteen: "9/16",
+});
+export const DatePickerType = Object.freeze({ Date: "date", DateTime: "date_time" });
+export const PopToRootType = Object.freeze({
+  Immediate: "immediate",
+  LowerRoot: "lowerRoot",
+  LowerRootIfNested: "lowerRootIfNested",
+});
+
+export const Keyboard = Object.freeze({
+  Shortcut: Object.freeze({
+    Common: Object.freeze({
+      Copy: { modifiers: ["cmd", "shift"], key: "c" },
+      CopyDeeplink: { modifiers: ["cmd", "shift"], key: "c" },
+      CopyName: { modifiers: ["cmd", "shift"], key: "." },
+      CopyPath: { modifiers: ["cmd", "shift"], key: "," },
+      Save: { modifiers: ["cmd"], key: "s" },
+      Duplicate: { modifiers: ["cmd"], key: "d" },
+      Edit: { modifiers: ["cmd"], key: "e" },
+      MoveDown: { modifiers: ["cmd", "shift"], key: "arrowDown" },
+      MoveUp: { modifiers: ["cmd", "shift"], key: "arrowUp" },
+      New: { modifiers: ["cmd"], key: "n" },
+      Open: { modifiers: ["cmd"], key: "o" },
+      OpenWith: { modifiers: ["cmd", "shift"], key: "o" },
+      Pin: { modifiers: ["cmd", "shift"], key: "p" },
+      Refresh: { modifiers: ["cmd"], key: "r" },
+      Remove: { modifiers: ["ctrl"], key: "x" },
+      RemoveAll: { modifiers: ["ctrl", "shift"], key: "x" },
+      ToggleQuickLook: { modifiers: ["cmd"], key: "y" },
+    }),
+  }),
+});
 
 export function NavigationRoot({ initial, controls, onStackChange }) {
   const [stack, setStack] = useState(() => [{ key: 0, element: initial }]);
@@ -104,6 +181,63 @@ function dropdown(type) {
   });
 }
 
+//! One field of a form, registered with the form above it.
+//!
+//! A Flickdash form is *uncontrolled* from the point of view of the runtime: the
+//! field the user edits lives in the launcher, and the values come back with the
+//! submission. Registering the id here is what lets a field restore a stored
+//! value and lets `Form.useFormValues()` answer without waiting for a submit.
+const FormContext = createContext(null);
+
+//! The values of the form that is on screen.
+//!
+//! The reconciler keeps them per session (`forms.js`) while the launcher types;
+//! a field registers with the context above it so the default of a field that
+//! was never touched is the one the plugin declared.
+export function useFormValues() {
+  const form = useContext(FormContext);
+  if (!form) return {};
+  return form.values();
+}
+
+function field(type, fallback) {
+  const Component = function FormField(props) {
+    return h(
+      type,
+      omit(props, ["children", "accessory", "ref"]),
+      slot("accessory", props.accessory),
+      props.children,
+    );
+  };
+  Component.displayName = type;
+  return Component;
+}
+
+//! The fields of a form, read from the elements it was given.
+//!
+//! Registering during the render of the form — rather than in an effect of each
+//! field — is what makes `useFormValues()` answer on the very first paint: an
+//! effect runs after the commit, and a value read before that would be the
+//! default of a field the form has already rendered.
+function collectFields(children, fields) {
+  for (const child of Array.isArray(children) ? children : [children]) {
+    if (!child || typeof child !== "object") continue;
+    if (child.props?.id && typeof child.props.id === "string") {
+      const type = typeof child.type === "string" ? child.type : child.type?.displayName;
+      if (typeof type === "string" && FIELD_FALLBACK.has(type)) {
+        fields.set(child.props.id, FIELD_FALLBACK.get(type));
+      }
+    }
+    collectFields(child.props?.children, fields);
+  }
+}
+
+const FIELD_FALLBACK = new Map([
+  ["Form.TextField", ""], ["Form.PasswordField", ""], ["Form.TextArea", ""],
+  ["Form.Checkbox", false], ["Form.Dropdown", ""], ["Form.TagPicker", []],
+  ["Form.DatePicker", null], ["Form.FilePicker", []],
+]);
+
 const List = (props) => collection("List", props);
 List.Dropdown = dropdown("List.Dropdown");
 
@@ -113,17 +247,69 @@ Grid.Section = section("Grid.Section");
 Grid.EmptyView = emptyView("Grid.EmptyView");
 Grid.Dropdown = dropdown("Grid.Dropdown");
 
-export const Form = emptyView("Form");
-for (const name of ["TextField", "PasswordField", "TextArea", "Checkbox", "DatePicker",
-  "FilePicker", "Separator", "Description"]) {
-  Form[name] = function Field(props) {
-    return h(`Form.${name}`, omit(props, ["children", "accessory"]),
-      slot("accessory", props.accessory), props.children);
-  };
-}
-Form.Dropdown = dropdown("Form.Dropdown");
-Form.TagPicker = section("Form.TagPicker");
+export const Form = function FormComponent(props) {
+  // The fields of this render, so a field that disappeared is not reported any
+  // more and one that appeared is reported at once.
+  const fields = new Map();
+  collectFields(props.children, fields);
+  // What the launcher reported for one submission. It belongs to this session's
+  // form state (`forms.js`), never to a module map: two sessions of the same
+  // plugin must not read each other's draft.
+  // Captured once: the session this form belongs to. A re-render triggered by a
+  // dispatch of *another* session must not switch whose values this form reads.
+  const state = useRef(currentForm()).current;
+  const [, bump] = useState(0);
+  useEffect(() => {
+    if (!state) return undefined;
+    state.attach(() => bump((revision) => revision + 1));
+    return () => state.detach();
+  }, [state]);
+  const context = useMemo(
+    () => ({
+      // A value the launcher reported wins; otherwise the one the plugin
+      // declared. A secret is never part of it (see `forms.js`).
+      values: () => Object.fromEntries([...fields].map(([id, fallback]) => {
+        const reported = state?.read() ?? {};
+        return [id, reported[id] !== undefined ? reported[id] : fallback];
+      })),
+    }),
+    // The fields of this render are part of the identity of the context, so a
+    // form that changes its fields hands its values over again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state, [...fields.keys()].join("\u0000")],
+  );
+  return h(
+    FormContext.Provider,
+    { value: context },
+    h(
+      "Form",
+      omit(props, ["children", "actions", "searchBarAccessory"]),
+      slot("actions", props.actions),
+      slot("searchBarAccessory", props.searchBarAccessory),
+      props.children,
+    ),
+  );
+};
+
+Form.TextField = field("Form.TextField", "");
+Form.PasswordField = field("Form.PasswordField", "");
+Form.TextArea = field("Form.TextArea", "");
+Form.Checkbox = field("Form.Checkbox", false);
+Form.DatePicker = field("Form.DatePicker", null);
+Form.DatePicker.Type = DatePickerType;
+Form.FilePicker = field("Form.FilePicker", []);
+Form.Separator = section("Form.Separator");
+Form.Description = section("Form.Description");
+Form.TagPicker = field("Form.TagPicker", []);
 Form.TagPicker.Item = section("Form.TagPicker.Item");
+Form.TagPickerItem = Form.TagPicker.Item;
+Form.Dropdown = Object.assign(field("Form.Dropdown", ""), {
+  Item: section("Form.Dropdown.Item"),
+  Section: section("Form.Dropdown.Section"),
+});
+Form.DropdownItem = Form.Dropdown.Item;
+Form.DropdownSection = Form.Dropdown.Section;
+Form.useFormValues = useFormValues;
 
 function ListItem(props) {
   return h(
@@ -174,14 +360,18 @@ ActionPanel.Section = section("ActionPanel.Section");
 ActionPanel.Submenu = function Submenu(props) {
   return h("ActionPanel.Submenu", omit(props, ["children"]), props.children);
 };
+// Shipped bundles still use the deprecated names.
+ActionPanel.Item = Action;
 
 function Action(props) {
+  // `disabled` is read by the launcher to grey a row out and to refuse it, so
+  // it stays a plain prop; everything else travels as the plugin wrote it.
   return h("Action", omit(props, ["children"]));
 }
 
 function convenience(displayName, build) {
   const Component = function ConvenienceAction(props) {
-    return h(Action, build(props));
+    return h(Action, { style: props.style, shortcut: props.shortcut, autoFocus: props.autoFocus, ...build(props) });
   };
   Component.displayName = displayName;
   return Component;
@@ -189,23 +379,60 @@ function convenience(displayName, build) {
 
 Action.SubmitForm = convenience("Action.SubmitForm", ({ onSubmit, ...props }) => ({
   ...props,
-  title: props.title ?? "Submit",
+  title: props.title ?? "Submit Form",
+  icon: props.icon ?? Icon.Checkmark,
   onAction: onSubmit,
   submitForm: true,
 }));
 
 Action.CopyToClipboard = convenience("Action.CopyToClipboard", (props) => ({
   title: props.title ?? "Copy to Clipboard",
-  icon: props.icon,
+  icon: props.icon ?? Icon.CopyClipboard,
   onAction: async () => {
-    await hostCall("Clipboard", "copy", [{ text: String(props.content ?? "") }]);
+    const content = clipboardContent(props.content);
+    await hostCall("Clipboard", "copy", [{ text: content }]);
     props.onCopy?.(props.content);
+  },
+}));
+
+//! What goes on the clipboard. A file the plugin names travels as its path:
+//! the host only accepts text, and a path is what a user means by it.
+function clipboardContent(content) {
+  if (content === undefined || content === null) return "";
+  if (typeof content === "string" || typeof content === "number") return String(content);
+  if (typeof content === "object") {
+    const parts = [];
+    for (const key of ["text", "content", "file", "files", "path", "link", "url"]) {
+      const value = content[key];
+      if (typeof value === "string" || typeof value === "number") parts.push(String(value));
+      else if (Array.isArray(value)) {
+        for (const entry of value) {
+          if (typeof entry === "string" || typeof entry === "number") parts.push(String(entry));
+        }
+      }
+    }
+    if (parts.length > 0) return parts.join("\n");
+  }
+  return String(content);
+}
+
+Action.Paste = convenience("Action.Paste", (props) => ({
+  title: props.title ?? "Paste in Active App",
+  icon: props.icon ?? Icon.Clipboard,
+  // Flickdash does not type into other applications yet: the text is copied and
+  // the user is told. That is a real action, unlike a rejected promise that
+  // would leave the panel stuck.
+  onAction: async () => {
+    const content = clipboardContent(props.content);
+    await hostCall("Clipboard", "copy", [{ text: content }]);
+    await hostCall("System", "showHud", [{ title: "已复制到剪贴板，请手动粘贴" }]);
+    props.onPaste?.(props.content);
   },
 }));
 
 Action.OpenInBrowser = convenience("Action.OpenInBrowser", (props) => ({
   title: props.title ?? "Open in Browser",
-  icon: props.icon,
+  icon: props.icon ?? Icon.Globe,
   onAction: async () => {
     await hostCall("System", "open", [{ target: String(props.url ?? "") }]);
     props.onOpen?.(props.url);
@@ -214,7 +441,7 @@ Action.OpenInBrowser = convenience("Action.OpenInBrowser", (props) => ({
 
 Action.Open = convenience("Action.Open", (props) => ({
   title: props.title ?? "Open",
-  icon: props.icon,
+  icon: props.icon ?? Icon.Document,
   onAction: async () => {
     await hostCall("System", "open", [{ target: String(props.target ?? "") }]);
     props.onOpen?.(props.target);
@@ -226,6 +453,10 @@ Action.Push = function ActionPush(props) {
   return h(Action, {
     title: props.title,
     icon: props.icon,
+    shortcut: props.shortcut,
+    style: props.style,
+    autoFocus: props.autoFocus,
+    disabled: props.disabled,
     onAction: () => {
       push(props.target);
       props.onPush?.();
@@ -233,8 +464,53 @@ Action.Push = function ActionPush(props) {
   });
 };
 
+Action.Trash = convenience("Action.Trash", (props) => ({
+  title: props.title ?? "Move to Trash",
+  icon: props.icon ?? Icon.Trash,
+  style: props.style ?? ActionStyle.Destructive,
+  onAction: () => unsupported("Action.Trash"),
+}));
+
+Action.CreateSnippet = convenience("Action.CreateSnippet", (props) => ({
+  title: props.title ?? "Create Snippet",
+  icon: props.icon ?? Icon.Text,
+  onAction: () => unsupported("Action.CreateSnippet"),
+}));
+
+Action.CreateQuicklink = convenience("Action.CreateQuicklink", (props) => ({
+  title: props.title ?? "Create Quicklink",
+  icon: props.icon ?? Icon.Link,
+  onAction: () => unsupported("Action.CreateQuicklink"),
+}));
+
+Action.ToggleQuickLook = convenience("Action.ToggleQuickLook", (props) => ({
+  title: props.title ?? "Quick Look",
+  icon: props.icon ?? Icon.Eye,
+  onAction: () => unsupported("Action.ToggleQuickLook"),
+}));
+
+//! A capability Flickdash does not have yet.
+//!
+//! It rejects with a readable reason instead of throwing a `TypeError`: the
+//! failure reaches the plugin, which can report it, and the session stays alive.
+export function unsupported(what) {
+  return Promise.reject(new Error(`${what} is not supported by Flickdash yet.`));
+}
+
+function MenuBarExtra(props) {
+  return h("MenuBarExtra", omit(props, ["children"]), props.children);
+}
+MenuBarExtra.Item = (props) =>
+  h("MenuBarExtra.Item", omit(props, ["children", "alternate"]), slot("alternate", props.alternate));
+MenuBarExtra.Submenu = section("MenuBarExtra.Submenu");
+MenuBarExtra.Section = section("MenuBarExtra.Section");
+MenuBarExtra.Separator = section("MenuBarExtra.Separator");
+
 export const Clipboard = {
-  copy: (text) => hostCall("Clipboard", "copy", [{ text: String(text ?? "") }]),
+  //! Copies text, a link or files. Only text reaches the host: it is the one
+  //! thing the clipboard capability accepts.
+  copy: (content, options = {}) =>
+    hostCall("Clipboard", "copy", [{ text: clipboardContent(content) }]),
   readText: () => hostCall("Clipboard", "readText", []),
   clear: () => hostCall("Clipboard", "clear", []),
 };
@@ -248,44 +524,128 @@ export const LocalStorage = {
     hostCall("Storage", "setItem", [{ key: String(key), value: String(value) }]),
   removeItem: (key) => hostCall("Storage", "removeItem", [{ key: String(key) }]),
   allItems: () => hostCall("Storage", "allItems", []),
+  clear: async () => {
+    const items = await hostCall("Storage", "allItems", []);
+    const keys = items && typeof items === "object" ? Object.keys(items) : [];
+    for (const key of keys) {
+      await hostCall("Storage", "removeItem", [{ key: String(key) }]);
+    }
+  },
 };
+
+//! An in-memory cache that lives as long as the runtime process.
+//!
+//! `@raycast/api` promises a cache that survives the command, not the app. A
+//! plugin that stores a token here expects it to be gone after a restart, which
+//! is what this gives it — and it never writes anything the host did not allow.
+const cache = new Map();
+export const Cache = {
+  set: (key, value, options = {}) => {
+    const name = String(key);
+    const expiry = options.expiration ? cacheExpiry(options.expiration) : undefined;
+    cache.set(name, { value: String(value), expiry });
+    return Promise.resolve();
+  },
+  get: (key) => {
+    const entry = cache.get(String(key));
+    if (!entry) return Promise.resolve(undefined);
+    if (entry.expiry !== undefined && entry.expiry <= Date.now()) {
+      cache.delete(String(key));
+      return Promise.resolve(undefined);
+    }
+    return Promise.resolve(entry.value);
+  },
+  has: async (key) => (await Cache.get(key)) !== undefined,
+  remove: (key) => {
+    cache.delete(String(key));
+    return Promise.resolve();
+  },
+  clear: () => {
+    cache.clear();
+    return Promise.resolve();
+  },
+  Subscription: Object.freeze({ MinusFiveMinutes: "-5m" }),
+};
+
+function cacheExpiry(expiration) {
+  if (typeof expiration === "object" && expiration !== null) {
+    const amount = Number(expiration.amount);
+    const unit = String(expiration.unit ?? "minute");
+    const factor = { second: 1000, minute: 60_000, hour: 3_600_000, day: 86_400_000 }[unit] ?? 60_000;
+    return Date.now() + (Number.isFinite(amount) ? amount : 0) * factor;
+  }
+  if (expiration instanceof Date) return expiration.getTime();
+  return undefined;
+}
 
 export const environment = {
   platform: process.platform === "win32" ? "windows" : "macOS",
   isDevelopment: false,
   launchType: "userInitiated",
   commandName: "",
+  commandMode: "view",
   extensionName: "",
+  extensionVersion: "",
+  raycastVersion: "",
+  theme: "dark",
+  textColor: "#e8eaf0",
+  locale: "en",
+  canAccess: () => false,
   supportsOpening: true,
 };
 
-export const LaunchType = { UserInitiated: "userInitiated", Background: "background" };
-
-export const Icon = {
-  CopyClipboard: "copy-clipboard",
-  Globe: "globe",
-  Document: "document",
-  AppWindow: "app-window",
-  Plus: "plus",
-  Trash: "trash",
-};
+export const LaunchType = Object.freeze({
+  UserInitiated: "userInitiated",
+  Background: "background",
+  Raycast: "raycast",
+});
 
 export const Toast = {
-  Style: { Success: "success", Info: "info", Warning: "warning", Error: "error" },
+  Style: { Success: "success", Info: "info", Warning: "warning", Failure: "error", Error: "error" },
+  Priority: { Primary: "primary", Secondary: "secondary" },
 };
 
-export async function showToast(options) {
+const TOAST_STYLE = {
+  SUCCESS: "success",
+  INFO: "info",
+  WARNING: "warning",
+  FAILURE: "error",
+  ANIMATED: "info",
+};
+
+export async function showToast(options = {}) {
+  const style = typeof options.style === "string" ? options.style : Toast.Style.Info;
   await hostCall("System", "showToast", [
     {
-      style: options?.style ?? Toast.Style.Info,
-      title: String(options?.title ?? ""),
-      message: options?.message === undefined ? undefined : String(options.message),
+      // Raycast spells its styles in caps; the host takes the lower-case word.
+      style: TOAST_STYLE[style.toUpperCase()] ?? style,
+      title: String(options.title ?? ""),
+      message: options.message === undefined ? undefined : String(options.message),
     },
   ]);
 }
 
 export async function showHUD(title) {
   await hostCall("System", "showHud", [{ title: String(title ?? "") }]);
+}
+
+export async function confirmAlert(options = {}) {
+  const primary = options.primaryAction ?? {};
+  const dismiss = options.dismissAction ?? {};
+  try {
+    const confirmed = await hostCall("System", "confirmAlert", [
+      {
+        title: String(options.title ?? ""),
+        message: options.message === undefined ? undefined : String(options.message),
+        primaryTitle: primary.title === undefined ? undefined : String(primary.title),
+        primaryStyle: typeof primary.style === "string" ? primary.style : "default",
+        dismissTitle: dismiss.title === undefined ? undefined : String(dismiss.title),
+      },
+    ]);
+    return confirmed === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function open(target) {
@@ -296,8 +656,180 @@ export async function closeMainWindow() {
   await hostCall("System", "closeMainWindow", []);
 }
 
+export function popToRoot() {
+  return unsupported("popToRoot");
+}
+
+export function clearSearchBar() {
+  return Promise.resolve();
+}
+
+export function trash() {
+  return unsupported("trash");
+}
+
+export function showInFinder() {
+  return unsupported("showInFinder");
+}
+
+export function getApplications(path) {
+  return hostCall("System", "getApplications", path ? [{ path: String(path) }] : []);
+}
+
+export function getDefaultApplication() {
+  return unsupported("getDefaultApplication");
+}
+
+export function getFrontmostApplication() {
+  return hostCall("System", "getFrontmostApplication", []);
+}
+
+export function getSelectedText() {
+  return unsupported("getSelectedText");
+}
+
+export function getSelectedFinderItems() {
+  return unsupported("getSelectedFinderItems");
+}
+
+export function getFrontmostBrowserTab() {
+  return unsupported("getFrontmostBrowserTab");
+}
+
+export function captureException() {
+  return Promise.resolve();
+}
+
+export function launchCommand(options = {}) {
+  return hostCall("System", "launchCommand", [options]);
+}
+
+export function updateCommandMetadata() {
+  return Promise.resolve();
+}
+
+export function openExtensionPreferences() {
+  return hostCall("System", "openExtensionPreferences", []);
+}
+
+export function openCommandPreferences() {
+  return hostCall("System", "openCommandPreferences", []);
+}
+
+//! Namespaces a bundle may import but Flickdash cannot serve. They exist so the
+//! import resolves; calling one gives the plugin a readable reason.
+function rejectingNamespace(name, members) {
+  const target = {};
+  for (const member of members) target[member] = () => unsupported(`${name}.${member}`);
+  return Object.freeze(target);
+}
+
+export const AI = Object.freeze({
+  ...rejectingNamespace("AI", ["ask", "experimental_decide", "refreshModels"]),
+  Model: Object.freeze({}),
+  Creativity: Object.freeze({}),
+});
+
+export const BrowserExtension = rejectingNamespace("BrowserExtension", ["getContent", "getTabs"]);
+
+export const WindowManagement = Object.freeze({
+  DesktopType: Object.freeze({ User: "User", FullScreen: "FullScreen" }),
+  ...rejectingNamespace("WindowManagement", [
+    "getWindowsOnActiveDesktop",
+    "getActiveWindow",
+    "setWindowBounds",
+    "getDesktops",
+  ]),
+});
+
+const OAuthRedirectMethod = Object.freeze({
+  Web: "web",
+  App: "app",
+  AppURI: "appURI",
+  ClientIdMetadataDocument: "clientIdMetadataDocument",
+});
+
+export class PKCEClient {
+  constructor(options = {}) {
+    this.redirectMethod = options.redirectMethod ?? OAuthRedirectMethod.Web;
+    this.providerName = options.providerName ?? "";
+    this.providerIcon = options.providerIcon;
+    this.providerId = options.providerId ?? this.providerName;
+    this.description = options.description;
+  }
+
+  async authorizationRequest(options = {}) {
+    return hostCall("OAuth", "authorizationRequest", [
+      {
+        providerId: this.providerId,
+        providerName: this.providerName,
+        redirectMethod: this.redirectMethod,
+        endpoint: options.endpoint,
+        clientId: options.clientId,
+        scope: options.scope,
+        extraParameters: options.extraParameters,
+      },
+    ]);
+  }
+
+  async authorize(options = {}) {
+    return hostCall("OAuth", "authorize", [
+      {
+        providerId: this.providerId,
+        providerName: this.providerName,
+        redirectMethod: this.redirectMethod,
+        ...options,
+      },
+    ]);
+  }
+
+  async getTokens() {
+    const result = await hostCall("OAuth", "getTokens", [{ providerId: this.providerId }]);
+    return result ?? undefined;
+  }
+
+  async setTokens(tokens) {
+    await hostCall("OAuth", "setTokens", [{ providerId: this.providerId, tokens }]);
+  }
+
+  async removeTokens() {
+    await hostCall("OAuth", "removeTokens", [{ providerId: this.providerId }]);
+  }
+}
+
+export const OAuth = Object.freeze({
+  RedirectMethod: OAuthRedirectMethod,
+  PKCEClient,
+  ...rejectingNamespace("OAuth", ["authorize", "refreshAccessToken", "getAccessToken"]),
+});
+
 export function getPreferenceValues(preferences = {}) {
   return structuredClone(preferences);
 }
 
-export { List, Detail, ActionPanel, Action };
+// Deprecated flat aliases that shipped bundles still import.
+export const copyTextToClipboard = (text) => Clipboard.copy(text);
+export const pasteText = (text) => Clipboard.copy(text);
+export const clearClipboard = () => Clipboard.clear();
+export const getLocalStorageItem = LocalStorage.getItem;
+export const setLocalStorageItem = LocalStorage.setItem;
+export const removeLocalStorageItem = LocalStorage.removeItem;
+export const allLocalStorageItems = LocalStorage.allItems;
+export const clearLocalStorage = LocalStorage.clear;
+export const randomId = () => Math.random().toString(36).slice(2);
+export const ActionPanelItem = Action;
+export const ActionPanelSection = ActionPanel.Section;
+export const ActionPanelSubmenu = ActionPanel.Submenu;
+export const CopyToClipboardAction = Action.CopyToClipboard;
+export const OpenInBrowserAction = Action.OpenInBrowser;
+export const OpenAction = Action.Open;
+export const PasteAction = Action.Paste;
+export const PushAction = Action.Push;
+export const ShowInFinderAction = Action.Trash;
+export const SubmitFormAction = Action.SubmitForm;
+export const TrashAction = Action.Trash;
+export const ImageMask = Image.Mask;
+export const ToastStyle = Toast.Style;
+export const AlertActionStyle = Alert.ActionStyle;
+
+export { List, Detail, ActionPanel, Action, MenuBarExtra, FormContext };

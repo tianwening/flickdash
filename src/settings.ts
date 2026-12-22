@@ -5,6 +5,8 @@ export const HOTKEY_SETTING = "hotkey";
 export const THEME_SETTING = "appearance";
 export const HISTORY_SETTING = "history.enabled";
 export const MATERIAL_SETTING = "appearance.material";
+/** The directories the file index is allowed to look at. */
+export const AUTHORIZED_ROOTS_SETTING = "files.authorized_roots";
 
 export type Theme = "auto" | "light" | "dark";
 

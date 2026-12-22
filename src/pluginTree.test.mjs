@@ -312,3 +312,214 @@ test("actionSourcesOf reads value and shortcut like the other props", () => {
     ],
   );
 });
+
+// -- plugin API surface: icons, markdown, form rules ------------------------
+
+import {
+  fieldLabel,
+  fieldProblem,
+  formFields,
+  formProblems,
+  formScope,
+  iconGlyph,
+  iconOf,
+  markdownBlocks,
+  markdownLinks,
+  markdownText,
+  submitPlan,
+} from "./pluginTree.ts";
+
+test("iconOf accepts only the descriptors the runtime produced", () => {
+  const node2 = (props) => node("List.Item", props);
+  assert.deepEqual(iconOf(node2({ icon: { kind: "symbol", name: "globe", tint: null } })), {
+    kind: "symbol", name: "globe", tint: null, mask: null,
+  });
+  assert.deepEqual(
+    iconOf(node2({ icon: { kind: "asset", path: "assets/tile.png", tint: "#3b7dd8", mask: "circle" } })),
+    { kind: "asset", path: "assets/tile.png", tint: "#3b7dd8", mask: "circle" },
+  );
+  assert.deepEqual(iconOf(node2({ icon: { kind: "blocked", reason: "remote-source" } })),
+    { kind: "blocked", reason: "remote-source" });
+  // A raw string, a URL, an array or nothing at all is not a picture.
+  assert.deepEqual(iconOf(node2({ icon: "https://evil.test/x.png" })), { kind: "none" });
+  assert.deepEqual(iconOf(node2({ icon: "assets/tile.png" })), { kind: "none" });
+  assert.deepEqual(iconOf(node2({ icon: [{ kind: "symbol", name: "globe" }] })), { kind: "none" });
+  assert.deepEqual(iconOf(node2({})), { kind: "none" });
+  assert.deepEqual(iconOf(null), { kind: "none" });
+  // An unknown mask or a non-string tint is dropped, not passed through.
+  assert.deepEqual(iconOf(node2({ icon: { kind: "symbol", name: "dot", mask: "url(x)", tint: 7 } })),
+    { kind: "symbol", name: "dot", tint: null, mask: null });
+});
+
+test("iconGlyph gives every resolved icon a stable, non-empty glyph", () => {
+  assert.equal(iconGlyph({ kind: "symbol", name: "globe", tint: null, mask: null }), "🌐");
+  assert.equal(iconGlyph({ kind: "symbol", name: "trash", tint: null, mask: null }), "🗑");
+  // Unknown names fall back to their first letter, never to an empty tile.
+  assert.equal(iconGlyph({ kind: "symbol", name: "not-in-table", tint: null, mask: null }), "N");
+  assert.equal(iconGlyph({ kind: "asset", path: "assets/tile.png", tint: null, mask: null }), "▢");
+  assert.equal(iconGlyph({ kind: "blocked", reason: "remote-source" }), "▢");
+  assert.equal(iconGlyph({ kind: "none" }), "▢");
+});
+
+test("markdownBlocks accepts only whitelist nodes and falls back to a paragraph", () => {
+  const detail = (markdown) => node("Detail", { markdown });
+  const blocks = markdownBlocks(detail([
+    { type: "heading", level: 1, children: [{ type: "text", text: "标题" }] },
+    { type: "paragraph", children: [{ type: "text", text: "正文" }] },
+    "not a node",
+    42,
+    null,
+    { type: "script", text: "alert(1)" },
+  ]));
+  // A block type the whitelist does not know is dropped, not rendered.
+  assert.deepEqual(blocks.map((block) => block.type), ["heading", "paragraph"]);
+  assert.equal(markdownText(blocks), "标题 正文");
+  // A raw string — an older tree — reads as text, never as markup.
+  const legacy = markdownBlocks(detail("<script>alert(1)</script>"));
+  assert.deepEqual(legacy, [{ type: "paragraph", children: [{ type: "text", text: "<script>alert(1)</script>" }] }]);
+  assert.deepEqual(markdownBlocks(detail(undefined)), []);
+  assert.deepEqual(markdownBlocks(null), []);
+});
+
+test("markdownLinks reports only the targets the runtime kept", () => {
+  const blocks = markdownBlocks(node("Detail", {
+    markdown: [
+      { type: "paragraph", children: [
+        { type: "link", href: "https://example.com/safe", children: [{ type: "text", text: "好" }] },
+        { type: "link", blocked: "refused-scheme", children: [{ type: "text", text: "坏" }] },
+      ] },
+      { type: "quote", children: [
+        { type: "paragraph", children: [{ type: "link", href: "mailto:a@example.com" }] },
+      ] },
+    ],
+  }));
+  assert.deepEqual(markdownLinks(blocks), ["https://example.com/safe", "mailto:a@example.com"]);
+});
+
+test("formProblems reads required, length and offered values from the tree", () => {
+  const name = node("Form.TextField", { id: "name", title: "名称", required: true, maxLength: 4 });
+  const secret = node("Form.PasswordField", { id: "secret", title: "口令", required: true });
+  const agree = node("Form.Checkbox", { id: "agree", title: "同意", required: true });
+  const color = node("Form.Dropdown", { id: "color", title: "颜色" }, [
+    node("Form.Dropdown.Item", { value: "blue", title: "蓝" }),
+  ]);
+  const form = node("Form", {}, [name, secret, agree, color,
+    node("Form.Description", { id: "not-a-field", text: "说明" })]);
+  const ids = { name: name.id, secret: secret.id, agree: agree.id, color: color.id };
+
+  const empty = formProblems(form, {});
+  assert.deepEqual(empty.map((problem) => [problem.name, problem.message]), [
+    ["name", "此项为必填"],
+    ["secret", "此项为必填"],
+    ["agree", "请勾选此项"],
+  ]);
+  assert.equal(empty[1].secret, true, "the password field is marked as a secret");
+  assert.equal(empty[0].secret, false);
+  assert.equal(empty[0].label, "名称");
+
+  const tooLong = formProblems(form, {
+    [ids.name]: "名字太长了", [ids.secret]: "口令", [ids.agree]: true, [ids.color]: "blue",
+  });
+  assert.deepEqual(tooLong.map((problem) => [problem.name, problem.message]),
+    [["name", "不能超过 4 个字符"]]);
+
+  const offered = formProblems(form, {
+    [ids.name]: "名字", [ids.secret]: "口令", [ids.agree]: true, [ids.color]: "purple",
+  });
+  assert.deepEqual(offered.map((problem) => problem.message), ["请从列表中选择"]);
+  assert.deepEqual(formProblems(form, {
+    [ids.name]: "名字", [ids.secret]: "口令", [ids.agree]: true, [ids.color]: "blue",
+  }), []);
+  // A non-form root has no fields to check.
+  assert.deepEqual(formProblems(node("List"), {}), []);
+  assert.deepEqual(formProblems(null, {}), []);
+});
+
+test("fieldProblem honours minLength, required checkbox and a label fallback", () => {
+  assert.equal(fieldProblem(node("Form.TextField", { minLength: 3 }), "ab"), "至少需要 3 个字符");
+  assert.equal(fieldProblem(node("Form.TextField", { minLength: 3 }), "abc"), null);
+  assert.equal(fieldProblem(node("Form.Checkbox", { required: true }), false), "请勾选此项");
+  assert.equal(fieldProblem(node("Form.Checkbox", { required: true }), true), null);
+  assert.equal(fieldProblem(node("Form.TextField", {}), "   "), null, "an optional blank is fine");
+  assert.equal(fieldLabel(node("Form.TextField", { id: "x" })), "x");
+  assert.equal(fieldLabel(node("Form.TextField", { title: "名称", id: "x" })), "名称");
+  assert.equal(fieldLabel(node("Form.TextField", { label: "标签", id: "x" })), "标签");
+  assert.equal(fieldLabel(node("Form.TextField", {})), "此项");
+});
+
+test("formFields keeps the declared fields in order and skips id-less ones", () => {
+  const form = node("Form", {}, [
+    node("Form.TextField", { id: "a" }),
+    node("Form.Separator"),
+    node("Form.TextField", {}),
+    node("Form.Description", { id: "d", text: "x" }),
+    node("Form.Checkbox", { id: "c" }),
+  ]);
+  assert.deepEqual(formFields(form).map((field) => field.type),
+    ["Form.TextField", "Form.Checkbox"]);
+});
+
+test("submitPlan refuses without a handler, while in flight, and when invalid", () => {
+  const name = node("Form.TextField", { id: "name", title: "名称", required: true });
+  const form = node("Form", { onSubmit: { $fn: `${name.id}:onSubmit` } }, [name]);
+  const handler = `${name.id}:onSubmit`;
+
+  assert.equal(submitPlan(form, null, {}).refusal, "no-handler");
+  assert.equal(submitPlan(form, handler, {}, true).refusal, "in-flight");
+  const invalid = submitPlan(form, handler, {});
+  assert.equal(invalid.refusal, "invalid");
+  assert.equal(invalid.args, null);
+  assert.equal(invalid.problems[0].message, "此项为必填");
+  const valid = submitPlan(form, handler, { [name.id]: "名字" });
+  assert.equal(valid.refusal, null);
+  assert.deepEqual(valid.args, [{ name: "名字" }]);
+});
+
+test("submitPlan sends nothing for a handler that is not a submit handler", () => {
+  const name = node("Form.TextField", { id: "name" });
+  const form = node("Form", { onSubmit: { $fn: `${name.id}:onSubmit` } }, [name]);
+  // `formArguments` only answers for the submit handlers of this form, so the
+  // handler of some other action gets no arguments at all: a panel row must not
+  // smuggle the draft of a form into an unrelated callback.
+  assert.deepEqual(submitPlan(form, "9:onAction", { [name.id]: "名字" }).args, []);
+});
+
+test("formScope separates sessions and screens, so a draft cannot leak", () => {
+  const root = node("Form");
+  assert.equal(formScope("A", root), `A:${root.id}`);
+  assert.notEqual(formScope("A", root), formScope("B", root));
+  assert.notEqual(formScope("A", root), formScope("A", node("Form")));
+  assert.equal(formScope(null, null), ":");
+  assert.notEqual(formScope(null, null), formScope("A", root));
+});
+
+test("actionSourcesOf carries the flags the panel paints", () => {
+  const item = node("List.Item", { title: "x" });
+  item.props.actions = node("ActionPanel", {}, [
+    node("Action", { title: "普通", onAction: fn("1:onAction") }),
+    node("Action", { title: "删除", style: "destructive", onAction: fn("2:onAction") }),
+    node("Action", { title: "锁定", disabled: true, onAction: fn("3:onAction") }),
+    node("Action", { title: "字符串", style: "regular", disabled: "true" }),
+  ]);
+  const rows = actionSourcesOf(item);
+  assert.deepEqual(rows.map((row) => [row.title, row.disabled, row.destructive]), [
+    ["普通", false, false],
+    ["删除", false, true],
+    // A disabled row keeps its handler: the launcher is what refuses it.
+    ["锁定", true, false],
+    // Loose props are not flags.
+    ["字符串", false, false],
+  ]);
+  assert.equal(rows[2].handlerId, "3:onAction");
+});
+
+test("markdownText and markdownBlocks ignore a node the whitelist does not know", () => {
+  const blocks = markdownBlocks(node("Detail", {
+    markdown: [{ type: "paragraph", children: [
+      { type: "text", text: "可见" },
+      { type: "iframe", text: "不可见" },
+    ] }],
+  }));
+  assert.equal(blocks[0].children.length, 2, "the runtime drops unknown children");
+  assert.equal(markdownText(blocks), "可见");
+});

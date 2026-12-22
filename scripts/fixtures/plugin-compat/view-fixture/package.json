@@ -1,0 +1,14 @@
+{
+  "name": "compat-view-fixture",
+  "title": "Compat View Fixture",
+  "version": "1.0.0",
+  "description": "Self-written view fixture for plugin compatibility checks (list, detail, action).",
+  "commands": [
+    {
+      "name": "browse",
+      "title": "Browse Notes",
+      "mode": "view",
+      "entry": "index.cjs"
+    }
+  ]
+}

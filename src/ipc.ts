@@ -1,5 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ToolStatus, ClipAction, Clip, Snippet, Layout, LocalPlugin, ExpandedSnippet } from "./types";
+import type {
+  ToolStatus,
+  ClipAction,
+  Clip,
+  ClipRaw,
+  Snippet,
+  Layout,
+  LocalPlugin,
+  ExpandedSnippet,
+  FileRow,
+  ImportCategory,
+  ConflictPolicy,
+  ImportPreview,
+  ImportReport,
+  ClipboardPolicy,
+  ClipboardPrivacySnapshot,
+} from "./types";
 
 export const listPlugins = () => invoke<LocalPlugin[]>("list_plugins");
 export const installPlugin = (source: string) => invoke<LocalPlugin>("install_plugin", { source });
@@ -10,7 +26,29 @@ export const pluginPreferences = (id: string, values: Record<string, unknown> | 
   invoke<Record<string, unknown>>("plugin_preferences", { id, values });
 
 export const toolsStatus = () => invoke<ToolStatus>("tools_status");
-export const clipHistory = (action: ClipAction) => invoke<Clip[]>("clip_history", { action });
+
+/**
+ * Maps one backend entry onto what the views use. An entry that carries no
+ * text (an image placeholder) is dropped here rather than in each view, so a
+ * view can never be handed a row it would have to guess at.
+ */
+export function toClip(raw: ClipRaw): Clip | null {
+  if (typeof raw.text !== "string") return null;
+  return {
+    id: raw.id,
+    text: raw.text,
+    pinned: raw.pinned === true,
+    kind: raw.kind,
+    byteSize: raw.byte_size,
+    createdAt: raw.created_at,
+    lastUsed: raw.last_used,
+  };
+}
+
+export const clipHistory = async (action: ClipAction): Promise<Clip[]> => {
+  const rows = await invoke<ClipRaw[]>("clip_history", { action });
+  return rows.map(toClip).filter((row): row is Clip => row !== null);
+};
 export const snippetList = () => invoke<Snippet[]>("snippet_list");
 export const snippetSave = (draft: Snippet) => invoke<void>("snippet_save", { ...draft });
 export const snippetRemove = (id: string) => invoke<boolean>("snippet_remove", { id });
@@ -18,8 +56,89 @@ export const snippetExpand = (keyword: string, copy: boolean, now = new Date()) 
   invoke<ExpandedSnippet>("snippet_expand", {
     keyword, copy, date: now.toLocaleDateString(), time: now.toLocaleTimeString(),
   });
-export const fileSearch = (query: string) => invoke<{path: string}[]>("file_search", { query });
+export const fileSearch = (query: string) => invoke<FileRow[]>("file_search", { query });
 export const layoutPreview = (command: string) => invoke<Layout>("layout_preview", { command });
+
+/** The state of the clipboard privacy engine. */
+export const clipPrivacyGet = (): Promise<ClipboardPrivacySnapshot> =>
+  invoke<ClipboardPrivacySnapshot>("clip_privacy_get");
+
+/** Applies a privacy policy and returns the state the engine is now in. */
+export const clipPrivacySet = (policy: ClipboardPolicy): Promise<ClipboardPrivacySnapshot> =>
+  invoke<ClipboardPrivacySnapshot>("clip_privacy_set", { policy });
+
+/** Pauses or resumes the capture without losing the history. */
+export const clipPrivacyPause = (paused: boolean): Promise<ClipboardPrivacySnapshot> =>
+  invoke<ClipboardPrivacySnapshot>("clip_privacy_pause", { paused });
+
+/** Drops the entries the retention policy no longer allows. */
+export const clipApplyRetention = (): Promise<number> =>
+  invoke<number>("clip_apply_retention");
+
+/** Authorizes a directory and returns the whole list. */
+export const fileRootsAdd = (root: string): Promise<string[]> =>
+  invoke<string[]>("file_roots_add_canonical", { root });
+
+/** The directories the user authorized. */
+export const fileRootsList = (): Promise<string[]> =>
+  invoke<string[]>("file_roots_list");
+
+/** Withdraws the authorization of a directory. */
+export const fileRootsRemove = (root: string): Promise<string[]> =>
+  invoke<string[]>("file_roots_remove", { root });
+
+/**
+ * Runs one capture through the privacy engine without touching the real
+ * clipboard.
+ *
+ * The answer says whether the content was kept or dropped and why, so the
+ * policy can be checked without capturing anything of the user.
+ */
+export const clipAdmitSimulated = (
+  processName: string,
+  bundleId?: string,
+): Promise<unknown> =>
+  invoke("clip_admit_simulated", {
+    source: { process_name: processName, bundle_id: bundleId ?? null },
+  });
+
+/**
+ * Applies synthetic file changes to the index.
+ *
+ * Only the paths below an authorized directory are accepted; everything
+ * else is dropped before it reaches the index.
+ */
+export const fileApplyChangesSimulated = (changes: unknown[]): Promise<number> =>
+  invoke<number>("file_apply_changes_simulated", { changes });
+
+/**
+ * Reads and classifies a Raycast export file without writing anything.
+ *
+ * The passphrase travels as a plain argument and is dropped by the backend as
+ * soon as the call returns: it is never stored, never logged and never part of
+ * an answer. An encrypted archive is refused with the same reason whether the
+ * passphrase is right or not.
+ */
+export const raycastImportPreview = (path: string, passphrase?: string) =>
+  invoke<ImportPreview>("raycast_import_preview", { path, passphrase: passphrase ?? null });
+
+/** Writes the categories the user ticked, and reports what happened. */
+export const raycastImportCommit = (
+  path: string,
+  categories: ImportCategory[],
+  policy: ConflictPolicy,
+  passphrase?: string,
+) =>
+  invoke<ImportReport>("raycast_import_commit", {
+    path,
+    passphrase: passphrase ?? null,
+    categories,
+    policy,
+  });
+
+/** Reads back the report of one run of this session, or null when it is gone. */
+export const raycastImportReport = (id: string) =>
+  invoke<ImportReport | null>("raycast_import_report", { id });
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type {
@@ -158,6 +277,13 @@ export const pluginPop = (sessionId: string): Promise<void> =>
 
 export const pluginStop = (sessionId: string): Promise<void> =>
   invoke<void>("plugin_stop", { sessionId });
+
+export const pluginConfirmReply = (
+  sessionId: string,
+  callId: number,
+  confirmed: boolean,
+): Promise<void> =>
+  invoke<void>("plugin_confirm_reply", { sessionId, callId, confirmed });
 
 export const onEvent = <T>(
   name: string,

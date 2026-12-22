@@ -41,6 +41,18 @@ export function fixture(name) {
   return path.join(fixturesDir, name);
 }
 
+/// `plugin-runtime/test/fixtures/`
+///
+/// The fixtures this batch added live below `test/`, next to the tests that use
+/// them. They are plugin sources, not test files: they end in `.cjs`, and
+/// `run.mjs` collects only `*.test.mjs`.
+export const testFixturesDir = path.resolve(here, "../fixtures");
+
+/// Absolute path of a fixture below `test/fixtures/`.
+export function testFixture(name) {
+  return path.join(testFixturesDir, name);
+}
+
 /// `src-tauri/target/` is the only scratch place the project allows. The runtime
 /// itself never reads it: the variables are only there to keep any instance that
 /// inherits the environment isolated from user data and the system clipboard.
@@ -58,7 +70,10 @@ export function runtimeEntry() {
   return bundlePromise;
 }
 
-const sources = ["api.js", "host.js", "loader.js", "main.js", "reconciler.js"];
+const sources = [
+  "api.js", "forms.js", "host.js", "icons.js", "loader.js", "main.js", "markdown.js",
+  "reconciler.js", "validation.js",
+];
 
 /// Hash of everything the bundle depends on.
 ///

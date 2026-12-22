@@ -1,8 +1,10 @@
 mod focus;
 mod icon;
+pub mod keyring;
 mod lnk;
 mod paths;
 mod png;
+pub mod window_ops;
 
 #[cfg(target_os = "macos")]
 mod macos;

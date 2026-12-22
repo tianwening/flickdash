@@ -10,8 +10,10 @@ import type { KeyboardEvent, RefObject } from "react";
 
 import {
   activate,
+  clipHistory,
   commandIcon,
   diagnostics,
+  fileSearch,
   historyList,
   hideWindow,
   onEvent,
@@ -21,10 +23,13 @@ import {
   pluginDispatch,
   pluginPop,
   pluginStop,
+  pluginConfirmReply,
   reportReady,
   search,
   settingsGet,
   shownGeneration,
+  snippetList,
+  toolsStatus,
 } from "../ipc";
 import {
   activeScreen,
@@ -72,18 +77,51 @@ import {
   type Material,
   type Theme,
 } from "../settings";
+import {
+  clampSelection as clampClipSelection,
+  clipRows,
+} from "../components/ClipboardHistory";
+import {
+  activation as fileActivation,
+  fileRows,
+  type FileRow,
+} from "../components/FileSearch";
+import {
+  clampSelection as clampSnippetSelection,
+  expandSnippetPreview,
+  snippetRows,
+} from "../components/SnippetsView";
+import { LAYOUT_PRESETS } from "../components/WindowLayoutView";
+import { requestPluginPreferences } from "../pluginPreferencesTarget";
+import { acceptRows, subviewKeyAction, type Subview } from "../subviews";
 import { createToastQueue, dismissToast, pushToast as queueToast } from "../toasts";
 import type {
+  Clip,
+  ClipAction,
   HistoryView,
   MaterialStatus,
   RenderPayload,
   RenderTree,
   SearchResult,
   SessionPayload,
+  Snippet,
+  ToolStatus,
   ToastPayload,
+  ConfirmRequest,
 } from "../types";
 
-export type LauncherMode = "root" | "plugin" | "settings";
+export type LauncherMode = "root" | "plugin" | "settings" | Subview;
+
+/** The pages of the settings view. */
+export type SettingsSection =
+  | "general"
+  | "hotkey"
+  | "aliases"
+  | "links"
+  | "history"
+  | "privacy"
+  | "import"
+  | "about";
 
 export interface Toast extends ToastPayload {
   id: number;
@@ -117,6 +155,8 @@ export interface LauncherController {
   treeGeneration: number;
   sessionId: string | null;
   toasts: Toast[];
+  confirmRequest: ConfirmRequest | null;
+  replyConfirm: (confirmed: boolean) => void;
   history: HistoryView[];
   historyEnabled: boolean;
   theme: Theme;
@@ -127,6 +167,30 @@ export interface LauncherController {
   materialStatus: MaterialStatus | null;
   platform: string;
   status: string;
+  /** The entries the clipboard page holds. The page filters them itself. */
+  clipEntries: Clip[];
+  /** The rows of the injected listing. The page filters them itself. */
+  fileEntries: FileRow[];
+  /** The request the file page is waiting for, so a late answer is dropped. */
+  fileRequestId: number;
+  subviewBusy: boolean;
+  subviewError: string | null;
+  /** How many files the injected listing holds. */
+  subviewIndexed: number;
+  /** True when the clipboard runs in memory mode and a history exists. */
+  subviewMemory: boolean;
+  /** Enter on the clipboard page: back into the in-memory clipboard. */
+  restoreClipAt: (index: number) => Promise<void>;
+  pinClip: (clip: Clip) => void;
+  removeClip: (clip: Clip) => void;
+  clearUnpinnedClips: () => void;
+  /** Enter on the file page: show the path of the row. A file is never opened. */
+  previewFileAt: (index: number) => void;
+  snippetEntries: Snippet[];
+  layoutPreviewEnabled: boolean;
+  layoutDrafts: Record<string, string>;
+  setLayoutDraft: (commandId: string, shortcut: string) => void;
+  expandSnippetAt: (index: number) => void;
   inputRef: RefObject<HTMLInputElement | null>;
   listRef: RefObject<HTMLDivElement | null>;
   setQueryValue: (value: string) => void;
@@ -147,7 +211,9 @@ export interface LauncherController {
   notify: (message: string, style?: "info" | "error" | "warning") => void;
   pushToast: (payload: ToastPayload) => void;
   refreshHistory: () => Promise<void>;
-  openSettings: () => void;
+  /** Which page of the settings is asked for. */
+  settingsSection: SettingsSection;
+  openSettings: (section?: SettingsSection) => void;
   closeSettings: () => void;
   changeTheme: (theme: Theme) => void;
   changeHistoryEnabled: (enabled: boolean) => void;
@@ -170,6 +236,8 @@ export function useLauncher(): LauncherController {
   // built from is gone. It moves with `tree`, never on its own.
   const [treeGeneration, setTreeGeneration] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
+  const confirmRef = useRef<ConfirmRequest | null>(null);
   const [history, setHistory] = useState<HistoryView[]>([]);
   const [historyEnabled, setHistoryEnabled] = useState(true);
   const [theme, setTheme] = useState<Theme>("auto");
@@ -181,9 +249,40 @@ export function useLauncher(): LauncherController {
   const [materialKnown, setMaterialKnown] = useState(false);
   const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
   const [platform, setPlatform] = useState("macos");
+  // The page of the settings a command asked for. The settings view owns the
+  // navigation once it is open; this only says where to land.
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [icons, setIcons] = useState<Record<string, string>>({});
   const [composing, setComposing] = useState(false);
   const [status, setStatus] = useState("");
+  // What a subview shows. The rows the keyboard walks are derived from the
+  // raw answers, so a row can always be mapped back to the entry it came
+  // from — a late answer that replaced the list must not be executable
+  // through a selection that was made against the old one.
+  const [clips, setClips] = useState<Clip[]>([]);
+  const [fileEntries, setFileEntries] = useState<FileRow[]>([]);
+  const [snippets, setSnippets] = useState<Snippet[]>([]);
+  const [layoutDrafts, setLayoutDrafts] = useState<Record<string, string>>({});
+  const [subviewBusy, setSubviewBusy] = useState(false);
+  const [subviewError, setSubviewError] = useState<string | null>(null);
+  const [tools, setTools] = useState<ToolStatus | null>(null);
+  // The search of a subview is asked for once per keystroke and the answers
+  // arrive in any order, so each one carries the number of the request that
+  // produced it.
+  const subviewRequest = useRef(0);
+  // The newest file search that was asked for, and the newest one that was
+  // allowed to land. An answer of an older request never replaces the rows.
+  const subviewSearchId = useRef(0);
+  const landedSearchId = useRef(0);
+  // A keyboard action of a subview reads the selection that is on screen at
+  // the moment the key lands, not the one a callback closed over.
+  const selectedRef = useRef(0);
+  // What the keyboard acts on. A clipboard action reads the row that is on
+  // screen the moment the key lands, so these refs mirror the derived lists
+  // instead of a value a callback closed over.
+  const clipListRef = useRef<ReturnType<typeof clipRows>>([]);
+  const fileVisibleRef = useRef<ReturnType<typeof fileRows>>([]);
+  const snippetListRef = useRef<ReturnType<typeof snippetRows>>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   // The session that is on screen. A tree of an older session is ignored.
   const sessionIdRef = useRef<string | null>(null);
@@ -316,7 +415,21 @@ export function useLauncher(): LauncherController {
     [dropToastTimer, toastQueue],
   );
 
+  const replyConfirm = useCallback((confirmed: boolean) => {
+    const current = confirmRef.current;
+    confirmRef.current = null;
+    setConfirmRequest(null);
+    if (!current) return;
+    void pluginConfirmReply(current.sessionId, current.callId, confirmed).catch(() => undefined);
+  }, []);
+
   const backToRoot = useCallback(() => {
+    if (confirmRef.current) {
+      const pending = confirmRef.current;
+      confirmRef.current = null;
+      setConfirmRequest(null);
+      void pluginConfirmReply(pending.sessionId, pending.callId, false).catch(() => undefined);
+    }
     // The session is over, whatever ended it: a hide, an escape, a finish or
     // a failure. A tree that arrives after that is late output and must not
     // paint a plugin view into what comes next.
@@ -331,6 +444,17 @@ export function useLauncher(): LauncherController {
     setTreeGeneration((value) => value + 1);
     setQuery("");
     setSelected(0);
+    // A subview that was on screen goes away with everything it held: the
+    // clipboard content must not survive a hide into the next show, and an
+    // answer of the file search that is still on its way must not paint
+    // itself into what comes next.
+    subviewRequest.current += 1;
+    landedSearchId.current = Number.MAX_SAFE_INTEGER;
+    setClips([]);
+    setFileEntries([]);
+    setSnippets([]);
+    setSubviewBusy(false);
+    setSubviewError(null);
   }, [applyMode, pluginSearch, retireSession]);
 
   const refreshHistory = useCallback(async () => {
@@ -688,6 +812,18 @@ export function useLauncher(): LauncherController {
       onEvent<ToastPayload>("plugin://toast", (payload) => {
         pushToast(payload);
       }),
+      onEvent<ConfirmRequest>("plugin://confirm", (payload) => {
+        if (!payload.sessionId || payload.sessionId !== sessionIdRef.current) {
+          void pluginConfirmReply(payload.sessionId, payload.callId, false).catch(() => undefined);
+          return;
+        }
+        if (confirmRef.current) {
+          const previous = confirmRef.current;
+          void pluginConfirmReply(previous.sessionId, previous.callId, false).catch(() => undefined);
+        }
+        confirmRef.current = payload;
+        setConfirmRequest(payload);
+      }),
       onEvent<{ title: string }>("plugin://hud", (payload) => {
         pushToast({ style: "info", title: payload.title, message: "" });
       }),
@@ -695,7 +831,7 @@ export function useLauncher(): LauncherController {
         pushToast({ style: "warning", title: payload.title, message: payload.message });
       }),
       onEvent("launcher://settings", () => {
-        applyMode("settings");
+        openSettings();
       }),
     ];
     // A show that happens while this page is still loading would be lost:
@@ -778,6 +914,39 @@ export function useLauncher(): LauncherController {
       });
   }, [applyResultsMeta, indexVersion, isVisible, mode, query, searchSequence]);
 
+  // The file page searches on every keystroke. Only the newest request may
+  // land: a late answer of an earlier keystroke would replace what the user
+  // already reads, and an Enter right after it would run a row of a query
+  // that is no longer in the field.
+  useEffect(() => {
+    if (mode !== "files") return;
+    if (!isVisible()) return;
+    const requestId = ++subviewSearchId.current;
+    setSubviewBusy(true);
+    const land = (rows: FileRow[] | null, error: string | null) => {
+      // A page that is gone, or a request that has been overtaken by a newer
+      // keystroke, drops the answer.
+      if (modeRef.current !== "files") return;
+      if (!acceptRows(landedSearchId.current, requestId)) {
+        return;
+      }
+      landedSearchId.current = requestId;
+      setSubviewBusy(false);
+      if (rows === null) {
+        setSubviewError(error);
+        return;
+      }
+      setSubviewError(null);
+      setFileEntries(rows);
+      setSelected((current) => clampClipSelection(current, rows.length));
+    };
+    fileSearch(query)
+      .then((rows) => {
+        land(rows, null);
+      })
+      .catch((error: unknown) => land(null, String(error)));
+  }, [isVisible, mode, query]);
+
   const screen = tree ? activeScreen(tree) : null;
   const root = rootComponent(screen);
   const items = useMemo(() => {
@@ -785,7 +954,33 @@ export function useLauncher(): LauncherController {
     return filtersLocally(root) ? all.filter((item) => matchesFilter(item, query)) : all;
   }, [root, query]);
 
-  const rowCount = mode === "root" ? results.length : items.length;
+  // The rows of a subview are derived from the raw answers and the query by
+  // the very functions the components render with, never by a second copy
+  // here: a keyboard action must always act on the row the user can see, and
+  // a selection must never point past the end of it.
+  const clipList = useMemo(() => clipRows(clips, query), [clips, query]);
+  const fileVisible = useMemo(() => fileRows(fileEntries, query), [fileEntries, query]);
+  const snippetVisible = useMemo(() => snippetRows(snippets, query), [snippets, query]);
+  selectedRef.current = selected;
+  clipListRef.current = clipList;
+  fileVisibleRef.current = fileVisible;
+  snippetListRef.current = snippetVisible;
+
+  const layoutPreviewEnabled = (tools?.layouts?.length ?? 0) > 0;
+  const rowCount =
+    mode === "root"
+      ? results.length
+      : mode === "clipboard"
+        ? clipList.length
+        : mode === "files"
+          ? fileVisible.length
+          : mode === "snippets"
+            ? snippetVisible.length
+            : mode === "window-layout"
+              ? layoutPreviewEnabled
+                ? LAYOUT_PRESETS.length
+                : 0
+              : items.length;
   const stale = mode === "root" && resultsQuery !== query;
 
   const move = useCallback(
@@ -795,6 +990,224 @@ export function useLauncher(): LauncherController {
     },
     [rowCount],
   );
+
+  /**
+   * Runs one action against the clipboard and keeps the list in step with it.
+   *
+   * The answer of the backend is the whole list, so a failed action leaves
+   * what is on screen alone; the error goes into the status line and not into
+   * the rows, because a row must never show content the action refused.
+   */
+  const runClip = useCallback(async (action: ClipAction) => {
+    setSubviewBusy(true);
+    try {
+      const rows = await clipHistory(action);
+      setClips(rows);
+      setSubviewError(null);
+      setSelected((current) => clampClipSelection(current, rows.length));
+    } catch (error: unknown) {
+      setSubviewError(String(error));
+    } finally {
+      setSubviewBusy(false);
+    }
+  }, []);
+
+  /** Opens a subview: the panel stays up, the list changes, the query clears. */
+  const openSubview = useCallback(
+    (view: Subview) => {
+      // The page starts with a fresh request numbering, so an answer of the
+      // previous visit — which was retired with a maximum id — cannot land.
+      subviewRequest.current += 1;
+      subviewSearchId.current = 0;
+      landedSearchId.current = 0;
+      applyMode(view);
+      setQuery("");
+      setSelected(0);
+      setSubviewError(null);
+      setFileEntries([]);
+      setStatus("");
+      setClips([]);
+      setSnippets([]);
+      if (view === "clipboard") {
+        void runClip({ op: "list" });
+      }
+      if (view === "snippets") {
+        const ticket = subviewRequest.current;
+        setSubviewBusy(true);
+        void snippetList()
+          .then((rows) => {
+            if (subviewRequest.current !== ticket) return;
+            setSnippets(rows);
+            setSubviewError(null);
+          })
+          .catch((error) => {
+            if (subviewRequest.current !== ticket) return;
+            setSubviewError(String(error));
+          })
+          .finally(() => {
+            if (subviewRequest.current === ticket) setSubviewBusy(false);
+          });
+      }
+      void toolsStatus()
+        .then(setTools)
+        .catch(() => setTools(null));
+      focusInput();
+    },
+    [applyMode, focusInput, runClip],
+  );
+
+  /** Leaves a subview and drops everything it held. */
+  const closeSubview = useCallback(() => {
+    // An answer that is still on its way belongs to the page that is gone.
+    subviewRequest.current += 1;
+    landedSearchId.current = Number.MAX_SAFE_INTEGER;
+    applyMode("root");
+    setClips([]);
+    setFileEntries([]);
+    setSnippets([]);
+    setQuery("");
+    setSelected(0);
+    setSubviewError(null);
+    setSubviewBusy(false);
+    setStatus("");
+    focusInput();
+    void refreshHistory();
+  }, [applyMode, focusInput, refreshHistory]);
+
+  /**
+   * The clipboard actions. Each one reads the row that is on screen the moment
+   * it runs, through the very list the component renders from, so an index can
+   * never address an entry the user does not see. `index` defaults to the
+   * keyboard selection; a pointer row passes its own.
+   */
+  const restoreClipAt = useCallback(
+    async (index: number) => {
+      const clip = clipListRef.current[index]?.clip;
+      if (!clip) return;
+      // A second Enter before the first answer arrives would restore twice.
+      const token = `${clip.id}:${clipList.length}:${index}`;
+      if (!activationGuard.start(clip.id, token)) return;
+      try {
+        await runClip({ op: "restore", id: clip.id });
+        setStatus("已恢复到内存剪贴板");
+      } finally {
+        activationGuard.finish();
+      }
+    },
+    [activationGuard, clipList.length, runClip],
+  );
+
+  const pinClipAt = useCallback(
+    (index: number) => {
+      const clip = clipListRef.current[index]?.clip;
+      if (!clip) return;
+      void runClip({ op: "pin", id: clip.id, pinned: !clip.pinned });
+    },
+    [runClip],
+  );
+
+  const removeClipAt = useCallback(
+    (index: number) => {
+      const clip = clipListRef.current[index]?.clip;
+      if (!clip) return;
+      void runClip({ op: "remove", id: clip.id });
+    },
+    [runClip],
+  );
+
+  /**
+   * The pointer path to the same two actions. A row button hands over the
+   * entry it drew, and the index is looked up in the list that is on screen:
+   * a row the pointer went down on may already have moved.
+   */
+  const pinClip = useCallback(
+    (clip: Clip) => pinClipAt(clipListRef.current.findIndex((row) => row.clip.id === clip.id)),
+    [pinClipAt],
+  );
+
+  const removeClip = useCallback(
+    (clip: Clip) => removeClipAt(clipListRef.current.findIndex((row) => row.clip.id === clip.id)),
+    [removeClipAt],
+  );
+
+  const clearUnpinnedClips = useCallback(() => {
+    void runClip({ op: "clear" });
+  }, [runClip]);
+
+  /**
+   * Enter on the file page. A file is never opened from here: the injected
+   * listing only says what exists, and opening a real file is a later,
+   * explicitly allowed step. The row is resolved against the list on screen,
+   * so a late answer that replaced the rows cannot preview a different path.
+   */
+  const previewFileAt = useCallback((index: number) => {
+    const chosen = fileActivation(fileVisibleRef.current, index);
+    if (!chosen) return;
+    const row = chosen.row;
+    setStatus(row.isDir ? `目录：${row.path}` : row.path);
+  }, []);
+
+  const setLayoutDraft = useCallback((commandId: string, shortcut: string) => {
+    setLayoutDrafts((prev) => ({ ...prev, [commandId]: shortcut }));
+  }, []);
+
+  const expandSnippetAt = useCallback((index: number) => {
+    const list = snippetListRef.current;
+    if (list.length === 0) return;
+    const chosen = list[clampSnippetSelection(index, list.length)];
+    if (!chosen) return;
+    const preview = expandSnippetPreview(chosen.snippet.body);
+    setStatus(
+      preview.cursor !== null
+        ? `已预览 ${chosen.snippet.name}（光标第 ${preview.cursor} 字符）`
+        : `已预览 ${chosen.snippet.name}`,
+    );
+  }, []);
+
+  const pinSelectedClip = useCallback(() => {
+    if (modeRef.current !== "clipboard") return;
+    pinClipAt(selectedRef.current);
+  }, [pinClipAt]);
+
+  const removeSelectedClip = useCallback(() => {
+    if (modeRef.current !== "clipboard") return;
+    removeClipAt(selectedRef.current);
+  }, [removeClipAt]);
+
+  const openSettings = useCallback(
+    (section: SettingsSection = "general") => {
+      setSettingsSection(section);
+      applyMode("settings");
+    },
+    [applyMode],
+  );
+
+  // The backend answers an activation of a builtin subview with an event, the
+  // same way it does for the settings page. The listener lives here rather
+  // than with the others because it needs the callbacks above.
+  useEffect(() => {
+    const subscriptions = [
+      onEvent("launcher://clipboard-history", () => openSubview("clipboard")),
+      onEvent("launcher://file-search", () => openSubview("files")),
+      onEvent("launcher://snippets", () => openSubview("snippets")),
+      onEvent("launcher://window-layout", () => openSubview("window-layout")),
+      onEvent<SettingsSection>("launcher://settings-section", (section) =>
+        openSettings(section),
+      ),
+      // A plugin asked for its preferences. The settings view opens on the
+      // page that holds the plugin manager, and the manager opens the
+      // preferences of the extension that asked.
+      onEvent<{ extensionId: string }>("launcher://plugin-preferences", (payload) => {
+        requestPluginPreferences(payload.extensionId);
+        openSettings("general");
+      }),
+    ];
+    return () => {
+      for (const subscription of subscriptions) {
+        subscription.then((unlisten) => unlisten()).catch(() => undefined);
+      }
+    };
+  }, [openSubview, openSettings]);
 
   const runResult = useCallback(
     async (result: SearchResult, via: ActivationVia = "pointer") => {
@@ -879,6 +1292,25 @@ export function useLauncher(): LauncherController {
       return;
     }
 
+    if (mode === "clipboard") {
+      await restoreClipAt(selectedRef.current);
+      return;
+    }
+
+    if (mode === "files") {
+      previewFileAt(selectedRef.current);
+      return;
+    }
+
+    if (mode === "snippets") {
+      expandSnippetAt(selectedRef.current);
+      return;
+    }
+
+    if (mode === "window-layout") {
+      return;
+    }
+
     if (!sessionId) return;
     // A hidden panel dispatches nothing: the session was stopped with the
     // hide, and its items are a snapshot of the past.
@@ -896,13 +1328,33 @@ export function useLauncher(): LauncherController {
     } finally {
       activationGuard.finish();
     }
-  }, [activationGuard, isVisible, items, mode, results, runResult, selected, sessionId]);
+  }, [
+    activationGuard,
+    isVisible,
+    items,
+    mode,
+    previewFileAt,
+    restoreClipAt,
+    results,
+    runResult,
+    selected,
+    sessionId,
+  ]);
 
   const escape = useCallback(async () => {
     if (mode === "settings") {
       applyMode("root");
       setStatus("");
       focusInput();
+      return;
+    }
+    if (
+      mode === "clipboard" ||
+      mode === "files" ||
+      mode === "snippets" ||
+      mode === "window-layout"
+    ) {
+      closeSubview();
       return;
     }
     if (mode === "plugin" && sessionId) {
@@ -915,7 +1367,7 @@ export function useLauncher(): LauncherController {
       return;
     }
     await hideWindow().catch(() => undefined);
-  }, [applyMode, backToRoot, focusInput, mode, sessionId, tree]);
+  }, [applyMode, backToRoot, closeSubview, focusInput, mode, sessionId, tree]);
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent) => {
@@ -932,6 +1384,26 @@ export function useLauncher(): LauncherController {
         }
         return;
       }
+      if (
+        mode === "clipboard" ||
+        mode === "files" ||
+        mode === "snippets" ||
+        mode === "window-layout"
+      ) {
+        // An IME candidate window owns the key while it is open.
+        if (composing || event.nativeEvent.isComposing) return;
+        const shortcut = subviewKeyAction(mode, event);
+        if (shortcut === "pin") {
+          event.preventDefault();
+          pinSelectedClip();
+          return;
+        }
+        if (shortcut === "remove") {
+          event.preventDefault();
+          removeSelectedClip();
+          return;
+        }
+      }
       const action = keyAction(event, composing);
       if (action === "move-down") {
         event.preventDefault();
@@ -947,7 +1419,16 @@ export function useLauncher(): LauncherController {
         void escape();
       }
     },
-    [applyMode, composing, escape, mode, move, runPrimary],
+    [
+      applyMode,
+      composing,
+      escape,
+      mode,
+      move,
+      pinSelectedClip,
+      removeSelectedClip,
+      runPrimary,
+    ],
   );
 
   const dispatchPluginSearch = useCallback((id: string, handler: string, value: string) => {
@@ -983,10 +1464,6 @@ export function useLauncher(): LauncherController {
     [dispatchPluginSearch, mode, pluginSearch, root, sessionId],
   );
 
-  const openSettings = useCallback(() => {
-    applyMode("settings");
-  }, [applyMode]);
-
   const closeSettings = useCallback(() => {
     applyMode("root");
     setStatus("");
@@ -1020,7 +1497,15 @@ export function useLauncher(): LauncherController {
   const placeholder =
     mode === "plugin" && root
       ? textProp(root, "searchBarPlaceholder") || "搜索"
-      : "搜索应用、命令或输入计算式";
+      : mode === "clipboard"
+        ? "筛选剪贴板记录"
+        : mode === "files"
+          ? "搜索文件名称"
+          : mode === "snippets"
+            ? "搜索文本片段标题、关键词或内容"
+            : mode === "window-layout"
+              ? "窗口布局模拟预览"
+              : "搜索应用、命令或输入计算式";
 
   return {
     mode,
@@ -1038,6 +1523,8 @@ export function useLauncher(): LauncherController {
     treeGeneration,
     sessionId,
     toasts,
+    confirmRequest,
+    replyConfirm,
     history,
     historyEnabled,
     theme,
@@ -1045,7 +1532,25 @@ export function useLauncher(): LauncherController {
     materialEffective,
     materialStatus,
     platform,
+    settingsSection,
     status,
+    clipEntries: clips,
+    fileEntries,
+    snippetEntries: snippets,
+    layoutPreviewEnabled,
+    layoutDrafts,
+    setLayoutDraft,
+    expandSnippetAt,
+    fileRequestId: subviewSearchId.current,
+    subviewBusy,
+    subviewError,
+    subviewIndexed: tools?.files ?? 0,
+    subviewMemory: tools?.memory ?? false,
+    restoreClipAt,
+    pinClip,
+    removeClip,
+    clearUnpinnedClips,
+    previewFileAt,
     inputRef,
     listRef,
     setQueryValue,

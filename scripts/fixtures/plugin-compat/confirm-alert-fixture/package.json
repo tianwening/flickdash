@@ -1,0 +1,14 @@
+{
+  "name": "compat-confirm-alert-fixture",
+  "title": "Compat Confirm Alert Fixture",
+  "version": "1.0.0",
+  "description": "Self-written fixture exercising confirmAlert confirm and cancel paths.",
+  "commands": [
+    {
+      "name": "confirm-flow",
+      "title": "Confirm Flow",
+      "mode": "no-view",
+      "entry": "index.cjs"
+    }
+  ]
+}

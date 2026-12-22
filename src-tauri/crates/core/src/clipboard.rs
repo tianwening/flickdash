@@ -444,6 +444,455 @@ impl ClipboardHistory {
             .retain(|entry| !ids.contains(&entry.id.as_str()));
         dropped
     }
+
+    /// Drops the entries that got older than `max_age_seconds` and returns
+    /// them.
+    ///
+    /// A pinned entry survives: pinning is the user's explicit "keep this",
+    /// so it outranks the age bound the same way it outranks the size bound.
+    /// A `max_age_seconds` of zero or less means nothing expires by age.
+    pub fn evict_expired(&mut self, now: i64, max_age_seconds: i64) -> Vec<ClipboardEntry> {
+        if max_age_seconds <= 0 {
+            return Vec::new();
+        }
+        let mut dropped = Vec::new();
+        self.entries.retain(|entry| {
+            let expired = now.saturating_sub(entry.created_at) > max_age_seconds;
+            if expired && !entry.pinned {
+                dropped.push(entry.clone());
+                false
+            } else {
+                true
+            }
+        });
+        dropped
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Privacy policy (M2 security precondition)
+// ---------------------------------------------------------------------------
+
+/// Which application a captured entry came from.
+///
+/// The platform layer fills this in from the foreground application at the
+/// moment the clipboard was read. Both fields are optional in practice: a
+/// platform that cannot report a bundle id leaves it `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceApp {
+    /// The process name, for example `Safari` or `1Password`.
+    pub process_name: String,
+    /// The bundle identifier, for example `com.apple.Safari`.
+    pub bundle_id: Option<String>,
+}
+
+impl SourceApp {
+    pub fn new(process_name: impl Into<String>) -> Self {
+        SourceApp {
+            process_name: process_name.into(),
+            bundle_id: None,
+        }
+    }
+
+    pub fn with_bundle_id(mut self, bundle_id: impl Into<String>) -> Self {
+        self.bundle_id = Some(bundle_id.into());
+        self
+    }
+
+    /// The values a rule is matched against. The bundle id is only added when
+    /// there is one, so an empty bundle id can never match an empty pattern.
+    fn candidates(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.process_name.as_str())
+            .chain(self.bundle_id.as_deref())
+            .filter(|value| !value.is_empty())
+    }
+}
+
+/// How a rule compares an application name.
+///
+/// All patterns are matched case-insensitively: application names are not
+/// reported in a stable case across platforms.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum AppPattern {
+    /// The whole value has to be equal.
+    Exact(String),
+    /// The value has to contain the pattern.
+    Contains(String),
+    /// The pattern may use `*` (any run of characters) and `?` (one
+    /// character).
+    Glob(String),
+}
+
+impl AppPattern {
+    pub fn matches(&self, value: &str) -> bool {
+        if value.is_empty() {
+            return false;
+        }
+        match self {
+            AppPattern::Exact(expected) => expected.eq_ignore_ascii_case(value),
+            AppPattern::Contains(needle) => value.to_lowercase().contains(&needle.to_lowercase()),
+            AppPattern::Glob(pattern) => glob_matches(pattern, value),
+        }
+    }
+}
+
+/// What a matching rule does to a capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleAction {
+    /// The capture is dropped.
+    Exclude,
+    /// The capture is allowed. As soon as a policy contains one allow rule,
+    /// the policy turns into an allow list: everything that does not match is
+    /// dropped as well.
+    AllowOnly,
+}
+
+/// One rule about which applications may be captured.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SensitiveAppRule {
+    /// A stable id, used to report *why* a capture was dropped.
+    pub id: String,
+    pub action: RuleAction,
+    /// Higher priority rules are reported first. The order between two rules
+    /// of the same priority is the rule id, so the result never depends on
+    /// the order the rules were added in.
+    pub priority: i32,
+    pub patterns: Vec<AppPattern>,
+}
+
+impl SensitiveAppRule {
+    pub fn new(
+        id: impl Into<String>,
+        action: RuleAction,
+        priority: i32,
+        patterns: Vec<AppPattern>,
+    ) -> Self {
+        SensitiveAppRule {
+            id: id.into(),
+            action,
+            priority,
+            patterns,
+        }
+    }
+
+    /// Whether the rule matches the given application.
+    pub fn matches(&self, source: &SourceApp) -> bool {
+        self.patterns
+            .iter()
+            .any(|pattern| source.candidates().any(|value| pattern.matches(value)))
+    }
+}
+
+/// How long captured entries are kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetentionPolicy {
+    /// How many entries are kept. Zero keeps nothing.
+    pub max_items: usize,
+    /// How long an entry is kept, in seconds. Zero or less means the entries
+    /// do not expire by age.
+    pub max_age_seconds: i64,
+}
+
+impl Default for RetentionPolicy {
+    fn default() -> Self {
+        RetentionPolicy {
+            max_items: DEFAULT_MAX_ITEMS,
+            max_age_seconds: 0,
+        }
+    }
+}
+
+impl RetentionPolicy {
+    pub fn new(max_items: usize, max_age_seconds: i64) -> Self {
+        RetentionPolicy {
+            max_items,
+            max_age_seconds,
+        }
+    }
+
+    /// Whether entries expire because they got too old.
+    pub fn expires_by_age(&self) -> bool {
+        self.max_age_seconds > 0
+    }
+}
+
+/// The whole clipboard privacy configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardPolicy {
+    /// The master switch. Capturing is **off** unless the user turns it on.
+    pub enabled: bool,
+    pub rules: Vec<SensitiveAppRule>,
+    pub retention: RetentionPolicy,
+}
+
+impl Default for ClipboardPolicy {
+    fn default() -> Self {
+        ClipboardPolicy {
+            enabled: false,
+            rules: default_sensitive_rules(),
+            retention: RetentionPolicy::default(),
+        }
+    }
+}
+
+impl ClipboardPolicy {
+    /// A policy that captures nothing and keeps no rule.
+    pub fn disabled() -> Self {
+        ClipboardPolicy {
+            enabled: false,
+            rules: Vec::new(),
+            retention: RetentionPolicy::default(),
+        }
+    }
+}
+
+/// The rules that ship with the application: the well known password
+/// managers and secret stores whose clipboard contents must never be
+/// captured.
+pub fn default_sensitive_rules() -> Vec<SensitiveAppRule> {
+    vec![
+        SensitiveAppRule::new(
+            "default-password-managers",
+            RuleAction::Exclude,
+            100,
+            vec![
+                AppPattern::Contains(String::from("1password")),
+                AppPattern::Contains(String::from("bitwarden")),
+                AppPattern::Contains(String::from("lastpass")),
+                AppPattern::Contains(String::from("keepass")),
+                AppPattern::Contains(String::from("dashlane")),
+                AppPattern::Contains(String::from("keeper")),
+            ],
+        ),
+        SensitiveAppRule::new(
+            "default-secret-stores",
+            RuleAction::Exclude,
+            90,
+            vec![
+                AppPattern::Contains(String::from("keychain")),
+                AppPattern::Glob(String::from("*password*")),
+                AppPattern::Glob(String::from("*secret*")),
+            ],
+        ),
+    ]
+}
+
+/// What the policy decided about one capture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CaptureDecision {
+    /// The content may be captured.
+    Capture,
+    /// The capture was dropped by a rule.
+    Excluded { rule_id: String },
+    /// Capturing is switched off entirely.
+    Disabled,
+    /// Capturing is paused for now.
+    Paused,
+}
+
+impl CaptureDecision {
+    pub fn is_capture(&self) -> bool {
+        matches!(self, CaptureDecision::Capture)
+    }
+}
+
+/// The rule id used when a policy works as an allow list and the application
+/// matched none of the allow rules.
+pub const DEFAULT_DENY_RULE_ID: &str = "default-deny";
+
+/// The clipboard privacy state: the policy plus the pause switch.
+///
+/// The state is deliberately separate from the history: the policy decides
+/// *whether* something may be captured, the history decides what to keep.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardPrivacy {
+    policy: ClipboardPolicy,
+    paused: bool,
+}
+
+impl ClipboardPrivacy {
+    pub fn new(policy: ClipboardPolicy) -> Self {
+        ClipboardPrivacy {
+            policy,
+            paused: false,
+        }
+    }
+
+    pub fn policy(&self) -> &ClipboardPolicy {
+        &self.policy
+    }
+
+    /// Replaces the policy. The rules are sorted by priority so the decision
+    /// does not depend on the order the rules were added in.
+    pub fn set_policy(&mut self, policy: ClipboardPolicy) {
+        self.policy = policy;
+        self.policy.rules.sort_by(|left, right| {
+            right
+                .priority
+                .cmp(&left.priority)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.policy.enabled
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Stops capturing without forgetting what was captured before.
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+
+    /// Capturing continues again.
+    pub fn resume(&mut self) {
+        self.paused = false;
+    }
+
+    /// The rules that match the given application, highest priority first.
+    pub fn matching_rules(&self, source: &SourceApp) -> Vec<&SensitiveAppRule> {
+        let mut matches: Vec<&SensitiveAppRule> = self
+            .policy
+            .rules
+            .iter()
+            .filter(|rule| rule.matches(source))
+            .collect();
+        matches.sort_by(|left, right| {
+            right
+                .priority
+                .cmp(&left.priority)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        matches
+    }
+
+    /// Decides whether one capture may be stored.
+    ///
+    /// The order of the checks is fixed: the master switch first, then the
+    /// pause, then the rules. A rule that excludes wins over a rule that
+    /// allows. When the policy holds at least one allow rule it works as an
+    /// allow list and everything that does not match is dropped.
+    pub fn decide(&self, source: &SourceApp) -> CaptureDecision {
+        if !self.policy.enabled {
+            return CaptureDecision::Disabled;
+        }
+        if self.paused {
+            return CaptureDecision::Paused;
+        }
+        let matching = self.matching_rules(source);
+        if let Some(rule) = matching
+            .iter()
+            .find(|rule| rule.action == RuleAction::Exclude)
+        {
+            return CaptureDecision::Excluded {
+                rule_id: rule.id.clone(),
+            };
+        }
+        let is_allow_list = self
+            .policy
+            .rules
+            .iter()
+            .any(|rule| rule.action == RuleAction::AllowOnly);
+        if is_allow_list {
+            return match matching
+                .iter()
+                .find(|rule| rule.action == RuleAction::AllowOnly)
+            {
+                Some(_) => CaptureDecision::Capture,
+                None => CaptureDecision::Excluded {
+                    rule_id: DEFAULT_DENY_RULE_ID.to_string(),
+                },
+            };
+        }
+        CaptureDecision::Capture
+    }
+
+    /// Decides and stores in one step.
+    pub fn admit(
+        &self,
+        history: &mut ClipboardHistory,
+        entry: ClipboardEntry,
+        now: i64,
+        source: &SourceApp,
+    ) -> AdmitOutcome {
+        match self.decide(source) {
+            CaptureDecision::Capture => AdmitOutcome::Stored(history.push(entry, now)),
+            decision => AdmitOutcome::Skipped(decision),
+        }
+    }
+
+    /// Applies the retention policy to a history and returns what was
+    /// dropped, so the caller can mirror the deletions in the database.
+    pub fn apply_retention(&self, history: &mut ClipboardHistory, now: i64) -> Vec<ClipboardEntry> {
+        let mut dropped = Vec::new();
+        if self.policy.retention.expires_by_age() {
+            dropped.extend(history.evict_expired(now, self.policy.retention.max_age_seconds));
+        }
+        let mut limits = history.limits();
+        limits.max_items = limits.max_items.min(self.policy.retention.max_items);
+        dropped.extend(history.set_limits(limits));
+        dropped
+    }
+}
+
+/// The result of [`ClipboardPrivacy::admit`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AdmitOutcome {
+    /// The content was handed to the history.
+    Stored(PushOutcome),
+    /// The content was dropped before it reached the history.
+    Skipped(CaptureDecision),
+}
+
+impl AdmitOutcome {
+    pub fn is_stored(&self) -> bool {
+        matches!(self, AdmitOutcome::Stored(outcome) if outcome.is_stored())
+    }
+}
+
+/// Matches a glob pattern against a value, ignoring case.
+///
+/// `*` stands for any run of characters, `?` for exactly one. The matcher is
+/// linear: it never backtracks more than one position per character.
+fn glob_matches(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
+    let text: Vec<char> = text.to_lowercase().chars().collect();
+    let (mut pattern_index, mut text_index) = (0usize, 0usize);
+    let mut star: Option<usize> = None;
+    let mut star_text = 0usize;
+    while text_index < text.len() {
+        let matched = match pattern.get(pattern_index) {
+            Some('*') => false,
+            Some('?') => true,
+            Some(expected) => *expected == text[text_index],
+            None => false,
+        };
+        if matched {
+            pattern_index += 1;
+            text_index += 1;
+        } else if pattern.get(pattern_index) == Some(&'*') {
+            star = Some(pattern_index);
+            star_text = text_index;
+            pattern_index += 1;
+        } else if let Some(star_index) = star {
+            pattern_index = star_index + 1;
+            star_text += 1;
+            text_index = star_text;
+        } else {
+            return false;
+        }
+    }
+    while pattern.get(pattern_index) == Some(&'*') {
+        pattern_index += 1;
+    }
+    pattern_index == pattern.len()
 }
 
 #[cfg(test)]
@@ -763,5 +1212,365 @@ mod tests {
         assert_eq!(forward, backward);
         assert_eq!(forward[0].id, a.id);
         assert!(evictions(&[b, c], &limits).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+
+    fn enabled_policy() -> ClipboardPolicy {
+        ClipboardPolicy {
+            enabled: true,
+            rules: Vec::new(),
+            retention: RetentionPolicy::default(),
+        }
+    }
+
+    #[test]
+    fn capturing_is_off_until_the_user_turns_it_on() {
+        let privacy = ClipboardPrivacy::default();
+        assert!(!privacy.is_enabled());
+        assert_eq!(
+            privacy.decide(&SourceApp::new("Safari")),
+            CaptureDecision::Disabled
+        );
+
+        let privacy = ClipboardPrivacy::new(enabled_policy());
+        assert!(privacy.is_enabled());
+        assert_eq!(
+            privacy.decide(&SourceApp::new("Safari")),
+            CaptureDecision::Capture
+        );
+    }
+
+    #[test]
+    fn pausing_stops_capturing_and_resuming_continues() {
+        let mut privacy = ClipboardPrivacy::new(enabled_policy());
+        privacy.pause();
+        assert!(privacy.is_paused());
+        assert_eq!(
+            privacy.decide(&SourceApp::new("Safari")),
+            CaptureDecision::Paused
+        );
+        privacy.resume();
+        assert!(!privacy.is_paused());
+        assert!(privacy.decide(&SourceApp::new("Safari")).is_capture());
+    }
+
+    #[test]
+    fn a_paused_policy_stays_paused_even_when_capturing_is_off() {
+        let mut privacy = ClipboardPrivacy::default();
+        privacy.pause();
+        assert_eq!(
+            privacy.decide(&SourceApp::new("Safari")),
+            CaptureDecision::Disabled,
+            "the master switch is checked before the pause"
+        );
+    }
+
+    #[test]
+    fn the_default_rules_exclude_the_well_known_secret_keepers() {
+        let privacy = ClipboardPrivacy::new(ClipboardPolicy {
+            enabled: true,
+            rules: default_sensitive_rules(),
+            retention: RetentionPolicy::default(),
+        });
+        for name in ["1Password", "Bitwarden", "LastPass", "KeePassXC"] {
+            let decision = privacy.decide(&SourceApp::new(name));
+            assert!(
+                matches!(decision, CaptureDecision::Excluded { .. }),
+                "{name} must not be captured, got {decision:?}"
+            );
+        }
+        assert!(
+            privacy.decide(&SourceApp::new("Safari")).is_capture(),
+            "an ordinary application is still captured"
+        );
+    }
+
+    #[test]
+    fn rules_match_the_process_name_and_the_bundle_id() {
+        let rule = SensitiveAppRule::new(
+            "by-bundle",
+            RuleAction::Exclude,
+            10,
+            vec![AppPattern::Exact(String::from("com.example.secret"))],
+        );
+        assert!(rule.matches(&SourceApp::new("Anything").with_bundle_id("com.example.secret")));
+        assert!(rule.matches(&SourceApp::new("com.example.secret")));
+        assert!(!rule.matches(&SourceApp::new("Other")));
+    }
+
+    #[test]
+    fn rule_matching_ignores_case() {
+        let rule = SensitiveAppRule::new(
+            "case",
+            RuleAction::Exclude,
+            10,
+            vec![AppPattern::Exact(String::from("1password"))],
+        );
+        assert!(rule.matches(&SourceApp::new("1PassWord")));
+        assert!(rule.matches(&SourceApp::new("1PASSWORD")));
+    }
+
+    #[test]
+    fn glob_patterns_match_any_run_of_characters() {
+        let pattern = AppPattern::Glob(String::from("*secret*"));
+        assert!(pattern.matches("my-secret-store"));
+        assert!(pattern.matches("secret"));
+        assert!(pattern.matches("SECRET-THING"));
+        assert!(!pattern.matches("public-notes"));
+
+        let single = AppPattern::Glob(String::from("app?v?.app"));
+        assert!(single.matches("app1v2.app"));
+        assert!(!single.matches("app12v3.app"));
+        assert!(!single.matches("apxv1.app"));
+    }
+
+    #[test]
+    fn an_exclude_rule_wins_over_an_allow_rule() {
+        let mut privacy = ClipboardPrivacy::new(enabled_policy());
+        privacy.set_policy(ClipboardPolicy {
+            enabled: true,
+            rules: vec![
+                SensitiveAppRule::new(
+                    "allow",
+                    RuleAction::AllowOnly,
+                    100,
+                    vec![AppPattern::Contains(String::from("safe"))],
+                ),
+                SensitiveAppRule::new(
+                    "exclude",
+                    RuleAction::Exclude,
+                    10,
+                    vec![AppPattern::Contains(String::from("secret"))],
+                ),
+            ],
+            retention: RetentionPolicy::default(),
+        });
+        let decision = privacy.decide(&SourceApp::new("safe-secret"));
+        assert_eq!(
+            decision,
+            CaptureDecision::Excluded {
+                rule_id: "exclude".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn an_allow_rule_turns_the_policy_into_an_allow_list() {
+        let mut privacy = ClipboardPrivacy::new(enabled_policy());
+        privacy.set_policy(ClipboardPolicy {
+            enabled: true,
+            rules: vec![SensitiveAppRule::new(
+                "allow-only",
+                RuleAction::AllowOnly,
+                100,
+                vec![AppPattern::Exact(String::from("Terminal"))],
+            )],
+            retention: RetentionPolicy::default(),
+        });
+        assert!(privacy.decide(&SourceApp::new("Terminal")).is_capture());
+        assert_eq!(
+            privacy.decide(&SourceApp::new("Safari")),
+            CaptureDecision::Excluded {
+                rule_id: DEFAULT_DENY_RULE_ID.to_string()
+            },
+            "everything else is dropped once an allow rule exists"
+        );
+    }
+
+    #[test]
+    fn the_highest_priority_matching_rule_is_reported() {
+        let mut privacy = ClipboardPrivacy::new(enabled_policy());
+        privacy.set_policy(ClipboardPolicy {
+            enabled: true,
+            rules: vec![
+                SensitiveAppRule::new(
+                    "low",
+                    RuleAction::Exclude,
+                    1,
+                    vec![AppPattern::Contains(String::from("bank"))],
+                ),
+                SensitiveAppRule::new(
+                    "high",
+                    RuleAction::Exclude,
+                    50,
+                    vec![AppPattern::Contains(String::from("bank"))],
+                ),
+            ],
+            retention: RetentionPolicy::default(),
+        });
+        assert_eq!(
+            privacy.decide(&SourceApp::new("MyBank")),
+            CaptureDecision::Excluded {
+                rule_id: "high".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn the_rule_order_does_not_change_the_decision() {
+        let rules = vec![
+            SensitiveAppRule::new(
+                "a",
+                RuleAction::Exclude,
+                10,
+                vec![AppPattern::Contains(String::from("key"))],
+            ),
+            SensitiveAppRule::new(
+                "b",
+                RuleAction::Exclude,
+                10,
+                vec![AppPattern::Contains(String::from("key"))],
+            ),
+        ];
+        let mut forward = ClipboardPrivacy::new(enabled_policy());
+        forward.set_policy(ClipboardPolicy {
+            enabled: true,
+            rules: rules.clone(),
+            retention: RetentionPolicy::default(),
+        });
+        let mut backward = ClipboardPrivacy::new(enabled_policy());
+        let mut reversed = rules;
+        reversed.reverse();
+        backward.set_policy(ClipboardPolicy {
+            enabled: true,
+            rules: reversed,
+            retention: RetentionPolicy::default(),
+        });
+        assert_eq!(
+            forward.decide(&SourceApp::new("keychain")),
+            backward.decide(&SourceApp::new("keychain"))
+        );
+    }
+
+    #[test]
+    fn a_blocked_capture_never_reaches_the_history() {
+        let mut privacy = ClipboardPrivacy::new(enabled_policy());
+        privacy.set_policy(ClipboardPolicy {
+            enabled: true,
+            rules: vec![SensitiveAppRule::new(
+                "exclude",
+                RuleAction::Exclude,
+                10,
+                vec![AppPattern::Contains(String::from("secret"))],
+            )],
+            retention: RetentionPolicy::default(),
+        });
+        let mut history = ClipboardHistory::default();
+        let outcome = privacy.admit(
+            &mut history,
+            ClipboardEntry::text("a secret", 1),
+            1,
+            &SourceApp::new("SecretApp"),
+        );
+        assert_eq!(
+            outcome,
+            AdmitOutcome::Skipped(CaptureDecision::Excluded {
+                rule_id: "exclude".to_string()
+            })
+        );
+        assert!(history.is_empty());
+        assert!(!outcome.is_stored());
+    }
+
+    #[test]
+    fn an_allowed_capture_is_stored() {
+        let privacy = ClipboardPrivacy::new(enabled_policy());
+        let mut history = ClipboardHistory::default();
+        let outcome = privacy.admit(
+            &mut history,
+            ClipboardEntry::text("hello", 1),
+            1,
+            &SourceApp::new("Notes"),
+        );
+        assert!(outcome.is_stored());
+        assert_eq!(history.len(), 1);
+    }
+
+    #[test]
+    fn a_paused_policy_drops_the_capture() {
+        let mut privacy = ClipboardPrivacy::new(enabled_policy());
+        privacy.pause();
+        let mut history = ClipboardHistory::default();
+        let outcome = privacy.admit(
+            &mut history,
+            ClipboardEntry::text("hello", 1),
+            1,
+            &SourceApp::new("Notes"),
+        );
+        assert_eq!(outcome, AdmitOutcome::Skipped(CaptureDecision::Paused));
+        assert!(history.is_empty());
+    }
+
+    #[test]
+    fn old_entries_are_evicted_by_the_retention_policy() {
+        let mut history = ClipboardHistory::new(ClipboardLimits::new(50, 1 << 20));
+        history.push(ClipboardEntry::text("old", 100), 100);
+        history.push(ClipboardEntry::text("new", 500), 500);
+
+        let privacy = ClipboardPrivacy::new(ClipboardPolicy {
+            enabled: true,
+            rules: Vec::new(),
+            retention: RetentionPolicy::new(50, 300),
+        });
+        let dropped = privacy.apply_retention(&mut history, 600);
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].text.as_deref(), Some("old"));
+        assert_eq!(history.len(), 1);
+        assert_eq!(history.entries()[0].text.as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn a_pinned_entry_survives_the_age_bound() {
+        let mut history = ClipboardHistory::new(ClipboardLimits::new(50, 1 << 20));
+        let pinned = ClipboardEntry::text("keep", 100);
+        let pinned_id = pinned.id.clone();
+        history.push(pinned, 100);
+        history.set_pinned(&pinned_id, true);
+        history.push(ClipboardEntry::text("drop", 100), 100);
+
+        let dropped = history.evict_expired(10_000, 60);
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].text.as_deref(), Some("drop"));
+        assert!(history.find(&pinned_id).is_some());
+    }
+
+    #[test]
+    fn the_retention_policy_also_bounds_the_item_count() {
+        let mut history = ClipboardHistory::new(ClipboardLimits::new(50, 1 << 20));
+        for now in 1..=5 {
+            history.push(ClipboardEntry::text(format!("entry-{now}"), now), now);
+        }
+        let privacy = ClipboardPrivacy::new(ClipboardPolicy {
+            enabled: true,
+            rules: Vec::new(),
+            retention: RetentionPolicy::new(2, 0),
+        });
+        let dropped = privacy.apply_retention(&mut history, 10);
+        assert_eq!(dropped.len(), 3);
+        assert_eq!(history.len(), 2);
+    }
+
+    #[test]
+    fn an_age_bound_of_zero_never_expires_anything() {
+        let mut history = ClipboardHistory::default();
+        history.push(ClipboardEntry::text("old", 1), 1);
+        assert!(history.evict_expired(1_000_000, 0).is_empty());
+        assert_eq!(history.len(), 1);
+    }
+
+    #[test]
+    fn the_policy_round_trips_through_serialization() {
+        let privacy = ClipboardPrivacy::new(ClipboardPolicy {
+            enabled: true,
+            rules: default_sensitive_rules(),
+            retention: RetentionPolicy::new(10, 60),
+        });
+        let json = serde_json::to_string(&privacy).expect("serialize");
+        let restored: ClipboardPrivacy = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(restored, privacy);
     }
 }

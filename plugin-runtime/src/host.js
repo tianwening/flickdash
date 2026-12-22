@@ -4,6 +4,9 @@
 //! it: `callId` is a single counter for the whole runtime, so a `hostResult`
 //! without the session it came from would otherwise be able to answer the call
 //! of an unrelated session.
+import { AsyncLocalStorage } from "node:async_hooks";
+
+const sessionStorage = new AsyncLocalStorage();
 let currentSessionId = null;
 let nextCallId = 1;
 const pending = new Map();
@@ -25,18 +28,22 @@ export function setCurrentSession(sessionId) {
   currentSessionId = sessionId;
 }
 
+export function runInSession(sessionId, callback) {
+  return sessionStorage.run(sessionId, callback);
+}
+
 export function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 
 export function hostCall(api, method, args) {
   return new Promise((resolve, reject) => {
-    if (!currentSessionId) {
+    const sessionId = sessionStorage.getStore() ?? currentSessionId;
+    if (!sessionId) {
       reject(new Error(`${api}.${method} called outside a session`));
       return;
     }
     const callId = nextCallId++;
-    const sessionId = currentSessionId;
     pending.set(callId, { resolve, reject, sessionId });
     const calls = bySession.get(sessionId) ?? new Set();
     bySession.set(sessionId, calls);
@@ -69,14 +76,21 @@ function forget(callId) {
   return entry;
 }
 
-export function settle(callId, ok, value, error) {
-  const entry = forget(Number(callId));
-  if (!entry) return;
+export function settle(callId, ok, value, error, sessionId) {
+  const numericId = Number(callId);
+  const existing = pending.get(numericId);
+  if (!existing) return false;
+  if (sessionId !== undefined && sessionId !== null && existing.sessionId !== String(sessionId)) {
+    return false;
+  }
+  const entry = forget(numericId);
+  if (!entry) return false;
   if (ok) {
     entry.resolve(value === undefined ? null : value);
   } else {
     entry.reject(new Error(String(error ?? "host call failed")));
   }
+  return true;
 }
 
 /// Rejects the calls a single session left open.

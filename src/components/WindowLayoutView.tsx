@@ -1,0 +1,825 @@
+import { useMemo, useState } from "react";
+import type { KeyboardEvent } from "react";
+
+export interface LayoutRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DisplayScreen {
+  id: number;
+  name: string;
+  frame: LayoutRect;
+  workArea: LayoutRect;
+  scaleFactor: number;
+  isPrimary: boolean;
+}
+
+export interface LayoutInsets {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export type LayoutCommandId =
+  | "window.left-half"
+  | "window.right-half"
+  | "window.top-half"
+  | "window.bottom-half"
+  | "window.top-left-quarter"
+  | "window.top-right-quarter"
+  | "window.bottom-left-quarter"
+  | "window.bottom-right-quarter"
+  | "window.left-third"
+  | "window.center-third"
+  | "window.right-third"
+  | "window.maximize"
+  | "window.center"
+  | "window.next-screen"
+  | "window.previous-screen";
+
+export interface LayoutPreset {
+  id: LayoutCommandId;
+  title: string;
+  group: "half" | "quarter" | "third" | "general" | "screen";
+  description: string;
+}
+
+export interface ShortcutConflict {
+  kind: "global" | "layout";
+  withId: string;
+  withTitle: string;
+  normalized: string;
+}
+
+export interface ShortcutCheckResult {
+  raw: string;
+  normalized: string;
+  valid: boolean;
+  reason: string | null;
+  conflicts: ShortcutConflict[];
+}
+
+export interface LayoutPreviewResult {
+  commandId: LayoutCommandId;
+  sourceScreen: DisplayScreen;
+  targetScreen: DisplayScreen;
+  logical: LayoutRect;
+  physical: LayoutRect;
+  scaleFactor: number;
+  insets: LayoutInsets;
+  withinWorkArea: boolean;
+}
+
+export interface LayoutKeyAction {
+  nextIndex: number;
+  action: "move" | "apply" | "back" | "none";
+}
+
+export interface WindowLayoutViewProps {
+  enabled: boolean;
+  screens?: DisplayScreen[];
+  windowRect?: LayoutRect;
+  insets?: LayoutInsets;
+  selectedIndex?: number;
+  globalHotkeys?: string[];
+  shortcutDrafts?: Record<string, string>;
+  onSelectIndex?: (index: number) => void;
+  onShortcutDraftChange?: (commandId: LayoutCommandId, shortcut: string) => void;
+  onPreviewCommand?: (result: LayoutPreviewResult) => void;
+  onBack?: () => void;
+  className?: string;
+}
+
+export const DEFAULT_INSETS: LayoutInsets = {
+  left: 8,
+  top: 8,
+  right: 8,
+  bottom: 8,
+};
+
+export const DEFAULT_WINDOW_RECT: LayoutRect = {
+  x: 100,
+  y: 100,
+  width: 800,
+  height: 500,
+};
+
+export const DEFAULT_SCREENS: DisplayScreen[] = [
+  {
+    id: 1,
+    name: "主显示器（2x）",
+    frame: { x: 0, y: 0, width: 1440, height: 900 },
+    workArea: { x: 0, y: 24, width: 1440, height: 876 },
+    scaleFactor: 2.0,
+    isPrimary: true,
+  },
+  {
+    id: 2,
+    name: "右侧外接屏（1x）",
+    frame: { x: 1440, y: -200, width: 2560, height: 1440 },
+    workArea: { x: 1440, y: -200, width: 2560, height: 1440 },
+    scaleFactor: 1.0,
+    isPrimary: false,
+  },
+  {
+    id: 3,
+    name: "左侧副屏（1.5x）",
+    frame: { x: -1920, y: 100, width: 1920, height: 1080 },
+    workArea: { x: -1920, y: 100, width: 1920, height: 1080 },
+    scaleFactor: 1.5,
+    isPrimary: false,
+  },
+];
+
+export const LAYOUT_PRESETS: LayoutPreset[] = [
+  { id: "window.left-half", title: "左半屏", group: "half", description: "填充工作区左半部分" },
+  { id: "window.right-half", title: "右半屏", group: "half", description: "填充工作区右半部分" },
+  { id: "window.top-half", title: "上半屏", group: "half", description: "填充工作区上半部分" },
+  { id: "window.bottom-half", title: "下半屏", group: "half", description: "填充工作区下半部分" },
+  { id: "window.top-left-quarter", title: "左上四分之一", group: "quarter", description: "贴靠工作区左上角" },
+  { id: "window.top-right-quarter", title: "右上四分之一", group: "quarter", description: "贴靠工作区右上角" },
+  { id: "window.bottom-left-quarter", title: "左下四分之一", group: "quarter", description: "贴靠工作区左下角" },
+  { id: "window.bottom-right-quarter", title: "右下四分之一", group: "quarter", description: "贴靠工作区右下角" },
+  { id: "window.left-third", title: "左三分之一", group: "third", description: "填充工作区左侧三分之一" },
+  { id: "window.center-third", title: "中三分之一", group: "third", description: "填充工作区中部三分之一" },
+  { id: "window.right-third", title: "右三分之一", group: "third", description: "填充工作区右侧三分之一" },
+  { id: "window.maximize", title: "最大化", group: "general", description: "铺满当前显示器工作区" },
+  { id: "window.center", title: "居中", group: "general", description: "保持尺寸并在工作区居中" },
+  { id: "window.next-screen", title: "移到下一个屏幕", group: "screen", description: "按相对位置迁移到下一屏" },
+  { id: "window.previous-screen", title: "移到上一个屏幕", group: "screen", description: "按相对位置迁移到上一屏" },
+];
+
+const PRESET_TITLE_MAP = new Map<string, string>(
+  LAYOUT_PRESETS.map((preset) => [preset.id, preset.title]),
+);
+
+const MODIFIER_ORDER = ["Control", "Alt", "Shift", "Command", "Super"] as const;
+
+const MODIFIER_ALIASES = new Map<string, (typeof MODIFIER_ORDER)[number]>([
+  ["ctrl", "Control"],
+  ["control", "Control"],
+  ["⌃", "Control"],
+  ["alt", "Alt"],
+  ["option", "Alt"],
+  ["opt", "Alt"],
+  ["⌥", "Alt"],
+  ["shift", "Shift"],
+  ["⇧", "Shift"],
+  ["cmd", "Command"],
+  ["command", "Command"],
+  ["meta", "Command"],
+  ["⌘", "Command"],
+  ["super", "Super"],
+  ["win", "Super"],
+  ["windows", "Super"],
+]);
+
+const KEY_ALIASES = new Map<string, string>([
+  ["left", "Left"],
+  ["arrowleft", "Left"],
+  ["right", "Right"],
+  ["arrowright", "Right"],
+  ["up", "Up"],
+  ["arrowup", "Up"],
+  ["down", "Down"],
+  ["arrowdown", "Down"],
+  ["enter", "Return"],
+  ["return", "Return"],
+  ["esc", "Escape"],
+  ["escape", "Escape"],
+  ["space", "Space"],
+  ["spacebar", "Space"],
+  ["tab", "Tab"],
+  ["backspace", "Backspace"],
+  ["delete", "Delete"],
+  ["home", "Home"],
+  ["end", "End"],
+  ["pageup", "PageUp"],
+  ["pagedown", "PageDown"],
+]);
+
+export function isPreviewEnabled(value: unknown): boolean {
+  return value === true;
+}
+
+export function listLayoutPresets(): LayoutPreset[] {
+  return LAYOUT_PRESETS.map((preset) => ({ ...preset }));
+}
+
+export function effectiveScaleFactor(scaleFactor: number): number {
+  return Number.isFinite(scaleFactor) && scaleFactor > 0 ? scaleFactor : 1;
+}
+
+function isEmptyRect(rect: LayoutRect): boolean {
+  return rect.width <= 0 || rect.height <= 0;
+}
+
+export function usableWorkArea(screen: DisplayScreen): LayoutRect {
+  return isEmptyRect(screen.workArea) ? { ...screen.frame } : { ...screen.workArea };
+}
+
+export function intersectionArea(first: LayoutRect, second: LayoutRect): number {
+  const left = Math.max(first.x, second.x);
+  const top = Math.max(first.y, second.y);
+  const right = Math.min(first.x + first.width, second.x + second.width);
+  const bottom = Math.min(first.y + first.height, second.y + second.height);
+  return Math.max(0, right - left) * Math.max(0, bottom - top);
+}
+
+function rectCenter(rect: LayoutRect): { centerX: number; centerY: number } {
+  return {
+    centerX: rect.x + Math.trunc(rect.width / 2),
+    centerY: rect.y + Math.trunc(rect.height / 2),
+  };
+}
+
+export function findScreenIndex(screens: DisplayScreen[], windowRect: LayoutRect): number {
+  if (!Array.isArray(screens) || screens.length === 0) return -1;
+  let bestIndex = -1;
+  let bestOverlap = 0;
+  for (let index = 0; index < screens.length; index += 1) {
+    const overlap = intersectionArea(windowRect, screens[index].frame);
+    if (overlap > bestOverlap) {
+      bestOverlap = overlap;
+      bestIndex = index;
+    }
+  }
+  if (bestIndex >= 0) return bestIndex;
+
+  const windowCenter = rectCenter(windowRect);
+  let nearestIndex = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < screens.length; index += 1) {
+    const screenCenter = rectCenter(screens[index].frame);
+    const deltaX = windowCenter.centerX - screenCenter.centerX;
+    const deltaY = windowCenter.centerY - screenCenter.centerY;
+    const distance = deltaX * deltaX + deltaY * deltaY;
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      nearestIndex = index;
+    }
+  }
+  return nearestIndex;
+}
+
+export function snapCoordinate(value: number, scaleFactor: number): number {
+  const scale = effectiveScaleFactor(scaleFactor);
+  if (Math.abs(scale - 1) < Number.EPSILON) return Math.trunc(value);
+  const base = Math.trunc(value);
+  let best = base;
+  let bestError = Number.POSITIVE_INFINITY;
+  for (let candidate = base - 1; candidate <= base + 1; candidate += 1) {
+    const device = candidate * scale;
+    const fraction = Math.abs(device - Math.round(device));
+    const error = fraction * 1000 + Math.abs(candidate - base);
+    if (error < bestError) {
+      bestError = error;
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+export function snapRectToScale(rect: LayoutRect, scaleFactor: number): LayoutRect {
+  const snappedX = snapCoordinate(rect.x, scaleFactor);
+  const snappedY = snapCoordinate(rect.y, scaleFactor);
+  const snappedRight = Math.max(snappedX + 1, snapCoordinate(rect.x + rect.width, scaleFactor));
+  const snappedBottom = Math.max(snappedY + 1, snapCoordinate(rect.y + rect.height, scaleFactor));
+  return {
+    x: snappedX,
+    y: snappedY,
+    width: snappedRight - snappedX,
+    height: snappedBottom - snappedY,
+  };
+}
+
+export function clampRectToArea(rect: LayoutRect, area: LayoutRect): LayoutRect {
+  const width = Math.max(1, Math.min(rect.width, area.width));
+  const height = Math.max(1, Math.min(rect.height, area.height));
+  const maxX = Math.max(area.x, area.x + area.width - width);
+  const maxY = Math.max(area.y, area.y + area.height - height);
+  const clampedX = Math.min(Math.max(rect.x, area.x), maxX);
+  const clampedY = Math.min(Math.max(rect.y, area.y), maxY);
+  return { x: clampedX, y: clampedY, width, height };
+}
+
+export function toPhysicalRect(logical: LayoutRect, scaleFactor: number): LayoutRect {
+  const scale = effectiveScaleFactor(scaleFactor);
+  const left = Math.round(logical.x * scale);
+  const top = Math.round(logical.y * scale);
+  const right = Math.round((logical.x + logical.width) * scale);
+  const bottom = Math.round((logical.y + logical.height) * scale);
+  return {
+    x: left,
+    y: top,
+    width: Math.max(1, right - left),
+    height: Math.max(1, bottom - top),
+  };
+}
+
+export function applyInsets(area: LayoutRect, insets: LayoutInsets): LayoutRect {
+  const padLeft = Math.max(0, Math.trunc(insets.left));
+  const padTop = Math.max(0, Math.trunc(insets.top));
+  const padRight = Math.max(0, Math.trunc(insets.right));
+  const padBottom = Math.max(0, Math.trunc(insets.bottom));
+  const left = area.x + padLeft;
+  const top = area.y + padTop;
+  const right = area.x + area.width - padRight;
+  const bottom = area.y + area.height - padBottom;
+  return {
+    x: left,
+    y: top,
+    width: Math.max(1, right - left),
+    height: Math.max(1, bottom - top),
+  };
+}
+
+function splitTwo(length: number): [number, number] {
+  const second = Math.floor(length / 2);
+  const first = length - second;
+  return [Math.max(1, first), Math.max(1, second)];
+}
+
+function splitThree(length: number): [number, number, number] {
+  const base = Math.floor(length / 3);
+  const remainder = length % 3;
+  const first = base + (remainder > 0 ? 1 : 0);
+  const second = base + (remainder > 1 ? 1 : 0);
+  const third = base;
+  return [Math.max(1, first), Math.max(1, second), Math.max(1, third)];
+}
+
+function freeSpaceRatio(position: number, areaStart: number, areaLength: number, windowLength: number): number {
+  const free = areaLength - windowLength;
+  if (free <= 0) return 0;
+  const offset = position - areaStart;
+  return Math.min(1, Math.max(0, offset / free));
+}
+
+function moveWindowToScreen(target: DisplayScreen, source: DisplayScreen, windowRect: LayoutRect): LayoutRect {
+  const sourceArea = usableWorkArea(source);
+  const targetArea = usableWorkArea(target);
+  const width = Math.max(1, Math.min(windowRect.width, targetArea.width));
+  const height = Math.max(1, Math.min(windowRect.height, targetArea.height));
+  if (isEmptyRect(sourceArea) || isEmptyRect(targetArea)) {
+    return {
+      x: targetArea.x + Math.floor((targetArea.width - width) / 2),
+      y: targetArea.y + Math.floor((targetArea.height - height) / 2),
+      width,
+      height,
+    };
+  }
+  const freeX = targetArea.width - width;
+  const freeY = targetArea.height - height;
+  const offsetX = freeSpaceRatio(windowRect.x, sourceArea.x, sourceArea.width, width) * freeX;
+  const offsetY = freeSpaceRatio(windowRect.y, sourceArea.y, sourceArea.height, height) * freeY;
+  return {
+    x: targetArea.x + Math.round(offsetX),
+    y: targetArea.y + Math.round(offsetY),
+    width,
+    height,
+  };
+}
+
+function cycleScreenIndex(count: number, current: number, step: number): number {
+  if (count <= 0) return 0;
+  return (((current + step) % count) + count) % count;
+}
+
+function tileOnArea(area: LayoutRect, commandId: LayoutCommandId, insets: LayoutInsets): LayoutRect {
+  const inner = applyInsets(area, insets);
+  const [leftWidth, rightWidth] = splitTwo(inner.width);
+  const [topHeight, bottomHeight] = splitTwo(inner.height);
+  const [firstThird, secondThird, thirdThird] = splitThree(inner.width);
+  const rightX = inner.x + inner.width - rightWidth;
+  const bottomY = inner.y + inner.height - bottomHeight;
+
+  switch (commandId) {
+    case "window.left-half":
+      return { x: inner.x, y: inner.y, width: leftWidth, height: inner.height };
+    case "window.right-half":
+      return { x: rightX, y: inner.y, width: rightWidth, height: inner.height };
+    case "window.top-half":
+      return { x: inner.x, y: inner.y, width: inner.width, height: topHeight };
+    case "window.bottom-half":
+      return { x: inner.x, y: bottomY, width: inner.width, height: bottomHeight };
+    case "window.top-left-quarter":
+      return { x: inner.x, y: inner.y, width: leftWidth, height: topHeight };
+    case "window.top-right-quarter":
+      return { x: rightX, y: inner.y, width: rightWidth, height: topHeight };
+    case "window.bottom-left-quarter":
+      return { x: inner.x, y: bottomY, width: leftWidth, height: bottomHeight };
+    case "window.bottom-right-quarter":
+      return { x: rightX, y: bottomY, width: rightWidth, height: bottomHeight };
+    case "window.left-third":
+      return { x: inner.x, y: inner.y, width: firstThird, height: inner.height };
+    case "window.center-third":
+      return { x: inner.x + firstThird, y: inner.y, width: secondThird, height: inner.height };
+    case "window.right-third":
+      return { x: inner.x + inner.width - thirdThird, y: inner.y, width: thirdThird, height: inner.height };
+    case "window.maximize":
+    default:
+      return inner;
+  }
+}
+
+export function computeLayoutRect(
+  screens: DisplayScreen[],
+  windowRect: LayoutRect,
+  commandId: LayoutCommandId,
+  insets: LayoutInsets = DEFAULT_INSETS,
+): LayoutPreviewResult | null {
+  const sourceIndex = findScreenIndex(screens, windowRect);
+  if (sourceIndex < 0) return null;
+
+  const sourceScreen = screens[sourceIndex];
+  let targetIndex = sourceIndex;
+  if (commandId === "window.next-screen") {
+    targetIndex = cycleScreenIndex(screens.length, sourceIndex, 1);
+  } else if (commandId === "window.previous-screen") {
+    targetIndex = cycleScreenIndex(screens.length, sourceIndex, -1);
+  }
+  const targetScreen = screens[targetIndex];
+  const targetArea = usableWorkArea(targetScreen);
+
+  let placed: LayoutRect;
+  if (targetIndex !== sourceIndex) {
+    placed = moveWindowToScreen(targetScreen, sourceScreen, windowRect);
+  } else if (commandId === "window.center") {
+    const width = Math.max(1, Math.min(windowRect.width, targetArea.width));
+    const height = Math.max(1, Math.min(windowRect.height, targetArea.height));
+    placed = {
+      x: targetArea.x + Math.floor((targetArea.width - width) / 2),
+      y: targetArea.y + Math.floor((targetArea.height - height) / 2),
+      width,
+      height,
+    };
+  } else if (commandId === "window.next-screen" || commandId === "window.previous-screen") {
+    placed = { ...windowRect };
+  } else {
+    placed = tileOnArea(targetArea, commandId, insets);
+  }
+
+  const scaleFactor = effectiveScaleFactor(targetScreen.scaleFactor);
+  const logical = clampRectToArea(snapRectToScale(placed, scaleFactor), targetArea);
+  const physical = toPhysicalRect(logical, scaleFactor);
+  const withinWorkArea =
+    logical.x >= targetArea.x &&
+    logical.y >= targetArea.y &&
+    logical.x + logical.width <= targetArea.x + targetArea.width &&
+    logical.y + logical.height <= targetArea.y + targetArea.height;
+
+  return {
+    commandId,
+    sourceScreen,
+    targetScreen,
+    logical,
+    physical,
+    scaleFactor,
+    insets: { ...insets },
+    withinWorkArea,
+  };
+}
+
+function parseShortcutTokens(raw: string): {
+  modifiers: (typeof MODIFIER_ORDER)[number][];
+  keys: string[];
+} {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (trimmed === "") return { modifiers: [], keys: [] };
+  const parts = trimmed.split("+").map((segment) => segment.trim()).filter((segment) => segment.length > 0);
+  const modifierSet = new Set<(typeof MODIFIER_ORDER)[number]>();
+  const keys: string[] = [];
+
+  for (const part of parts) {
+    const lowered = part.toLowerCase();
+    const modifier = MODIFIER_ALIASES.get(lowered);
+    if (modifier) {
+      modifierSet.add(modifier);
+      continue;
+    }
+    const aliased = KEY_ALIASES.get(lowered);
+    if (aliased) {
+      keys.push(aliased);
+      continue;
+    }
+    if (/^f([1-9]|1[0-9]|2[0-4])$/.test(lowered)) {
+      keys.push(lowered.toUpperCase());
+      continue;
+    }
+    if (part.length === 1) {
+      keys.push(part.toUpperCase());
+      continue;
+    }
+    keys.push(part.charAt(0).toUpperCase() + part.slice(1).toLowerCase());
+  }
+
+  const orderedModifiers = MODIFIER_ORDER.filter((modifier) => modifierSet.has(modifier));
+  return { modifiers: orderedModifiers, keys };
+}
+
+export function normalizeShortcut(raw: string): string {
+  const { modifiers, keys } = parseShortcutTokens(raw);
+  if (modifiers.length === 0 && keys.length === 0) return "";
+  return [...modifiers, ...keys].join("+");
+}
+
+export function detectShortcutConflicts(
+  commandId: string,
+  rawShortcut: string,
+  globalHotkeys: string[] = [],
+  layoutDrafts: Record<string, string> = {},
+): ShortcutCheckResult {
+  const raw = typeof rawShortcut === "string" ? rawShortcut.trim() : "";
+  if (raw === "") {
+    return { raw: "", normalized: "", valid: true, reason: null, conflicts: [] };
+  }
+
+  const { modifiers, keys } = parseShortcutTokens(raw);
+  const normalized = [...modifiers, ...keys].join("+");
+  if (keys.length === 0) {
+    return { raw, normalized, valid: false, reason: "缺少主键", conflicts: [] };
+  }
+  if (keys.length > 1) {
+    return { raw, normalized, valid: false, reason: "只能包含一个主键", conflicts: [] };
+  }
+  if (modifiers.length === 0) {
+    return { raw, normalized, valid: false, reason: "至少需要一个修饰键", conflicts: [] };
+  }
+
+  const conflicts: ShortcutConflict[] = [];
+  const seenGlobal = new Set<string>();
+  for (const hotkey of globalHotkeys) {
+    const candidate = normalizeShortcut(hotkey);
+    if (candidate !== "" && candidate === normalized && !seenGlobal.has(candidate)) {
+      seenGlobal.add(candidate);
+      conflicts.push({
+        kind: "global",
+        withId: candidate,
+        withTitle: `全局热键 (${candidate})`,
+        normalized: candidate,
+      });
+    }
+  }
+
+  for (const [otherId, otherRaw] of Object.entries(layoutDrafts)) {
+    if (otherId === commandId) continue;
+    const candidate = normalizeShortcut(otherRaw);
+    if (candidate !== "" && candidate === normalized) {
+      conflicts.push({
+        kind: "layout",
+        withId: otherId,
+        withTitle: PRESET_TITLE_MAP.get(otherId) ?? otherId,
+        normalized: candidate,
+      });
+    }
+  }
+
+  return { raw, normalized, valid: true, reason: null, conflicts };
+}
+
+export function moveSelectionIndex(current: number, delta: number, count: number): number {
+  const total = Number.isFinite(count) ? Math.trunc(count) : 0;
+  if (total <= 0) return 0;
+  const base = Number.isFinite(current) ? Math.trunc(current) : 0;
+  const step = Number.isFinite(delta) ? Math.trunc(delta) : 0;
+  return Math.min(total - 1, Math.max(0, base + step));
+}
+
+export function handleLayoutKeyDown(key: string, currentIndex: number, count: number): LayoutKeyAction {
+  const total = Number.isFinite(count) ? Math.trunc(count) : 0;
+  const clamped = moveSelectionIndex(currentIndex, 0, total);
+  switch (key) {
+    case "ArrowDown":
+      return { nextIndex: moveSelectionIndex(clamped, 1, total), action: "move" };
+    case "ArrowUp":
+      return { nextIndex: moveSelectionIndex(clamped, -1, total), action: "move" };
+    case "Home":
+      return { nextIndex: 0, action: "move" };
+    case "End":
+      return { nextIndex: total > 0 ? total - 1 : 0, action: "move" };
+    case "Enter":
+      return { nextIndex: clamped, action: total > 0 ? "apply" : "none" };
+    case "Escape":
+      return { nextIndex: clamped, action: "back" };
+    default:
+      return { nextIndex: clamped, action: "none" };
+  }
+}
+
+function formatRect(rect: LayoutRect): string {
+  return `(${rect.x}, ${rect.y}) · ${rect.width} × ${rect.height}`;
+}
+
+export function WindowLayoutView(props: WindowLayoutViewProps) {
+  const {
+    enabled,
+    screens = DEFAULT_SCREENS,
+    windowRect = DEFAULT_WINDOW_RECT,
+    insets = DEFAULT_INSETS,
+    selectedIndex,
+    globalHotkeys = [],
+    shortcutDrafts,
+    onSelectIndex,
+    onShortcutDraftChange,
+    onPreviewCommand,
+    onBack,
+    className,
+  } = props;
+
+  const [internalIndex, setInternalIndex] = useState(0);
+  const [internalDrafts, setInternalDrafts] = useState<Record<string, string>>({});
+
+  const presets = LAYOUT_PRESETS;
+  const activeIndex = moveSelectionIndex(selectedIndex ?? internalIndex, 0, presets.length);
+  const activePreset = presets[activeIndex];
+  const drafts = shortcutDrafts ?? internalDrafts;
+
+  const preview = useMemo(
+    () => (enabled === true ? computeLayoutRect(screens, windowRect, activePreset.id, insets) : null),
+    [enabled, screens, windowRect, activePreset.id, insets],
+  );
+
+  const shortcutChecks = useMemo(() => {
+    const checks = new Map<string, ShortcutCheckResult>();
+    if (enabled !== true) return checks;
+    for (const preset of presets) {
+      checks.set(
+        preset.id,
+        detectShortcutConflicts(preset.id, drafts[preset.id] ?? "", globalHotkeys, drafts),
+      );
+    }
+    return checks;
+  }, [enabled, presets, drafts, globalHotkeys]);
+
+  if (!isPreviewEnabled(enabled)) {
+    return (
+      <section className={className ? `settings-section ${className}` : "settings-section"} aria-label="窗口布局预览">
+        <div className="empty">
+          <div className="empty-title">窗口布局预览已停用</div>
+          <div className="empty-hint">
+            仅在 FLICKDASH_WINDOW_LAYOUT=preview 模拟模式下开启；当前未注册全局快捷键，也不会移动真实窗口。
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const activeCheck = shortcutChecks.get(activePreset.id) ?? {
+    raw: "",
+    normalized: "",
+    valid: true,
+    reason: null,
+    conflicts: [],
+  };
+
+  function selectRow(nextIndex: number) {
+    const bounded = moveSelectionIndex(nextIndex, 0, presets.length);
+    if (selectedIndex === undefined) setInternalIndex(bounded);
+    onSelectIndex?.(bounded);
+  }
+
+  function applyRow(index: number) {
+    const preset = presets[moveSelectionIndex(index, 0, presets.length)];
+    const result = computeLayoutRect(screens, windowRect, preset.id, insets);
+    if (result) onPreviewCommand?.(result);
+  }
+
+  function updateDraft(commandId: LayoutCommandId, value: string) {
+    if (shortcutDrafts === undefined) {
+      setInternalDrafts((previous) => ({ ...previous, [commandId]: value }));
+    }
+    onShortcutDraftChange?.(commandId, value);
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.target instanceof HTMLInputElement) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onBack?.();
+      }
+      return;
+    }
+    const outcome = handleLayoutKeyDown(event.key, activeIndex, presets.length);
+    if (outcome.action === "move") {
+      event.preventDefault();
+      selectRow(outcome.nextIndex);
+    } else if (outcome.action === "apply") {
+      event.preventDefault();
+      applyRow(outcome.nextIndex);
+    } else if (outcome.action === "back") {
+      event.preventDefault();
+      onBack?.();
+    }
+  }
+
+  return (
+    <section
+      className={className ? `settings-section ${className}` : "settings-section"}
+      aria-label="窗口布局模拟预览"
+      onKeyDown={handleKeyDown}
+    >
+      <div className="settings-row">
+        <span className="settings-hint">
+          模拟预览模式（不注册全局热键、不移动真实窗口） · {screens.length} 块屏幕
+        </span>
+        {onBack ? (
+          <button className="button ghost" type="button" onClick={onBack}>
+            返回
+          </button>
+        ) : null}
+      </div>
+
+      <ul className="results" role="listbox" aria-label="窗口布局预设" tabIndex={0}>
+        {presets.map((preset, index) => {
+          const isSelected = index === activeIndex;
+          const check = shortcutChecks.get(preset.id);
+          const hasConflict = Boolean(check && check.conflicts.length > 0);
+          const isInvalid = Boolean(check && !check.valid);
+          const draftText = drafts[preset.id] ?? "";
+          return (
+            <li
+              key={preset.id}
+              className={isSelected ? "row selected" : "row"}
+              data-index={index}
+              role="option"
+              aria-selected={isSelected}
+              onMouseEnter={() => selectRow(index)}
+              onClick={() => {
+                selectRow(index);
+                applyRow(index);
+              }}
+            >
+              <span className="row-icon" aria-hidden="true">
+                {preset.group === "screen" ? "⇄" : "◫"}
+              </span>
+              <div className="row-main">
+                <span className="row-title">{preset.title}</span>
+                <span className="row-subtitle">{preset.description}</span>
+              </div>
+              <span className="row-kind">
+                {hasConflict
+                  ? "冲突"
+                  : isInvalid
+                    ? "无效"
+                    : check?.normalized || (draftText.trim() ? draftText : "未设置")}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+
+      <div className="detail" aria-label="布局计算详情">
+        <div className="detail-title">{activePreset.title} · 计算预览</div>
+        {preview ? (
+          <div className="detail-body">
+            <p>
+              目标屏幕：{preview.targetScreen.name}（缩放 {preview.scaleFactor}x）
+            </p>
+            <p>逻辑坐标：{formatRect(preview.logical)}</p>
+            <p>物理像素：{formatRect(preview.physical)}</p>
+            <p>
+              显示器边界：{formatRect(preview.targetScreen.frame)} · 工作区：
+              {formatRect(usableWorkArea(preview.targetScreen))}
+            </p>
+            <p>边界校验：{preview.withinWorkArea ? "位于工作区内" : "超出工作区"}</p>
+          </div>
+        ) : (
+          <p className="settings-hint">未检测到可用模拟显示器。</p>
+        )}
+      </div>
+
+      <div className="settings-row">
+        <label htmlFor={`layout-shortcut-${activePreset.id}`}>快捷键草稿（{activePreset.title}）</label>
+        <input
+          id={`layout-shortcut-${activePreset.id}`}
+          type="text"
+          placeholder="例如：Ctrl+Alt+Left"
+          value={drafts[activePreset.id] ?? ""}
+          onChange={(event) => updateDraft(activePreset.id, event.target.value)}
+        />
+        <button className="button" type="button" onClick={() => applyRow(activeIndex)}>
+          预览布局
+        </button>
+      </div>
+
+      {activeCheck.normalized && activeCheck.valid ? (
+        <p className="settings-hint">归一化快捷键：{activeCheck.normalized}</p>
+      ) : null}
+      {!activeCheck.valid && activeCheck.reason ? (
+        <p className="settings-error" role="alert">
+          快捷键无效：{activeCheck.reason}
+        </p>
+      ) : null}
+      {activeCheck.conflicts.length > 0 ? (
+        <p className="settings-error" role="alert">
+          快捷键冲突：{activeCheck.conflicts.map((conflict) => conflict.withTitle).join("、")}
+        </p>
+      ) : null}
+    </section>
+  );
+}

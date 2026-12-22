@@ -5,12 +5,17 @@ use std::time::{Duration, Instant};
 
 use crate::tools::{self, ClipAction, Tools};
 use flickdash_core::model::{CommandKind, CommandPayload, PluginMode};
+use flickdash_core::oauth::{AuthorizationCallback, OAuthPhase, TokenSet};
 use flickdash_core::protocol::RuntimeMessage;
+use flickdash_core::secrets::{InMemorySecretStore, SecretStore, SecretValue};
+use flickdash_core::store::Store;
 use flickdash_core::tree::{self, RenderNode};
-use serde_json::json;
+use serde_json::{json, Map};
 use tauri::{AppHandle, Manager};
 
+use crate::oauth_host::{OAuthHost, OAUTH_ACCESS_TOKEN_KEY};
 use crate::plugin;
+use crate::preferences;
 use crate::state::{self, now_seconds, AppState};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -162,15 +167,25 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         tools::snippet_remove(app.state(), row.id)?;
         tools::clip_history(app.state(), app.state(), ClipAction::Clear)?;
         report.push("snippet expansion, cursor and memory history verified".into());
-        let installed = plugin::install_local(app.clone(), path.clone())?;
-        if installed.enabled
-            || state.plugin_host.is_running()
-            || installed.id != "hello-world"
-            || plugin_entry(app, "plugin:hello-world/greet").is_ok()
-        {
-            return Err("invalid install state".into());
+        // The list holds every fixture extension the run needs. The first
+        // one is the sample plugin; the others exist to cover the behaviour
+        // between two extensions.
+        let mut first = true;
+        for entry in path.split(',').map(str::trim).filter(|entry| !entry.is_empty()) {
+            let installed = plugin::install_local(app.clone(), entry.to_string())?;
+            if installed.enabled || state.plugin_host.is_running() {
+                return Err("invalid install state".into());
+            }
+            if first {
+                if installed.id != "hello-world"
+                    || plugin_entry(app, "plugin:hello-world/greet").is_ok()
+                {
+                    return Err("invalid install state".into());
+                }
+                first = false;
+            }
+            plugin::set_plugin_enabled(app.clone(), installed.id, true)?;
         }
-        plugin::set_plugin_enabled(app.clone(), installed.id, true)?;
     }
     let total = state::rebuild_index(app)?;
     let (plugin_commands, app_commands) = {
@@ -221,6 +236,39 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         elapsed
     };
     report.push(format!("first search took {search_report:?}"));
+
+    // The two subviews of the panel are builtins: the hidden check proves
+    // they are reachable by typing and that their page answers. Nothing here
+    // touches the system clipboard or the file system — the history is the
+    // in-memory one and the listing is whatever was injected.
+    {
+        let index = state
+            .index
+            .read()
+            .map_err(|_| "index is poisoned".to_string())?;
+        for action in ["clipboard-history", "file-search"] {
+            index
+                .find(&format!("builtin:{action}"))
+                .ok_or_else(|| format!("builtin {action} missing from the index"))?;
+        }
+        drop(index);
+        let tools = app.state::<Tools>();
+        let clips = tools::clip_history(app.state(), app.state::<Tools>(), ClipAction::List)?;
+        let status = tools::tools_status(app.state(), app.state::<Tools>());
+        let sensitivity = *state
+            .sensitivity
+            .read()
+            .map_err(|_| "sensitivity is poisoned".to_string())?;
+        let rows = tools::search_rows(tools.files(), "", sensitivity);
+        if rows.len() != status.files().min(50) {
+            return Err("file rows do not match the injected listing".into());
+        }
+        report.push(format!(
+            "subviews: clipboard {} entries, {} files injected",
+            clips.len(),
+            status.files()
+        ));
+    }
 
     let (sender, receiver) = mpsc::channel();
     let recorder_app = app.clone();
@@ -346,9 +394,248 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         return Err("missing plugin storage".into());
     }
     report.push("plugin storage verified".into());
+
+    // The host capabilities that answer a question about the machine run
+    // through the same path a plugin uses: the runtime asks, the host
+    // answers. The answer the plugin computed is reported in the title of
+    // the HUD it shows at the end.
+    let (query_entry, query_mode) = plugin_entry(app, "plugin:hello-world/hostquery")?;
+    if query_mode != PluginMode::NoView {
+        return Err("hostquery command should be a no-view command".into());
+    }
+    let third = state
+        .plugin_host
+        .start_session(
+            &state,
+            "hello-world",
+            &query_entry,
+            PluginMode::NoView,
+            json!({ "launchType": "userInitiated", "arguments": {} }),
+        )
+        .map_err(|error| error.to_string())?;
+    for (api, method) in [
+        ("System", "getApplications"),
+        ("System", "getFrontmostApplication"),
+        ("System", "launchCommand"),
+        ("OAuth", "setTokens"),
+        ("OAuth", "getTokens"),
+        ("OAuth", "removeTokens"),
+    ] {
+        wait_for(
+            &receiver,
+            &mut seen,
+            |message| {
+                matches!(
+                    message,
+                    RuntimeMessage::HostCall { api: name, method: called, .. }
+                        if name == api && called == method
+                )
+            },
+            &format!("host call {api}.{method}"),
+        )?;
+    }
+    let hud = wait_for(
+        &receiver,
+        &mut seen,
+        |message| {
+            matches!(
+                message,
+                RuntimeMessage::HostCall { api, method, args, .. }
+                    if api == "System"
+                        && method == "showHud"
+                        && args
+                            .first()
+                            .and_then(|value| value.get("title"))
+                            .and_then(|value| value.as_str())
+                            .is_some_and(|title| title.contains("apps="))
+            )
+        },
+        "host query summary",
+    )?;
+    let summary = match hud {
+        RuntimeMessage::HostCall { args, .. } => args
+            .first()
+            .and_then(|value| value.get("title"))
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        _ => String::new(),
+    };
+    if !summary.contains("builtin=refused") {
+        return Err(format!(
+            "the launcher refused the builtin launch: {summary}"
+        ));
+    }
+    if !summary.contains("cleared=true") {
+        return Err(format!("the OAuth token was not cleared: {summary}"));
+    }
+    if !summary.contains("apps=") {
+        return Err(format!("the application list was not answered: {summary}"));
+    }
+    if !summary.contains("other=started") {
+        return Err(format!("the command of the other extension was not started: {summary}"));
+    }
+    wait_for(
+        &receiver,
+        &mut seen,
+        |message| matches!(message, RuntimeMessage::Finished { session_id } if session_id==&third),
+        "host query completion",
+    )?;
+    report.push(format!("host capabilities verified: {summary}"));
+
+    // The command of the other extension really ran: its own answer shows up
+    // in the same runtime.
+    wait_for(
+        &receiver,
+        &mut seen,
+        |message| {
+            matches!(
+                message,
+                RuntimeMessage::HostCall { api, method, args, .. }
+                    if api == "System"
+                        && method == "showHud"
+                        && args
+                            .first()
+                            .and_then(|value| value.get("title"))
+                            .and_then(|value| value.as_str())
+                            .is_some_and(|title| title.contains("other-world answered"))
+            )
+        },
+        "the answer of the launched command",
+    )?;
+    report.push("cross extension launch verified".into());
+
+    // A command may not start a command of its own extension. The refusal
+    // has to reach the plugin, which reports it.
+    let (self_entry, self_mode) = plugin_entry(app, "plugin:other-world/other-self")?;
+    if self_mode != PluginMode::NoView {
+        return Err("other-self command should be a no-view command".into());
+    }
+    let fourth = state
+        .plugin_host
+        .start_session(
+            &state,
+            "other-world",
+            &self_entry,
+            PluginMode::NoView,
+            json!({ "launchType": "userInitiated", "arguments": {} }),
+        )
+        .map_err(|error| error.to_string())?;
+    let refusal = wait_for(
+        &receiver,
+        &mut seen,
+        |message| {
+            matches!(
+                message,
+                RuntimeMessage::HostCall { api, method, args, .. }
+                    if api == "System"
+                        && method == "showHud"
+                        && args
+                            .first()
+                            .and_then(|value| value.get("title"))
+                            .and_then(|value| value.as_str())
+                            .is_some_and(|title| title.contains("same extension launch:"))
+            )
+        },
+        "the refusal of a same extension launch",
+    )?;
+    let refusal_text = match refusal {
+        RuntimeMessage::HostCall { args, .. } => args
+            .first()
+            .and_then(|value| value.get("title"))
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        _ => String::new(),
+    };
+    if !refusal_text.contains("refused") {
+        return Err(format!("the same extension launch was not refused: {refusal_text}"));
+    }
+    wait_for(
+        &receiver,
+        &mut seen,
+        |message| matches!(message, RuntimeMessage::Finished { session_id } if session_id==&fourth),
+        "the completion of the same extension attempt",
+    )?;
+    report.push("same extension launch refused".into());
+
     if source.is_some() {
+        let running_disable = state
+            .plugin_host
+            .start_session(
+                &state,
+                "hello-world",
+                &greet_entry,
+                PluginMode::View,
+                json!({ "launchType": "userInitiated", "arguments": {} }),
+            )
+            .map_err(|error| error.to_string())?;
+        wait_for(
+            &receiver,
+            &mut seen,
+            |message| matches!(message, RuntimeMessage::Render { session_id, .. } if session_id == &running_disable),
+            "render before disable",
+        )?;
+        if let Ok(mut active) = state.active_session.lock() {
+            *active = Some(running_disable.clone());
+        }
+        plugin::set_plugin_enabled(app.clone(), "hello-world".into(), false)?;
+        let active_after_disable = state
+            .active_session
+            .lock()
+            .map_err(|_| "active_session poisoned")?
+            .clone();
+        if active_after_disable.is_some() || plugin_entry(app, "plugin:hello-world/greet").is_ok() {
+            return Err("disable while running left session or index active".into());
+        }
+        if state
+            .plugin_host
+            .start_session(
+                &state,
+                "hello-world",
+                &greet_entry,
+                PluginMode::View,
+                json!({ "launchType": "userInitiated", "arguments": {} }),
+            )
+            .is_ok()
+        {
+            return Err("disabled plugin command was still executable".into());
+        }
+        state::rebuild_index(app)?;
+        if plugin_entry(app, "plugin:hello-world/greet").is_ok() {
+            return Err("rescan resurrected disabled plugin".into());
+        }
+        plugin::set_plugin_enabled(app.clone(), "hello-world".into(), true)?;
+        if plugin_entry(app, "plugin:hello-world/greet").is_err() {
+            return Err("re-enable did not restore command".into());
+        }
+        let running_uninstall = state
+            .plugin_host
+            .start_session(
+                &state,
+                "hello-world",
+                &greet_entry,
+                PluginMode::View,
+                json!({ "launchType": "userInitiated", "arguments": {} }),
+            )
+            .map_err(|error| error.to_string())?;
+        wait_for(
+            &receiver,
+            &mut seen,
+            |message| matches!(message, RuntimeMessage::Render { session_id, .. } if session_id == &running_uninstall),
+            "render before uninstall",
+        )?;
+        if let Ok(mut active) = state.active_session.lock() {
+            *active = Some(running_uninstall.clone());
+        }
         plugin::uninstall_plugin(app.clone(), "hello-world".into())?;
+        let active_after_uninstall = state
+            .active_session
+            .lock()
+            .map_err(|_| "active_session poisoned")?
+            .clone();
         if plugin_entry(app, "plugin:hello-world/count").is_ok()
+            || active_after_uninstall.is_some()
             || state
                 .plugin_storage
                 .get("hello-world", "greet-count")
@@ -357,10 +644,164 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         {
             return Err("uninstall incomplete".into());
         }
-        report.push("local install, enable, execution and uninstall verified".into());
+        state::rebuild_index(app)?;
+        if plugin_entry(app, "plugin:hello-world/count").is_ok() {
+            return Err("rescan resurrected uninstalled plugin".into());
+        }
+        report.push(
+            "local install, enable, execution, disable/uninstall while running and rescan consistency verified"
+                .into(),
+        );
+    }
+
+    // The Raycast import runs end to end against a synthetic export written
+    // into the isolated data dir: a preview that writes nothing, then a commit
+    // that leaves the rows in the database. No network, no real export file.
+    if let Ok(path) = std::env::var("FLICKDASH_SELFTEST_IMPORT") {
+        let preview = crate::import::preview_for(&state, path.clone(), None)?;
+        let previewed = preview
+            .categories
+            .iter()
+            .map(|row| row.total)
+            .sum::<usize>();
+        if previewed == 0 {
+            return Err("import preview found no records".into());
+        }
+        // A preview must not have written anything.
+        let before = tools::snippet_list(app.state())?.len();
+        let report_value = crate::import::commit_for(&state, path, None, None, None)?;
+        let after = tools::snippet_list(app.state())?.len();
+        if !report_value.committed || report_value.failed > 0 {
+            return Err("import commit did not complete".into());
+        }
+        if after < before {
+            return Err("import lost snippets".into());
+        }
+        report.push(format!(
+            "raycast import verified: {} previewed, {} created",
+            previewed, report_value.created
+        ));
     }
 
     state.plugin_host.shutdown();
     report.push("plugin runtime shut down".into());
+
+    verify_preferences_and_oauth_isolated()?;
+    report.push("preferences secret isolation and OAuthHost state machine verified".into());
+
     Ok(report.join("\n"))
+}
+
+fn verify_preferences_and_oauth_isolated() -> Result<(), String> {
+    let ext_id = "selftest-secrets-ext";
+    let secret_value = "selftest-super-secret-value-12345";
+    let mem_secrets = InMemorySecretStore::default();
+    let store = Store::open_in_memory().map_err(|err| err.to_string())?;
+
+    let data_dir = std::env::var_os("FLICKDASH_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "FLICKDASH_DATA_DIR missing for isolated selftest".to_string())?;
+    let fake_ext_dir = data_dir.join("selftest-pref-ext");
+    std::fs::create_dir_all(&fake_ext_dir).map_err(|err| err.to_string())?;
+    let manifest = json!({
+        "name": ext_id,
+        "title": "Selftest Prefs",
+        "commands": [{ "name": "run" }],
+        "preferences": [
+            {
+                "name": "apiToken",
+                "type": "password",
+                "required": true,
+                "title": "API Token",
+                "description": "Isolated selftest token"
+            }
+        ]
+    });
+    std::fs::write(
+        fake_ext_dir.join("package.json"),
+        serde_json::to_vec(&manifest).map_err(|err| err.to_string())?,
+    )
+    .map_err(|err| err.to_string())?;
+    std::fs::write(fake_ext_dir.join("run.js"), "").map_err(|err| err.to_string())?;
+
+    // The preferences of an extension are stored in the row of the plugin, so
+    // the extension has to be installed before they can be saved. The install
+    // happens in the isolated data directory of this run.
+    {
+        let registry = flickdash_core::registry::Registry {
+            store: &store,
+            data: &data_dir,
+        };
+        registry
+            .install(&fake_ext_dir)
+            .map_err(|err| err.to_string())?;
+    }
+    let installed_root = data_dir.join("plugins").join(ext_id);
+
+    let mut edit = Map::new();
+    edit.insert("apiToken".to_string(), json!(secret_value));
+    let resolved = preferences::resolve_with_secrets(
+        &store,
+        &mem_secrets,
+        ext_id,
+        &installed_root,
+        Some(edit),
+    )?;
+    if !resolved.is_object() {
+        return Err("resolve_with_secrets returned non-object".into());
+    }
+
+    let stored_secret = mem_secrets
+        .get(ext_id, &preferences::pref_secret_key("apiToken"))
+        .map_err(|err| format!("expected secret in InMemorySecretStore: {err}"))?;
+    if stored_secret.expose() != secret_value {
+        return Err("InMemorySecretStore did not persist expected preference secret".into());
+    }
+    let raw_sqlite = store
+        .get_setting(&format!("plugin.prefs.{ext_id}"))
+        .map_err(|err| err.to_string())?
+        .unwrap_or_default();
+    if raw_sqlite.contains(secret_value) {
+        return Err("plaintext secret leaked into SQLite settings".into());
+    }
+
+    let mut oauth = OAuthHost::new(ext_id.to_string(), Duration::from_secs(30))?;
+    if oauth.phase() != OAuthPhase::Idle {
+        return Err("OAuthHost did not start in Idle phase".into());
+    }
+    let start = oauth.begin_authorization()?;
+    if oauth.phase() != OAuthPhase::AwaitingCallback || start.code_challenge_method != "S256" {
+        return Err("OAuthHost begin_authorization state invalid".into());
+    }
+    let callback = AuthorizationCallback {
+        code: Some("selftest-auth-code".to_string()),
+        state: start.state,
+        error: None,
+    };
+    let _verifier = oauth.accept_callback(callback)?;
+    if oauth.phase() != OAuthPhase::AwaitingToken {
+        return Err("OAuthHost did not advance to AwaitingToken".into());
+    }
+    let tokens = TokenSet::new(
+        SecretValue::new("selftest-access-token".to_string()),
+        Some(SecretValue::new("selftest-refresh-token".to_string())),
+        None,
+        None,
+    );
+    oauth.complete_exchange(&mem_secrets, tokens)?;
+    let status = oauth.token_status(&mem_secrets);
+    if oauth.phase() != OAuthPhase::Authorized
+        || !status.has_access_token
+        || !status.has_refresh_token
+    {
+        return Err("OAuthHost token_status mismatch after complete_exchange".into());
+    }
+    if mem_secrets.get(ext_id, OAUTH_ACCESS_TOKEN_KEY).is_err() {
+        return Err("OAuthHost access token missing from InMemorySecretStore".into());
+    }
+    oauth.revoke(&mem_secrets)?;
+    if oauth.phase() != OAuthPhase::Revoked {
+        return Err("OAuthHost did not transition to Revoked".into());
+    }
+    Ok(())
 }

@@ -1,10 +1,15 @@
 import { useEffect } from "react";
 
+import { ClipboardHistory } from "./components/ClipboardHistory";
+import { ConfirmDialog } from "./components/ConfirmDialog";
+import { FileSearch } from "./components/FileSearch";
 import { Footer } from "./components/Footer";
 import { PluginView } from "./components/PluginView";
 import { ResultList } from "./components/ResultList";
 import { SearchBar } from "./components/SearchBar";
+import { SnippetsView } from "./components/SnippetsView";
 import { ToastStack } from "./components/ToastStack";
+import { WindowLayoutView } from "./components/WindowLayoutView";
 import SettingsView from "./components/SettingsView";
 import { useLauncher } from "./hooks/useLauncher";
 
@@ -29,6 +34,8 @@ export default function App() {
     treeGeneration,
     sessionId,
     toasts,
+    confirmRequest,
+    replyConfirm,
     history,
     historyEnabled,
     theme,
@@ -45,10 +52,15 @@ export default function App() {
     const list = listRef.current;
     const row = list?.querySelector(`[data-index="${selected}"]`);
     row?.scrollIntoView({ block: "nearest" });
-  }, [selected, results, items, listRef]);
+  }, [selected, results, items, launcher.clipEntries, launcher.fileEntries, listRef]);
 
   const platformLabel = platform === "windows" ? "windows" : "macos";
   const settingsHint = platformLabel === "macos" ? "⌘," : "Ctrl+,";
+  const subview =
+    mode === "clipboard" ||
+    mode === "files" ||
+    mode === "snippets" ||
+    mode === "window-layout";
   const showHistory =
     mode === "root" && query.trim().length === 0 && historyEnabled && history.length > 0;
 
@@ -57,6 +69,7 @@ export default function App() {
       {mode === "settings" ? (
         <SettingsView
           platform={platform}
+          section={launcher.settingsSection}
           theme={theme}
           material={material}
           materialStatus={launcher.materialStatus}
@@ -72,7 +85,7 @@ export default function App() {
             value={query}
             placeholder={placeholder}
             inputRef={inputRef}
-            crumb={mode === "plugin" && launcher.tree ? "← 返回" : null}
+            crumb={subview || (mode === "plugin" && launcher.tree) ? "← 返回" : null}
             onChange={launcher.setQueryValue}
             onCompositionStart={launcher.onCompositionStart}
             onCompositionEnd={launcher.onCompositionEnd}
@@ -80,7 +93,54 @@ export default function App() {
           />
 
           <div className="body" ref={listRef}>
-            {mode === "root" ? (
+            {mode === "clipboard" ? (
+              <ClipboardHistory
+                clips={launcher.clipEntries}
+                query={query}
+                selected={selected}
+                memoryOnly={launcher.subviewMemory}
+                busy={launcher.subviewBusy}
+                error={launcher.subviewError}
+                onSelect={launcher.setSelected}
+                onRun={(_clip, index) => void launcher.restoreClipAt(index)}
+                onTogglePin={launcher.pinClip}
+                onRemove={launcher.removeClip}
+                onClearUnpinned={launcher.clearUnpinnedClips}
+              />
+            ) : mode === "files" ? (
+              <FileSearch
+                rows={launcher.fileEntries}
+                query={query}
+                selected={selected}
+                indexed={launcher.subviewIndexed}
+                loading={launcher.subviewBusy}
+                requestId={launcher.fileRequestId}
+                error={launcher.subviewError}
+                onSelect={launcher.setSelected}
+                onRun={(_row, index) => launcher.previewFileAt(index)}
+              />
+            ) : mode === "snippets" ? (
+              <SnippetsView
+                snippets={launcher.snippetEntries}
+                query={query}
+                selected={selected}
+                clipboardEnabled={false}
+                busy={launcher.subviewBusy}
+                error={launcher.subviewError}
+                onSelect={launcher.setSelected}
+                onExpand={(_snippet, _preview, index) => launcher.expandSnippetAt(index)}
+                onBack={() => void launcher.escape()}
+              />
+            ) : mode === "window-layout" ? (
+              <WindowLayoutView
+                enabled={launcher.layoutPreviewEnabled}
+                selectedIndex={selected}
+                shortcutDrafts={launcher.layoutDrafts}
+                onSelectIndex={launcher.setSelected}
+                onShortcutDraftChange={launcher.setLayoutDraft}
+                onBack={() => void launcher.escape()}
+              />
+            ) : mode === "root" ? (
               results.length === 0 ? (
                 <div className="empty">
                   <div className="empty-title">
@@ -142,10 +202,16 @@ export default function App() {
             </div>
           ) : null}
 
-          <Footer mode={mode} settingsHint={settingsHint} status={status} />
+          <Footer
+            mode={mode}
+            settingsHint={settingsHint}
+            status={status}
+            modifier={platformLabel === "macos" ? "⌘" : "Ctrl+"}
+          />
         </>
       )}
 
+      <ConfirmDialog request={confirmRequest} onReply={replyConfirm} />
       <ToastStack toasts={toasts} />
     </div>
   );

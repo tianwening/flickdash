@@ -1,0 +1,14 @@
+{
+  "name": "compat-oauth-fixture",
+  "title": "Compat OAuth Fixture",
+  "version": "1.0.0",
+  "description": "Self-written fixture exercising OAuth.PKCEClient authorize, refresh, and revoke.",
+  "commands": [
+    {
+      "name": "oauth-flow",
+      "title": "OAuth Flow",
+      "mode": "no-view",
+      "entry": "index.cjs"
+    }
+  ]
+}

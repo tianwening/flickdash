@@ -15,6 +15,7 @@
 | thiserror | 2.0 | MIT / Apache-2.0 | 错误类型 |
 | base64 | 0.23 | MIT / Apache-2.0 | 把应用图标 PNG 编码成 `data:` URL 供前端显示 |
 | objc2 / objc2-app-kit / objc2-foundation | 0.6 / 0.3 | MIT | macOS 应用枚举、启动、前台应用与焦点还原 |
+| security-framework | 3.7.0 | MIT / Apache-2.0 | macOS 系统钥匙串（Keychain）安全存储，仅在显式启用 `FLICKDASH_SECRET_STORE=system\|keychain` 时调用 |
 | plist | 1.10 | MIT | 读取 `Info.plist` |
 | windows | 0.101 | MIT / Apache-2.0 | Windows 启动、打开、前台窗口、`.lnk` 图标提取（GDI/DIB）、进程名查询；本轮新增 `Win32_Graphics_Gdi`、`Win32_Storage_FileSystem`、`Win32_System_Threading` features，未新增 crate |
 

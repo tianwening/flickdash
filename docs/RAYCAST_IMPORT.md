@@ -10,9 +10,9 @@ Raycast 官方说明，`Export Settings & Data` 将 11 类数据导出为一个�
 
 | 数据 | 目标能力 | 状态 |
 | --- | --- | --- |
-| Snippets | 文本片段 | 🟡 core 模型已有，导入未实现 |
-| Quicklinks | 快捷链接 | 🟡 快捷链接已有，导入未实现 |
-| Aliases | 应用别名 | 🟡 别名已有，导入未实现 |
+| Snippets | 文本片段 | 🟢 代码完成，合成夹具通过；真实导出文件与两端 GUI 待验 |
+| Quicklinks | 快捷链接 | 🟢 代码完成，合成夹具通过；真实导出文件与两端 GUI 待验 |
+| Aliases | 应用别名 | 🟢 代码完成，合成夹具通过；真实导出文件与两端 GUI 待验 |
 | Hotkeys | 全局快捷键 | 🟠 需要处理冲突、平台符号和系统注册 |
 | Window Management Layouts | 窗口布局 | 🟠 当前只有模拟预览，真实布局待实现 |
 | Calculator history | 计算器历史 | 🟡 可选导入 |
@@ -38,20 +38,23 @@ Raycast 官方说明，`Export Settings & Data` 将 11 类数据导出为一个�
 
 ## 4. 导入命令设计
 
-建议新增：
+2026-12-21 已落地（core 纯逻辑 `raycast_import.rs`，app 装配 `src-tauri/src/import.rs`，设置「导入」页 `src/components/settings/ImportPage.tsx` 驱动 `src/components/ImportView.tsx`）：
 
-- `raycast_import_preview(path, passphrase?)`
-- `raycast_import_commit(path, passphrase?, categories)`
-- `raycast_import_report(id)`
+- `raycast_import_preview(path, passphrase?) -> ImportPreview`：预览不写入数据库。
+- `raycast_import_commit(path, passphrase?, categories, policy) -> ImportReport`：只处理用户选择的类别，按冲突策略写入，成功或回滚后触发一次索引与别名刷新。
+- `raycast_import_report(id) -> ImportReport | null`：读回本次会话的报告。
 
 规则：
 
-- 预览不写入数据库。
+- 预览不写入数据库；分类与计划基于同一份数据库快照。
 - 提交只处理用户选择的类别。
-- 密码仅通过一次性安全内存传递，不写入 SQLite。
-- 冲突项可选择跳过、重命名或覆盖。
-- 导入记录包含成功、跳过、失败和原因，不记录用户内容。
+- 密码仅通过 `Passphrase` 一次性安全内存传递：不可序列化、`Debug` 打码、`Drop` 清零，不写入日志、SQLite 或 IPC 返回值。加密归档即便密码正确也一律拒绝，正确与错误密码返回同一原因。
+- 冲突项可选择跳过、重命名或覆盖；覆盖保留被替换整行用于回滚。
+- 计划（`ImportPlan`）与撤销步骤（`UndoOperation`）携带整行用户内容，故意不 `Serialize`，不过 IPC；只有携带标识符的 `ImportReport` 跨边界。
+- 导入记录包含成功、跳过、失败和原因，不记录用户内容（正文与地址）。
+- 重复导入按内容指纹幂等：第二次不写入任何行。
 - 导入过程不得联网。
+- `.rayconfig` 加密归档：仅识别（扩展名或首 512 字节含 NUL）并明确拒绝，容器与密钥派生格式未验证，标为待验。
 
 ## 5. 数据映射
 
@@ -83,14 +86,18 @@ Raycast 官方说明，`Export Settings & Data` 将 11 类数据导出为一个�
 
 使用合成导出文件测试：
 
-- 正常导入 Snippets、Quicklinks、Aliases。
-- 冲突项处理。
-- 部分不支持数据的跳过与报告。
-- 错误格式和损坏文件。
-- 密码错误。
-- 导入取消与回滚。
-- 重复导入幂等。
-- 导入后搜索、执行和持久化。
-- 日志和数据库不包含密码及未授权内容。
+| 验收项 | 结果 | 依据 |
+| --- | --- | --- |
+| 正常导入 Snippets、Quicklinks、Aliases | 通过 | core 64 项单测；app sink 7 项单测（`src-tauri/src/import.rs`）；隐藏自检 `raycast import verified: 10 previewed, 5 created` |
+| 冲突项处理（跳过 / 重命名 / 覆盖） | 通过 | `conflict.json` 夹具；覆盖回滚单测还原被替换整行 |
+| 部分不支持数据的跳过与报告 | 通过 | `partial.json` 夹具；`{date format=…}` 降级、未知占位符原样保留并标 `partial` |
+| 错误格式和损坏文件 | 通过 | `broken.json`、`empty.json`、`binary.dat`、`no-records.json`；原因不含文件内容，原文件字节未改动 |
+| 密码错误 | 通过（口径受限） | 加密归档一律拒绝，正确与错误密码返回同一 `EncryptedArchive` 原因，密码不解密也不回显 |
+| 导入取消与回滚 | 通过 | 每个操作必带撤销步骤，失败按倒序 revert，报告如实上报 `rolledBack` / `rollbackError` |
+| 重复导入幂等 | 通过 | 内容指纹去重，第二次计划为空、报告全部 `skipped` |
+| 导入后搜索、执行和持久化 | 通过 | core 单测断言触发词命中、`expand()` 光标与占位符、`link::is_valid`；提交后 `refresh_aliases` + `rebuild_index` |
+| 日志和数据库不包含密码及未授权内容 | 通过 | `Passphrase` 不可序列化、打码、清零；报告只含标识符；e2e 断言 payload 无密码 / 正文 / 地址 |
+| `.rayconfig` 完整解密 | 待验 | 容器与密钥派生格式未公开、仓库无样本、禁止联网与读取真实数据 |
+| 真实 Raycast 导出文件、两端 GUI 导入流程 | 待验 | 需用户提供并明确授权，测试后不得提交个人数据 |
 
-真实 Raycast 导出文件需用户提供并明确授权，测试后不得提交个人数据。
+复现：`node scripts/raycast-import-fixtures.mjs` 生成 9 个合成夹具，`node scripts/raycast-import-e2e.mjs` 跑 19 项端到端检查（core 驱动 + 视图渲染真实 payload），产物在 `src-tauri/target/batch1-20261221/agentD/`。

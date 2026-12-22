@@ -1,7 +1,21 @@
 import Reconciler from "react-reconciler";
 import { DefaultEventPriority } from "react-reconciler/constants";
 
+import { normalizeIcon, normalizeTint } from "./icons.js";
+import { parseMarkdown } from "./markdown.js";
+import { secretFieldIds, validateForm } from "./validation.js";
+
 export const SLOT_TYPE = "__slot";
+
+//! The props that carry a picture. They are normalised into the descriptors of
+//! `icons.js`, so the front end never sees a URL, an absolute path or a React
+//! element, and nothing outside the plugin package can be reached.
+const ICON_PROPS = new Set(["icon", "image"]);
+
+//! The props that carry a markdown document. They are parsed into whitelist
+//! blocks here: raw HTML must not travel to a renderer as a string that some
+//! other component might hand to `dangerouslySetInnerHTML`.
+const MARKDOWN_PROPS = new Set(["markdown"]);
 
 let nextNodeId = 1;
 
@@ -112,11 +126,15 @@ const config = {
 const reconciler = Reconciler(config);
 
 export class Surface {
-  constructor({ onTree, onError }) {
+  constructor({ onTree, onError, assets = null, form = null }) {
     this.handlers = new Map();
     this.unmounted = false;
     this.onTree = onTree;
     this.onError = onError;
+    this.assets = assets;
+    //! The form state of this session: values, refusals and which field is a
+    //! secret. Null in a session that has none, and then nothing is recorded.
+    this.form = form;
     this.container = {
       id: 0,
       type: "#root",
@@ -182,12 +200,18 @@ export class Surface {
       return { id: node.id, type: "#text", props: { text: String(node.text) }, children: [] };
     }
 
+    // A password is never written into the tree, not even as its default: the
+    // tree is rendered, forwarded and may be printed in a diagnostic. The value
+    // the plugin declared stays in the runtime, where the submission picks it up.
+    const redact = node.type === "Form.PasswordField";
     const props = {};
     for (const key of Object.keys(node.props)) {
       if (key === "children") continue;
-      const value = this.encode(node.props[key], node.id, key, executable);
+      if (redact && (key === "value" || key === "defaultValue")) continue;
+      const value = this.encode(this.normalize(key, node.props[key]), node.id, key, executable);
       if (value !== undefined) props[key] = value;
     }
+    if (redact) props.secret = true;
 
     const children = [];
     for (const child of node.children) {
@@ -213,12 +237,49 @@ export class Surface {
       if (executable && node.type === "Form.DatePicker" && typeof node.props.onChange === "function") {
         this.handlers.set(`${node.id}:onChange`, (value) => node.props.onChange(formDate(value)));
       }
+      // A submission the runtime refused puts its reason on the field, which is
+      // how the API reports it. The message a plugin declared wins: it knows the
+      // field better than the rule does.
+      if (executable && props.error === undefined) {
+        const message = this.form?.errorOf(node.props?.id);
+        if (message) props.error = message;
+      }
     }
     if (node.type === "Form" && executable) {
+      // Which field is a secret is decided from the tree, before any value is
+      // recorded, so the first submission already keeps it out.
+      this.form?.setSecret(secretFieldIds(children));
+      // The serialized fields, with the value a password field declared put
+      // back: it was redacted from the tree, and only here may it be read.
+      const fields = children.flatMap((child) => {
+        if (!fieldDefaults.has(child.type)) return [];
+        if (child.type !== "Form.PasswordField") return [child];
+        const raw = node.children.find((entry) => entry.id === child.id);
+        return [{
+          ...child,
+          props: {
+            ...child.props,
+            ...(raw?.props.value !== undefined ? { value: raw.props.value } : {}),
+            ...(raw?.props.defaultValue !== undefined ? { defaultValue: raw.props.defaultValue } : {}),
+          },
+        }];
+      });
       const bindSubmit = (handle) => {
         const callback = this.handlers.get(handle?.$fn);
         if (!callback) return;
-        this.handlers.set(handle.$fn, (values) => callback(formValues(children, values)));
+        this.handlers.set(handle.$fn, (reported) => {
+          const values = formValues(fields, reported);
+          this.form?.report(values);
+          // Required and length rules are checked here as well as in the
+          // launcher: a submission that ignores them never reaches the plugin.
+          const errors = validateForm(fields, values);
+          if (errors.size > 0) {
+            this.form?.refuse(errors);
+            return undefined;
+          }
+          this.form?.accept();
+          return callback(values);
+        });
       };
       bindSubmit(props.onSubmit);
       const visit = (action) => {
@@ -228,6 +289,24 @@ export class Surface {
       if (props.actions) visit(props.actions);
     }
     return { id: node.id, type: node.type, props, children };
+  }
+
+  //! One prop on its way into the tree, judged for safety.
+  //!
+  //! `Grid.Item` may hand its picture over as `content`; a string there is the
+  //! text of the tile in Flickdash, so only a structured value is read as an
+  //! image. A `color` becomes one of the known names or is dropped.
+  normalize(key, value) {
+    if (value === undefined || value === null) return value;
+    if (ICON_PROPS.has(key)) return normalizeIcon(value, this.assets);
+    if (MARKDOWN_PROPS.has(key)) {
+      return typeof value === "string" ? parseMarkdown(value, this.assets) : [];
+    }
+    if (key === "content") {
+      return typeof value === "string" ? value : normalizeIcon(value, this.assets);
+    }
+    if (key === "color") return normalizeTint(value);
+    return value;
   }
 
   encode(value, nodeId, key, executable = true) {

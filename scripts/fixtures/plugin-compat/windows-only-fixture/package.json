@@ -1,0 +1,16 @@
+{
+  "name": "compat-windows-only-fixture",
+  "title": "Compat Windows-Only Fixture",
+  "version": "1.0.0",
+  "description": "Self-written Windows-only fixture declaring platforms: [\"win32\"].",
+  "platforms": ["win32"],
+  "commands": [
+    {
+      "name": "win-info",
+      "title": "Windows Info",
+      "mode": "view",
+      "platforms": ["win32"],
+      "entry": "index.cjs"
+    }
+  ]
+}

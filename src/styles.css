@@ -427,6 +427,49 @@ input {
   font-size: var(--font-xs);
 }
 
+/*
+ * The subviews of the panel: the clipboard history and the file search.
+ *
+ * Both reuse the rows of the root list. What they add is a small toolbar
+ * above the list and, on the file page, the path of the selected row below
+ * it. Neither grows the panel: the list keeps the scroll.
+ */
+.clip-history,
+.file-search {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.clip-history .settings-row {
+  padding: var(--space-2) var(--space-4);
+}
+
+.clip-history .results,
+.file-search .results {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.file-search .detail {
+  border-top: 1px solid var(--border);
+  background: var(--bg-elevated);
+  padding: var(--space-2) var(--space-4);
+}
+
+.file-search .detail-title {
+  font-size: var(--font-sm);
+  margin-bottom: var(--space-1);
+}
+
+.file-search .detail-body {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--font-xs);
+  color: var(--text-faint);
+  word-break: break-all;
+}
+
 .footer kbd {
   display: inline-block;
   min-width: 16px;
