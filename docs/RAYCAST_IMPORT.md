@@ -98,6 +98,7 @@ Raycast 官方说明，`Export Settings & Data` 将 11 类数据导出为一个�
 | 导入后搜索、执行和持久化 | 通过 | core 单测断言触发词命中、`expand()` 光标与占位符、`link::is_valid`；提交后 `refresh_aliases` + `rebuild_index` |
 | 日志和数据库不包含密码及未授权内容 | 通过 | `Passphrase` 不可序列化、打码、清零；报告只含标识符；e2e 断言 payload 无密码 / 正文 / 地址 |
 | `.rayconfig` 完整解密 | 待验 | 容器与密钥派生格式未公开、仓库无样本、禁止联网与读取真实数据 |
+| `.rayconfig`（`RAYCFG3`）离线解密与合成夹具 | 通过（待真实文件验收） | 已独立实现 `RAYCFG3\n` 容器解析、`scrypt(16384,8,1,32)`、`AES-256-GCM(16-byte IV)`、`gzip` 限长解压、`schemaVersion == 3` 校验及 `{Query}`→`{argument}` / `openWithPlatforms` 映射；3 项合成内存夹具单测通过，真实 `.rayconfig` 仍待人工验收 |
 | 真实 Raycast 导出文件、两端 GUI 导入流程 | 待验 | 需用户提供并明确授权，测试后不得提交个人数据 |
 
 复现：`node scripts/raycast-import-fixtures.mjs` 生成 9 个合成夹具，`node scripts/raycast-import-e2e.mjs` 跑 19 项端到端检查（core 驱动 + 视图渲染真实 payload），产物在 `src-tauri/target/batch1-20261221/agentD/`。

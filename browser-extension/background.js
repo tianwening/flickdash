@@ -20,7 +20,11 @@ function connect() {
         }));
         port.postMessage({ id: msg.id, ok: true, result: payload });
       } else if (msg.method === "activateTab" && typeof msg.tabId === "number") {
-        await api.tabs.update(msg.tabId, { active: true });
+        const tab = await api.tabs.update(msg.tabId, { active: true });
+        const winId = typeof msg.windowId === "number" ? msg.windowId : tab?.windowId;
+        if (typeof winId === "number" && api.windows?.update) {
+          await api.windows.update(winId, { focused: true });
+        }
         port.postMessage({ id: msg.id, ok: true, result: null });
       } else if (msg.method === "closeTab" && typeof msg.tabId === "number") {
         await api.tabs.remove(msg.tabId);

@@ -2,6 +2,17 @@
 
 **第二批全部 P0 + P1（[开发交接第 4 节](HANDOFF_2026-12-21.md)）已于 2026-12-22 完成并通过统一验收。** 下一轮可推进 P2（E4 正式图标与隔离打包检查）或进入第 5 节需要人工/实机权限的 macOS 回归与 Windows 真机验收。Tinycast 只读对照见 [TINYCAST_COMPATIBILITY.md](TINYCAST_COMPATIBILITY.md)，导入范围见 [RAYCAST_IMPORT.md](RAYCAST_IMPORT.md)。本文保留原始任务定义与历史批次记录。
 
+### 第五批完成情况（2026-12-23，五项核心能力离线适配收口）
+
+| 能力 | 状态 | 主要交付 | 待人工真机验收 |
+| --- | --- | --- | --- |
+| 剪贴板监听与隐私接线 | 代码与离线单测已通过 | `crates/platform/src/clipboard.rs`、`src-tauri/src/tools.rs` | 真实系统剪贴板、排除应用、跨应用粘贴 |
+| 文件搜索授权目录扫描 | 代码与离线单测已通过 | `crates/core/src/files.rs`（`scan_authorized_dirs`）、`src-tauri/src/tools.rs` | 真实目录权限与性能 |
+| 窗口管理原生薄适配 | 代码与双端 Clippy 已通过 | `crates/platform/src/window_ops.rs` | macOS AX 授权移动、Windows 实机 `SetWindowPos` |
+| 系统凭证库薄适配 | 代码与双端 Clippy 已通过 | `crates/platform/src/keyring.rs` | 真实 Keychain / Credential Manager CRUD |
+| 浏览器扩展与宿主安装器 | 代码与离线单测已通过 | `browser-extension/background.js`、`crates/platform/src/browser_host.rs` | 真实浏览器加载与 Native Messaging 通信 |
+| `RAYCFG3` 解密与导入映射 | 代码与离线单测已通过 | `crates/core/src/raycast_import.rs`、`docs/THIRD_PARTY.md` | 真实 `.rayconfig` 文件与两端 GUI 导入 |
+
 ### 第四批完成情况（2026-12-23，R1–R5 + 共享文件收口）
 
 | 编号 | 任务 | 状态 | 主要交付 | 遗留 |

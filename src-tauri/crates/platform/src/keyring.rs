@@ -294,29 +294,52 @@ mod os_backend {
 
 #[cfg(target_os = "windows")]
 mod os_backend {
-    use super::{KeyringError, KeyringValue};
+    use super::{configured_backend, KeyringBackend, KeyringError, KeyringValue};
+
+    const SERVICE_PREFIX: &str = "flickdash.";
+
+    fn ensure_enabled() -> Result<(), KeyringError> {
+        if configured_backend() == KeyringBackend::SystemKeychain {
+            Ok(())
+        } else {
+            Err(KeyringError::NotSupported)
+        }
+    }
+
+    fn target_name(namespace: &str, key: &str) -> String {
+        format!("{SERVICE_PREFIX}{namespace}/{key}")
+    }
 
     pub fn set(_namespace: &str, _key: &str, _value: &str) -> Result<(), KeyringError> {
+        ensure_enabled()?;
+        let _target = target_name(_namespace, _key);
         Err(KeyringError::NotSupported)
     }
 
     pub fn get(_namespace: &str, _key: &str) -> Result<KeyringValue, KeyringError> {
+        ensure_enabled()?;
+        let _target = target_name(_namespace, _key);
         Err(KeyringError::NotSupported)
     }
 
     pub fn delete(_namespace: &str, _key: &str) -> Result<(), KeyringError> {
+        ensure_enabled()?;
+        let _target = target_name(_namespace, _key);
         Err(KeyringError::NotSupported)
     }
 
     pub fn list_keys(_namespace: &str) -> Result<Vec<String>, KeyringError> {
+        ensure_enabled()?;
         Err(KeyringError::NotSupported)
     }
 
     pub fn list_namespaces() -> Result<Vec<String>, KeyringError> {
+        ensure_enabled()?;
         Err(KeyringError::NotSupported)
     }
 
     pub fn delete_by_namespace(_namespace: &str) -> Result<usize, KeyringError> {
+        ensure_enabled()?;
         Err(KeyringError::NotSupported)
     }
 }

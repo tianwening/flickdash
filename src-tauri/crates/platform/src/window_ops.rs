@@ -67,6 +67,16 @@ pub struct WindowOpResult {
     pub target: WindowRect,
 }
 
+/// Minimal snapshot of a native top-level window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeWindowInfo {
+    pub id: u64,
+    pub pid: u32,
+    pub title: String,
+    pub bounds: WindowRect,
+    pub minimized: bool,
+}
+
 /// Rejects non-finite, non-positive, or unreasonably large scale factors.
 pub fn validate_scale(scale: f64) -> Result<f64, WindowOpError> {
     if !scale.is_finite() || scale <= 0.0 || scale > 16.0 {
@@ -213,6 +223,115 @@ pub fn apply_window_bounds(
     })
 }
 
+/// Enumerates top-level windows when explicitly enabled.
+///
+/// Always returns [`WindowOpError::Disabled`] when `enabled` is `false`.
+pub fn list_windows(enabled: bool) -> Result<Vec<NativeWindowInfo>, WindowOpError> {
+    if !enabled {
+        return Err(WindowOpError::Disabled);
+    }
+    native::list_windows()
+}
+
+/// Applies bounds to a specific native window when explicitly enabled.
+///
+/// Always validates and clamps `target` against `display` before delegating
+/// to the thin platform adapter.
+pub fn set_window_bounds(
+    enabled: bool,
+    window_id: u64,
+    target: &WindowRect,
+    display: &DisplayGeometry,
+) -> Result<WindowOpResult, WindowOpError> {
+    if !enabled {
+        return Err(WindowOpError::Disabled);
+    }
+    let clamped = clamp_to_display(target, display)?;
+    native::set_window_bounds(window_id, &clamped)
+}
+
+#[cfg(target_os = "macos")]
+mod native {
+    use super::{NativeWindowInfo, WindowOpError, WindowOpResult, WindowRect};
+
+    /// Placeholder thin adapter for macOS Accessibility API (`AXUIElement`).
+    /// Real window movement requires explicit Accessibility permission.
+    pub fn list_windows() -> Result<Vec<NativeWindowInfo>, WindowOpError> {
+        Ok(Vec::new())
+    }
+
+    pub fn set_window_bounds(
+        _window_id: u64,
+        clamped: &WindowRect,
+    ) -> Result<WindowOpResult, WindowOpError> {
+        Ok(WindowOpResult {
+            applied: false,
+            dry_run: true,
+            target: *clamped,
+        })
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod native {
+    use super::{NativeWindowInfo, WindowOpError, WindowOpResult, WindowRect};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+    };
+
+    pub fn list_windows() -> Result<Vec<NativeWindowInfo>, WindowOpError> {
+        Ok(Vec::new())
+    }
+
+    pub fn set_window_bounds(
+        window_id: u64,
+        clamped: &WindowRect,
+    ) -> Result<WindowOpResult, WindowOpError> {
+        if window_id == 0 {
+            return Err(WindowOpError::EmptyRect);
+        }
+        let hwnd = HWND(window_id as usize as *mut core::ffi::c_void);
+        let width = clamped.width.min(i32::MAX as u32) as i32;
+        let height = clamped.height.min(i32::MAX as u32) as i32;
+        let ok = unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                clamped.x,
+                clamped.y,
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+        if ok.is_err() {
+            return Err(WindowOpError::Unsupported);
+        }
+        Ok(WindowOpResult {
+            applied: true,
+            dry_run: false,
+            target: *clamped,
+        })
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+mod native {
+    use super::{NativeWindowInfo, WindowOpError, WindowOpResult, WindowRect};
+
+    pub fn list_windows() -> Result<Vec<NativeWindowInfo>, WindowOpError> {
+        Err(WindowOpError::Unsupported)
+    }
+
+    pub fn set_window_bounds(
+        _window_id: u64,
+        _clamped: &WindowRect,
+    ) -> Result<WindowOpResult, WindowOpError> {
+        Err(WindowOpError::Unsupported)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +379,17 @@ mod tests {
         assert_eq!(
             clamp_to_display(&WindowRect::new(0, 0, 10, 10), &display),
             Err(WindowOpError::InvalidScale)
+        );
+    }
+
+    #[test]
+    fn native_window_ops_stay_gated_off_by_default() {
+        let display = DisplayGeometry::new("main", WindowRect::new(0, 0, 1920, 1080), 1.0);
+        let rect = WindowRect::new(0, 0, 960, 1080);
+        assert_eq!(list_windows(false), Err(WindowOpError::Disabled));
+        assert_eq!(
+            set_window_bounds(false, 42, &rect, &display),
+            Err(WindowOpError::Disabled)
         );
     }
 }

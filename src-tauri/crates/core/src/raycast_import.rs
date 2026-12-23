@@ -28,6 +28,7 @@
 //! clear message. See [`ImportError::EncryptedArchive`].
 
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 
 use crate::link;
 use crate::model::Command;
@@ -148,6 +149,10 @@ pub enum ImportError {
     /// verified, so importing it is refused instead of guessed at.
     #[error("这是 Raycast 的加密 .rayconfig 归档。解密结构尚未验证，暂不支持导入；请改用单独导出的 Snippets / Quicklinks JSON 文件")]
     EncryptedArchive,
+    #[error("密码不正确或导出文件已被篡改，无法解密")]
+    InvalidPassphrase,
+    #[error("加密导出文件格式无效或已损坏：{0}")]
+    CorruptArchive(&'static str),
 }
 
 /// A password for an encrypted archive.
@@ -711,11 +716,23 @@ pub fn parse_export(file_name: &str, bytes: &[u8]) -> Result<ParsedExport, Impor
 /// Parses an export, refusing the encrypted archive even when a passphrase was
 /// given: the container format has not been verified, so there is nothing that
 /// could be decrypted with it.
+/// Parses an export, decrypting `RAYCFG3` containers when a passphrase is
+/// provided. Other encrypted archives continue to return
+/// [`ImportError::EncryptedArchive`].
 pub fn parse_export_with_passphrase(
     file_name: &str,
     bytes: &[u8],
     passphrase: Option<&Passphrase>,
 ) -> Result<ParsedExport, ImportError> {
+    if is_raycfg3(bytes) {
+        let Some(secret) = passphrase.filter(|value| !value.is_empty()) else {
+            return Err(ImportError::EncryptedArchive);
+        };
+        let payload = decrypt_raycfg3(bytes, secret)?;
+        let mut parsed = parse_export("raycfg3-payload.json", &payload)?;
+        parsed.format = ExportFormat::EncryptedArchive;
+        return Ok(parsed);
+    }
     if looks_encrypted(file_name, bytes) {
         // The passphrase is dropped here without ever being used, formatted or
         // stored. Its presence does not change the answer, and it is not
@@ -724,6 +741,119 @@ pub fn parse_export_with_passphrase(
         return Err(ImportError::EncryptedArchive);
     }
     parse_export(file_name, bytes)
+}
+
+const RAYCFG3_MAGIC: &[u8; 8] = b"RAYCFG3\n";
+const RAYCFG3_MAX_HEADER_BYTES: usize = 1024 * 1024;
+const RAYCFG3_MAX_PAYLOAD_BYTES: usize = 512 * 1024 * 1024;
+const RAYCFG3_TAG_BYTES: usize = 16;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Raycfg3Header {
+    schema_version: u64,
+    iv: String,
+    salt: String,
+}
+
+fn is_raycfg3(bytes: &[u8]) -> bool {
+    bytes.starts_with(RAYCFG3_MAGIC)
+}
+
+fn decode_hex_16(hex_text: &str, field: &'static str) -> Result<[u8; 16], ImportError> {
+    if hex_text.len() != 32 {
+        return Err(ImportError::CorruptArchive(field));
+    }
+    let mut out = [0u8; 16];
+    let raw = hex_text.as_bytes();
+    for index in 0..16 {
+        let hi = (raw[index * 2] as char)
+            .to_digit(16)
+            .ok_or(ImportError::CorruptArchive(field))?;
+        let lo = (raw[index * 2 + 1] as char)
+            .to_digit(16)
+            .ok_or(ImportError::CorruptArchive(field))?;
+        out[index] = ((hi << 4) | lo) as u8;
+    }
+    Ok(out)
+}
+
+fn gunzip_limited(compressed: &[u8], max_bytes: usize, label: &'static str) -> Result<Vec<u8>, ImportError> {
+    let decoder = flate2::read::GzDecoder::new(compressed);
+    let mut limited = decoder.take(max_bytes as u64 + 1);
+    let mut out = Vec::new();
+    limited
+        .read_to_end(&mut out)
+        .map_err(|_| ImportError::CorruptArchive(label))?;
+    if out.len() > max_bytes {
+        return Err(ImportError::CorruptArchive(label));
+    }
+    Ok(out)
+}
+
+fn decrypt_raycfg3(bytes: &[u8], passphrase: &Passphrase) -> Result<Vec<u8>, ImportError> {
+    use aes_gcm::aes::Aes256;
+    use aes_gcm::aead::generic_array::typenum::U16;
+    use aes_gcm::aead::generic_array::GenericArray;
+    use aes_gcm::aead::Aead;
+    use aes_gcm::{AesGcm, KeyInit};
+
+    type Aes256Gcm16 = AesGcm<Aes256, U16>;
+
+    let header_len_offset = RAYCFG3_MAGIC.len();
+    if bytes.len() < header_len_offset + 4 + RAYCFG3_TAG_BYTES {
+        return Err(ImportError::CorruptArchive("文件头过短"));
+    }
+    let header_len = u32::from_le_bytes(
+        bytes[header_len_offset..header_len_offset + 4]
+            .try_into()
+            .map_err(|_| ImportError::CorruptArchive("文件头长度无效"))?,
+    ) as usize;
+    if header_len == 0 || header_len > RAYCFG3_MAX_HEADER_BYTES {
+        return Err(ImportError::CorruptArchive("文件头长度超出上限"));
+    }
+    let header_start = header_len_offset + 4;
+    let header_end = header_start
+        .checked_add(header_len)
+        .ok_or(ImportError::CorruptArchive("文件头边界溢出"))?;
+    if bytes.len() < header_end + RAYCFG3_TAG_BYTES {
+        return Err(ImportError::CorruptArchive("密文体过短"));
+    }
+
+    let header_bytes = gunzip_limited(
+        &bytes[header_start..header_end],
+        RAYCFG3_MAX_HEADER_BYTES,
+        "header gzip 解压失败",
+    )?;
+    let header: Raycfg3Header = serde_json::from_slice(&header_bytes)
+        .map_err(|_| ImportError::CorruptArchive("header JSON 无效"))?;
+    if header.schema_version != 3 {
+        return Err(ImportError::CorruptArchive("仅支持 schemaVersion == 3"));
+    }
+    let iv = decode_hex_16(&header.iv, "iv 必须是 16 字节 hex")?;
+    let salt = decode_hex_16(&header.salt, "salt 必须是 16 字节 hex")?;
+
+    let params = scrypt::Params::new(14, 8, 1, 32)
+        .map_err(|_| ImportError::CorruptArchive("scrypt 参数无效"))?;
+    let mut key = [0u8; 32];
+    let derive_result = passphrase.with(|secret| scrypt::scrypt(secret.as_bytes(), &salt, &params, &mut key));
+    if derive_result.is_err() {
+        key.fill(0);
+        return Err(ImportError::CorruptArchive("密钥派生失败"));
+    }
+
+    let cipher = Aes256Gcm16::new(GenericArray::from_slice(&key));
+    key.fill(0);
+    let nonce = GenericArray::from_slice(&iv);
+    let decrypted_gz = cipher
+        .decrypt(nonce, &bytes[header_end..])
+        .map_err(|_| ImportError::InvalidPassphrase)?;
+
+    gunzip_limited(
+        &decrypted_gz,
+        RAYCFG3_MAX_PAYLOAD_BYTES,
+        "payload gzip 解压失败",
+    )
 }
 
 fn first_string(
@@ -751,7 +881,8 @@ fn read_snippet(object: &serde_json::Map<String, serde_json::Value>) -> Option<R
 }
 
 fn read_link(object: &serde_json::Map<String, serde_json::Value>) -> Option<RawLink> {
-    let target = first_string(object, &["link", "url", "target", "href"])?;
+    let target = first_string(object, &["link", "url", "target", "href"])?
+        .replace("{Query}", "{argument}");
     let tags = match object.get("tags") {
         Some(serde_json::Value::Array(values)) => values
             .iter()
@@ -764,10 +895,34 @@ fn read_link(object: &serde_json::Map<String, serde_json::Value>) -> Option<RawL
             .collect(),
         _ => Vec::new(),
     };
+    let open_with = first_string(object, &["openWith", "open_with", "openIn"]).or_else(|| {
+        object
+            .get("openWithPlatforms")
+            .and_then(|value| value.as_object())
+            .and_then(|platforms| {
+                #[cfg(target_os = "macos")]
+                let preferred = ["macos", "darwin", "default", "windows"];
+                #[cfg(target_os = "windows")]
+                let preferred = ["windows", "default", "macos", "darwin"];
+                #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+                let preferred = ["default", "macos", "windows"];
+                for key in preferred {
+                    if let Some(serde_json::Value::String(app)) = platforms.get(key) {
+                        if !app.trim().is_empty() {
+                            return Some(app.clone());
+                        }
+                    }
+                }
+                platforms.values().find_map(|value| match value {
+                    serde_json::Value::String(app) if !app.trim().is_empty() => Some(app.clone()),
+                    _ => None,
+                })
+            })
+    });
     Some(RawLink {
         name: first_string(object, &["name", "title"]).unwrap_or_default(),
         target,
-        open_with: first_string(object, &["openWith", "open_with", "openIn"]),
+        open_with,
         alias: first_string(object, &["alias"]),
         tags,
     })
@@ -4502,6 +4657,126 @@ mod fixture_tests {
         assert_eq!(
             parse_export("snippets.json", raw.as_bytes()),
             Err(ImportError::Empty)
+        );
+    }
+
+    fn gzip_bytes(data: &[u8]) -> Vec<u8> {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(data).expect("gzip write");
+        encoder.finish().expect("gzip finish")
+    }
+
+    fn hex_16(bytes: &[u8; 16]) -> String {
+        let mut out = String::with_capacity(32);
+        for byte in bytes {
+            out.push_str(&format!("{byte:02x}"));
+        }
+        out
+    }
+
+    fn build_synthetic_raycfg3(passphrase: &str, schema_version: u64, payload_json: &str) -> Vec<u8> {
+        use aes_gcm::aes::Aes256;
+        use aes_gcm::aead::generic_array::typenum::U16;
+        use aes_gcm::aead::generic_array::GenericArray;
+        use aes_gcm::aead::Aead;
+        use aes_gcm::{AesGcm, KeyInit};
+
+        type Aes256Gcm16 = AesGcm<Aes256, U16>;
+
+        let salt: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+        let iv: [u8; 16] = [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
+        let header_json = serde_json::json!({
+            "schemaVersion": schema_version,
+            "iv": hex_16(&iv),
+            "salt": hex_16(&salt),
+        })
+        .to_string();
+        let header_gz = gzip_bytes(header_json.as_bytes());
+        let payload_gz = gzip_bytes(payload_json.as_bytes());
+
+        let params = scrypt::Params::new(14, 8, 1, 32).expect("scrypt params");
+        let mut key = [0u8; 32];
+        scrypt::scrypt(passphrase.as_bytes(), &salt, &params, &mut key).expect("scrypt derive");
+        let cipher = Aes256Gcm16::new(GenericArray::from_slice(&key));
+        key.fill(0);
+        let ciphertext_and_tag = cipher
+            .encrypt(GenericArray::from_slice(&iv), payload_gz.as_slice())
+            .expect("encrypt");
+
+        let mut out = Vec::new();
+        out.extend_from_slice(RAYCFG3_MAGIC);
+        out.extend_from_slice(&(header_gz.len() as u32).to_le_bytes());
+        out.extend_from_slice(&header_gz);
+        out.extend_from_slice(&ciphertext_and_tag);
+        out
+    }
+
+    #[test]
+    fn decrypts_synthetic_raycfg3_and_maps_records() {
+        let payload = serde_json::json!({
+            "snippets": [
+                { "name": "Greeting", "keyword": ";hi", "text": "Hello {cursor}" }
+            ],
+            "quicklinks": [
+                {
+                    "name": "Search Docs",
+                    "link": "https://example.com/search?q={Query}",
+                    "openWithPlatforms": { "macos": "Safari", "windows": "Edge" }
+                }
+            ],
+            "aliases": { "gh": "GitHub" }
+        })
+        .to_string();
+        let secret_text = "synthetic-test-passphrase-123";
+        let archive = build_synthetic_raycfg3(secret_text, 3, &payload);
+
+        let passphrase = Passphrase::new(secret_text);
+        let parsed = parse_export_with_passphrase("backup.rayconfig", &archive, Some(&passphrase))
+            .expect("decrypt raycfg3");
+        assert_eq!(parsed.format, ExportFormat::EncryptedArchive);
+        assert_eq!(parsed.snippets.len(), 1);
+        assert_eq!(parsed.snippets[0].keyword, ";hi");
+        assert_eq!(parsed.quicklinks.len(), 1);
+        assert_eq!(
+            parsed.quicklinks[0].target,
+            "https://example.com/search?q={argument}"
+        );
+        assert!(parsed.quicklinks[0].open_with.is_some());
+        assert_eq!(parsed.aliases.len(), 1);
+        assert_eq!(parsed.aliases[0].alias, "gh");
+    }
+
+    #[test]
+    fn raycfg3_rejects_wrong_passphrase_without_leaking() {
+        let payload = r#"{"snippets":[{"name":"A","keyword":";a","text":"ok"}]}"#;
+        let archive = build_synthetic_raycfg3("right-secret-123", 3, payload);
+        let wrong_text = "wrong-secret-xyz";
+        let wrong = Passphrase::new(wrong_text);
+        let err = parse_export_with_passphrase("backup.rayconfig", &archive, Some(&wrong))
+            .expect_err("wrong passphrase must fail");
+        assert_eq!(err, ImportError::InvalidPassphrase);
+        assert!(!err.to_string().contains(wrong_text));
+    }
+
+    #[test]
+    fn raycfg3_rejects_bad_schema_and_truncated_container() {
+        let payload = r#"{"snippets":[{"name":"A","keyword":";a","text":"ok"}]}"#;
+        let bad_schema = build_synthetic_raycfg3("secret-123456", 2, payload);
+        let passphrase = Passphrase::new("secret-123456");
+        assert!(matches!(
+            parse_export_with_passphrase("backup.rayconfig", &bad_schema, Some(&passphrase)),
+            Err(ImportError::CorruptArchive(_))
+        ));
+        assert!(matches!(
+            parse_export_with_passphrase("backup.rayconfig", &bad_schema[..12], Some(&passphrase)),
+            Err(ImportError::CorruptArchive(_))
+        ));
+        assert_eq!(
+            parse_export_with_passphrase("backup.rayconfig", &bad_schema, None),
+            Err(ImportError::EncryptedArchive)
         );
     }
 }

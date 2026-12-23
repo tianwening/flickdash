@@ -419,6 +419,97 @@ pub enum RootError {
     NoRoots,
 }
 
+/// Walks real directories strictly within `roots`, respecting `rules` and
+/// `options` (depth and entry limits).
+///
+/// Returns an empty [`FileIndex`] without touching disk when `roots` is empty.
+/// Entries containing `..` or symlinks escaping their authorized root are
+/// silently skipped.
+pub fn scan_authorized_dirs(
+    roots: &AuthorizedRoots,
+    rules: &IgnoreRules,
+    options: &ScanOptions,
+) -> FileIndex {
+    if roots.is_empty() || options.max_entries == 0 {
+        return FileIndex::default();
+    }
+    let mut entries = Vec::new();
+    let mut stack: Vec<(PathBuf, PathBuf, usize)> = Vec::new();
+    for root in roots.roots() {
+        if has_parent_traversal(root) {
+            continue;
+        }
+        let Ok(canonical_root) = std::fs::canonicalize(root) else {
+            continue;
+        };
+        if !canonical_root.is_dir() {
+            continue;
+        }
+        stack.push((canonical_root.clone(), canonical_root, 0));
+    }
+    while let Some((canonical_root, dir, depth)) = stack.pop() {
+        if entries.len() >= options.max_entries {
+            break;
+        }
+        if depth > options.max_depth {
+            continue;
+        }
+        let Ok(read_dir) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut children: Vec<_> = read_dir.flatten().collect();
+        children.sort_by_key(|entry| entry.file_name());
+        for child in children {
+            if entries.len() >= options.max_entries {
+                break;
+            }
+            let path = child.path();
+            if has_parent_traversal(&path) {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            let is_symlink = meta.file_type().is_symlink();
+            let canonical_path = match std::fs::canonicalize(&path) {
+                Ok(target) if target.starts_with(&canonical_root) => target,
+                _ => continue,
+            };
+            let name = child.file_name().to_string_lossy().to_string();
+            let is_dir = canonical_path.is_dir();
+            if rules.is_ignored(&name, is_dir) {
+                continue;
+            }
+            let entry_meta = if is_symlink {
+                std::fs::metadata(&canonical_path).ok()
+            } else {
+                Some(meta)
+            };
+            let size = entry_meta
+                .as_ref()
+                .filter(|m| !m.is_dir())
+                .map(|m| m.len());
+            let modified = entry_meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64);
+            entries.push(FileEntry {
+                name,
+                path: canonical_path.clone(),
+                is_dir,
+                size,
+                modified,
+                depth: depth + 1,
+            });
+            if is_dir && depth + 1 < options.max_depth && !is_symlink {
+                stack.push((canonical_root.clone(), canonical_path, depth + 1));
+            }
+        }
+    }
+    FileIndex::new(entries)
+}
+
 /// A whitelist of authorized directories.
 ///
 /// Roots are canonicalized when registered so a symlink root pointing outside
@@ -1554,5 +1645,42 @@ mod security_tests {
         reversed_changes.reverse();
         let merged_rev = base.apply_changes(&reversed_changes);
         assert_eq!(merged, merged_rev);
+    }
+
+    #[test]
+    fn scan_authorized_dirs_respects_rules_limits_and_symlink_escape() {
+        let temp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let root_dir = temp.path().join("root");
+        std::fs::create_dir_all(root_dir.join("docs")).unwrap();
+        std::fs::create_dir_all(root_dir.join("node_modules/pkg")).unwrap();
+        std::fs::write(root_dir.join("notes.md"), "hello").unwrap();
+        std::fs::write(root_dir.join("docs/plan.txt"), "world").unwrap();
+        std::fs::write(root_dir.join("node_modules/pkg/index.js"), "ignored").unwrap();
+        std::fs::write(outside.path().join("secret.txt"), "nope").unwrap();
+
+        #[cfg(unix)]
+        let _ = std::os::unix::fs::symlink(
+            outside.path().join("secret.txt"),
+            root_dir.join("escape_link.txt"),
+        );
+
+        let mut roots = AuthorizedRoots::new();
+        roots.add_root(&root_dir).unwrap();
+        let rules = IgnoreRules::default_rules();
+        let options = ScanOptions::with_roots(roots.roots().to_vec());
+
+        let index = scan_authorized_dirs(&roots, &rules, &options);
+        let names: Vec<&str> = index.entries().iter().map(|e| e.name.as_str()).collect();
+        assert!(names.contains(&"notes.md"));
+        assert!(names.contains(&"plan.txt"));
+        assert!(!names.contains(&"node_modules"));
+        assert!(!names.contains(&"index.js"));
+        assert!(!names.contains(&"escape_link.txt"));
+        assert!(!names.contains(&"secret.txt"));
+
+        let empty_roots = AuthorizedRoots::new();
+        let empty = scan_authorized_dirs(&empty_roots, &rules, &options);
+        assert!(empty.is_empty());
     }
 }

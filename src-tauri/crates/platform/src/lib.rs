@@ -1,4 +1,6 @@
 pub mod bookmarks;
+pub mod browser_host;
+pub mod clipboard;
 mod focus;
 mod icon;
 pub mod keyring;

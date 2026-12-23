@@ -72,6 +72,52 @@ pub fn admit_simulated(
     Ok(privacy.admit(history, ClipboardEntry::text(mirror, now), now, source))
 }
 
+/// Polls a clipboard monitor and admits changed text only when privacy rules
+/// allow it (enabled, not paused, source app not excluded).
+///
+/// Never logs clipboard contents.
+/// Never logs clipboard contents.
+#[allow(dead_code)]
+pub fn poll_clipboard_with_privacy<B: flickdash_platform::clipboard::ClipboardBackend>(
+    monitor: &mut flickdash_platform::clipboard::ClipboardMonitor<B>,
+    privacy: &ClipboardPrivacy,
+    history: &mut ClipboardHistory,
+    source: &SourceApp,
+    now: i64,
+) -> Result<Option<AdmitOutcome>, String> {
+    if !privacy.policy().enabled || privacy.is_paused() {
+        return Ok(None);
+    }
+    let Some(text) = monitor.poll_change().map_err(|_| "剪贴板读取失败")? else {
+        return Ok(None);
+    };
+    if text.len() > history.limits().max_bytes {
+        return Err("剪贴板内容过长".into());
+    }
+    Ok(Some(privacy.admit(
+        history,
+        ClipboardEntry::text(text, now),
+        now,
+        source,
+    )))
+}
+
+/// Optional real-disk file index scan gated by explicitly authorized roots.
+///
+/// Returns an empty [`FileIndex`] without touching disk when `roots` is empty.
+/// Returns an empty [`FileIndex`] without touching disk when `roots` is empty.
+#[allow(dead_code)]
+pub fn scan_real_if_authorized(
+    roots: &AuthorizedRoots,
+    rules: &IgnoreRules,
+    options: &ScanOptions,
+) -> FileIndex {
+    if roots.is_empty() {
+        return FileIndex::default();
+    }
+    files::scan_authorized_dirs(roots, rules, options)
+}
+
 /// Applies retention rules to the in-memory clipboard history.
 pub fn apply_retention_now(
     privacy: &ClipboardPrivacy,

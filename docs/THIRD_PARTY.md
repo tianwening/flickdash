@@ -18,6 +18,9 @@
 | security-framework | 3.7.0 | MIT / Apache-2.0 | macOS 系统钥匙串（Keychain）安全存储，仅在显式启用 `FLICKDASH_SECRET_STORE=system\|keychain` 时调用 |
 | plist | 1.10 | MIT | 读取 `Info.plist` |
 | windows | 0.101 | MIT / Apache-2.0 | Windows 启动、打开、前台窗口、`.lnk` 图标提取（GDI/DIB）、进程名查询；本轮新增 `Win32_Graphics_Gdi`、`Win32_Storage_FileSystem`、`Win32_System_Threading` features，未新增 crate |
+| scrypt | 0.11 | MIT / Apache-2.0 | `RAYCFG3` 加密导入文件的口令密钥派生（`N=16384, r=8, p=1, dkLen=32`），仅在用户主动导入时于内存调用 |
+| aes-gcm | 0.10 | MIT / Apache-2.0 | `RAYCFG3` 加密导入文件的 `AES-256-GCM` 认证解密（含 16 字节 tag 校验） |
+| flate2 | 1.1 | MIT / Apache-2.0 | `RAYCFG3` header 与解密后 payload 的 gzip 解压（带上限保护） |
 
 ## 前端与插件运行时
 

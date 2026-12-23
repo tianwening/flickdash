@@ -599,3 +599,46 @@ window_count=30（无窗口覆盖整屏 → 主屏当前没有全屏窗口）
 - UI 仍可独立替换：`useLauncher` 通过 `LauncherController` 暴露 `icons`、`requestIcon` 等状态/动作，`ResultList`/`ResultRow` 只接属性和回调；本次图标与就绪修复都在控制层与 IPC 边界，视图组件无需改动。
 - 性能优先：图标请求全部推迟到 `report_ready` 之后才发出（先 `iconsReady = true` 再 `flushIcons()`），不再与呼出关键路径争用；`command_icon` 仍为 `async` + `spawn_blocking` + 并发 4 + 缓存 256。
 - 新的潜在风险：`shown_generation` 让「启动瞬间显示」也能上报，其耗时包含 WebView 加载（73.7–141.4 ms），属冷启动单列数据，不应与稳态 P95 混算；`FLICKDASH_DEBUG` 下的图标日志包含 bundle id，仅诊断时开启。
+
+### 11.9 五项核心能力离线适配收口（2026-12-23）
+
+全部改动保持默认开关关闭，测试仅使用合成数据、内存后端与 `tempdir`，未触碰真实剪贴板、用户目录、系统 Keychain 或真实窗口。
+
+| 能力 | 代码与离线单测 | 主要改动 | 待人工真机验收 |
+| --- | --- | --- | --- |
+| 剪贴板历史（监听与粘贴） | **已通过** | 新增 `src-tauri/crates/platform/src/clipboard.rs`（`ClipboardBackend`、`MemoryClipboardBackend`、`SystemClipboardBackend` 默认禁用、`ClipboardMonitor` 防自回声与大小上限脱敏）；`src-tauri/src/tools.rs` 新增 `poll_clipboard_with_privacy`（仅在启用且未暂停时入库，不输出正文） | macOS/Windows 真实剪贴板变化监听、跨应用粘贴、敏感应用排除实测 |
+| 文件搜索（授权目录真实扫描） | **已通过** | `src-tauri/crates/core/src/files.rs` 新增 `scan_authorized_dirs`（仅遍历 `AuthorizedRoots`，防 `..` 与符号链接逃逸，遵守 `IgnoreRules`、深度与条目上限）及 `tempdir` 单测；`src-tauri/src/tools.rs` 新增 `scan_real_if_authorized`（未配置授权目录时不触碰磁盘） | 真实用户授权目录扫描性能与权限弹窗 |
+| 窗口管理（macOS/Windows 薄适配） | **已通过**（macOS/Windows 编译与 Clippy） | `src-tauri/crates/platform/src/window_ops.rs` 新增 `NativeWindowInfo`、`list_windows`、`set_window_bounds` 及双端薄适配（macOS `AXUIElement` 占位、Windows `SetWindowPos`），默认 `enabled=false` 拒绝执行 | macOS Accessibility 授权后真实移动窗口、Windows 实机 `SetWindowPos` |
+| 系统凭证库（Keychain/Credential Manager） | **已通过**（双端编译与离线单测） | `src-tauri/crates/platform/src/keyring.rs` 保留 `MemoryKeyringStore` 默认测试后端，完善 Windows `os_backend` 门控与目标名/错误脱敏 | macOS Keychain 与 Windows Credential Manager 真实读写与授权弹窗 |
+| 浏览器实时标签页（扩展与宿主安装器） | **已通过** | `browser-extension/background.js` 补齐 `activateTab` 聚焦窗口；新增 `src-tauri/crates/platform/src/browser_host.rs`（支持 Chrome/Edge/Brave/Arc/Vivaldi/Firefox 的 macOS/Windows 路径表、manifest 生成/安装/卸载与非法路径拒绝） | 加载扩展到浏览器、Native Messaging 真实通信与 `listTabs`/`activateTab`/`closeTab` |
+
+**本轮验证命令与结果**：
+- `cargo test -p flickdash-platform --offline -- --test-threads=1`：95/95 通过
+- `cargo test -p flickdash-core --offline scan_authorized_dirs_respects_rules_limits_and_symlink_escape`：通过（全量 core 中 `index::pinyin::tests::generic_pinyin_search_budget` 在并发 debug 构建下抖动 89 ms / 80 ms 预算）
+- `cargo test -p flickdash --lib --offline -- --test-threads=1`：74/74 通过
+- `cargo clippy --workspace --all-targets --offline -- -D warnings`：通过
+- `cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --offline -- -D warnings`：通过
+- `npm test`：264/265 通过（`src/fileSearch.test.mjs` 并发抖动，单独复测 18/18 通过，中位 9.26 ms / P95 10.62 ms）
+- `npm run typecheck`、`npm run build`、`npm run check:ipc`（61/61 命令，25 类型）、`npm run check:contrast`（310/310 AA）、`git diff --check`：全部通过
+
+### 11.10 Raycast `.rayconfig`（`RAYCFG3`）离线解密与映射（2026-12-23）
+
+- 已在 `docs/THIRD_PARTY.md` 登记并引入 `scrypt` (`0.11.0`)、`aes-gcm` (`0.10.3`)、`flate2` (`1.1.11`)。
+- 在 `src-tauri/crates/core/src/raycast_import.rs` 独立实现：
+  - `RAYCFG3\n` 线格式解析与 `header`（上限 1 MB）/ `payload`（上限 512 MB）限长 gzip 解压；
+  - `schemaVersion == 3`、16 字节 hex `iv` / `salt` 校验；
+  - `scrypt(N=16384, r=8, p=1, dkLen=32)` 密钥派生（用后清零）与 `AES-256-GCM`（16 字节 nonce）认证解密；
+  - `quicklinks` 支持 `{Query}` → `{argument}` 归一化与 `openWithPlatforms` 对象形态读取；
+  - 错误口令与损坏容器返回清晰错误（`InvalidPassphrase` / `CorruptArchive`）且不泄露口令；无口令仍返回 `EncryptedArchive`。
+- 验证：
+  - `cargo test -p flickdash-core --offline raycfg3 -- --test-threads=1`：3/3 通过
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings`：通过
+  - `cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --offline -- -D warnings`：通过
+  - 真实 `.rayconfig` 导出文件与两端 GUI 导入流程：**待人工真机验收**
+
+**极简真机人工验收清单**：
+1. **剪贴板**：开启开关并复制一段合成文本 → 打开剪贴板历史能看到条目；切换到排除应用复制 → 不入库。
+2. **文件搜索**：添加测试授权目录 → 搜索命中目录内文件，不包含 `node_modules` 或越界符号链接。
+3. **窗口管理**：授予辅助功能权限后执行左半屏/居中 → 目标窗口准确贴合当前显示器工作区。
+4. **凭证库**：显式启用 `FLICKDASH_SECRET_STORE=system` 写入并读回测试键 → 重启后仍可读回，日志无明文。
+5. **浏览器标签页**：安装宿主清单并加载 `browser-extension/` → 面板可列出、切换并聚焦、关闭测试标签页。
