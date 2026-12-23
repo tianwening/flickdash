@@ -145,6 +145,17 @@ pub fn builtin_commands() -> Vec<Command> {
                 "浏览器书签".to_string(),
             ],
         ),
+        Command::builtin(
+            "store",
+            "Store",
+            Some("Browse and search Flickdash extensions".to_string()),
+            vec![
+                "store".to_string(),
+                "extensions".to_string(),
+                "商店".to_string(),
+                "扩展商店".to_string(),
+            ],
+        ),
     ]
 }
 

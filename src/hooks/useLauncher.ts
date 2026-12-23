@@ -1217,6 +1217,7 @@ export function useLauncher(): LauncherController {
       onEvent("launcher://snippets", () => openSubview("snippets")),
       onEvent("launcher://window-layout", () => openSubview("window-layout")),
       onEvent("launcher://bookmarks", () => openSubview("bookmarks")),
+      onEvent("launcher://store", () => openSubview("store")),
       onEvent<SettingsSection>("launcher://settings-section", (section) =>
         openSettings(section),
       ),

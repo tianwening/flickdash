@@ -23,6 +23,7 @@ pub mod settings;
 pub mod snippet;
 pub mod storage;
 pub mod store;
+pub mod store_registry;
 pub mod tree;
 pub mod window_layout;
 

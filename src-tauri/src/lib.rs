@@ -13,6 +13,7 @@ mod preferences;
 mod secret_backend;
 mod selftest;
 mod state;
+mod store_cmd;
 #[cfg(test)]
 mod test_support;
 mod tools;
@@ -453,6 +454,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bookmarks::bookmarks_search,
             bookmarks::bookmark_open,
+            store_cmd::store_get_config,
+            store_cmd::store_search_extensions,
+            store_cmd::store_verify_and_install_local,
+            store_cmd::store_uninstall_extension,
             command_hotkey::command_hotkeys_list,
             command_hotkey::command_hotkey_save,
             command_hotkey::command_hotkey_clear,

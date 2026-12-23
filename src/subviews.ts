@@ -14,14 +14,15 @@
 //! a late answer may still land.
 
 /** The pages that are not the root list, a plugin or the settings. */
-export type Subview = "clipboard" | "files" | "snippets" | "window-layout" | "bookmarks";
+export type Subview = "clipboard" | "files" | "snippets" | "window-layout" | "bookmarks" | "store";
 
 export const isSubview = (mode: string): mode is Subview =>
   mode === "clipboard" ||
   mode === "files" ||
   mode === "snippets" ||
   mode === "window-layout" ||
-  mode === "bookmarks";
+  mode === "bookmarks" ||
+  mode === "store";
 
 /**
  * Whether an answer of a search may still be put on screen.

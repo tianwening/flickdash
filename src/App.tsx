@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 
 import { BookmarksView } from "./components/BookmarksView";
+import { ExtensionStoreView } from "./components/ExtensionStoreView";
 import { bookmarkOpen } from "./ipc";
 import { ClipboardHistory } from "./components/ClipboardHistory";
 import { ConfirmDialog } from "./components/ConfirmDialog";
@@ -63,7 +64,8 @@ export default function App() {
     mode === "files" ||
     mode === "snippets" ||
     mode === "window-layout" ||
-    mode === "bookmarks";
+    mode === "bookmarks" ||
+    mode === "store";
   const showHistory =
     mode === "root" && query.trim().length === 0 && historyEnabled && history.length > 0;
 
@@ -155,6 +157,12 @@ export default function App() {
                     launcher.notify(String(error), "error"),
                   );
                 }}
+              />
+            ) : mode === "store" ? (
+              <ExtensionStoreView
+                embedded
+                onBack={() => void launcher.escape()}
+                notify={launcher.notify}
               />
             ) : mode === "root" ? (
               results.length === 0 ? (

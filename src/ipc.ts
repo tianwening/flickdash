@@ -298,6 +298,71 @@ export const pluginConfirmReply = (
 ): Promise<void> =>
   invoke<void>("plugin_confirm_reply", { sessionId, callId, confirmed });
 
+export interface StoreConfig {
+  defaultRegistryUrl: string;
+  allowedHosts: string[];
+}
+
+export interface StoreCommandInfo {
+  name: string;
+  title: string;
+  mode: string;
+  entry: string;
+}
+
+export interface StoreExtensionInfo {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  platforms: string[];
+  categories: string[];
+  license: string;
+  archiveUrl: string;
+  sha256: string;
+  sizeBytes: number;
+  commands: StoreCommandInfo[];
+}
+
+export interface StoreExtensionView {
+  extension: StoreExtensionInfo;
+  status: "not_installed" | "installed" | "update_available";
+  installedVersion: string | null;
+}
+
+export const storeGetConfig = (): Promise<StoreConfig> =>
+  invoke<StoreConfig>("store_get_config");
+
+export const storeSearchExtensions = (
+  registryJson: string,
+  query?: string,
+  category?: string,
+  platform?: string,
+): Promise<StoreExtensionView[]> =>
+  invoke<StoreExtensionView[]>("store_search_extensions", {
+    registryJson,
+    query: query ?? null,
+    category: category ?? null,
+    platform: platform ?? null,
+  });
+
+export const storeVerifyAndInstallLocal = (
+  localDir: string,
+  archiveBytes: number[],
+  expectedSha256: string,
+  expectedSizeBytes: number,
+): Promise<string> =>
+  invoke<string>("store_verify_and_install_local", {
+    localDir,
+    archiveBytes,
+    expectedSha256,
+    expectedSizeBytes,
+  });
+
+export const storeUninstallExtension = (id: string): Promise<void> =>
+  invoke<void>("store_uninstall_extension", { id });
+
 export const onEvent = <T>(
   name: string,
   handler: (payload: T) => void,

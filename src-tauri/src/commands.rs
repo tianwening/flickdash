@@ -376,6 +376,15 @@ pub fn activate(
                     hidden: false,
                 })
             }
+            "store" => {
+                let _ = app.emit("launcher://store", ());
+                Ok(Activation {
+                    kind: "builtin".into(),
+                    session_id: None,
+                    mode: None,
+                    hidden: false,
+                })
+            }
             // The import is a page of the settings, because it needs a path and
             // a password field, and the panel has one input field only. The
             // event carries which page to open.

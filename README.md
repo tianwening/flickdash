@@ -130,3 +130,9 @@ bash scripts/capture-panel.sh "$PWD/panel.png" glass light   # 窗口级截图�
 - 主题：浅色、深色、跟随系统。
 - 材质：玻璃（macOS `NSVisualEffectView` / Windows Acrylic）或实色。系统不支持、初始化失败、请求减少透明度或高对比度时自动回退实色。
 - 主题与材质互相独立，材质选择保存在 `appearance.material`，在设置页切换。
+
+## 扩展商店仓库
+
+- 官方扩展与 Store 索引仓库：[`tianwening/flickdash-extensions`](https://github.com/tianwening/flickdash-extensions)（独立 Git 历史，软关联）。
+- 默认索引 URL：`https://raw.githubusercontent.com/tianwening/flickdash-extensions/main/registry.json`（允许在客户端覆盖）。
+- 索引与 manifest 规范：[`docs/REGISTRY_SCHEMA.md`](https://github.com/tianwening/flickdash-extensions/blob/main/docs/REGISTRY_SCHEMA.md)。

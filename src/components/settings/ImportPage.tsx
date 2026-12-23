@@ -36,7 +36,16 @@ function fileNameOf(path: string): string {
  * in the markup; what the view gets is the *fact* that one was typed. It is
  * cleared as soon as an import finished or was cancelled.
  */
+const ONBOARDING_SKIP_KEY = "flickdash.raycastMigrationSkipped";
+
 export function ImportPage({ onImported, notify }: Props) {
+  const [skippedOnboarding, setSkippedOnboarding] = useState<boolean>(() => {
+    try {
+      return globalThis.localStorage?.getItem(ONBOARDING_SKIP_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
   const [path, setPath] = useState("");
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [report, setReport] = useState<ImportReport | null>(null);
@@ -144,6 +153,27 @@ export function ImportPage({ onImported, notify }: Props) {
 
   return (
     <>
+      {!skippedOnboarding && (
+        <section className="settings-section">
+          <h2>一次性迁移（可选）</h2>
+          <p className="settings-hint">
+            如果你是新用户，可以直接使用「扩展商店」，无需从 Raycast 迁移。导入完成后数据只写入 Flickdash 自有表，不保留任何 Raycast 运行时依赖。
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                globalThis.localStorage?.setItem(ONBOARDING_SKIP_KEY, "1");
+              } catch {
+                // ignore storage errors
+              }
+              setSkippedOnboarding(true);
+            }}
+          >
+            跳过引导
+          </button>
+        </section>
+      )}
       <section className="settings-section">
         <h2>导出文件</h2>
         <div className="settings-row">

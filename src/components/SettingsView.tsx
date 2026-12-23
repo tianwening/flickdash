@@ -64,6 +64,7 @@ import { HistoryPage } from "./settings/HistoryPage";
 import { AboutPage } from "./settings/AboutPage";
 import { ImportPage } from "./settings/ImportPage";
 import { PrivacyAndFilesPage } from "./settings/PrivacyAndFilesPage";
+import { ExtensionStoreView } from "./ExtensionStoreView";
 
 interface SettingsViewProps {
   platform: string;
@@ -90,6 +91,7 @@ export type Section =
   | "links"
   | "history"
   | "privacy"
+  | "store"
   | "import"
   | "about";
 
@@ -100,6 +102,7 @@ const SECTIONS: { id: Section; label: string; hint: string }[] = [
   { id: "links", label: "快捷链接", hint: "一键打开网页" },
   { id: "history", label: "搜索历史", hint: "最近搜索记录" },
   { id: "privacy", label: "隐私与文件", hint: "剪贴板策略与目录授权" },
+  { id: "store", label: "扩展商店", hint: "官方扩展索引与安装" },
   { id: "import", label: "导入", hint: "Raycast 片段与链接" },
   { id: "about", label: "关于", hint: "版本与诊断" },
 ];
@@ -648,6 +651,10 @@ export default function SettingsView({
 
         {section === "import" ? (
           <ImportPage onImported={() => void refresh()} notify={notify} />
+        ) : null}
+
+        {section === "store" ? (
+          <ExtensionStoreView onChanged={() => void refresh()} notify={notify} />
         ) : null}
 
         {section === "privacy" ? (
