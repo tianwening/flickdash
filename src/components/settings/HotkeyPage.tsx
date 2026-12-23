@@ -1,3 +1,10 @@
+import { useEffect, useState } from "react";
+import {
+  detectHotkeyConflict,
+  shortcutFromKeyEvent,
+  type CommandHotkeyBinding,
+} from "../../commandHotkeys";
+import { commandHotkeyClear, commandHotkeySave, commandHotkeysList } from "../../ipc";
 import { formatShortcut, hotkeyDraftState } from "../../settings";
 
 interface Props {
@@ -20,6 +27,52 @@ export function HotkeyPage({
   restoreDefaultHotkey,
 }: Props) {
   const draftState = hotkeyDraftState(hotkeyDraft, appliedHotkey);
+  const [bindings, setBindings] = useState<CommandHotkeyBinding[]>([]);
+  const [cmdIdDraft, setCmdIdDraft] = useState("");
+  const [cmdShortcutDraft, setCmdShortcutDraft] = useState("");
+  const [cmdError, setCmdError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void commandHotkeysList()
+      .then(setBindings)
+      .catch(() => setBindings([]));
+  }, []);
+
+  const conflict =
+    cmdIdDraft.trim() && cmdShortcutDraft.trim()
+      ? detectHotkeyConflict(cmdIdDraft.trim(), cmdShortcutDraft, appliedHotkey, bindings)
+      : null;
+
+  const saveBinding = async () => {
+    const commandId = cmdIdDraft.trim();
+    if (!commandId) return;
+    const err = detectHotkeyConflict(commandId, cmdShortcutDraft, appliedHotkey, bindings);
+    if (err) {
+      setCmdError(err);
+      return;
+    }
+    try {
+      const saved = await commandHotkeySave(commandId, cmdShortcutDraft);
+      setBindings((prev) => [
+        ...prev.filter((item) => item.command_id !== saved.command_id),
+        saved,
+      ]);
+      setCmdIdDraft("");
+      setCmdShortcutDraft("");
+      setCmdError(null);
+    } catch (error) {
+      setCmdError(String(error));
+    }
+  };
+
+  const clearBinding = async (commandId: string) => {
+    try {
+      await commandHotkeyClear(commandId);
+      setBindings((prev) => prev.filter((item) => item.command_id !== commandId));
+    } catch (error) {
+      setCmdError(String(error));
+    }
+  };
 
   return (
     <section className="settings-section">
@@ -60,6 +113,62 @@ export function HotkeyPage({
       <p className="settings-note">
         写入格式：修饰键 + 主键，例如 ctrl+alt+space。新快捷键注册成功后才会保存；若被其他应用占用，原快捷键继续有效。
       </p>
+
+      <h2>单命令快捷键</h2>
+      <div className="settings-row">
+        <input
+          value={cmdIdDraft}
+          onChange={(event) => setCmdIdDraft(event.target.value)}
+          aria-label="命令 ID"
+          placeholder="app:notes"
+          spellCheck={false}
+          autoComplete="off"
+        />
+        <input
+          value={cmdShortcutDraft}
+          onChange={(event) => {
+            setCmdShortcutDraft(event.target.value);
+            setCmdError(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            const recorded = shortcutFromKeyEvent(event);
+            if (recorded) {
+              event.preventDefault();
+              setCmdShortcutDraft(recorded);
+              setCmdError(null);
+            }
+          }}
+          aria-label="录制单命令快捷键"
+          placeholder="按下组合键录制"
+          spellCheck={false}
+          autoComplete="off"
+        />
+        <button
+          type="button"
+          className="button"
+          onClick={() => void saveBinding()}
+          disabled={!cmdIdDraft.trim() || !cmdShortcutDraft.trim() || Boolean(conflict)}
+        >
+          保存
+        </button>
+      </div>
+      {conflict || cmdError ? (
+        <div className="settings-hint">{conflict ?? cmdError}</div>
+      ) : null}
+      {bindings.map((binding) => (
+        <div className="settings-row" key={binding.command_id}>
+          <span className="settings-label">{binding.command_id}</span>
+          <span className="shortcut-display">{formatShortcut(binding.shortcut, platform)}</span>
+          <button
+            type="button"
+            className="button"
+            onClick={() => void clearBinding(binding.command_id)}
+          >
+            清空
+          </button>
+        </div>
+      ))}
     </section>
   );
 }

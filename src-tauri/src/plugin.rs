@@ -542,6 +542,14 @@ fn execute(
         Capability::OAuthGetTokens => oauth_get_tokens(state, session_id),
         Capability::OAuthSetTokens => oauth_set_tokens(state, session_id, args),
         Capability::OAuthRemoveTokens => oauth_remove_tokens(state, session_id),
+        Capability::BrowserExtensionGetTabs => {
+            let session = crate::browser_tabs::BrowserTabSession::new();
+            Ok(serde_json::to_value(session.get_tabs()).unwrap_or_else(|_| serde_json::json!([])))
+        }
+        Capability::BrowserExtensionGetFrontmostTab => {
+            let session = crate::browser_tabs::BrowserTabSession::new();
+            Ok(serde_json::to_value(session.get_frontmost_tab()).unwrap_or(serde_json::Value::Null))
+        }
     }
 }
 

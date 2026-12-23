@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Flickdash Browser Bridge",
+  "version": "0.1.0",
+  "description": "Local-only native messaging bridge for Flickdash tab search.",
+  "permissions": ["tabs", "nativeMessaging"],
+  "background": {
+    "service_worker": "background.js",
+    "scripts": ["background.js"]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "flickdash-bridge@local"
+    }
+  }
+}

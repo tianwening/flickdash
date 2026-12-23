@@ -37,6 +37,10 @@ pub enum Capability {
     OAuthSetTokens,
     /// Removes the OAuth tokens of the calling extension.
     OAuthRemoveTokens,
+    /// Lists tabs from the optional local browser bridge extension.
+    BrowserExtensionGetTabs,
+    /// Returns the frontmost active tab from the local browser bridge extension.
+    BrowserExtensionGetFrontmostTab,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -87,6 +91,8 @@ pub fn resolve(api: &str, method: &str) -> Result<Capability, CapabilityError> {
         ("OAuth", "getTokens") => Capability::OAuthGetTokens,
         ("OAuth", "setTokens") => Capability::OAuthSetTokens,
         ("OAuth", "removeTokens") => Capability::OAuthRemoveTokens,
+        ("BrowserExtension", "getTabs") => Capability::BrowserExtensionGetTabs,
+        ("BrowserExtension", "getFrontmostTab") => Capability::BrowserExtensionGetFrontmostTab,
         _ => {
             return Err(CapabilityError::Unknown {
                 api: api.to_string(),
@@ -122,6 +128,8 @@ fn invalid(capability: Capability, reason: &str) -> CapabilityError {
         Capability::OAuthGetTokens => ("OAuth", "getTokens"),
         Capability::OAuthSetTokens => ("OAuth", "setTokens"),
         Capability::OAuthRemoveTokens => ("OAuth", "removeTokens"),
+        Capability::BrowserExtensionGetTabs => ("BrowserExtension", "getTabs"),
+        Capability::BrowserExtensionGetFrontmostTab => ("BrowserExtension", "getFrontmostTab"),
     };
     CapabilityError::InvalidArguments {
         api: api.to_string(),
@@ -262,7 +270,9 @@ pub fn validate_args(capability: Capability, args: &[Value]) -> Result<(), Capab
         | Capability::OpenExtensionPreferences
         | Capability::OpenCommandPreferences
         | Capability::OAuthGetTokens
-        | Capability::OAuthRemoveTokens => Ok(()),
+        | Capability::OAuthRemoveTokens
+        | Capability::BrowserExtensionGetTabs
+        | Capability::BrowserExtensionGetFrontmostTab => Ok(()),
         Capability::LaunchCommand => {
             let map = object_arg(capability, args)?;
             string_field(capability, map, "name", MAX_MESSAGE, false)?;

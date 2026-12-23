@@ -134,6 +134,17 @@ pub fn builtin_commands() -> Vec<Command> {
                 "布局".to_string(),
             ],
         ),
+        Command::builtin(
+            "bookmarks",
+            "Browser Bookmarks",
+            Some("零扩展搜索本地浏览器书签".to_string()),
+            vec![
+                "bookmark".to_string(),
+                "bookmarks".to_string(),
+                "书签".to_string(),
+                "浏览器书签".to_string(),
+            ],
+        ),
     ]
 }
 

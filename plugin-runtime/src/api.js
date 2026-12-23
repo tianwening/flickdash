@@ -693,7 +693,7 @@ export function getSelectedFinderItems() {
 }
 
 export function getFrontmostBrowserTab() {
-  return unsupported("getFrontmostBrowserTab");
+  return hostCall("BrowserExtension", "getFrontmostTab", []);
 }
 
 export function captureException() {
@@ -730,7 +730,10 @@ export const AI = Object.freeze({
   Creativity: Object.freeze({}),
 });
 
-export const BrowserExtension = rejectingNamespace("BrowserExtension", ["getContent", "getTabs"]);
+export const BrowserExtension = Object.freeze({
+  getContent: () => unsupported("BrowserExtension.getContent"),
+  getTabs: () => hostCall("BrowserExtension", "getTabs", []),
+});
 
 export const WindowManagement = Object.freeze({
   DesktopType: Object.freeze({ User: "User", FullScreen: "FullScreen" }),

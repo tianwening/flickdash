@@ -4,6 +4,7 @@ use flickdash_core::command_hotkey::{normalize_shortcut, validate_binding, Comma
 
 use crate::hotkey::HotkeyRegistry;
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StartupReport {
     pub registered: Vec<String>,
@@ -12,6 +13,7 @@ pub struct StartupReport {
 
 /// Registers all enabled command hotkeys at startup. A failure on one binding
 /// is recorded and never blocks the launcher hotkey or other bindings.
+#[allow(dead_code)]
 pub fn apply_startup(
     registry: &mut dyn HotkeyRegistry,
     bindings: &[CommandHotkey],
@@ -48,6 +50,7 @@ pub fn apply_startup(
 
 /// Validates and registers a command hotkey before releasing its previous
 /// registration (if any). Returns the normalised shortcut string.
+#[allow(dead_code)]
 pub fn save_binding(
     registry: &mut dyn HotkeyRegistry,
     command_id: &str,
@@ -74,6 +77,7 @@ pub fn save_binding(
 }
 
 /// Unregisters the binding for `command_id` if one is currently active.
+#[allow(dead_code)]
 pub fn clear_binding(
     registry: &mut dyn HotkeyRegistry,
     command_id: &str,
@@ -89,6 +93,7 @@ pub fn clear_binding(
 
 /// Unregisters bindings whose `command_id` is no longer present in `valid_ids`
 /// and returns the stale command IDs to remove from storage.
+#[allow(dead_code)]
 pub fn remove_stale(
     registry: &mut dyn HotkeyRegistry,
     valid_ids: &HashSet<String>,

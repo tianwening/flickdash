@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 
+import { BookmarksView } from "./components/BookmarksView";
+import { bookmarkOpen } from "./ipc";
 import { ClipboardHistory } from "./components/ClipboardHistory";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { FileSearch } from "./components/FileSearch";
@@ -60,7 +62,8 @@ export default function App() {
     mode === "clipboard" ||
     mode === "files" ||
     mode === "snippets" ||
-    mode === "window-layout";
+    mode === "window-layout" ||
+    mode === "bookmarks";
   const showHistory =
     mode === "root" && query.trim().length === 0 && historyEnabled && history.length > 0;
 
@@ -139,6 +142,19 @@ export default function App() {
                 onSelectIndex={launcher.setSelected}
                 onShortcutDraftChange={launcher.setLayoutDraft}
                 onBack={() => void launcher.escape()}
+              />
+            ) : mode === "bookmarks" ? (
+              <BookmarksView
+                items={launcher.bookmarkEntries}
+                selectedIndex={selected}
+                loading={launcher.subviewBusy}
+                error={launcher.subviewError}
+                onSelect={launcher.setSelected}
+                onOpen={(item) => {
+                  void bookmarkOpen(item.bookmark.url).catch((error) =>
+                    launcher.notify(String(error), "error"),
+                  );
+                }}
               />
             ) : mode === "root" ? (
               results.length === 0 ? (

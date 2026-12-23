@@ -4,6 +4,17 @@
 
 ## 迭代记录
 
+### 2026-12-23 第七批 · 第六批收口接线（书签/单命令快捷键）与实时标签页/窗口桥接骨架
+
+完成第六批 P0 收口接线与 P1 骨架模块，全部使用合成数据与离线验证。未提交、未推送、未建远端，无新增第三方依赖。
+
+- **书签搜索接线（P0）**。`src-tauri/src/state.rs` 新增内建命令 `bookmarks`；`src-tauri/src/commands.rs` 发送 `launcher://bookmarks` 且不写搜索历史、不落盘、不进日志；`src/subviews.ts`、`src/hooks/useLauncher.ts`、`src/App.tsx` 完成 `BookmarksView` 接入（含 `Esc` 返回）；新增 `src/bookmarksView.test.mjs`。
+- **单命令全局快捷键接线（P0）**。`src/components/settings/HotkeyPage.tsx` 接入录制、冲突提示、保存与清空入口（复用 `src/commandHotkeys.ts` 与 `command_hotkeys_*` IPC），并补齐渲染与纯逻辑回归测试。
+- **实时浏览器标签页骨架（P1）**。新增 `browser-extension/manifest.json` 与 `browser-extension/background.js`（Chromium MV3 + Firefox 兼容，支持 `listTabs` / `activateTab` / `closeTab`）；新增 `src-tauri/src/browser_tabs.rs` 内存态 Native Messaging 桥接（无扩展连接时优雅降级，预留 `get_tabs` / `get_frontmost_tab`）。
+- **宿主层窗口几何桥接（P1）**。新增 `src-tauri/src/window_bridge.rs`，在 `src-tauri` 宿主层无损转换 `flickdash_core::window_layout::Rect` 与 `flickdash_platform::window_ops::WindowRect`（保持 `flickdash-platform` 不依赖 `flickdash-core`）。
+- **已通过**。`cargo test --workspace --offline --manifest-path src-tauri/Cargo.toml -- --test-threads=1` **571 passed, 0 failed**（`flickdash` 74、`flickdash-core` 405、`fuzz_and_chaos` 6、`flickdash-platform` 86）；`cargo clippy --workspace --all-targets --offline --manifest-path src-tauri/Cargo.toml -- -D warnings`；`cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --offline --manifest-path src-tauri/Cargo.toml -- -D warnings`；`npm run typecheck`；`npm run build`（`dist/assets/index-BGTND3lb.js` 362.99 kB / gzip 112.51 kB）；`npm run check:ipc`（61/61）；`npm run check:contrast`（310/310）；`node --test src/bookmarksView.test.mjs src/commandHotkeys.test.mjs src/bookmarks.test.mjs` **7/7**；`git diff --check`。
+- **待验（真机/人工延后）**。macOS 物理热键注册/冲突恢复、真实浏览器书签目录与 Native Messaging 通信、Windows 打包与真机验收。
+
 ### 2026-12-23 第六批 · 单命令全局快捷键（任务 A）与零扩展浏览器书签搜索（任务 B）模块落地
 
 在第五批基线之上并行完成任务 A 与任务 B 的核心层、平台层、app 层模块及前端纯逻辑/视图组件，全部使用合成数据与临时目录测试。未推送、未建远端，无新增第三方依赖。

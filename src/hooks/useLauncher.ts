@@ -10,6 +10,8 @@ import type { KeyboardEvent, RefObject } from "react";
 
 import {
   activate,
+  bookmarkOpen,
+  bookmarksSearch,
   clipHistory,
   commandIcon,
   diagnostics,
@@ -92,6 +94,7 @@ import {
   snippetRows,
 } from "../components/SnippetsView";
 import { LAYOUT_PRESETS } from "../components/WindowLayoutView";
+import type { BookmarkMatchItem } from "../bookmarks";
 import { requestPluginPreferences } from "../pluginPreferencesTarget";
 import { acceptRows, subviewKeyAction, type Subview } from "../subviews";
 import { createToastQueue, dismissToast, pushToast as queueToast } from "../toasts";
@@ -187,6 +190,7 @@ export interface LauncherController {
   /** Enter on the file page: show the path of the row. A file is never opened. */
   previewFileAt: (index: number) => void;
   snippetEntries: Snippet[];
+  bookmarkEntries: BookmarkMatchItem[];
   layoutPreviewEnabled: boolean;
   layoutDrafts: Record<string, string>;
   setLayoutDraft: (commandId: string, shortcut: string) => void;
@@ -262,6 +266,7 @@ export function useLauncher(): LauncherController {
   const [clips, setClips] = useState<Clip[]>([]);
   const [fileEntries, setFileEntries] = useState<FileRow[]>([]);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
+  const [bookmarkEntries, setBookmarkEntries] = useState<BookmarkMatchItem[]>([]);
   const [layoutDrafts, setLayoutDrafts] = useState<Record<string, string>>({});
   const [subviewBusy, setSubviewBusy] = useState(false);
   const [subviewError, setSubviewError] = useState<string | null>(null);
@@ -980,6 +985,8 @@ export function useLauncher(): LauncherController {
               ? layoutPreviewEnabled
                 ? LAYOUT_PRESETS.length
                 : 0
+              : mode === "bookmarks"
+                ? bookmarkEntries.length
               : items.length;
   const stale = mode === "root" && resultsQuery !== query;
 
@@ -1028,8 +1035,26 @@ export function useLauncher(): LauncherController {
       setStatus("");
       setClips([]);
       setSnippets([]);
+      setBookmarkEntries([]);
       if (view === "clipboard") {
         void runClip({ op: "list" });
+      }
+      if (view === "bookmarks") {
+        const ticket = subviewRequest.current;
+        setSubviewBusy(true);
+        void bookmarksSearch("", 50)
+          .then((rows) => {
+            if (subviewRequest.current !== ticket) return;
+            setBookmarkEntries(rows);
+            setSubviewError(null);
+          })
+          .catch((error) => {
+            if (subviewRequest.current !== ticket) return;
+            setSubviewError(String(error));
+          })
+          .finally(() => {
+            if (subviewRequest.current === ticket) setSubviewBusy(false);
+          });
       }
       if (view === "snippets") {
         const ticket = subviewRequest.current;
@@ -1191,6 +1216,7 @@ export function useLauncher(): LauncherController {
       onEvent("launcher://file-search", () => openSubview("files")),
       onEvent("launcher://snippets", () => openSubview("snippets")),
       onEvent("launcher://window-layout", () => openSubview("window-layout")),
+      onEvent("launcher://bookmarks", () => openSubview("bookmarks")),
       onEvent<SettingsSection>("launcher://settings-section", (section) =>
         openSettings(section),
       ),
@@ -1311,6 +1337,16 @@ export function useLauncher(): LauncherController {
       return;
     }
 
+    if (mode === "bookmarks") {
+      const entry = bookmarkEntries[selectedRef.current];
+      if (entry) {
+        void bookmarkOpen(entry.bookmark.url).catch((error) =>
+          notify(String(error), "error"),
+        );
+      }
+      return;
+    }
+
     if (!sessionId) return;
     // A hidden panel dispatches nothing: the session was stopped with the
     // hide, and its items are a snapshot of the past.
@@ -1352,7 +1388,8 @@ export function useLauncher(): LauncherController {
       mode === "clipboard" ||
       mode === "files" ||
       mode === "snippets" ||
-      mode === "window-layout"
+      mode === "window-layout" ||
+      mode === "bookmarks"
     ) {
       closeSubview();
       return;
@@ -1388,7 +1425,8 @@ export function useLauncher(): LauncherController {
         mode === "clipboard" ||
         mode === "files" ||
         mode === "snippets" ||
-        mode === "window-layout"
+        mode === "window-layout" ||
+        mode === "bookmarks"
       ) {
         // An IME candidate window owns the key while it is open.
         if (composing || event.nativeEvent.isComposing) return;
@@ -1505,6 +1543,8 @@ export function useLauncher(): LauncherController {
             ? "搜索文本片段标题、关键词或内容"
             : mode === "window-layout"
               ? "窗口布局模拟预览"
+              : mode === "bookmarks"
+                ? "搜索浏览器书签标题或域名"
               : "搜索应用、命令或输入计算式";
 
   return {
@@ -1537,6 +1577,7 @@ export function useLauncher(): LauncherController {
     clipEntries: clips,
     fileEntries,
     snippetEntries: snippets,
+    bookmarkEntries,
     layoutPreviewEnabled,
     layoutDrafts,
     setLayoutDraft,

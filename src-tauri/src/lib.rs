@@ -1,4 +1,5 @@
 mod bookmarks;
+mod browser_tabs;
 mod command_hotkey;
 mod commands;
 mod hotkey;
@@ -16,6 +17,7 @@ mod state;
 mod test_support;
 mod tools;
 mod tray;
+mod window_bridge;
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
