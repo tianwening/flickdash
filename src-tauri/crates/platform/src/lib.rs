@@ -1,3 +1,4 @@
+pub mod bookmarks;
 mod focus;
 mod icon;
 pub mod keyring;

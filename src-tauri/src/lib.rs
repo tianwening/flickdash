@@ -1,3 +1,7 @@
+#[allow(dead_code)]
+mod bookmarks;
+#[allow(dead_code)]
+mod command_hotkey;
 mod commands;
 mod hotkey;
 mod icons;

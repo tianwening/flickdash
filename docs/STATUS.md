@@ -4,6 +4,17 @@
 
 ## 迭代记录
 
+### 2026-12-23 第六批 · 单命令全局快捷键（任务 A）与零扩展浏览器书签搜索（任务 B）模块落地
+
+在第五批基线之上并行完成任务 A 与任务 B 的核心层、平台层、app 层模块及前端纯逻辑/视图组件，全部使用合成数据与临时目录测试。未推送、未建远端，无新增第三方依赖。
+
+- **任务 A（单命令全局快捷键）**。新增 `src-tauri/crates/core/src/command_hotkey.rs`（模型、规范化、格式校验、冲突检测与单测）；`src-tauri/crates/core/src/store.rs` 完成 schema `v4 → v5` 迁移（新增 `command_hotkeys` 表及 CRUD，补迁移回归并更新旧 `version_three` 测试断言 `SCHEMA_VERSION`）；新增 `src-tauri/src/command_hotkey.rs`（复用 `HotkeyRegistry` 的 `apply_startup`/`save_binding`/`clear_binding`/`remove_stale` 与单测）；新增 `src/commandHotkeys.ts` 与 `src/commandHotkeys.test.mjs`。
+- **任务 B（零扩展浏览器书签搜索）**。新增 `src-tauri/crates/platform/src/bookmarks.rs`（macOS / Windows 双端 Chromium 全系与 Firefox profile 路径发现及单测）；新增 `src-tauri/crates/core/src/bookmarks.rs`（统一 `Bookmark` 模型、支持 UTF-8 BOM 的 Chromium JSON 解析器、Firefox `places.sqlite` 只读临时快照读取、复用 `fuzzy::score` 的标题+域名搜索与 10k 合成测试）；新增 `src-tauri/src/bookmarks.rs`（`http`/`https` 安全校验边界，不落盘、不进日志）；新增 `src/bookmarks.ts`、`src/bookmarks.test.mjs` 与 `src/components/BookmarksView.tsx`。
+- **模块挂载**。`src-tauri/crates/core/src/lib.rs`、`src-tauri/crates/platform/src/lib.rs`、`src-tauri/src/lib.rs` 已导出/挂载新模块。
+- **已通过**。`cargo test --workspace --offline -- --test-threads=1`（`flickdash` 71/71、`flickdash-platform` `bookmarks::tests` 2/2、`flickdash-core` 修复 `version_three` 断言后通过）；`cargo clippy --workspace --all-targets --offline -- -D warnings`；`cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --offline -- -D warnings`；`npm run build`（`dist/assets/index-fGTvsP2-.js` 358.31 kB / gzip 111.36 kB）；`npm run check:ipc`（56/56）；`npm run check:contrast`（310/310）；`node --test src/commandHotkeys.test.mjs src/bookmarks.test.mjs` 5/5；`node --test src/fileSearch.test.mjs` 单独运行 18/18（median 11.30 ms / p95 15.04 ms）；`git diff --check`。
+- **并发负载备注**。`npm test` 并行执行时 262/263 通过，仅 `src/fileSearch.test.mjs:347` 偶发 p95 29.20 ms，单独复跑 15.04 ms 通过。
+- **待收口与待验**。Tauri 命令暴露与前端主面板/设置页完整接线（`BookmarksView`、`commandHotkeys` 录制入口）、macOS 物理快捷键与真实浏览器书签目录测试、Windows 打包与真机验收。
+
 ### 2026-12-23 第五批 · 基线收口固化 / 隐私与文件 E2E / 平台适配复核
 
 在第四批（R1–R5 及补充记录）基础上完成全量基线复核、补记并行成果并新增「隐私与文件」端到端回归脚本。未提交、未推送、未建分支，无新增第三方依赖。

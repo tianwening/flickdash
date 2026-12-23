@@ -1,6 +1,8 @@
+pub mod bookmarks;
 pub mod calculator;
 pub mod capabilities;
 pub mod clipboard;
+pub mod command_hotkey;
 pub mod files;
 pub mod fuzzy;
 pub mod history;

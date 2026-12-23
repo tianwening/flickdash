@@ -10,8 +10,9 @@ use crate::index::UsageMap;
 use crate::link;
 use crate::model::Command;
 use crate::snippet::{Snippet, SnippetLibrary, SnippetOutcome};
+use crate::command_hotkey::CommandHotkey;
 
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 /// Search history is a convenience list, not an archive. Old entries are
 /// pruned so the database cannot grow without bound.
 const HISTORY_LIMIT: usize = 200;
@@ -120,6 +121,15 @@ const MIGRATIONS: &[MigrationStep] = &[
             version TEXT,
             preferences TEXT NOT NULL DEFAULT '{}',
             enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1))
+        );",
+    },
+    MigrationStep {
+        to: 5,
+        sql: "CREATE TABLE IF NOT EXISTS command_hotkeys (
+            command_id TEXT PRIMARY KEY,
+            shortcut TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+            updated_at INTEGER NOT NULL
         );",
     },
 ];
@@ -983,6 +993,77 @@ impl Store {
         Ok(removed > 0)
     }
 
+    pub fn list_command_hotkeys(&self) -> Result<Vec<CommandHotkey>, StoreError> {
+        let mut stmt = self.connection.prepare(
+            "SELECT command_id, shortcut, enabled, updated_at
+             FROM command_hotkeys
+             ORDER BY command_id ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let enabled: i64 = row.get(2)?;
+            Ok(CommandHotkey {
+                command_id: row.get(0)?,
+                shortcut: row.get(1)?,
+                enabled: enabled != 0,
+                updated_at: row.get(3)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_command_hotkey(&self, command_id: &str) -> Result<Option<CommandHotkey>, StoreError> {
+        let mut stmt = self.connection.prepare(
+            "SELECT command_id, shortcut, enabled, updated_at
+             FROM command_hotkeys
+             WHERE command_id = ?1",
+        )?;
+        let mut rows = stmt.query_map(params![command_id], |row| {
+            let enabled: i64 = row.get(2)?;
+            Ok(CommandHotkey {
+                command_id: row.get(0)?,
+                shortcut: row.get(1)?,
+                enabled: enabled != 0,
+                updated_at: row.get(3)?,
+            })
+        })?;
+        if let Some(row) = rows.next() {
+            Ok(Some(row?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn upsert_command_hotkey(&self, binding: &CommandHotkey) -> Result<(), StoreError> {
+        let enabled_int: i64 = if binding.enabled { 1 } else { 0 };
+        self.connection.execute(
+            "INSERT INTO command_hotkeys (command_id, shortcut, enabled, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(command_id) DO UPDATE SET
+               shortcut = excluded.shortcut,
+               enabled = excluded.enabled,
+               updated_at = excluded.updated_at",
+            params![
+                binding.command_id,
+                binding.shortcut,
+                enabled_int,
+                binding.updated_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_command_hotkey(&self, command_id: &str) -> Result<bool, StoreError> {
+        let removed = self.connection.execute(
+            "DELETE FROM command_hotkeys WHERE command_id = ?1",
+            params![command_id],
+        )?;
+        Ok(removed > 0)
+    }
+
     /// Runs a quick integrity check. It returns false when the file is
     /// damaged beyond what SQLite can read.
     pub fn integrity_check(&self) -> Result<bool, StoreError> {
@@ -1351,7 +1432,7 @@ mod tests {
             .execute_batch("INSERT INTO settings VALUES ('fixture','kept'); PRAGMA user_version=3;")
             .unwrap();
         let store = Store::prepare(connection).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 4);
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
         assert_eq!(
             store.get_setting("fixture").unwrap().as_deref(),
             Some("kept")
@@ -2082,5 +2163,43 @@ mod tests {
             1
         );
         assert!(store.aliases().expect("aliases").is_empty());
+    }
+
+    #[test]
+    fn migrates_v4_database_to_v5_and_manages_command_hotkeys() {
+        let dir = crate::fixture_dir();
+        let path = dir.path().join("v4.sqlite");
+        {
+            let conn = rusqlite::Connection::open(&path).expect("open");
+            conn.execute_batch(SCHEMA_V2).expect("v2");
+            conn.execute_batch(SCHEMA_V3).expect("v3");
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS plugins (
+                    id TEXT PRIMARY KEY COLLATE NOCASE,
+                    version TEXT,
+                    preferences TEXT NOT NULL DEFAULT '{}',
+                    enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1))
+                );
+                PRAGMA user_version = 4;
+                INSERT INTO settings (key, value) VALUES ('theme', 'dark');",
+            )
+            .expect("v4");
+        }
+        let store = Store::open(&path).expect("migrate");
+        assert_eq!(
+            store.get_setting("theme").expect("read").as_deref(),
+            Some("dark")
+        );
+        let binding = CommandHotkey {
+            command_id: "app:notes".into(),
+            shortcut: "cmd+shift+n".into(),
+            enabled: true,
+            updated_at: 100,
+        };
+        store.upsert_command_hotkey(&binding).expect("upsert");
+        let all = store.list_command_hotkeys().expect("list");
+        assert_eq!(all, vec![binding]);
+        assert!(store.delete_command_hotkey("app:notes").expect("delete"));
+        assert!(store.list_command_hotkeys().expect("empty").is_empty());
     }
 }
