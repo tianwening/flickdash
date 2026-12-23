@@ -1,6 +1,4 @@
-#[allow(dead_code)]
 mod bookmarks;
-#[allow(dead_code)]
 mod command_hotkey;
 mod commands;
 mod hotkey;
@@ -451,6 +449,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            bookmarks::bookmarks_search,
+            bookmarks::bookmark_open,
+            command_hotkey::command_hotkeys_list,
+            command_hotkey::command_hotkey_save,
+            command_hotkey::command_hotkey_clear,
             commands::search,
             plugin::list_plugins,
             plugin::install_plugin,

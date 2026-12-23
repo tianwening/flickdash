@@ -106,6 +106,60 @@ pub fn remove_stale(
     removed
 }
 
+fn now_epoch_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[tauri::command]
+pub fn command_hotkeys_list(
+    state: tauri::State<'_, crate::state::AppState>,
+) -> Result<Vec<CommandHotkey>, String> {
+    let store = state.store.lock().map_err(|_| "store poisoned".to_string())?;
+    store.list_command_hotkeys().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn command_hotkey_save(
+    state: tauri::State<'_, crate::state::AppState>,
+    command_id: String,
+    shortcut: String,
+) -> Result<CommandHotkey, String> {
+    let store = state.store.lock().map_err(|_| "store poisoned".to_string())?;
+    let launcher_hotkey = store
+        .get_setting("hotkey")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| crate::DEFAULT_HOTKEY.to_string());
+    let existing = store.list_command_hotkeys().map_err(|err| err.to_string())?;
+    let normalized = validate_binding(&command_id, &shortcut, &launcher_hotkey, &existing)
+        .map_err(|err| err.to_string())?;
+    let binding = CommandHotkey {
+        command_id,
+        shortcut: normalized,
+        enabled: true,
+        updated_at: now_epoch_secs(),
+    };
+    store
+        .upsert_command_hotkey(&binding)
+        .map_err(|err| err.to_string())?;
+    Ok(binding)
+}
+
+#[tauri::command]
+pub fn command_hotkey_clear(
+    state: tauri::State<'_, crate::state::AppState>,
+    command_id: String,
+) -> Result<(), String> {
+    let store = state.store.lock().map_err(|_| "store poisoned".to_string())?;
+    store
+        .delete_command_hotkey(&command_id)
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

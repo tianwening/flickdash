@@ -16,6 +16,19 @@ import type {
   ClipboardPolicy,
   ClipboardPrivacySnapshot,
 } from "./types";
+import type { BookmarkMatchItem } from "./bookmarks";
+import type { CommandHotkeyBinding } from "./commandHotkeys";
+
+export const bookmarksSearch = (query: string, limit = 50) =>
+  invoke<BookmarkMatchItem[]>("bookmarks_search", { query, limit });
+export const bookmarkOpen = (url: string) =>
+  invoke<void>("bookmark_open", { url });
+export const commandHotkeysList = () =>
+  invoke<CommandHotkeyBinding[]>("command_hotkeys_list");
+export const commandHotkeySave = (commandId: string, shortcut: string) =>
+  invoke<CommandHotkeyBinding>("command_hotkey_save", { commandId, shortcut });
+export const commandHotkeyClear = (commandId: string) =>
+  invoke<void>("command_hotkey_clear", { commandId });
 
 export const listPlugins = () => invoke<LocalPlugin[]>("list_plugins");
 export const installPlugin = (source: string) => invoke<LocalPlugin>("install_plugin", { source });

@@ -44,6 +44,18 @@ pub fn validate_open_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+pub fn bookmarks_search(query: String, limit: Option<usize>) -> Result<Vec<BookmarkMatch>, String> {
+    let items = load_default_bookmarks();
+    Ok(search(&items, &query, limit.unwrap_or(50).min(200)))
+}
+
+#[tauri::command]
+pub fn bookmark_open(url: String) -> Result<(), String> {
+    validate_open_url(&url)?;
+    flickdash_platform::open_target(&url).map_err(|err| err.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
