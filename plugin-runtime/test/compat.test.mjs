@@ -547,12 +547,12 @@ describe("form validation and drafts", () => {
       message.type === "hostCall" && ["showHud", "showToast"].includes(message.method)), false);
     const errors = Object.fromEntries(rootComponent(activeScreen(tree)).children
       .filter((field) => field.props.error).map((field) => [field.props.id, field.props.error]));
-    assert.equal(errors.name, "此项为必填");
+    assert.equal(errors.name, "plugin.form.required");
     // A checkbox says what it needs in its own words: "必填" reads as a text
     // field, so the runtime gives it the wording a tick box needs.
-    assert.equal(errors.agree, "请勾选此项");
+    assert.equal(errors.agree, "plugin.form.checkRequired");
     // A required password field reports that it is missing, without its value.
-    assert.equal(errors.secret, "此项为必填");
+    assert.equal(errors.secret, "plugin.form.required");
     assert.equal(host.failures().length, 0, host.report());
   });
 
@@ -572,7 +572,7 @@ describe("form validation and drafts", () => {
     );
     const color = rootComponent(activeScreen(tree)).children
       .find((field) => field.props.id === "color");
-    assert.equal(color.props.error, "请从列表中选择");
+    assert.equal(color.props.error, "plugin.form.selectFromList");
     assert.equal(host.hostCalls().length, 0);
   });
 
@@ -592,7 +592,7 @@ describe("form validation and drafts", () => {
     );
     const name = rootComponent(activeScreen(refused)).children
       .find((field) => field.props.id === "name");
-    assert.match(name.props.error ?? "", /不能超过 4 个字符/);
+    assert.equal(name.props.error, "plugin.form.maxLength");
 
     const hud = await runForCall(
       host,

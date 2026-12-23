@@ -2,36 +2,68 @@ pub fn validate(key: &str, value: &str) -> Result<(), &'static str> {
     match key {
         "search.sensitivity" => match value {
             "low" | "medium" | "high" => Ok(()),
-            _ => Err("无效的搜索灵敏度"),
+            _ => Err("error.setting.invalid_sensitivity"),
         },
         "appearance" => match value {
             "auto" | "light" | "dark" => Ok(()),
-            _ => Err("无效的主题"),
+            _ => Err("error.setting.invalid_theme"),
         },
         "history.enabled" => match value {
             "true" | "false" => Ok(()),
-            _ => Err("无效的历史记录开关"),
+            _ => Err("error.setting.invalid_history_flag"),
         },
         "tray.enabled" => match value {
             "true" | "false" => Ok(()),
-            _ => Err("无效的托盘开关"),
+            _ => Err("error.setting.invalid_tray_flag"),
         },
-        "hotkey" => Err("快捷键只能通过“应用”写入"),
-        "appearance.material" => Err("面板材质只能通过专用接口设置"),
-        _ => Err("未知设置项"),
+        "hotkey" => Err("error.setting.hotkey_read_only"),
+        "appearance.material" => Err("error.setting.material_read_only"),
+        "appearance.locale" => {
+            if value == "system" || is_locale_tag(value) {
+                Ok(())
+            } else {
+                Err("error.setting.invalid_locale")
+            }
+        }
+        _ => Err("error.setting.unknown_key"),
     }
+}
+
+/// A BCP 47 language tag such as `zh-CN`, `en-US` or `ja-JP`.
+///
+/// The backend does not know which languages exist — that is the front
+/// end's business — so it only checks the shape of the tag.
+fn is_locale_tag(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 35
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && !value.starts_with('-')
+        && !value.ends_with('-')
 }
 
 pub fn validate_material(value: &str) -> Result<(), &'static str> {
     match value {
         "glass" | "solid" => Ok(()),
-        _ => Err("无效的面板材质"),
+        _ => Err("error.setting.invalid_material"),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_language_setting_accepts_system_or_a_language_tag() {
+        assert!(validate("appearance.locale", "system").is_ok());
+        assert!(validate("appearance.locale", "zh-CN").is_ok());
+        assert!(validate("appearance.locale", "ja-JP").is_ok());
+        assert!(validate("appearance.locale", "ko-KR").is_ok());
+        assert!(validate("appearance.locale", "").is_err());
+        assert!(validate("appearance.locale", "not a tag").is_err());
+        assert!(validate("appearance.locale", "-leading").is_err());
+    }
 
     #[test]
     fn accepts_only_values_for_their_own_key() {

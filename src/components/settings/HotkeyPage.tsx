@@ -5,8 +5,10 @@ import {
   type CommandHotkeyBinding,
 } from "../../commandHotkeys";
 import { commandHotkeyClear, commandHotkeySave, commandHotkeysList } from "../../ipc";
+import { useI18n } from "../../i18n";
 import { formatShortcut, hotkeyDraftState } from "../../settings";
 
+import { errorMessage } from "../../i18n";
 interface Props {
   platform: string;
   hotkeyDraft: string;
@@ -26,6 +28,7 @@ export function HotkeyPage({
   applyHotkey,
   restoreDefaultHotkey,
 }: Props) {
+  const { t } = useI18n();
   const draftState = hotkeyDraftState(hotkeyDraft, appliedHotkey);
   const [bindings, setBindings] = useState<CommandHotkeyBinding[]>([]);
   const [cmdIdDraft, setCmdIdDraft] = useState("");
@@ -61,7 +64,7 @@ export function HotkeyPage({
       setCmdShortcutDraft("");
       setCmdError(null);
     } catch (error) {
-      setCmdError(String(error));
+      setCmdError(errorMessage(error));
     }
   };
 
@@ -70,15 +73,15 @@ export function HotkeyPage({
       await commandHotkeyClear(commandId);
       setBindings((prev) => prev.filter((item) => item.command_id !== commandId));
     } catch (error) {
-      setCmdError(String(error));
+      setCmdError(errorMessage(error));
     }
   };
 
   return (
     <section className="settings-section">
-      <h2>全局快捷键</h2>
+      <h2>{t("settings.hotkey.globalHeading")}</h2>
       <div className="settings-row">
-        <span className="settings-label">呼出面板</span>
+        <span className="settings-label">{t("settings.hotkey.toggleLabel")}</span>
         <input
           value={hotkeyDraft}
           onChange={(event) => setHotkeyDraft(event.target.value)}
@@ -88,7 +91,7 @@ export function HotkeyPage({
               void applyHotkey();
             }
           }}
-          aria-label="全局快捷键"
+          aria-label={t("settings.hotkey.globalAria")}
           placeholder="ctrl+alt+space"
           spellCheck={false}
           autoComplete="off"
@@ -99,27 +102,27 @@ export function HotkeyPage({
           onClick={() => void applyHotkey()}
           disabled={applying || !draftState.dirty}
         >
-          {applying ? "应用中…" : "应用"}
+          {applying ? t("common.applying") : t("common.apply")}
         </button>
       </div>
       {draftState.hint ? <div className="settings-hint">{draftState.hint}</div> : null}
       <div className="settings-row">
-        <span className="settings-label">当前生效</span>
+        <span className="settings-label">{t("settings.hotkey.currentLabel")}</span>
         <span className="shortcut-display">{formatShortcut(appliedHotkey, platform)}</span>
         <button type="button" className="button" onClick={() => void restoreDefaultHotkey()}>
-          恢复默认
+          {t("common.restoreDefault")}
         </button>
       </div>
       <p className="settings-note">
-        写入格式：修饰键 + 主键，例如 ctrl+alt+space。新快捷键注册成功后才会保存；若被其他应用占用，原快捷键继续有效。
+        {t("settings.hotkey.note", { example: "ctrl+alt+space" })}
       </p>
 
-      <h2>单命令快捷键</h2>
+      <h2>{t("settings.hotkey.commandHeading")}</h2>
       <div className="settings-row">
         <input
           value={cmdIdDraft}
           onChange={(event) => setCmdIdDraft(event.target.value)}
-          aria-label="命令 ID"
+          aria-label={t("settings.hotkey.commandIdAria")}
           placeholder="app:notes"
           spellCheck={false}
           autoComplete="off"
@@ -139,8 +142,8 @@ export function HotkeyPage({
               setCmdError(null);
             }
           }}
-          aria-label="录制单命令快捷键"
-          placeholder="按下组合键录制"
+          aria-label={t("settings.hotkey.recordAria")}
+          placeholder={t("settings.hotkey.recordPlaceholder")}
           spellCheck={false}
           autoComplete="off"
         />
@@ -150,7 +153,7 @@ export function HotkeyPage({
           onClick={() => void saveBinding()}
           disabled={!cmdIdDraft.trim() || !cmdShortcutDraft.trim() || Boolean(conflict)}
         >
-          保存
+          {t("common.save")}
         </button>
       </div>
       {conflict || cmdError ? (
@@ -165,7 +168,7 @@ export function HotkeyPage({
             className="button"
             onClick={() => void clearBinding(binding.command_id)}
           >
-            清空
+            {t("common.clear")}
           </button>
         </div>
       ))}

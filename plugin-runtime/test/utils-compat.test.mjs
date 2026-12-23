@@ -168,7 +168,7 @@ test("useFetch refuses without a host fetcher and supports abort with injected f
 
   const refused = await render(h(RefusedProbe));
   await flush();
-  assert.match(refused.text(), /does not let a plugin open a connection/);
+  assert.match(refused.text(), /plugin.error.noConnection/);
   await refused.unmount();
 
   let seenSignal = null;
@@ -255,9 +255,9 @@ test("useAI and AI.useAI refuse without touching the network", async () => {
   }
 
   const view = await render(h(Probe));
-  assert.match(view.text(), /does not offer an AI model/);
+  assert.match(view.text(), /plugin.error.noAiModel/);
   assert.equal(hook.data, undefined);
-  await assert.rejects(() => hook.revalidate(), /does not offer an AI model/);
+  await assert.rejects(() => hook.revalidate(), /plugin.error.noAiModel/);
   assert.equal(AI.useAI, useAI);
   await view.unmount();
 });

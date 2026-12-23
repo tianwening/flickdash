@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { hostCall } from "./host.js";
+import { createBrowserExtensionBridge } from "./browserExtension.js";
 import { currentForm } from "./forms.js";
 import { COLOR_HEX, ICON_NAMES, Color } from "./icons.js";
 import { SLOT_TYPE } from "./reconciler.js";
@@ -386,7 +387,7 @@ Action.SubmitForm = convenience("Action.SubmitForm", ({ onSubmit, ...props }) =>
 }));
 
 Action.CopyToClipboard = convenience("Action.CopyToClipboard", (props) => ({
-  title: props.title ?? "Copy to Clipboard",
+  title: props.title ?? "plugin.action.copyToClipboard",
   icon: props.icon ?? Icon.CopyClipboard,
   onAction: async () => {
     const content = clipboardContent(props.content);
@@ -417,7 +418,7 @@ function clipboardContent(content) {
 }
 
 Action.Paste = convenience("Action.Paste", (props) => ({
-  title: props.title ?? "Paste in Active App",
+  title: props.title ?? "plugin.action.pasteInActiveApp",
   icon: props.icon ?? Icon.Clipboard,
   // Flickdash does not type into other applications yet: the text is copied and
   // the user is told. That is a real action, unlike a rejected promise that
@@ -425,13 +426,13 @@ Action.Paste = convenience("Action.Paste", (props) => ({
   onAction: async () => {
     const content = clipboardContent(props.content);
     await hostCall("Clipboard", "copy", [{ text: content }]);
-    await hostCall("System", "showHud", [{ title: "已复制到剪贴板，请手动粘贴" }]);
+    await hostCall("System", "showHud", [{ title: "plugin.hud.copiedToClipboard" }]);
     props.onPaste?.(props.content);
   },
 }));
 
 Action.OpenInBrowser = convenience("Action.OpenInBrowser", (props) => ({
-  title: props.title ?? "Open in Browser",
+  title: props.title ?? "plugin.action.openInBrowser",
   icon: props.icon ?? Icon.Globe,
   onAction: async () => {
     await hostCall("System", "open", [{ target: String(props.url ?? "") }]);
@@ -465,7 +466,7 @@ Action.Push = function ActionPush(props) {
 };
 
 Action.Trash = convenience("Action.Trash", (props) => ({
-  title: props.title ?? "Move to Trash",
+  title: props.title ?? "plugin.action.moveToTrash",
   icon: props.icon ?? Icon.Trash,
   style: props.style ?? ActionStyle.Destructive,
   onAction: () => unsupported("Action.Trash"),
@@ -692,8 +693,10 @@ export function getSelectedFinderItems() {
   return unsupported("getSelectedFinderItems");
 }
 
+const browserBridge = createBrowserExtensionBridge(hostCall, unsupported);
+
 export function getFrontmostBrowserTab() {
-  return hostCall("BrowserExtension", "getFrontmostTab", []);
+  return browserBridge.getFrontmostBrowserTab();
 }
 
 export function captureException() {
@@ -730,10 +733,7 @@ export const AI = Object.freeze({
   Creativity: Object.freeze({}),
 });
 
-export const BrowserExtension = Object.freeze({
-  getContent: () => unsupported("BrowserExtension.getContent"),
-  getTabs: () => hostCall("BrowserExtension", "getTabs", []),
-});
+export const BrowserExtension = browserBridge.BrowserExtension;
 
 export const WindowManagement = Object.freeze({
   DesktopType: Object.freeze({ User: "User", FullScreen: "FullScreen" }),

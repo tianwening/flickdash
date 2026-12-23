@@ -98,7 +98,7 @@ pub fn list_plugins(app: AppHandle) -> Result<Vec<Plugin>, String> {
 pub async fn install_plugin(app: AppHandle, source: String) -> Result<Plugin, String> {
     tauri::async_runtime::spawn_blocking(move || install_local(app, source))
         .await
-        .map_err(|_| "安装任务失败")?
+        .map_err(|_| "error.plugin.install_failed")?
 }
 
 pub(crate) fn install_local(app: AppHandle, source: String) -> Result<Plugin, String> {
@@ -106,7 +106,7 @@ pub(crate) fn install_local(app: AppHandle, source: String) -> Result<Plugin, St
         || source.starts_with("//")
         || source.starts_with(r"\\")
     {
-        return Err("需要本地绝对路径".into());
+        return Err("error.plugin.path_not_absolute".into());
     }
     let state = app.state::<AppState>();
     let store = state.store.lock().map_err(|_| "store is poisoned")?;
@@ -381,7 +381,7 @@ fn oauth_host<'a>(
     }
     hosts
         .get_mut(extension)
-        .ok_or_else(|| "OAuth 状态不可用".to_string())
+        .ok_or_else(|| "error.oauth.state_unavailable".to_string())
 }
 
 fn execute(
@@ -516,7 +516,7 @@ fn execute(
             let extension = state
                 .plugin_host
                 .session_extension(session_id)
-                .ok_or_else(|| "未知会话".to_string())?;
+                .ok_or_else(|| "error.plugin.unknown_session".to_string())?;
             let _ = app.emit(
                 "launcher://plugin-preferences",
                 json!({ "extensionId": extension }),
@@ -527,7 +527,7 @@ fn execute(
             let extension = state
                 .plugin_host
                 .session_extension(session_id)
-                .ok_or_else(|| "未知会话".to_string())?;
+                .ok_or_else(|| "error.plugin.unknown_session".to_string())?;
             let commands = plugin_commands_of(state, &extension);
             let command = commands.first().cloned();
             let _ = app.emit(
@@ -543,12 +543,12 @@ fn execute(
         Capability::OAuthSetTokens => oauth_set_tokens(state, session_id, args),
         Capability::OAuthRemoveTokens => oauth_remove_tokens(state, session_id),
         Capability::BrowserExtensionGetTabs => {
-            let session = crate::browser_tabs::BrowserTabSession::new();
-            Ok(serde_json::to_value(session.get_tabs()).unwrap_or_else(|_| serde_json::json!([])))
+            Ok(serde_json::to_value(state.browser_tabs.get_tabs())
+                .unwrap_or_else(|_| serde_json::json!([])))
         }
         Capability::BrowserExtensionGetFrontmostTab => {
-            let session = crate::browser_tabs::BrowserTabSession::new();
-            Ok(serde_json::to_value(session.get_frontmost_tab()).unwrap_or(serde_json::Value::Null))
+            Ok(serde_json::to_value(state.browser_tabs.get_frontmost_tab())
+                .unwrap_or(serde_json::Value::Null))
         }
     }
 }
@@ -568,7 +568,7 @@ fn launch_command(
     let name = optional_string(args, "name");
     let command_id = optional_string(args, "commandId");
     if name.is_none() && command_id.is_none() {
-        return Err("缺少要启动的命令".into());
+        return Err("error.plugin.no_command".into());
     }
     let target = {
         let index = state
@@ -594,7 +594,7 @@ fn launch_command(
             }
         }
     }
-    .ok_or_else(|| "未知命令".to_string())?;
+    .ok_or_else(|| "error.plugin.unknown_command".to_string())?;
     match target.payload {
         CommandPayload::App { path, .. } => {
             flickdash_platform::launch_application(&path).map_err(|error| error.to_string())?;
@@ -607,7 +607,7 @@ fn launch_command(
             .map_err(|error| error.to_string())?;
             Ok(json!({ "kind": "link" }))
         }
-        CommandPayload::Builtin { .. } => Err("插件不能启动内置命令".into()),
+        CommandPayload::Builtin { .. } => Err("error.plugin.builtin_not_launchable".into()),
         CommandPayload::Plugin {
             extension,
             entry,
@@ -619,7 +619,7 @@ fn launch_command(
                 let mut depths = state
                     .launch_depth
                     .lock()
-                    .map_err(|_| "启动深度不可用".to_string())?;
+                    .map_err(|_| "error.plugin.launch_depth_unavailable".to_string())?;
                 let depth = depths.get(session_id).copied().unwrap_or(0);
                 launch_depth_allows(caller.as_deref(), &extension, depth)?;
                 depths.insert(session_id.to_string(), depth + 1);
@@ -650,7 +650,7 @@ fn session_extension(state: &AppState, session_id: &str) -> Result<String, Strin
     state
         .plugin_host
         .session_extension(session_id)
-        .ok_or_else(|| "未知会话".to_string())
+        .ok_or_else(|| "error.plugin.unknown_session".to_string())
 }
 
 /// Decides whether a plugin may start another plugin command.
@@ -665,11 +665,11 @@ fn launch_depth_allows(
 ) -> Result<(), String> {
     if let Some(caller) = caller_extension {
         if caller.eq_ignore_ascii_case(target_extension) {
-            return Err("不能递归启动同一扩展的命令".into());
+            return Err("error.plugin.recursive_launch".into());
         }
     }
     if depth >= MAX_LAUNCH_DEPTH {
-        return Err("启动链太深，已停止".into());
+        return Err("error.plugin.launch_depth_exceeded".into());
     }
     Ok(())
 }
@@ -679,7 +679,7 @@ fn oauth_authorization_request(state: &AppState, session_id: &str) -> Result<Val
     let mut hosts = state
         .oauth_hosts
         .lock()
-        .map_err(|_| "OAuth 状态不可用".to_string())?;
+        .map_err(|_| "error.oauth.state_unavailable".to_string())?;
     let host = oauth_host(&mut hosts, &extension)?;
     let start = host.begin_authorization()?;
     Ok(json!({
@@ -700,7 +700,7 @@ fn oauth_authorize(state: &AppState, session_id: &str, args: &[Value]) -> Result
     let mut hosts = state
         .oauth_hosts
         .lock()
-        .map_err(|_| "OAuth 状态不可用".to_string())?;
+        .map_err(|_| "error.oauth.state_unavailable".to_string())?;
     let host = oauth_host(&mut hosts, &extension)?;
     let code = host.accept_callback(callback)?;
     Ok(json!({ "code": code }))
@@ -711,7 +711,7 @@ fn oauth_get_tokens(state: &AppState, session_id: &str) -> Result<Value, String>
     let mut hosts = state
         .oauth_hosts
         .lock()
-        .map_err(|_| "OAuth 状态不可用".to_string())?;
+        .map_err(|_| "error.oauth.state_unavailable".to_string())?;
     let host = oauth_host(&mut hosts, &extension)?;
     let tokens = host.stored_tokens(state.secret_store.as_ref());
     Ok(match tokens {
@@ -734,11 +734,11 @@ fn oauth_set_tokens(state: &AppState, session_id: &str, args: &[Value]) -> Resul
     let tokens = args
         .first()
         .and_then(|value| value.get("tokens"))
-        .ok_or_else(|| "缺少令牌".to_string())?;
+        .ok_or_else(|| "error.oauth.missing_token".to_string())?;
     let access_token = tokens
         .get("accessToken")
         .and_then(|value| value.as_str())
-        .ok_or_else(|| "缺少访问令牌".to_string())?;
+        .ok_or_else(|| "error.oauth.missing_access_token".to_string())?;
     let refresh_token = tokens
         .get("refreshToken")
         .and_then(|value| value.as_str())
@@ -760,7 +760,7 @@ fn oauth_set_tokens(state: &AppState, session_id: &str, args: &[Value]) -> Resul
     let mut hosts = state
         .oauth_hosts
         .lock()
-        .map_err(|_| "OAuth 状态不可用".to_string())?;
+        .map_err(|_| "error.oauth.state_unavailable".to_string())?;
     let host = oauth_host(&mut hosts, &extension)?;
     host.put_tokens(state.secret_store.as_ref(), &set)?;
     Ok(Value::Null)
@@ -771,7 +771,7 @@ fn oauth_remove_tokens(state: &AppState, session_id: &str) -> Result<Value, Stri
     let mut hosts = state
         .oauth_hosts
         .lock()
-        .map_err(|_| "OAuth 状态不可用".to_string())?;
+        .map_err(|_| "error.oauth.state_unavailable".to_string())?;
     let host = oauth_host(&mut hosts, &extension)?;
     host.revoke(state.secret_store.as_ref())?;
     Ok(Value::Null)
@@ -828,7 +828,7 @@ fn handle_host_call(
             .first()
             .and_then(|value| value.get("primaryTitle"))
             .and_then(|value| value.as_str())
-            .unwrap_or("确认");
+            .unwrap_or("");
         let primary_style = args
             .first()
             .and_then(|value| value.get("primaryStyle"))
@@ -838,7 +838,7 @@ fn handle_host_call(
             .first()
             .and_then(|value| value.get("dismissTitle"))
             .and_then(|value| value.as_str())
-            .unwrap_or("取消");
+            .unwrap_or("");
         if let Ok(mut map) = pending_confirms().lock() {
             map.insert((session_id.to_string(), call_id), ());
         }

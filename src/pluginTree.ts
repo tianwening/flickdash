@@ -1,3 +1,4 @@
+import { isMessageKey, t, type MessageVars } from "./i18n.ts";
 import type { RenderNode, RenderTree, RenderValue } from "./types";
 import type { ActionSource } from "./pluginActions";
 
@@ -227,7 +228,7 @@ const ICON_GLYPHS: Record<string, string> = {
 
 //! The label of one field, which is what a validation message names.
 export function fieldLabel(field: RenderNode): string {
-  return textProp(field, "title") || textProp(field, "label") || textProp(field, "id") || "此项";
+  return textProp(field, "title") || textProp(field, "label") || textProp(field, "id") || t("plugin.form.defaultField");
 }
 
 //! A field the runtime refuses, with the reason it shows.
@@ -279,26 +280,45 @@ export function fieldProblem(field: RenderNode, value: RenderValue): string | nu
   const required = field.props["required"] === true;
   const empty = isEmptyValue(field.type, value);
   // A checkbox says what it needs in its own words: "必填" reads as a text field.
-  if (required && field.type === "Form.Checkbox" && value !== true) return "请勾选此项";
-  if (required && empty) return "此项为必填";
+  if (required && field.type === "Form.Checkbox" && value !== true) return t("plugin.form.checkRequired");
+  if (required && empty) return t("plugin.form.required");
   if (empty) return null;
 
   if (TEXT_FIELD.has(field.type)) {
     const text = String(value);
     const min = numberProp(field, "minLength");
     const max = numberProp(field, "maxLength");
-    if (min !== null && text.length < min) return `至少需要 ${min} 个字符`;
-    if (max !== null && text.length > max) return `不能超过 ${max} 个字符`;
+    if (min !== null && text.length < min) return t("plugin.form.minLength", { min });
+    if (max !== null && text.length > max) return t("plugin.form.maxLength", { max });
   }
 
   const allowed = optionValues(field);
   if ((field.type === "Form.Dropdown" || field.type === "Form.TagPicker") && allowed.length > 0) {
     // A value the plugin never offered is not one the user could have picked.
     for (const entry of Array.isArray(value) ? value : [value]) {
-      if (typeof entry !== "string" || !allowed.includes(entry)) return "请从列表中选择";
+      if (typeof entry !== "string" || !allowed.includes(entry)) return t("plugin.form.selectFromList");
     }
   }
   return null;
+}
+
+/**
+ * Renders a text the plugin runtime wrote.
+ *
+ * The runtime names its own wording with stable keys so the panel can show
+ * it in the language in effect. A plugin that writes a sentence of its own
+ * is passed through unchanged, because a sentence is not a key.
+ */
+export function translatePluginText(text: string, field?: RenderNode): string {
+  if (!text || !isMessageKey(text)) return text;
+  const vars: MessageVars = {};
+  if (field) {
+    const min = numberProp(field, "minLength");
+    if (min !== null) vars.min = min;
+    const max = numberProp(field, "maxLength");
+    if (max !== null) vars.max = max;
+  }
+  return t(text, vars);
 }
 
 function numberProp(field: RenderNode, prop: string): number | null {

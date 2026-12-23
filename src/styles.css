@@ -570,7 +570,7 @@ input {
 
 .settings {
   display: grid;
-  grid-template-columns: 176px 1fr;
+  grid-template-columns: 204px 1fr;
   flex: 1;
   height: 100%;
   min-height: 0;
@@ -579,30 +579,76 @@ input {
 .settings-nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--space-3) var(--space-2);
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-2) var(--space-2);
   border-right: 1px solid var(--border);
   background: var(--bg-sunken);
-  overflow-y: auto;
+  min-height: 0;
 }
 
-.settings-nav-title {
-  padding: var(--space-1) 10px 10px;
+.settings-nav-search {
+  padding: 0 2px;
+}
+
+.nav-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
   font-size: var(--font-sm);
-  font-weight: 650;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.nav-search-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.settings-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 2px;
+}
+
+.settings-nav-empty {
+  padding: 12px 8px;
+  font-size: var(--font-sm);
   color: var(--text-faint);
-  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.nav-group-title {
+  padding: 2px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-faint);
+  letter-spacing: 0.04em;
 }
 
 .nav-item {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
-  padding: 7px 10px;
+  padding: 6px 8px;
   text-align: left;
   cursor: pointer;
 }
@@ -614,19 +660,23 @@ input {
 .nav-item.active {
   background: var(--accent-soft);
   color: var(--accent);
+  font-weight: 500;
+}
+
+.nav-icon {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
+.nav-item.active .nav-icon {
+  color: var(--accent);
 }
 
 .nav-label {
   font-size: var(--font-md);
-}
-
-.nav-hint {
-  font-size: var(--font-xs);
-  color: var(--text-faint);
-}
-
-.nav-item.active .nav-hint {
-  color: var(--accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .nav-close {
@@ -665,16 +715,32 @@ input {
 
 .settings-header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  padding-bottom: 10px;
+  padding-bottom: 12px;
+  margin-bottom: var(--space-3);
   border-bottom: 1px solid var(--border);
+}
+
+.settings-header-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
 }
 
 .settings-header h1 {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 650;
+}
+
+.settings-header-hint {
+  font-size: var(--font-sm);
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .settings-platform {
@@ -683,23 +749,44 @@ input {
 }
 
 .settings-section {
-  padding: var(--space-4) 0 6px;
+  padding: 12px 14px 8px;
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
 }
 
 .settings-section h2 {
   margin: 0 0 10px;
   font-size: var(--font-sm);
-  font-weight: 600;
+  font-weight: 650;
   color: var(--text-faint);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.03em;
 }
 
 .settings-row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin-bottom: 10px;
-  min-height: 28px;
+  padding: 5px 0;
+  margin-bottom: 4px;
+  min-height: 30px;
+}
+
+.settings-section > .settings-row + .settings-row {
+  border-top: 1px solid var(--border);
+  padding-top: 9px;
+}
+
+.settings-list li {
+  transition: background-color 100ms ease;
+  border-radius: var(--radius-xs);
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.settings-list li:hover {
+  background: var(--bg-sunken);
 }
 
 .local-tools fieldset {

@@ -29,13 +29,27 @@ function loadTsx(relativePath, localMocks = {}) {
 }
 
 const noop = () => {};
+const i18nMock = await import("./i18n.ts");
+i18nMock.setLocale("zh-CN");
 
-const { ClipboardHistory } = loadTsx("./components/ClipboardHistory.tsx");
-const { FileSearch } = loadTsx("./components/FileSearch.tsx");
-const { SnippetsView } = loadTsx("./components/SnippetsView.tsx");
-const { WindowLayoutView } = loadTsx("./components/WindowLayoutView.tsx");
-const { ImportView } = loadTsx("./components/ImportView.tsx");
-const { ConfirmDialog } = loadTsx("./components/ConfirmDialog.tsx");
+const { ClipboardHistory } = loadTsx("./components/ClipboardHistory.tsx", {
+  "../i18n": i18nMock,
+});
+const { FileSearch } = loadTsx("./components/FileSearch.tsx", {
+  "../i18n": i18nMock,
+});
+const { SnippetsView } = loadTsx("./components/SnippetsView.tsx", {
+  "../i18n": i18nMock,
+});
+const { WindowLayoutView } = loadTsx("./components/WindowLayoutView.tsx", {
+  "../i18n": i18nMock,
+});
+const { ImportView } = loadTsx("./components/ImportView.tsx", {
+  "../i18n": i18nMock,
+});
+const { ConfirmDialog } = loadTsx("./components/ConfirmDialog.tsx", {
+  "../i18n": i18nMock,
+});
 
 test("ClipboardHistory renders disabled notice when memoryOnly is false", () => {
   const html = renderToStaticMarkup(

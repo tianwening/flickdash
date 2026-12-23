@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 
 import { raycastImportCommit, raycastImportPreview } from "../../ipc";
+import { useI18n } from "../../i18n";
 import {
   canCommit,
   categoriesOf,
@@ -13,6 +14,7 @@ import {
   type PassphraseState,
 } from "../ImportView";
 
+import { errorMessage } from "../../i18n";
 interface Props {
   /** Refreshes the alias, link and snippet lists after a write. */
   onImported: () => void;
@@ -39,6 +41,7 @@ function fileNameOf(path: string): string {
 const ONBOARDING_SKIP_KEY = "flickdash.raycastMigrationSkipped";
 
 export function ImportPage({ onImported, notify }: Props) {
+  const { t } = useI18n();
   const [skippedOnboarding, setSkippedOnboarding] = useState<boolean>(() => {
     try {
       return globalThis.localStorage?.getItem(ONBOARDING_SKIP_KEY) === "1";
@@ -85,7 +88,7 @@ export function ImportPage({ onImported, notify }: Props) {
   const runPreview = useCallback(async () => {
     const target = path.trim();
     if (target === "") {
-      setError("请先输入导出文件的绝对路径");
+      setError(t("settings.import.errorMissingPath"));
       return;
     }
     setBusy(true);
@@ -105,12 +108,16 @@ export function ImportPage({ onImported, notify }: Props) {
       }
     } catch (failure) {
       setPreview(null);
-      setError(String(failure));
-      if (String(failure).includes("密码")) setPassphraseState("refused");
+      setError(errorMessage(failure));
+      // The backend answers with a stable code, so the check is on the code
+      // and not on a translated sentence.
+      if (String(failure).includes("error.import.bad_passphrase")) {
+        setPassphraseState("refused");
+      }
     } finally {
       setBusy(false);
     }
-  }, [forgetPassphrase, path]);
+  }, [forgetPassphrase, path, t]);
 
   const commit = useCallback(async () => {
     const target = path.trim();
@@ -125,23 +132,28 @@ export function ImportPage({ onImported, notify }: Props) {
       setPreview(null);
       if (answer.failed > 0) {
         notify(
-          answer.rolledBack ? "导入失败，已回滚" : "导入失败，回滚未完成",
+          answer.rolledBack
+            ? t("settings.import.rolledBack")
+            : t("settings.import.rollbackIncomplete"),
           answer.rolledBack ? "warning" : "error",
         );
       } else {
-        notify(`已导入 ${answer.created + answer.updated} 项`, "info");
+        notify(
+          t("settings.import.importedCount", { count: answer.created + answer.updated }),
+          "info",
+        );
       }
       // The rows are in the database now, so the lists and the index have to
       // catch up before anything can be searched or run.
       if (answer.created > 0 || answer.updated > 0) onImported();
     } catch (failure) {
-      setError(String(failure));
+      setError(errorMessage(failure));
     } finally {
       // The passphrase has done its job either way.
       forgetPassphrase();
       setBusy(false);
     }
-  }, [busy, forgetPassphrase, notify, onImported, path, policy, preview, selected]);
+  }, [busy, forgetPassphrase, notify, onImported, path, policy, preview, selected, t]);
 
   const toggleCategory = useCallback((category: ImportCategory) => {
     setSelected((current) =>
@@ -155,9 +167,9 @@ export function ImportPage({ onImported, notify }: Props) {
     <>
       {!skippedOnboarding && (
         <section className="settings-section">
-          <h2>一次性迁移（可选）</h2>
+          <h2>{t("settings.import.onboardingHeading")}</h2>
           <p className="settings-hint">
-            如果你是新用户，可以直接使用「扩展商店」，无需从 Raycast 迁移。导入完成后数据只写入 Flickdash 自有表，不保留任何 Raycast 运行时依赖。
+            {t("settings.import.onboardingDesc")}
           </p>
           <button
             type="button"
@@ -170,17 +182,17 @@ export function ImportPage({ onImported, notify }: Props) {
               setSkippedOnboarding(true);
             }}
           >
-            跳过引导
+            {t("settings.import.skipOnboarding")}
           </button>
         </section>
       )}
       <section className="settings-section">
-        <h2>导出文件</h2>
+        <h2>{t("settings.import.fileHeading")}</h2>
         <div className="settings-row">
           <input
             ref={pathField}
-            placeholder="Raycast 单独导出的 JSON 文件的绝对路径"
-            aria-label="导出文件路径"
+            placeholder={t("settings.import.filePlaceholder")}
+            aria-label={t("settings.import.fileAria")}
             value={path}
             onChange={(event) => {
               setPath(event.target.value);
@@ -191,7 +203,7 @@ export function ImportPage({ onImported, notify }: Props) {
           />
         </div>
         <p className="settings-hint">
-          先在 Raycast 中单独导出 Snippets 或 Quicklinks（公开 JSON，无需密码）。密码只用于加密归档，且在本次导入结束后立即从内存清除。
+          {t("settings.import.fileHint")}
         </p>
       </section>
 

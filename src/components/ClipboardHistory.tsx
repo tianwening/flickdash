@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type { Clip } from "../types";
 
 /**
@@ -14,12 +15,25 @@ import type { Clip } from "../types";
 export const PREVIEW_MAX_CHARS = 64;
 
 /** The badge a pinned row carries. `null` for a row that is not pinned. */
-export const PINNED_BADGE = "置顶";
+export const PINNED_BADGE = t("clipboard.pinnedBadge");
+
+export type ClipboardContentType = "text" | "link" | "code" | "color" | "image";
+export type ClipboardTypeFilter = "all" | ClipboardContentType;
+
+export const CONTENT_TYPE_LABELS: Record<ClipboardTypeFilter, string> = {
+  all: t("clipboard.filter.all"),
+  text: t("clipboard.filter.text"),
+  link: t("clipboard.filter.link"),
+  code: t("clipboard.filter.code"),
+  color: t("clipboard.filter.color"),
+  image: t("clipboard.filter.image"),
+};
 
 export interface ClipRow {
   clip: Clip;
   preview: string;
   pinned: boolean;
+  contentType: ClipboardContentType;
   badge: string | null;
 }
 
@@ -41,6 +55,12 @@ export interface ClipboardHistoryProps {
   /** ⌘⌫ or the row button. */
   onRemove: (clip: Clip) => void;
   onClearUnpinned: () => void;
+  /** Optional active type filter tab. Defaults to `"all"`. */
+  typeFilter?: ClipboardTypeFilter;
+  /** Optional callback to switch type filter tabs. */
+  onTypeFilterChange?: (filter: ClipboardTypeFilter) => void;
+  /** Optional callback to clear all entries, including pinned ones. */
+  onClearAll?: () => void;
 }
 
 /** Entries can arrive without text (an image placeholder in core). */
@@ -58,6 +78,47 @@ function isPinned(clip: Clip): boolean {
   return clip?.pinned === true;
 }
 
+const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const FUNC_COLOR = /^(?:rgb|rgba|hsl|hsla)\(.+\)$/i;
+const CODE_MARKERS = [
+  "fn ",
+  "pub fn ",
+  "let ",
+  "const ",
+  "function ",
+  "class ",
+  "import ",
+  "export ",
+  "def ",
+  "return ",
+  "SELECT ",
+  "FROM ",
+  "=>",
+  "::",
+  "->",
+];
+
+/** Classifies clipboard text into link, color, code, or plain text. */
+export function classifyClipText(text: string): Exclude<ClipboardContentType, "image"> {
+  const trimmed = (typeof text === "string" ? text : "").trim();
+  if (trimmed === "") return "text";
+  if (!/\s/.test(trimmed) && /^https?:\/\//i.test(trimmed)) return "link";
+  if (HEX_COLOR.test(trimmed) || FUNC_COLOR.test(trimmed)) return "color";
+  const hasMultiline = trimmed.includes("\n");
+  const hasMarker = CODE_MARKERS.some((marker) => trimmed.includes(marker));
+  const hasBraces = trimmed.includes("{") && trimmed.includes("}");
+  const hasSemicolon = hasMultiline && trimmed.split("\n").some((line) => line.trimEnd().endsWith(";"));
+  if (hasMarker || (hasMultiline && hasBraces) || hasSemicolon) return "code";
+  return "text";
+}
+
+/** Returns the logical content category of a clipboard entry. */
+export function contentTypeOf(clip: Clip): ClipboardContentType {
+  const extra = clip as { kind?: unknown };
+  if (extra?.kind === "image") return "image";
+  return classifyClipText(textOf(clip));
+}
+
 /**
  * The label of an entry that carries no text.
  *
@@ -69,8 +130,10 @@ function isPinned(clip: Clip): boolean {
 function placeholderLabel(clip: Clip): string {
   const extra = clip as { kind?: unknown; byteSize?: unknown; byte_size?: unknown };
   const size = Number(extra.byteSize ?? extra.byte_size ?? NaN);
-  if (extra.kind !== "image") return "（无文本内容）";
-  return Number.isFinite(size) && size > 0 ? `图片占位 · ${size} B` : "图片占位";
+  if (extra.kind !== "image") return t("clipboard.noText");
+  return Number.isFinite(size) && size > 0
+    ? t("clipboard.imageSize", { size })
+    : t("clipboard.imagePlaceholder");
 }
 
 /** Characters that would break the single-line row or stay invisible. */
@@ -143,16 +206,22 @@ function withoutDuplicates(clips: Clip[]): Clip[] {
  * kept: core already sorts by pinned and last use, so re-sorting here would
  * only fight the backend. The partition is stable, never a re-order.
  */
-export function filterClips(clips: Clip[], query: string): Clip[] {
+export function filterClips(
+  clips: Clip[],
+  query: string,
+  typeFilter: ClipboardTypeFilter = "all",
+): Clip[] {
   const all = Array.isArray(clips)
     ? clips.filter((clip) => clip !== null && clip !== undefined)
     : [];
   const unique = withoutDuplicates(all);
+  const byType =
+    typeFilter === "all" ? unique : unique.filter((clip) => contentTypeOf(clip) === typeFilter);
   const needle = (typeof query === "string" ? query : "").toLowerCase();
   const matched =
     needle === ""
-      ? unique
-      : unique.filter((clip) => {
+      ? byType
+      : byType.filter((clip) => {
           const text = textOf(clip).toLowerCase();
           if (text.includes(needle)) return true;
           return previewOf(textOf(clip), PREVIEW_MAX_CHARS).toLowerCase().includes(needle);
@@ -164,13 +233,18 @@ export function filterClips(clips: Clip[], query: string): Clip[] {
 }
 
 /** The rows to render: the filtered entries plus their preview and badge. */
-export function clipRows(clips: Clip[], query: string): ClipRow[] {
-  return filterClips(clips, query).map((clip) => {
+export function clipRows(
+  clips: Clip[],
+  query: string,
+  typeFilter: ClipboardTypeFilter = "all",
+): ClipRow[] {
+  return filterClips(clips, query, typeFilter).map((clip) => {
     const pinned = isPinned(clip);
     return {
       clip,
       preview: previewOf(textOf(clip), PREVIEW_MAX_CHARS),
       pinned,
+      contentType: contentTypeOf(clip),
       badge: pinned ? PINNED_BADGE : null,
     };
   });
@@ -222,7 +296,7 @@ function ClipHistoryRow(props: {
         <span className="row-title">
           {row.preview === "" ? placeholderLabel(row.clip) : row.preview}
         </span>
-        {selected ? <span className="row-subtitle">Enter 恢复 · ⌘P 置顶 · ⌘⌫ 移除</span> : null}
+        {selected ? <span className="row-subtitle">{t("clipboard.rowHint")}</span> : null}
       </div>
       {row.badge ? <span className="row-kind">{row.badge}</span> : null}
       <span className="row-action">
@@ -230,13 +304,13 @@ function ClipHistoryRow(props: {
           className="button ghost"
           type="button"
           disabled={busy}
-          aria-label="恢复到内存剪贴板"
+          aria-label={t("clipboard.restoreAria")}
           onClick={(event) => {
             event.stopPropagation();
             onRun(row.clip, index);
           }}
         >
-          恢复
+          {t("clipboard.restore")}
         </button>
         <button
           className="button ghost"
@@ -247,7 +321,7 @@ function ClipHistoryRow(props: {
             onTogglePin(row.clip);
           }}
         >
-          {row.pinned ? "取消置顶" : "置顶"}
+          {row.pinned ? t("clipboard.unpin") : t("clipboard.pin")}
         </button>
         <button
           className="button ghost"
@@ -258,7 +332,7 @@ function ClipHistoryRow(props: {
             onRemove(row.clip);
           }}
         >
-          移除
+          {t("clipboard.remove")}
         </button>
       </span>
     </li>
@@ -285,6 +359,9 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
     onTogglePin,
     onRemove,
     onClearUnpinned,
+    typeFilter = "all",
+    onTypeFilterChange,
+    onClearAll,
   } = props;
   const running = busy === true;
 
@@ -292,32 +369,65 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
     return (
       <section className="clip-history" aria-busy={false}>
         <div className="empty">
-          <div className="empty-title">剪贴板历史已停用</div>
-          <div className="empty-hint">仅在内存剪贴板模式下记录，未读取系统剪贴板。</div>
+          <div className="empty-title">{t("clipboard.disabledTitle")}</div>
+          <div className="empty-hint">{t("clipboard.disabledHint")}</div>
         </div>
       </section>
     );
   }
 
-  const rows = clipRows(clips, query);
+  const rows = clipRows(clips, query, typeFilter);
   const active = clampSelection(selected, rows.length);
-  const filtered = typeof query === "string" && query !== "";
+  const filtered = (typeof query === "string" && query !== "") || typeFilter !== "all";
   const unpinned = (Array.isArray(clips) ? clips : []).filter((clip) => !isPinned(clip)).length;
+  const totalCount = Array.isArray(clips) ? clips.length : 0;
 
   return (
     <section className="clip-history" aria-busy={running}>
+      {onTypeFilterChange ? (
+        <div className="settings-row" role="tablist" aria-label={t("clipboard.filterAria")}>
+          {(["all", "text", "link", "code", "color", "image"] as ClipboardTypeFilter[]).map(
+            (tab) => (
+              <button
+                key={tab}
+                className={typeFilter === tab ? "button primary" : "button ghost"}
+                type="button"
+                role="tab"
+                aria-selected={typeFilter === tab}
+                disabled={running}
+                onClick={() => onTypeFilterChange(tab)}
+              >
+                {CONTENT_TYPE_LABELS[tab]}
+              </button>
+            ),
+          )}
+        </div>
+      ) : null}
       <div className="settings-row">
         <span className="settings-hint">
-          共 {rows.length} 条{filtered ? "（已筛选）" : ""}
+          {t("clipboard.count", { count: rows.length })}
+          {filtered ? t("clipboard.filteredSuffix") : ""}
         </span>
-        <button
-          className="button"
-          type="button"
-          disabled={running || unpinned === 0}
-          onClick={onClearUnpinned}
-        >
-          清空未置顶
-        </button>
+        <span>
+          <button
+            className="button"
+            type="button"
+            disabled={running || unpinned === 0}
+            onClick={onClearUnpinned}
+          >
+            {t("clipboard.clearUnpinned")}
+          </button>
+          {onClearAll ? (
+            <button
+              className="button ghost"
+              type="button"
+              disabled={running || totalCount === 0}
+              onClick={onClearAll}
+            >
+              {t("clipboard.clearAll")}
+            </button>
+          ) : null}
+        </span>
       </div>
 
       {error ? (
@@ -328,18 +438,20 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
 
       {rows.length === 0 ? (
         <div className="empty">
-          <div className="empty-title">{filtered ? "没有匹配的剪贴板内容" : "剪贴板历史为空"}</div>
+          <div className="empty-title">
+            {filtered ? t("clipboard.emptyFiltered") : t("clipboard.empty")}
+          </div>
           <div className="empty-hint">
             {filtered
-              ? "换个关键词，或按 Esc 返回启动器"
-              : "记录内容后在此筛选，Enter 恢复到内存剪贴板"}
+              ? t("clipboard.emptyFilteredHint")
+              : t("clipboard.emptyHint")}
           </div>
         </div>
       ) : (
         <ul
           className={running ? "results stale" : "results"}
           role="listbox"
-          aria-label="剪贴板历史"
+          aria-label={t("clipboard.listAria")}
         >
           {rows.map((row, index) => (
             <ClipHistoryRow

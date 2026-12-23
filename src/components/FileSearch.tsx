@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 //! The file search page of the launcher.
 //!
 //! The page is presentational: it never touches the file system, never builds
@@ -48,120 +49,120 @@ const ELLIPSIS = "…";
 /** The kind of an entry, by extension. Kept conservative: an extension that
  * is not listed here is a plain file, never a guess. */
 const KIND_BY_EXTENSION: Record<string, string> = {
-  txt: "文本",
-  md: "文本",
-  markdown: "文本",
-  log: "文本",
-  csv: "文本",
-  tsv: "文本",
-  rtf: "文本",
-  json: "文本",
-  jsonc: "文本",
-  yaml: "文本",
-  yml: "文本",
-  toml: "文本",
-  ini: "文本",
-  conf: "文本",
-  cfg: "文本",
-  xml: "文本",
-  png: "图片",
-  jpg: "图片",
-  jpeg: "图片",
-  gif: "图片",
-  webp: "图片",
-  heic: "图片",
-  heif: "图片",
-  avif: "图片",
-  bmp: "图片",
-  tiff: "图片",
-  svg: "图片",
-  ico: "图片",
-  mp3: "音频",
-  wav: "音频",
-  flac: "音频",
-  aac: "音频",
-  m4a: "音频",
-  ogg: "音频",
-  opus: "音频",
-  aiff: "音频",
-  wma: "音频",
-  mp4: "视频",
-  mov: "视频",
-  mkv: "视频",
-  avi: "视频",
-  webm: "视频",
-  m4v: "视频",
-  wmv: "视频",
-  flv: "视频",
-  zip: "压缩包",
-  tar: "压缩包",
-  gz: "压缩包",
-  tgz: "压缩包",
-  bz2: "压缩包",
-  xz: "压缩包",
-  zst: "压缩包",
-  "7z": "压缩包",
-  rar: "压缩包",
-  dmg: "镜像",
-  iso: "镜像",
-  img: "镜像",
-  pdf: "文档",
-  doc: "文档",
-  docx: "文档",
-  xls: "文档",
-  xlsx: "文档",
-  ppt: "文档",
-  pptx: "文档",
-  pages: "文档",
-  numbers: "文档",
-  key: "文档",
-  epub: "文档",
-  rs: "代码",
-  ts: "代码",
-  tsx: "代码",
-  js: "代码",
-  jsx: "代码",
-  mjs: "代码",
-  cjs: "代码",
-  py: "代码",
-  rb: "代码",
-  go: "代码",
-  java: "代码",
-  kt: "代码",
-  kts: "代码",
-  c: "代码",
-  h: "代码",
-  cc: "代码",
-  cpp: "代码",
-  hpp: "代码",
-  cs: "代码",
-  swift: "代码",
-  m: "代码",
-  mm: "代码",
-  sh: "代码",
-  bash: "代码",
-  zsh: "代码",
-  fish: "代码",
-  ps1: "代码",
-  bat: "代码",
-  cmd: "代码",
-  lua: "代码",
-  php: "代码",
-  sql: "代码",
-  vue: "代码",
-  svelte: "代码",
-  html: "代码",
-  css: "代码",
-  scss: "代码",
-  ttf: "字体",
-  otf: "字体",
-  woff: "字体",
-  woff2: "字体",
-  exe: "可执行",
-  msi: "可执行",
-  apk: "可执行",
-  deb: "可执行",
-  rpm: "可执行",
+  txt: t("files.kind.text"),
+  md: t("files.kind.text"),
+  markdown: t("files.kind.text"),
+  log: t("files.kind.text"),
+  csv: t("files.kind.text"),
+  tsv: t("files.kind.text"),
+  rtf: t("files.kind.text"),
+  json: t("files.kind.text"),
+  jsonc: t("files.kind.text"),
+  yaml: t("files.kind.text"),
+  yml: t("files.kind.text"),
+  toml: t("files.kind.text"),
+  ini: t("files.kind.text"),
+  conf: t("files.kind.text"),
+  cfg: t("files.kind.text"),
+  xml: t("files.kind.text"),
+  png: t("files.kind.image"),
+  jpg: t("files.kind.image"),
+  jpeg: t("files.kind.image"),
+  gif: t("files.kind.image"),
+  webp: t("files.kind.image"),
+  heic: t("files.kind.image"),
+  heif: t("files.kind.image"),
+  avif: t("files.kind.image"),
+  bmp: t("files.kind.image"),
+  tiff: t("files.kind.image"),
+  svg: t("files.kind.image"),
+  ico: t("files.kind.image"),
+  mp3: t("files.kind.audio"),
+  wav: t("files.kind.audio"),
+  flac: t("files.kind.audio"),
+  aac: t("files.kind.audio"),
+  m4a: t("files.kind.audio"),
+  ogg: t("files.kind.audio"),
+  opus: t("files.kind.audio"),
+  aiff: t("files.kind.audio"),
+  wma: t("files.kind.audio"),
+  mp4: t("files.kind.video"),
+  mov: t("files.kind.video"),
+  mkv: t("files.kind.video"),
+  avi: t("files.kind.video"),
+  webm: t("files.kind.video"),
+  m4v: t("files.kind.video"),
+  wmv: t("files.kind.video"),
+  flv: t("files.kind.video"),
+  zip: t("files.kind.archive"),
+  tar: t("files.kind.archive"),
+  gz: t("files.kind.archive"),
+  tgz: t("files.kind.archive"),
+  bz2: t("files.kind.archive"),
+  xz: t("files.kind.archive"),
+  zst: t("files.kind.archive"),
+  "7z": t("files.kind.archive"),
+  rar: t("files.kind.archive"),
+  dmg: t("files.kind.diskImage"),
+  iso: t("files.kind.diskImage"),
+  img: t("files.kind.diskImage"),
+  pdf: t("files.kind.document"),
+  doc: t("files.kind.document"),
+  docx: t("files.kind.document"),
+  xls: t("files.kind.document"),
+  xlsx: t("files.kind.document"),
+  ppt: t("files.kind.document"),
+  pptx: t("files.kind.document"),
+  pages: t("files.kind.document"),
+  numbers: t("files.kind.document"),
+  key: t("files.kind.document"),
+  epub: t("files.kind.document"),
+  rs: t("files.kind.code"),
+  ts: t("files.kind.code"),
+  tsx: t("files.kind.code"),
+  js: t("files.kind.code"),
+  jsx: t("files.kind.code"),
+  mjs: t("files.kind.code"),
+  cjs: t("files.kind.code"),
+  py: t("files.kind.code"),
+  rb: t("files.kind.code"),
+  go: t("files.kind.code"),
+  java: t("files.kind.code"),
+  kt: t("files.kind.code"),
+  kts: t("files.kind.code"),
+  c: t("files.kind.code"),
+  h: t("files.kind.code"),
+  cc: t("files.kind.code"),
+  cpp: t("files.kind.code"),
+  hpp: t("files.kind.code"),
+  cs: t("files.kind.code"),
+  swift: t("files.kind.code"),
+  m: t("files.kind.code"),
+  mm: t("files.kind.code"),
+  sh: t("files.kind.code"),
+  bash: t("files.kind.code"),
+  zsh: t("files.kind.code"),
+  fish: t("files.kind.code"),
+  ps1: t("files.kind.code"),
+  bat: t("files.kind.code"),
+  cmd: t("files.kind.code"),
+  lua: t("files.kind.code"),
+  php: t("files.kind.code"),
+  sql: t("files.kind.code"),
+  vue: t("files.kind.code"),
+  svelte: t("files.kind.code"),
+  html: t("files.kind.code"),
+  css: t("files.kind.code"),
+  scss: t("files.kind.code"),
+  ttf: t("files.kind.font"),
+  otf: t("files.kind.font"),
+  woff: t("files.kind.font"),
+  woff2: t("files.kind.font"),
+  exe: t("files.kind.executable"),
+  msi: t("files.kind.executable"),
+  apk: t("files.kind.executable"),
+  deb: t("files.kind.executable"),
+  rpm: t("files.kind.executable"),
 };
 
 /** The separator a path uses. Windows style wins when the path has no forward
@@ -229,9 +230,9 @@ export function extensionOf(name: string): string {
 //! by the extension alone, and an extension that is not known says "file"
 //! rather than guessing.
 export function kindLabel(row: FileRow): string {
-  if (!row) return "文件";
-  if (row.isDir) return "目录";
-  return KIND_BY_EXTENSION[extensionOf(nameOf(row))] ?? "文件";
+  if (!row) return t("files.kind.file");
+  if (row.isDir) return t("files.kind.dir");
+  return KIND_BY_EXTENSION[extensionOf(nameOf(row))] ?? t("files.kind.file");
 }
 
 //! The paths of the rows whose name is not unique in the list.
@@ -485,30 +486,32 @@ export function FileSearch({
     <section className="file-search">
       {indexed <= 0 ? (
         <div className="empty">
-          <div className="empty-title">未注入文件清单</div>
+          <div className="empty-title">{t("files.empty.notIndexedTitle")}</div>
           <div className="empty-hint">
-            设置 FLICKDASH_FILE_LISTINGS 后重启。只搜索注入的清单，不扫描本机目录。
+            {t("files.empty.notIndexedHint")}
           </div>
         </div>
       ) : error ? (
         <div className="empty">
-          <div className="empty-title">文件搜索失败</div>
+          <div className="empty-title">{t("files.error.title")}</div>
           <div className="empty-hint" role="alert">
             {error}
           </div>
         </div>
       ) : visible.length === 0 ? (
         <div className="empty">
-          <div className="empty-title">{loading ? "搜索中…" : "没有匹配的文件"}</div>
+          <div className="empty-title">
+            {loading ? t("files.empty.searching") : t("files.empty.noResults")}
+          </div>
           <div className="empty-hint">
-            {loading ? "正在匹配注入的清单" : "换个关键词，或检查清单里是否有这个文件"}
+            {loading ? t("files.empty.searchingHint") : t("files.empty.noResultsHint")}
           </div>
         </div>
       ) : (
         <ul
           className={`results${loading ? " stale" : ""}`}
           data-request-id={requestId}
-          aria-label="文件搜索结果"
+          aria-label={t("files.listAria")}
         >
           {visible.map((row, index) => {
             const subtitle = rowSubtitle(row, ambiguous.has(row.path));
@@ -542,7 +545,7 @@ export function FileSearch({
       )}
 
       {refused > 0 ? (
-        <div className="empty-hint">已忽略 {refused} 个非法条目</div>
+        <div className="empty-hint">{t("files.refusedCount", { count: refused })}</div>
       ) : null}
 
       {current ? (

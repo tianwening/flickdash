@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import type { LinkView } from "../../types";
 import { EditorButtons, EntryActions } from "./Controls";
 
@@ -26,21 +27,22 @@ export function LinksPage({
   editLink,
   dropLink,
 }: Props) {
+  const { t } = useI18n();
   return (
     <section className="settings-section">
-      <h2>{editingLink ? "编辑快捷链接" : "添加快捷链接"}</h2>
+      <h2>{editingLink ? t("settings.links.editHeading") : t("settings.links.addHeading")}</h2>
       <div className="settings-row">
         <input
           value={linkTitle}
           onChange={(event) => setLinkTitle(event.target.value)}
-          aria-label="链接标题"
-          placeholder="标题，例如 文档"
+          aria-label={t("settings.links.titleAria")}
+          placeholder={t("settings.links.titlePlaceholder")}
         />
         <input
           value={linkTarget}
           onChange={(event) => setLinkTarget(event.target.value)}
-          aria-label="链接地址"
-          placeholder="地址，例如 https://example.com"
+          aria-label={t("settings.links.targetAria")}
+          placeholder={t("settings.links.targetPlaceholder")}
         />
         <EditorButtons
           editing={editingLink !== null}
@@ -49,9 +51,9 @@ export function LinksPage({
           onCancel={() => editLink(null)}
         />
       </div>
-      <p className="settings-note">只接受 http:// 与 https:// 链接，保存和执行前都会校验。</p>
+      <p className="settings-note">{t("settings.links.note")}</p>
       {links.length === 0 ? (
-        <div className="settings-empty">还没有快捷链接</div>
+        <div className="settings-empty">{t("settings.links.empty")}</div>
       ) : (
         <ul className="settings-list">
           {links.map((entry) => (
@@ -59,7 +61,9 @@ export function LinksPage({
               <span className="list-main">
                 <span className="list-title">{entry.title}</span>
                 <span className={entry.valid ? "list-sub" : "list-sub missing"}>
-                  {entry.valid ? entry.target : `${entry.target} · ${entry.error ?? "地址无效"}`}
+                  {entry.valid
+                    ? entry.target
+                    : `${entry.target} · ${entry.error ?? t("settings.links.invalidUrl")}`}
                 </span>
               </span>
               <EntryActions onEdit={() => editLink(entry)} onRemove={() => dropLink(entry)} />

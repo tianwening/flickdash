@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 
+import { useI18n } from "../i18n";
 import type { ConfirmRequest } from "../types";
 
 interface ConfirmDialogProps {
@@ -8,6 +9,7 @@ interface ConfirmDialogProps {
 }
 
 export function ConfirmDialog({ request, onReply }: ConfirmDialogProps) {
+  const { t } = useI18n();
   useEffect(() => {
     if (!request) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -39,14 +41,14 @@ export function ConfirmDialog({ request, onReply }: ConfirmDialogProps) {
             className="confirm-btn confirm-btn-dismiss"
             onClick={() => onReply(false)}
           >
-            {request.dismissTitle || "取消"}
+            {request.dismissTitle || t("common.cancel")}
           </button>
           <button
             type="button"
             className={`confirm-btn ${destructive ? "confirm-btn-destructive" : "confirm-btn-primary"}`}
             onClick={() => onReply(true)}
           >
-            {request.primaryTitle || "确认"}
+            {request.primaryTitle || t("common.confirm")}
           </button>
         </div>
       </div>

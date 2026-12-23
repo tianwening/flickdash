@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 //! The Raycast import view: preview, confirm, report.
 //!
 //! The component is a pure function of its props. It never calls `invoke`, it
@@ -108,21 +109,21 @@ export interface ImportReport {
 
 /** The categories in the order they are offered. */
 export const CATEGORIES: { id: ImportCategory; label: string; hint: string }[] = [
-  { id: "snippets", label: "文本片段", hint: "名称、触发词、正文与占位符" },
-  { id: "quicklinks", label: "快捷链接", hint: "只接受 http / https 地址" },
-  { id: "aliases", label: "应用别名", hint: "只有唯一匹配的命令会自动导入" },
+  { id: "snippets", label: t("import.cat.snippets.label"), hint: t("import.cat.snippets.hint") },
+  { id: "quicklinks", label: t("import.cat.quicklinks.label"), hint: t("import.cat.quicklinks.hint") },
+  { id: "aliases", label: t("import.cat.aliases.label"), hint: t("import.cat.aliases.hint") },
 ];
 
 /** The conflict policies in the order they are offered. */
 export const POLICIES: { id: ConflictPolicy; label: string; hint: string }[] = [
-  { id: "skip", label: "跳过", hint: "保留本机已有的记录" },
-  { id: "rename", label: "重命名", hint: "用一个未占用的名称导入" },
-  { id: "overwrite", label: "覆盖", hint: "替换本机已有的记录，可回滚" },
+  { id: "skip", label: t("import.policy.skip.label"), hint: t("import.policy.skip.hint") },
+  { id: "rename", label: t("import.policy.rename.label"), hint: t("import.policy.rename.hint") },
+  { id: "overwrite", label: t("import.policy.overwrite.label"), hint: t("import.policy.overwrite.hint") },
 ];
 
 /** The privacy notice above the confirm button. */
 export const PRIVACY_NOTE =
-  "导入只读写本机 SQLite：文件内容、密码和剪贴板都不会上传，也不会写入日志或搜索历史。报告只记录触发词、标题和别名，不记录正文与地址。";
+  t("import.privacyNote");
 
 /** The status of the password field. The value itself is never a prop. */
 export type PassphraseState = "empty" | "entered" | "refused";
@@ -160,28 +161,28 @@ export interface ImportViewProps {
 
 /** The label of a status. */
 const STATUS_LABELS: Record<ImportItemStatus, string> = {
-  new: "新增",
-  duplicate: "已存在",
-  conflict: "冲突",
-  partial: "部分支持",
-  unsupported: "不支持",
-  pending: "待确认",
+  new: t("import.status.new"),
+  duplicate: t("import.status.duplicate"),
+  conflict: t("import.status.conflict"),
+  partial: t("import.status.partial"),
+  unsupported: t("import.status.unsupported"),
+  pending: t("import.status.pending"),
 };
 
 const OUTCOME_LABELS: Record<ReportOutcome, string> = {
-  created: "已新增",
-  updated: "已覆盖",
-  skipped: "已跳过",
-  failed: "失败",
+  created: t("import.outcome.created"),
+  updated: t("import.outcome.updated"),
+  skipped: t("import.outcome.skipped"),
+  failed: t("import.outcome.failed"),
 };
 
 /** The format name the view shows. */
 const FORMAT_LABELS: Record<string, string> = {
-  raycastSnippets: "Raycast Snippets（公开 JSON）",
-  raycastQuicklinks: "Raycast Quicklinks（公开 JSON）",
-  raycastAliases: "别名列表",
-  combined: "混合导出",
-  encryptedArchive: "加密 .rayconfig 归档",
+  raycastSnippets: t("import.format.raycastSnippets"),
+  raycastQuicklinks: t("import.format.raycastQuicklinks"),
+  raycastAliases: t("import.format.raycastAliases"),
+  combined: t("import.format.combined"),
+  encryptedArchive: t("import.format.encryptedArchive"),
 };
 
 function isCategory(value: unknown): value is ImportCategory {
@@ -418,7 +419,7 @@ export function sourceLabel(sourceName: unknown): string {
   const value = typeof sourceName === "string" ? sourceName : "";
   const parts = value.split(/[\\/]/);
   const name = parts[parts.length - 1] ?? "";
-  return name.trim() || "（未选择文件）";
+  return name.trim() || t("import.noFile");
 }
 
 export function ImportView(props: ImportViewProps) {
@@ -461,31 +462,31 @@ export function ImportView(props: ImportViewProps) {
 
   return (
     <section className="settings-section local-tools">
-      <h2>Raycast 数据导入</h2>
+      <h2>{t("import.heading")}</h2>
 
       <div className="settings-row">
-        <span className="settings-label">导出文件</span>
+        <span className="settings-label">{t("import.exportFile")}</span>
         <span className="list-title">{sourceLabel(sourceName)}</span>
         <button type="button" className="button" onClick={() => onPickFile()} disabled={busy}>
-          选择文件
+          {t("import.pickFile")}
         </button>
         <button
           type="button"
           className="button"
           onClick={() => onPreview()}
-          disabled={busy || sourceLabel(sourceName) === "（未选择文件）"}
+          disabled={busy || sourceLabel(sourceName) === t("import.noFile")}
         >
-          {busy ? "解析中…" : "解析预览"}
+          {busy ? t("import.parsing") : t("import.parsePreview")}
         </button>
       </div>
 
       <p className="settings-note">
-        请先在 Raycast 中单独导出 Snippets 或 Quicklinks（公开 JSON，不需要密码）。预览不会写入数据库，确认后才导入。
+        {t("import.guideHint")}
       </p>
 
       {encrypted ? (
         <div className="settings-error" role="alert">
-          这是加密的 .rayconfig 归档。解密结构尚未验证，本次不支持导入，原文件未被改动。请改用单独导出的 JSON 文件。
+          {t("import.encryptedNotice")}
         </div>
       ) : null}
 
@@ -498,37 +499,36 @@ export function ImportView(props: ImportViewProps) {
       {/* The password field is uncontrolled on purpose: the value is never a
           prop, never rendered back, and never logged. */}
       <div className="settings-row">
-        <span className="settings-label">归档密码</span>
+        <span className="settings-label">{t("import.passphraseLabel")}</span>
         <input
           type="password"
           name="raycast-import-passphrase"
           autoComplete="off"
-          aria-label="归档密码"
-          placeholder="可选，仅用于加密归档"
+          aria-label={t("import.passphraseAria")}
+          placeholder={t("import.passphrasePlaceholder")}
           onChange={(event) => onPassphraseChange(event.target.value)}
         />
         <span className="settings-note">
           {passphraseState === "entered"
-            ? "已输入，仅在本次导入的内存中传递"
+            ? t("import.passphraseEntered")
             : passphraseState === "refused"
-              ? "密码错误或已失效，请重新输入"
-              : "不会写入日志、数据库或返回值"}
+              ? t("import.passphraseRefused")
+              : t("import.passphraseHint")}
         </span>
       </div>
 
       {preview ? (
         <>
           <div className="settings-row">
-            <span className="settings-label">格式</span>
+            <span className="settings-label">{t("import.formatLabel")}</span>
             <span className="list-sub">{FORMAT_LABELS[preview.format] ?? preview.format}</span>
             <span className="list-sub">
-              共 {summary.total} 条 · 可导入 {summary.importable} · 已存在 {summary.duplicates} · 冲突{" "}
-              {summary.conflicts} · 不支持 {summary.unsupported}
-              {summary.pending > 0 ? ` · 待确认 ${summary.pending}` : ""}
+              {t("import.summaryStats", { total: summary.total, importable: summary.importable, duplicates: summary.duplicates, conflicts: summary.conflicts, unsupported: summary.unsupported })}
+              {summary.pending > 0 ? t("import.summaryPending", { count: summary.pending }) : ""}
             </span>
           </div>
 
-          <h2>类别</h2>
+          <h2>{t("import.categoriesHeading")}</h2>
           {CATEGORIES.map((category) => {
             const counts = summary.categories.find((row) => row.category === category.id);
             const ticked = activeCategories.includes(category.id);
@@ -539,7 +539,7 @@ export function ImportView(props: ImportViewProps) {
                   className={ticked ? "switch on" : "switch"}
                   role="switch"
                   aria-checked={ticked}
-                  aria-label={`${category.label}导入开关`}
+                  aria-label={t("import.categoryToggleAria", { label: category.label })}
                   onClick={() => onToggleCategory(category.id)}
                   disabled={busy}
                 >
@@ -551,14 +551,14 @@ export function ImportView(props: ImportViewProps) {
                 </span>
                 <span className="list-sub">
                   {counts
-                    ? `${counts.total} 条 · 可导入 ${counts.importable} · 冲突 ${counts.conflicts}`
-                    : "本次没有该类别"}
+                    ? t("import.categoryStats", { total: counts.total, importable: counts.importable, conflicts: counts.conflicts })
+                    : t("import.categoryEmpty")}
                 </span>
               </div>
             );
           })}
 
-          <h2>冲突处理</h2>
+          <h2>{t("import.policyHeading")}</h2>
           <div className="settings-row">
             <div className="segmented">
               {POLICIES.map((entry) => (
@@ -581,7 +581,7 @@ export function ImportView(props: ImportViewProps) {
 
           {summary.pending > 0 ? (
             <>
-              <h2>待确认别名</h2>
+              <h2>{t("import.pendingAliasesHeading")}</h2>
               <ul className="settings-list">
                 {(preview.pendingAliases ?? []).map((entry) => (
                   <li key={entry.alias}>
@@ -593,26 +593,26 @@ export function ImportView(props: ImportViewProps) {
                       {(entry.candidates ?? [])
                         .map((candidate) => candidate.title)
                         .slice(0, 3)
-                        .join(" / ") || "无候选"}
+                        .join(" / ") || t("import.noCandidates")}
                     </span>
                   </li>
                 ))}
               </ul>
               <p className="settings-note">
-                这些别名不会自动导入。请先在「设置 → 应用别名」里手动指定目标。
+                {t("import.pendingAliasesNote")}
               </p>
             </>
           ) : null}
 
-          <h2>预览</h2>
+          <h2>{t("import.previewHeading")}</h2>
           {/* The list reuses `.results` and `.row`, so a keyboard selection is
               highlighted exactly like the root list and no new style is needed. */}
           {rows.length === 0 ? (
             <div className="settings-empty">
-              勾选的类别里没有可显示的条目{summary.total > 0 ? "（其它类别有内容）" : ""}
+              {t("import.previewEmpty")}{summary.total > 0 ? t("import.previewEmptyOther") : ""}
             </div>
           ) : (
-            <ul className="results" aria-label="导入预览">
+            <ul className="results" aria-label={t("import.previewAria")}>
               {rows.map((row, index) => (
                 <li
                   key={`${row.category}:${row.key}:${index}`}
@@ -630,7 +630,7 @@ export function ImportView(props: ImportViewProps) {
                           : "list-sub"
                       }
                     >
-                      {[row.reason, ...row.notes].filter(Boolean).join("；") || "可以导入"}
+                      {[row.reason, ...row.notes].filter(Boolean).join("；") || t("import.canImport")}
                     </span>
                   </span>
                   <span className="list-sub">{STATUS_LABELS[row.status] ?? row.status}</span>
@@ -640,7 +640,7 @@ export function ImportView(props: ImportViewProps) {
           )}
           {preview.truncated ? (
             <p className="settings-note">
-              列表只显示前 {rows.length} 条，计数为完整结果。
+              {t("import.truncatedNote", { count: rows.length })}
             </p>
           ) : null}
 
@@ -651,7 +651,7 @@ export function ImportView(props: ImportViewProps) {
           {encrypted || preview.encrypted ? (
             <div className="settings-row">
               <button type="button" className="button ghost" onClick={() => onCancel()} disabled={busy}>
-                取消
+                {t("common.cancel")}
               </button>
             </div>
           ) : (
@@ -662,46 +662,46 @@ export function ImportView(props: ImportViewProps) {
                 onClick={() => onCommit()}
                 disabled={!commitEnabled}
               >
-                导入 {selectedCount(summary, activeCategories)} 条
+                {t("import.commitCount", { count: selectedCount(summary, activeCategories) })}
               </button>
               <button type="button" className="button ghost" onClick={() => onCancel()} disabled={busy}>
-                取消
+                {t("common.cancel")}
               </button>
             </div>
           )}
         </>
       ) : (
         <div className="empty">
-          <div className="empty-title">还没有解析结果</div>
-          <div className="empty-hint">选择 Raycast 导出的 JSON 文件，再点「解析预览」。</div>
+          <div className="empty-title">{t("import.emptyTitle")}</div>
+          <div className="empty-hint">{t("import.emptyHint")}</div>
         </div>
       )}
 
       {report ? (
         <>
-          <h2>导入报告</h2>
+          <h2>{t("import.reportHeading")}</h2>
           <div className="settings-row">
-            <span className="settings-label">结果</span>
+            <span className="settings-label">{t("import.reportResultLabel")}</span>
             <span className="list-sub">
-              新增 {totals.created} · 覆盖 {totals.updated} · 跳过 {totals.skipped} · 失败{" "}
+              {t("import.reportStats", { created: totals.created, updated: totals.updated, skipped: totals.skipped })}
               {totals.failed}
             </span>
           </div>
           {!report.committed ? (
             <div className="settings-error" role="alert">
               {report.rolledBack
-                ? "导入失败，已回滚：本机数据与导入前一致。"
-                : `导入失败且回滚未完成：${report.rollbackError ?? "请检查数据库状态"}`}
+                ? t("import.reportRolledBack")
+                : t("import.reportRollbackIncomplete", { error: report.rollbackError ?? t("import.reportCheckDb") })}
             </div>
           ) : null}
           {reportList.length === 0 ? (
-            <div className="settings-empty">没有逐条结果</div>
+            <div className="settings-empty">{t("import.reportEmpty")}</div>
           ) : (
-            <ul className="settings-list" aria-label="导入报告">
+            <ul className="settings-list" aria-label={t("import.reportAria")}>
               {reportList.map((row, index) => (
                 <li key={`${row.outcome}:${row.key}:${index}`}>
                   <span className="list-main">
-                    <span className="list-title">{row.key || "（无标识）"}</span>
+                    <span className="list-title">{row.key || t("import.reportNoKey")}</span>
                     <span className={row.failed ? "list-sub missing" : "list-sub"}>
                       {[row.outcomeLabel, row.categoryLabel, row.reason]
                         .filter(Boolean)
@@ -714,7 +714,7 @@ export function ImportView(props: ImportViewProps) {
           )}
           <div className="settings-row">
             <button type="button" className="button" onClick={() => onBack()}>
-              返回
+              {t("common.back")}
             </button>
           </div>
         </>

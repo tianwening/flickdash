@@ -179,15 +179,17 @@ function messageOf(error) {
 
 //! Reports a failure to the user.
 //!
+//! The default title and message are stable keys; the panel translates them.
+//!
 //! The message of the error is shown, the error itself is not: a stack may
 //! carry paths or values the user did not ask to see.
 export async function showFailureToast(error, options = {}) {
-  const title = options.title ?? "出错了";
+  const title = options.title ?? "plugin.error.title";
   const message = messageOf(error);
   await toastSink({
     style: "error",
     title: String(title),
-    message: message || String(options.message ?? "未知错误"),
+    message: message || String(options.message ?? "plugin.error.unknown"),
   });
 }
 
@@ -298,7 +300,7 @@ export function useFetch(url, options = {}) {
 
   const run = useCallback(async () => {
     if (typeof fetcher !== "function") {
-      const error = new Error("Flickdash does not let a plugin open a connection on its own.");
+      const error = new Error("plugin.error.noConnection");
       setState({ data: undefined, error, isLoading: false });
       throw error;
     }
@@ -486,7 +488,7 @@ export function useExec(commandId, options = {}) {
 //! a plugin can show it to the user.
 export function useAI(prompt, options = {}) {
   const refusal = useMemo(
-    () => new Error("Flickdash does not offer an AI model to plugins yet."),
+    () => new Error("plugin.error.noAiModel"),
     [],
   );
   const [state, setState] = useState({ data: undefined, error: refusal, isLoading: false });

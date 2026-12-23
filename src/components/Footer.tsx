@@ -1,3 +1,5 @@
+import { useI18n } from "../i18n";
+
 interface FooterProps {
   mode: string;
   settingsHint: string;
@@ -8,6 +10,7 @@ interface FooterProps {
 
 /** The hints at the bottom of the panel. */
 export function Footer({ mode, settingsHint, status, modifier = "⌘" }: FooterProps) {
+  const { t } = useI18n();
   // A subview keeps its own rows: Enter does something else there, and the
   // clipboard page has two shortcuts the root list does not.
   if (mode === "clipboard") {
@@ -15,19 +18,19 @@ export function Footer({ mode, settingsHint, status, modifier = "⌘" }: FooterP
       <div className="footer">
         <span>
           <kbd>↑</kbd>
-          <kbd>↓</kbd> 选择
+          <kbd>↓</kbd> {t("footer.select")}
         </span>
         <span>
-          <kbd>↵</kbd> 恢复
+          <kbd>↵</kbd> {t("footer.restore")}
         </span>
         <span>
-          <kbd>{modifier}P</kbd> 置顶
+          <kbd>{modifier}P</kbd> {t("footer.pin")}
         </span>
         <span>
-          <kbd>{modifier}⌫</kbd> 移除
+          <kbd>{modifier}⌫</kbd> {t("footer.remove")}
         </span>
         <span>
-          <kbd>esc</kbd> 返回
+          <kbd>esc</kbd> {t("footer.back")}
         </span>
         {status ? <span className="status">{status}</span> : null}
       </div>
@@ -38,13 +41,13 @@ export function Footer({ mode, settingsHint, status, modifier = "⌘" }: FooterP
       <div className="footer">
         <span>
           <kbd>↑</kbd>
-          <kbd>↓</kbd> 选择
+          <kbd>↓</kbd> {t("footer.select")}
         </span>
         <span>
-          <kbd>↵</kbd> 查看路径
+          <kbd>↵</kbd> {t("footer.viewPath")}
         </span>
         <span>
-          <kbd>esc</kbd> 返回
+          <kbd>esc</kbd> {t("footer.back")}
         </span>
         {status ? <span className="status">{status}</span> : null}
       </div>
@@ -55,13 +58,13 @@ export function Footer({ mode, settingsHint, status, modifier = "⌘" }: FooterP
       <div className="footer">
         <span>
           <kbd>↑</kbd>
-          <kbd>↓</kbd> 选择
+          <kbd>↓</kbd> {t("footer.select")}
         </span>
         <span>
-          <kbd>↵</kbd> 预览展开
+          <kbd>↵</kbd> {t("footer.previewExpand")}
         </span>
         <span>
-          <kbd>esc</kbd> 返回
+          <kbd>esc</kbd> {t("footer.back")}
         </span>
         {status ? <span className="status">{status}</span> : null}
       </div>
@@ -72,13 +75,13 @@ export function Footer({ mode, settingsHint, status, modifier = "⌘" }: FooterP
       <div className="footer">
         <span>
           <kbd>↑</kbd>
-          <kbd>↓</kbd> 选择
+          <kbd>↓</kbd> {t("footer.select")}
         </span>
         <span>
-          <kbd>↵</kbd> 模拟预览
+          <kbd>↵</kbd> {t("footer.simulatePreview")}
         </span>
         <span>
-          <kbd>esc</kbd> 返回
+          <kbd>esc</kbd> {t("footer.back")}
         </span>
         {status ? <span className="status">{status}</span> : null}
       </div>
@@ -88,16 +91,16 @@ export function Footer({ mode, settingsHint, status, modifier = "⌘" }: FooterP
     <div className="footer">
       <span>
         <kbd>↑</kbd>
-        <kbd>↓</kbd> 选择
+        <kbd>↓</kbd> {t("footer.select")}
       </span>
       <span>
-        <kbd>↵</kbd> {mode === "plugin" ? "执行" : "打开"}
+        <kbd>↵</kbd> {mode === "plugin" ? t("footer.run") : t("footer.open")}
       </span>
       <span>
-        <kbd>esc</kbd> {mode === "plugin" ? "返回" : "收起"}
+        <kbd>esc</kbd> {mode === "plugin" ? t("footer.back") : t("footer.hide")}
       </span>
       <span>
-        <kbd>{settingsHint}</kbd> 设置
+        <kbd>{settingsHint}</kbd> {t("footer.settings")}
       </span>
       {status ? <span className="status">{status}</span> : null}
     </div>

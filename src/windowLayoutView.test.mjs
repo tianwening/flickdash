@@ -19,7 +19,13 @@ const { outputText } = ts.transpileModule(source, {
   },
 });
 const exported = {};
-new Function("require", "exports", outputText)(createRequire(import.meta.url), exported);
+const i18nMock = await import("./i18n.ts");
+i18nMock.setLocale("zh-CN");
+const baseRequire = createRequire(import.meta.url);
+new Function("require", "exports", outputText)(
+  (id) => (id === "../i18n" ? i18nMock : baseRequire(id)),
+  exported,
+);
 
 const {
   WindowLayoutView,

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use flickdash_core::model::{CommandKind, CommandPayload, PluginMode};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -819,7 +820,7 @@ fn resolve_target(state: &AppState, target: &str) -> Result<String, String> {
     results
         .first()
         .map(|item| item.command.id.clone())
-        .ok_or_else(|| format!("没有匹配「{target}」的命令"))
+        .ok_or_else(|| format!("error.alias.no_match: {target}"))
 }
 
 #[tauri::command]
@@ -883,16 +884,16 @@ pub fn alias_apply(
     let alias = alias.trim().to_string();
     let command_id = command_id.trim().to_string();
     if alias.is_empty() || command_id.is_empty() {
-        return Err("别名和目标都不能为空".to_string());
+        return Err("error.alias.both_empty".to_string());
     }
     if alias.chars().any(char::is_whitespace) {
-        return Err("别名不能包含空格".to_string());
+        return Err("error.alias.spaces".to_string());
     }
     if alias.chars().count() > 40 {
-        return Err("别名最多 40 个字符".to_string());
+        return Err("error.alias.too_long".to_string());
     }
     if !command_exists(&state, &command_id) {
-        return Err(format!("目标不存在：{command_id}"));
+        return Err(format!("error.alias.target_missing: {command_id}"));
     }
 
     let edit = flickdash_core::store::AliasEdit {
@@ -911,7 +912,7 @@ pub fn alias_apply(
             .map_err(|error| error.to_string())?;
         if let flickdash_core::store::AliasEditOutcome::Conflict { command_id } = outcome {
             let owner = title_for(&state, &command_id);
-            return Err(format!("别名「{alias}」已被「{owner}」占用"));
+            return Err(format!("error.alias.taken: {owner}"));
         }
     }
     crate::state::refresh_aliases(&app)?;
@@ -941,7 +942,7 @@ pub fn alias_remove(
     };
     crate::state::refresh_aliases(&app)?;
     if !removed {
-        return Err(format!("别名「{alias}」不存在"));
+        return Err(format!("error.alias.not_found: {alias}"));
     }
     Ok(true)
 }
@@ -981,7 +982,7 @@ pub fn link_add(
     let target =
         flickdash_core::link::validate_target(&target).map_err(|error| error.to_string())?;
     if title.is_empty() {
-        return Err("链接标题不能为空".to_string());
+        return Err("error.link.title_empty".to_string());
     }
     let link = {
         let store = state
@@ -1016,7 +1017,7 @@ pub fn link_update(
     let target =
         flickdash_core::link::validate_target(&target).map_err(|error| error.to_string())?;
     if title.is_empty() {
-        return Err("链接标题不能为空".to_string());
+        return Err("error.link.title_empty".to_string());
     }
     let updated = {
         let store = state
@@ -1028,7 +1029,7 @@ pub fn link_update(
             .map_err(|error| error.to_string())?
     };
     if !updated {
-        return Err("链接不存在".to_string());
+        return Err("error.link.not_found".to_string());
     }
     let link = flickdash_core::store::QuickLink {
         id: id.clone(),
@@ -1113,6 +1114,18 @@ pub fn history_clear(state: State<'_, AppState>) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// Stores the tray menu titles the front end resolved from the dictionary.
+///
+/// The tray is drawn by the operating system and cannot read the dictionary
+/// itself, so the panel pushes the translated titles whenever the language
+/// changes. This is what keeps a new language from needing a Rust change.
+#[tauri::command]
+pub fn tray_set_titles(app: AppHandle, titles: HashMap<String, String>) -> Result<(), String> {
+    crate::tray::set_titles(titles);
+    crate::tray::rebuild(&app);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn settings_get(state: State<'_, AppState>, key: String) -> Result<Option<String>, String> {
     let store = state
@@ -1150,6 +1163,11 @@ pub fn settings_set(
             .write()
             .map_err(|_| "sensitivity is poisoned".to_string())?;
         *guard = sensitivity;
+    }
+    // The tray menu is drawn by the system and has no front end of its own,
+    // so its labels have to be rebuilt when the language changes.
+    if key == crate::tray::LOCALE_SETTING {
+        crate::tray::rebuild(&app);
     }
     let _ = app;
     Ok(())

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useI18n } from "../../i18n";
 import { HistorySwitch } from "./Controls";
 import {
   addAuthorizedRoot,
@@ -37,6 +38,7 @@ export function PrivacyAndFilesPage({
   error = "",
   notice = "",
 }: PrivacyAndFilesPageProps) {
+  const { t } = useI18n();
   const [appInput, setAppInput] = useState("");
   const [rootInput, setRootInput] = useState("");
   const [simulatedApp, setSimulatedApp] = useState("");
@@ -92,8 +94,8 @@ export function PrivacyAndFilesPage({
       <section className="settings-section">
         <div className="settings-row">
           <div>
-            <div className="settings-label">启用剪贴板历史</div>
-            <div className="settings-desc">默认关闭；开启后仅在内存或授权模式下记录。</div>
+            <div className="settings-label">{t("settings.privacy.enableTitle")}</div>
+            <div className="settings-desc">{t("settings.privacy.enableDesc")}</div>
           </div>
           <HistorySwitch
             enabled={value.enabled}
@@ -103,8 +105,8 @@ export function PrivacyAndFilesPage({
 
         <div className="settings-row">
           <div>
-            <div className="settings-label">暂停捕获</div>
-            <div className="settings-desc">临时停止记录新内容，保留已有历史。</div>
+            <div className="settings-label">{t("settings.privacy.pauseTitle")}</div>
+            <div className="settings-desc">{t("settings.privacy.pauseDesc")}</div>
           </div>
           <HistorySwitch
             enabled={value.paused}
@@ -114,7 +116,7 @@ export function PrivacyAndFilesPage({
 
         <div className="settings-row">
           <div>
-            <div className="settings-label">保留期（秒，0 表示不限）</div>
+            <div className="settings-label">{t("settings.privacy.maxAgeLabel")}</div>
           </div>
           <input
             type="number"
@@ -128,7 +130,7 @@ export function PrivacyAndFilesPage({
 
         <div className="settings-row">
           <div>
-            <div className="settings-label">最大保留条数</div>
+            <div className="settings-label">{t("settings.privacy.maxItemsLabel")}</div>
           </div>
           <input
             type="number"
@@ -144,14 +146,14 @@ export function PrivacyAndFilesPage({
         {onApplyRetention ? (
           <div className="settings-row">
             <button type="button" className="button" onClick={onApplyRetention}>
-              立即按保留期清理
+              {t("settings.privacy.applyRetention")}
             </button>
           </div>
         ) : null}
         {onSave ? (
           <div className="settings-row">
             <button type="button" className="button primary" disabled={saving} onClick={onSave}>
-              {saving ? "保存中…" : "保存隐私设置"}
+              {saving ? t("common.saving") : t("settings.privacy.save")}
             </button>
           </div>
         ) : null}
@@ -159,8 +161,8 @@ export function PrivacyAndFilesPage({
           <div className="settings-row">
             <input
               type="text"
-              placeholder="应用名，例如 Safari"
-              aria-label="模拟来源应用"
+              placeholder={t("settings.privacy.simPlaceholder")}
+              aria-label={t("settings.privacy.simAria")}
               value={simulatedApp}
               onChange={(event) => setSimulatedApp(event.target.value)}
             />
@@ -169,23 +171,23 @@ export function PrivacyAndFilesPage({
               className="button"
               onClick={() => onSimulateCapture(simulatedApp)}
             >
-              模拟一次捕获
+              {t("settings.privacy.simButton")}
             </button>
           </div>
         ) : null}
       </section>
 
       <section className="settings-section">
-        <div className="settings-label">敏感应用排除名单</div>
+        <div className="settings-label">{t("settings.privacy.excludedHeading")}</div>
         <div className="settings-inline-form">
           <input
             type="text"
-            placeholder="输入应用名或包名关键字"
+            placeholder={t("settings.privacy.excludedPlaceholder")}
             value={appInput}
             onChange={(event) => setAppInput(event.target.value)}
           />
           <button type="button" className="button primary" onClick={handleAddApp}>
-            添加
+            {t("common.add")}
           </button>
         </div>
         <ul className="settings-list">
@@ -197,7 +199,7 @@ export function PrivacyAndFilesPage({
                 className="button ghost"
                 onClick={() => handleRemoveApp(app)}
               >
-                移除
+                {t("common.remove")}
               </button>
             </li>
           ))}
@@ -205,17 +207,17 @@ export function PrivacyAndFilesPage({
       </section>
 
       <section className="settings-section">
-        <div className="settings-label">文件索引授权目录白名单</div>
-        <div className="settings-desc">仅允许已授权目录；自动拒绝包含 .. 的路径。</div>
+        <div className="settings-label">{t("settings.privacy.rootsHeading")}</div>
+        <div className="settings-desc">{t("settings.privacy.rootsDesc")}</div>
         <div className="settings-inline-form">
           <input
             type="text"
-            placeholder="输入绝对目录路径"
+            placeholder={t("settings.privacy.rootsPlaceholder")}
             value={rootInput}
             onChange={(event) => setRootInput(event.target.value)}
           />
           <button type="button" className="button primary" onClick={handleAddRoot}>
-            授权
+            {t("settings.privacy.authorize")}
           </button>
         </div>
         <ul className="settings-list">
@@ -227,7 +229,7 @@ export function PrivacyAndFilesPage({
                 className="button ghost"
                 onClick={() => handleRemoveRoot(root)}
               >
-                移除
+                {t("common.remove")}
               </button>
             </li>
           ))}

@@ -1,3 +1,4 @@
+import { t, translateText } from "../i18n";
 import { Highlighted } from "./Highlighted";
 import type { SearchResult } from "../types";
 
@@ -14,15 +15,15 @@ interface ResultRowProps {
 export function kindLabel(kind: string): string {
   switch (kind) {
     case "app":
-      return "应用";
+      return t("result.kind.app");
     case "plugin":
-      return "插件";
+      return t("result.kind.plugin");
     case "link":
-      return "链接";
+      return t("result.kind.link");
     case "builtin":
-      return "命令";
+      return t("result.kind.builtin");
     case "calculator":
-      return "计算";
+      return t("result.kind.calculator");
     default:
       return kind;
   }
@@ -42,6 +43,11 @@ export function ResultRow({
   onSelect,
   onRun,
 }: ResultRowProps) {
+  // The backend marks the positions of the title it sent. A built-in
+  // command title is a message key, so the marked text is the key and not
+  // the translation; the marks are dropped in that case.
+  const title = translateText(result.title);
+  const positions = title === result.title ? result.positions : [];
   return (
     <li
       className={selected ? "row selected" : "row"}
@@ -52,9 +58,11 @@ export function ResultRow({
       <ResultIcon result={result} icon={icon} />
       <div className="row-main">
         <span className="row-title">
-          <Highlighted text={result.title} positions={result.positions} />
+          <Highlighted text={title} positions={positions} />
         </span>
-        {result.subtitle ? <span className="row-subtitle">{result.subtitle}</span> : null}
+        {result.subtitle ? (
+          <span className="row-subtitle">{translateText(result.subtitle)}</span>
+        ) : null}
       </div>
       <span className={`row-kind kind-${result.kind}`}>{kindLabel(result.kind)}</span>
     </li>

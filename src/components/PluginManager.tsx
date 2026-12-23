@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useI18n } from "../i18n";
 import * as ipc from "../ipc";
 import {
   onPluginPreferencesRequest,
@@ -7,7 +8,9 @@ import {
 import type { LocalPlugin } from "../types";
 import { PluginPreferences } from "./PluginPreferences";
 
+import { errorMessage } from "../i18n";
 export function PluginManager() {
+  const { t } = useI18n();
   const [plugins, setPlugins] = useState<LocalPlugin[]>([]);
   const [source, setSource] = useState("");
   const [busy, setBusy] = useState(false);
@@ -19,9 +22,9 @@ export function PluginManager() {
   useEffect(() => {
     let active = true;
     ipc.listPlugins().then(rows => { if (active) setPlugins(rows); })
-      .catch(() => { if (active) setError("读取插件列表失败"); });
+      .catch(() => { if (active) setError(t("plugins.error.listFailed")); });
     return () => { active = false; };
-  }, []);
+  }, [t]);
 
   // A plugin may ask the host to open its preferences. The request can
   // arrive before this view exists, so the pending one is read on mount.
@@ -34,13 +37,13 @@ export function PluginManager() {
           setSavedValues(loaded);
           setJson(JSON.stringify(loaded, null, 2));
         })
-        .catch(() => setError("读取插件偏好失败"));
+        .catch(() => setError(t("plugins.error.prefsFailed")));
     };
     const stop = onPluginPreferencesRequest(open);
     const pending = pluginPreferencesTarget();
     if (pending) open(pending);
     return stop;
-  }, []);
+  }, [t]);
 
   async function run(action: () => Promise<void>) {
     setError("");
@@ -49,28 +52,28 @@ export function PluginManager() {
       await action();
       setPlugins(await ipc.listPlugins());
     } catch (reason) {
-      setError(reason instanceof SyntaxError ? "请输入有效 JSON 对象" : String(reason));
+      setError(reason instanceof SyntaxError ? t("plugins.error.invalidJson") : errorMessage(reason));
     } finally {
       setBusy(false);
     }
   }
 
   return <fieldset disabled={busy}>
-    <h2>本地插件</h2>
-    <p className="settings-hint">仅安装已审查的插件。启用后命令可通过 Node 访问本机文件和网络。卸载会归档插件和存储，清除偏好。</p>
+    <h2>{t("plugins.heading")}</h2>
+    <p className="settings-hint">{t("plugins.hint")}</p>
     <div className="settings-row">
-      <input placeholder="本地目录或压缩包的绝对路径" aria-label="插件来源" value={source}
+      <input placeholder={t("plugins.sourcePlaceholder")} aria-label={t("plugins.sourceAria")} value={source}
         onChange={event => setSource(event.target.value)}/>
       <button className="button" disabled={!source.trim()} onClick={() => void run(async () => {
         await ipc.installPlugin(source.trim());
         setSource("");
-      })}>安装并保持禁用</button>
+      })}>{t("plugins.installDisabled")}</button>
     </div>
     {plugins.map(({id, version, enabled}) => <div key={id}>
       <div className="settings-row">
         <span>{id} {version}</span>
         <button className="button" onClick={() => void run(() => ipc.setPluginEnabled(id, !enabled))}>
-          {enabled ? "禁用" : "启用"}
+          {enabled ? t("plugins.disable") : t("plugins.enable")}
         </button>
         <button className="button" onClick={() => void run(async () => {
           setEditing(id);
@@ -78,11 +81,11 @@ export function PluginManager() {
           const loaded = await ipc.pluginPreferences(id);
           setSavedValues(loaded);
           setJson(JSON.stringify(loaded, null, 2));
-        })}>偏好</button>
+        })}>{t("plugins.preferences")}</button>
         <button className="button" onClick={() => void run(async () => {
           await ipc.uninstallPlugin(id);
           setEditing("");
-        })}>卸载</button>
+        })}>{t("plugins.uninstall")}</button>
       </div>
       {editing === id && <>
         <PluginPreferences
@@ -99,15 +102,15 @@ export function PluginManager() {
           }}
           onClose={() => setEditing("")}
         />
-        <p className="settings-hint">仅填写清单声明的非敏感 JSON 偏好，切勿输入凭证。保存后下次启动命令生效。</p>
-        <textarea aria-label={`${id} 偏好`} value={json} onChange={event => setJson(event.target.value)}/>
+        <p className="settings-hint">{t("plugins.prefsHint")}</p>
+        <textarea aria-label={t("plugins.prefsAria", { id })} value={json} onChange={event => setJson(event.target.value)}/>
         <button className="button" onClick={() => void run(async () => {
           const values = JSON.parse(json);
           if (!values || typeof values !== "object" || Array.isArray(values)) throw new SyntaxError();
           await ipc.pluginPreferences(id, values);
           setEditing("");
-        })}>保存偏好</button>
-        <button className="button" onClick={() => setEditing("")}>关闭</button>
+        })}>{t("plugins.savePrefs")}</button>
+        <button className="button" onClick={() => setEditing("")}>{t("plugins.close")}</button>
       </>}
     </div>)}
     {error && <p className="settings-error" role="alert">{error}</p>}

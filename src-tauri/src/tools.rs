@@ -64,10 +64,10 @@ pub fn admit_simulated(
     now: i64,
 ) -> Result<AdmitOutcome, String> {
     if !memory {
-        return Err("仅支持内存剪贴板".into());
+        return Err("error.clipboard.memory_only".into());
     }
     if mirror.len() > history.limits().max_bytes {
-        return Err("内存剪贴板已超限".into());
+        return Err("error.clipboard.limit_exceeded".into());
     }
     Ok(privacy.admit(history, ClipboardEntry::text(mirror, now), now, source))
 }
@@ -88,11 +88,11 @@ pub fn poll_clipboard_with_privacy<B: flickdash_platform::clipboard::ClipboardBa
     if !privacy.policy().enabled || privacy.is_paused() {
         return Ok(None);
     }
-    let Some(text) = monitor.poll_change().map_err(|_| "剪贴板读取失败")? else {
+    let Some(text) = monitor.poll_change().map_err(|_| "error.clipboard.read_failed")? else {
         return Ok(None);
     };
     if text.len() > history.limits().max_bytes {
-        return Err("剪贴板内容过长".into());
+        return Err("error.clipboard.content_too_long".into());
     }
     Ok(Some(privacy.admit(
         history,
@@ -151,18 +151,18 @@ pub fn merge_authorized_changes(
 
 fn injected(raw: &str) -> Result<FileIndex, String> {
     if raw.len() > 1_000_000 {
-        return Err("清单过大".into());
+        return Err("error.listing.too_large".into());
     }
     let roots: std::collections::BTreeMap<String, Vec<ListedChild>> =
-        serde_json::from_str(raw).map_err(|_| "目录清单格式错误")?;
+        serde_json::from_str(raw).map_err(|_| "error.listing.invalid_format")?;
     if roots.len() > 64 {
-        return Err("目录过多".into());
+        return Err("error.listing.too_many_dirs".into());
     }
     let mut listings = DirectoryListings::new();
     let mut paths = Vec::new();
     for (root, children) in roots {
         if root.trim().is_empty() {
-            return Err("目录为空".into());
+            return Err("error.listing.empty_dirs".into());
         }
         paths.push(root.clone().into());
         listings.insert(root, children);
@@ -192,7 +192,8 @@ impl Tools {
 pub struct Status {
     memory: bool,
     files: usize,
-    layouts: Vec<(&'static str, &'static str)>,
+    /// The stable ids of the window layout commands.
+    layouts: Vec<&'static str>,
 }
 
 impl Status {
@@ -210,7 +211,7 @@ pub fn tools_status(state: State<'_, AppState>, tools: State<'_, Tools>) -> Stat
         layouts: if tools.preview {
             LayoutCommand::all()
                 .into_iter()
-                .map(|cmd| (cmd.as_str(), cmd.title()))
+                .map(|cmd| cmd.as_str())
                 .collect()
         } else {
             vec![]
@@ -236,7 +237,7 @@ fn update_history(
     action: ClipAction,
 ) -> Result<Vec<ClipboardEntry>, String> {
     if !memory {
-        return Err("仅支持内存剪贴板".into());
+        return Err("error.clipboard.memory_only".into());
     }
     let now = now_seconds();
     match action {
@@ -248,7 +249,7 @@ fn update_history(
                     PushOutcome::Added { .. } | PushOutcome::MovedToTop { .. }
                 )
             {
-                return Err("内存剪贴板为空或已超限".into());
+                return Err("error.clipboard.empty_or_full".into());
             }
         }
         ClipAction::Pin { id, pinned } => {
@@ -264,7 +265,7 @@ fn update_history(
             *mirror = history
                 .find(&id)
                 .and_then(|entry| entry.text.clone())
-                .ok_or("记录不存在")?;
+                .ok_or("error.record.not_found")?;
             history.touch(&id, now);
         }
     }
@@ -277,21 +278,21 @@ pub fn clip_history(
     tools: State<'_, Tools>,
     action: ClipAction,
 ) -> Result<Vec<ClipboardEntry>, String> {
-    let mut history = tools.history.lock().map_err(|_| "历史不可用")?;
+    let mut history = tools.history.lock().map_err(|_| "error.history.unavailable")?;
     let mut mirror = state
         .clipboard_mirror
         .lock()
-        .map_err(|_| "内存剪贴板不可用")?;
+        .map_err(|_| "error.clipboard.unavailable")?;
     update_history(state.simulated_clipboard, &mut history, &mut mirror, action)
 }
 
 fn db(state: &AppState) -> Result<MutexGuard<'_, Store>, String> {
-    state.store.lock().map_err(|_| "数据库不可用".into())
+    state.store.lock().map_err(|_| "error.database.unavailable".into())
 }
 
 #[tauri::command]
 pub fn snippet_list(state: State<'_, AppState>) -> Result<Vec<Snippet>, String> {
-    db(&state)?.snippets().map_err(|_| "读取失败".into())
+    db(&state)?.snippets().map_err(|_| "error.read_failed".into())
 }
 
 #[tauri::command]
@@ -304,17 +305,17 @@ pub fn snippet_save(
 ) -> Result<(), String> {
     let mut snippet = Snippet::new(name, keyword, body, now_seconds())?;
     let store = db(&state)?;
-    let library = store.snippet_library().map_err(|_| "读取失败")?;
+    let library = store.snippet_library().map_err(|_| "error.read_failed")?;
     if let Some(id) = id {
-        let original = library.find(&id).ok_or("片段不存在")?;
+        let original = library.find(&id).ok_or("error.snippet.not_found")?;
         snippet.id = id;
         snippet.created_at = original.created_at;
     } else if library.find(&snippet.id).is_some() {
-        return Err("片段已存在".into());
+        return Err("error.snippet.exists".into());
     }
-    match store.save_snippet(&snippet).map_err(|_| "保存失败")? {
+    match store.save_snippet(&snippet).map_err(|_| "error.save_failed")? {
         SnippetOutcome::Saved { .. } => Ok(()),
-        SnippetOutcome::Conflict { .. } => Err("关键词已占用".into()),
+        SnippetOutcome::Conflict { .. } => Err("error.snippet.keyword_taken".into()),
     }
 }
 
@@ -322,7 +323,7 @@ pub fn snippet_save(
 pub fn snippet_remove(state: State<'_, AppState>, id: String) -> Result<bool, String> {
     db(&state)?
         .remove_snippet(&id)
-        .map_err(|_| "删除失败".into())
+        .map_err(|_| "error.delete_failed".into())
 }
 
 #[tauri::command]
@@ -334,22 +335,22 @@ pub fn snippet_expand(
     copy: bool,
 ) -> Result<Expansion, String> {
     if date.len() > 32 || time.len() > 32 || copy && !state.simulated_clipboard {
-        return Err("无法展开或复制".into());
+        return Err("error.snippet.expand_failed".into());
     }
-    let library = db(&state)?.snippet_library().map_err(|_| "读取失败")?;
-    let snippet = library.by_keyword(&keyword).ok_or("未找到关键词")?;
+    let library = db(&state)?.snippet_library().map_err(|_| "error.read_failed")?;
+    let snippet = library.by_keyword(&keyword).ok_or("error.snippet.keyword_not_found")?;
     let mut context = ExpansionContext::new().with_date(date).with_time(time);
     if state.simulated_clipboard && snippet.body.contains("{clipboard}") {
         let mirror = state
             .clipboard_mirror
             .lock()
-            .map_err(|_| "内存剪贴板不可用")?;
+            .map_err(|_| "error.clipboard.unavailable")?;
         if mirror
             .len()
             .saturating_mul(snippet.body.matches("{clipboard}").count())
             > 262144
         {
-            return Err("展开内容过长".into());
+            return Err("error.snippet.expansion_too_long".into());
         }
         context = context.with_clipboard(mirror.as_str());
     }
@@ -358,7 +359,7 @@ pub fn snippet_expand(
         *state
             .clipboard_mirror
             .lock()
-            .map_err(|_| "内存剪贴板不可用")? = result.text.clone();
+            .map_err(|_| "error.clipboard.unavailable")? = result.text.clone();
     }
     Ok(result)
 }
@@ -415,19 +416,19 @@ pub fn file_search(
     tools: State<'_, Tools>,
     query: String,
 ) -> Result<Vec<FileRow>, String> {
-    let sensitivity = *state.sensitivity.read().map_err(|_| "搜索不可用")?;
+    let sensitivity = *state.sensitivity.read().map_err(|_| "error.search.unavailable")?;
     Ok(search_rows(&tools.files, &query, sensitivity))
 }
 
 fn preview(enabled: bool, command: &str) -> Result<Rect, String> {
     if !enabled {
-        return Err("布局预览未启用".into());
+        return Err("error.layout.preview_disabled".into());
     }
     let screen = Screen::without_insets(1, Rect::new(0, 0, 1440, 900), 1.0, true);
     Ok(layout_on(
         &screen,
         &Rect::new(0, 0, 800, 600),
-        LayoutCommand::parse(command).ok_or("未知布局")?,
+        LayoutCommand::parse(command).ok_or("error.layout.unknown")?,
         Insets::zero(),
     ))
 }
@@ -439,7 +440,7 @@ pub fn layout_preview(tools: State<'_, Tools>, command: String) -> Result<Rect, 
 
 #[tauri::command]
 pub fn clip_privacy_get(tools: State<'_, Tools>) -> Result<ClipboardPrivacySnapshot, String> {
-    let privacy = tools.privacy.lock().map_err(|_| "隐私策略不可用")?;
+    let privacy = tools.privacy.lock().map_err(|_| "error.privacy.policy_unavailable")?;
     Ok(ClipboardPrivacySnapshot::from_privacy(&privacy))
 }
 
@@ -448,7 +449,7 @@ pub fn clip_privacy_set(
     tools: State<'_, Tools>,
     policy: ClipboardPolicy,
 ) -> Result<ClipboardPrivacySnapshot, String> {
-    let mut privacy = tools.privacy.lock().map_err(|_| "隐私策略不可用")?;
+    let mut privacy = tools.privacy.lock().map_err(|_| "error.privacy.policy_unavailable")?;
     Ok(update_privacy_policy(&mut privacy, policy))
 }
 
@@ -457,7 +458,7 @@ pub fn clip_privacy_pause(
     tools: State<'_, Tools>,
     paused: bool,
 ) -> Result<ClipboardPrivacySnapshot, String> {
-    let mut privacy = tools.privacy.lock().map_err(|_| "隐私策略不可用")?;
+    let mut privacy = tools.privacy.lock().map_err(|_| "error.privacy.policy_unavailable")?;
     if paused {
         privacy.pause();
     } else {
@@ -472,12 +473,12 @@ pub fn clip_admit_simulated(
     tools: State<'_, Tools>,
     source: SourceApp,
 ) -> Result<AdmitOutcome, String> {
-    let privacy = tools.privacy.lock().map_err(|_| "隐私策略不可用")?;
-    let mut history = tools.history.lock().map_err(|_| "历史不可用")?;
+    let privacy = tools.privacy.lock().map_err(|_| "error.privacy.policy_unavailable")?;
+    let mut history = tools.history.lock().map_err(|_| "error.history.unavailable")?;
     let mirror = state
         .clipboard_mirror
         .lock()
-        .map_err(|_| "内存剪贴板不可用")?;
+        .map_err(|_| "error.clipboard.unavailable")?;
     admit_simulated(
         state.simulated_clipboard,
         &privacy,
@@ -490,8 +491,8 @@ pub fn clip_admit_simulated(
 
 #[tauri::command]
 pub fn clip_apply_retention(tools: State<'_, Tools>) -> Result<usize, String> {
-    let privacy = tools.privacy.lock().map_err(|_| "隐私策略不可用")?;
-    let mut history = tools.history.lock().map_err(|_| "历史不可用")?;
+    let privacy = tools.privacy.lock().map_err(|_| "error.privacy.policy_unavailable")?;
+    let mut history = tools.history.lock().map_err(|_| "error.history.unavailable")?;
     Ok(apply_retention_now(&privacy, &mut history, now_seconds()))
 }
 
@@ -501,15 +502,15 @@ pub fn file_roots_add_canonical(
     root: String,
 ) -> Result<Vec<String>, String> {
     if root.trim().is_empty() {
-        return Err("目录为空".into());
+        return Err("error.listing.empty_dirs".into());
     }
     if files::has_parent_traversal(std::path::Path::new(&root)) {
-        return Err("目录不能包含 ..".into());
+        return Err("error.listing.parent_traversal".into());
     }
     let mut roots = tools
         .authorized_roots
         .lock()
-        .map_err(|_| "目录白名单不可用")?;
+        .map_err(|_| "error.listing.allowlist_unavailable")?;
     roots.add_canonical_root(root);
     Ok(roots
         .roots()
@@ -524,7 +525,7 @@ pub fn file_roots_list(tools: State<'_, Tools>) -> Result<Vec<String>, String> {
     let roots = tools
         .authorized_roots
         .lock()
-        .map_err(|_| "目录白名单不可用")?;
+        .map_err(|_| "error.listing.allowlist_unavailable")?;
     Ok(roots
         .roots()
         .iter()
@@ -538,7 +539,7 @@ pub fn file_roots_remove(tools: State<'_, Tools>, root: String) -> Result<Vec<St
     let mut roots = tools
         .authorized_roots
         .lock()
-        .map_err(|_| "目录白名单不可用")?;
+        .map_err(|_| "error.listing.allowlist_unavailable")?;
     let wanted = files::normalize(std::path::PathBuf::from(&root));
     let kept: Vec<std::path::PathBuf> = roots
         .roots()
@@ -566,12 +567,12 @@ pub fn file_apply_changes_simulated(
     let roots = tools
         .authorized_roots
         .lock()
-        .map_err(|_| "目录白名单不可用")?;
-    let rules = tools.ignore_rules.lock().map_err(|_| "忽略规则不可用")?;
+        .map_err(|_| "error.listing.allowlist_unavailable")?;
+    let rules = tools.ignore_rules.lock().map_err(|_| "error.privacy.rules_unavailable")?;
     let mut index = tools
         .incremental_files
         .lock()
-        .map_err(|_| "文件索引不可用")?;
+        .map_err(|_| "error.files.index_unavailable")?;
     *index = merge_authorized_changes(&roots, &rules, &index, &changes);
     Ok(index.len())
 }

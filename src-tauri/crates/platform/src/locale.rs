@@ -1,0 +1,82 @@
+//! The language tag of the running system.
+//!
+//! The panel localises itself in the front end, so the backend only needs
+//! this for the surfaces that have no front end at all: the system tray
+//! menu. The tag is a BCP 47 style string such as `zh-CN` or `en-US`.
+
+/// The language tag of the system, normalised to `xx-YY` where possible.
+///
+/// Unknown or unset systems fall back to `zh-CN`, the base language of the
+/// product.
+pub fn system_locale() -> String {
+    detect().unwrap_or_else(|| "zh-CN".to_string())
+}
+
+/// Turns a POSIX locale string such as `zh_CN.UTF-8` into `zh-CN`.
+fn from_posix(value: &str) -> Option<String> {
+    let base = value.split(['.', '@']).next().unwrap_or("");
+    let normalized = base.replace('_', "-");
+    let mut parts = normalized.split('-');
+    let language = parts.next()?.trim();
+    if language.is_empty() {
+        return None;
+    }
+    let language = language.to_ascii_lowercase();
+    let region = parts.next().map(|value| value.trim().to_ascii_uppercase());
+    match region {
+        Some(region) if !region.is_empty() => Some(format!("{language}-{region}")),
+        _ => Some(language),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn detect() -> Option<String> {
+    use windows::Win32::Globalization::{GetUserDefaultUILanguage, LOCALE_SNAME};
+    use windows::Win32::Globalization::GetLocaleInfoExW;
+    use windows::Win32::Globalization::LOCALE_NAME;
+
+    // The language id is the cheap answer; the full name is only read when
+    // the id carries no region.
+    let language = unsafe { GetUserDefaultUILanguage() };
+    if language == 0 {
+        return None;
+    }
+    let name = unsafe {
+        let buffer = [0u16; 85];
+        let len = GetLocaleInfoExW(language, LOCALE_SNAME, Some(&mut buffer[..]));
+        if len == 0 {
+            return None;
+        }
+        let text = String::from_utf16_lossy(&buffer[..len as usize]);
+        text.split(';').next().unwrap_or("").to_string()
+    };
+    from_posix(&name)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn detect() -> Option<String> {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(value) = std::env::var(key) {
+            if value.is_empty() || value == "C" || value == "POSIX" {
+                continue;
+            }
+            if let Some(tag) = from_posix(&value) {
+                return Some(tag);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::from_posix;
+
+    #[test]
+    fn posix_locales_become_language_tags() {
+        assert_eq!(from_posix("zh_CN.UTF-8").as_deref(), Some("zh-CN"));
+        assert_eq!(from_posix("en_US.UTF-8").as_deref(), Some("en-US"));
+        assert_eq!(from_posix("zh-Hant-TW").as_deref(), Some("zh-HANT"));
+        assert_eq!(from_posix("C").as_deref(), Some("c"));
+    }
+}

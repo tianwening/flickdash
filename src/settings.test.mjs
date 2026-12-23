@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { setLocale } from "./i18n.ts";
+setLocale("zh-CN");
+
 import {
   formatShortcut,
   hotkeyDraftState,

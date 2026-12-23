@@ -34,8 +34,10 @@ const BLUR_GRACE: Duration = Duration::from_millis(300);
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Notice {
-    pub title: String,
-    pub message: String,
+    /// A stable message key. The front end renders the localized text.
+    pub code: String,
+    /// Technical detail for the log; never shown as a sentence.
+    pub detail: String,
 }
 
 pub fn show_window(app: &AppHandle) {
@@ -236,7 +238,7 @@ impl hotkey::HotkeyRegistry for TauriHotkeyRegistry<'_> {
 /// hotkey working.
 pub fn apply_hotkey(app: &AppHandle, spec: &str) -> Result<String, String> {
     if builtin_preview() {
-        return Err("内建屏预览期间禁用全局快捷键".into());
+        return Err("error.hotkey.preview_disabled".into());
     }
     let previous = state::hotkey_spec(app);
     let mut registry = TauriHotkeyRegistry(app);
@@ -246,8 +248,8 @@ pub fn apply_hotkey(app: &AppHandle, spec: &str) -> Result<String, String> {
             let _ = app.emit(
                 "launcher://notice",
                 Notice {
-                    title: "快捷键不可用".to_string(),
-                    message: format!("{spec} 无法注册：{error}。{previous} 仍然有效。"),
+                    code: "notice.hotkey_unavailable".to_string(),
+                    detail: format!("{spec} failed to register: {error}; {previous} stays active"),
                 },
             );
             return Err(error);
@@ -264,8 +266,8 @@ pub fn apply_hotkey(app: &AppHandle, spec: &str) -> Result<String, String> {
                     let _ = app.emit(
                         "launcher://notice",
                         Notice {
-                            title: "快捷键回滚失败".to_string(),
-                            message: format!("{error}；{next} 可能仍然有效：{rollback_error}"),
+                            code: "notice.hotkey_rollback_failed".to_string(),
+                            detail: format!("{error}; {next} may stay active: {rollback_error}"),
                         },
                     );
                     return Err(error);
@@ -278,8 +280,8 @@ pub fn apply_hotkey(app: &AppHandle, spec: &str) -> Result<String, String> {
                 let _ = app.emit(
                     "launcher://notice",
                     Notice {
-                        title: "旧快捷键未释放".to_string(),
-                        message: format!("{next} 已生效，但旧快捷键注销失败：{error}"),
+                    code: "notice.hotkey_not_released".to_string(),
+                    detail: format!("{next} is active but the old shortcut could not be released: {error}"),
                     },
                 );
             }
@@ -307,13 +309,13 @@ fn install_hotkey(app: &AppHandle) {
         let _ = app.emit(
             "launcher://notice",
             Notice {
-                title: "已恢复默认快捷键".to_string(),
-                message: format!("{stored} 不可用，已改用 {DEFAULT_HOTKEY}。"),
+                code: "notice.hotkey_restored".to_string(),
+                detail: format!("{stored} was unavailable, {DEFAULT_HOTKEY} is used instead"),
             },
         );
         return;
     }
-    let message = format!("{stored} 已被其他应用占用或格式无效");
+    let message = format!("{stored} is taken by another app or malformed");
     eprintln!("flickdash: global shortcut unavailable: {message}");
     state::set_registered_hotkey(app, None);
     if let Ok(mut guard) = app.state::<AppState>().hotkey_error.lock() {
@@ -322,8 +324,8 @@ fn install_hotkey(app: &AppHandle) {
     let _ = app.emit(
         "launcher://notice",
         Notice {
-            title: "全局快捷键不可用".to_string(),
-            message,
+            code: "notice.hotkey_unavailable_global".to_string(),
+            detail: message,
         },
     );
 }
@@ -509,6 +511,7 @@ pub fn run() {
             commands::history_list,
             commands::history_remove,
             commands::history_clear,
+            commands::tray_set_titles,
             commands::settings_get,
             commands::settings_set,
             commands::hotkey_set,

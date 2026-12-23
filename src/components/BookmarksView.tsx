@@ -1,4 +1,5 @@
 import type { BookmarkMatchItem } from "../bookmarks";
+import { useI18n } from "../i18n";
 
 export interface BookmarksViewProps {
   items: BookmarkMatchItem[];
@@ -17,17 +18,18 @@ export function BookmarksView({
   onSelect,
   onOpen,
 }: BookmarksViewProps) {
+  const { t } = useI18n();
   if (loading) {
-    return <div className="empty-state">Loading bookmarks…</div>;
+    return <div className="empty-state">{t("bookmarks.loading")}</div>;
   }
   if (error) {
     return <div className="empty-state">{error}</div>;
   }
   if (items.length === 0) {
-    return <div className="empty-state">No matching bookmarks</div>;
+    return <div className="empty-state">{t("bookmarks.empty")}</div>;
   }
   return (
-    <ul className="result-list" role="listbox" aria-label="Browser bookmarks">
+    <ul className="result-list" role="listbox" aria-label={t("bookmarks.ariaLabel")}>
       {items.map((item, index) => {
         const active = index === selectedIndex;
         return (

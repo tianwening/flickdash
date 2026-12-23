@@ -132,26 +132,26 @@ impl ExportFormat {
 /// itself is left untouched — a failed import never rewrites the source.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ImportError {
-    #[error("导出文件不存在或无法读取")]
+    #[error("error.import.file_unreadable")]
     Unreadable,
-    #[error("导出文件超过 {limit} 字节的上限（实际 {actual} 字节）")]
+    #[error("error.import.file_too_large: limit={limit}, actual={actual}")]
     TooLarge { limit: usize, actual: usize },
-    #[error("导出文件是空的")]
+    #[error("error.import.file_empty")]
     Empty,
-    #[error("导出文件不是有效的 JSON，原文件未改动")]
+    #[error("error.import.invalid_json")]
     MalformedJson,
-    #[error("导出文件不是文本，原文件未改动")]
+    #[error("error.import.not_text")]
     NotText,
-    #[error("无法识别的导出结构：{0}")]
+    #[error("error.import.unknown_structure: {0}")]
     UnrecognizedShape(&'static str),
     /// The 11-category `.rayconfig` archive. Raycast encrypts it with a
     /// password of at least eight characters; the container format has not been
     /// verified, so importing it is refused instead of guessed at.
-    #[error("这是 Raycast 的加密 .rayconfig 归档。解密结构尚未验证，暂不支持导入；请改用单独导出的 Snippets / Quicklinks JSON 文件")]
+    #[error("error.import.encrypted_unsupported")]
     EncryptedArchive,
-    #[error("密码不正确或导出文件已被篡改，无法解密")]
+    #[error("error.import.bad_passphrase")]
     InvalidPassphrase,
-    #[error("加密导出文件格式无效或已损坏：{0}")]
+    #[error("error.import.corrupt_archive: {0}")]
     CorruptArchive(&'static str),
 }
 
@@ -3400,9 +3400,9 @@ mod tests {
                     match self.store.save_snippet(snippet) {
                         Ok(crate::snippet::SnippetOutcome::Saved { .. }) => Ok(()),
                         Ok(crate::snippet::SnippetOutcome::Conflict { .. }) => {
-                            Err("关键词已占用".into())
+                            Err("error.snippet.keyword_taken".into())
                         }
-                        Err(_) => Err("保存失败".into()),
+                        Err(_) => Err("error.save_failed".into()),
                     }
                 }
                 ImportOperation::SaveLink { title, target } => self
@@ -3469,7 +3469,7 @@ mod tests {
                     let owner = self
                         .store
                         .aliases()
-                        .map_err(|_| "读取别名失败".to_string())?
+                        .map_err(|_| "error.import.read_aliases_failed".to_string())?
                         .into_iter()
                         .find(|entry| entry.alias.eq_ignore_ascii_case(alias));
                     match owner {
@@ -3487,7 +3487,7 @@ mod tests {
                     for entry in self
                         .store
                         .aliases()
-                        .map_err(|_| "读取别名失败".to_string())?
+                        .map_err(|_| "error.import.read_aliases_failed".to_string())?
                     {
                         if entry.alias.eq_ignore_ascii_case(alias)
                             && &entry.command_id != command_id
@@ -4034,9 +4034,9 @@ mod fixture_tests {
                     match self.store.save_snippet(snippet) {
                         Ok(crate::snippet::SnippetOutcome::Saved { .. }) => Ok(()),
                         Ok(crate::snippet::SnippetOutcome::Conflict { .. }) => {
-                            Err("关键词已占用".into())
+                            Err("error.snippet.keyword_taken".into())
                         }
-                        Err(_) => Err("保存失败".into()),
+                        Err(_) => Err("error.save_failed".into()),
                     }
                 }
                 ImportOperation::SaveLink { title, target } => self
@@ -4102,7 +4102,7 @@ mod fixture_tests {
                     let owner = self
                         .store
                         .aliases()
-                        .map_err(|_| "读取别名失败".to_string())?
+                        .map_err(|_| "error.import.read_aliases_failed".to_string())?
                         .into_iter()
                         .find(|entry| entry.alias.eq_ignore_ascii_case(alias));
                     match owner {
@@ -4118,7 +4118,7 @@ mod fixture_tests {
                     for entry in self
                         .store
                         .aliases()
-                        .map_err(|_| "读取别名失败".to_string())?
+                        .map_err(|_| "error.import.read_aliases_failed".to_string())?
                     {
                         if entry.alias.eq_ignore_ascii_case(alias)
                             && &entry.command_id != command_id

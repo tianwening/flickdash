@@ -120,7 +120,7 @@ export interface HistoryView {
 
 export type Sensitivity = "low" | "medium" | "high";
 
-export interface ToolStatus { memory: boolean; files: number; layouts: [string, string][] }
+export interface ToolStatus { memory: boolean; files: number; layouts: string[] }
 export interface LocalPlugin { id: string; version: string | null; enabled: boolean }
 export interface ExpandedSnippet { text: string; cursor: number | null }
 export interface Layout { x: number; y: number; width: number; height: number }

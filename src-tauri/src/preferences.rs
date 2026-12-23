@@ -32,14 +32,14 @@ pub fn resolve_with_secrets(
     edit: Option<Map<String, Value>>,
 ) -> Result<Value, String> {
     let path = root.join("package.json");
-    let metadata = path.symlink_metadata().map_err(|_| "无法读取插件清单")?;
+    let metadata = path.symlink_metadata().map_err(|_| "error.prefs.manifest_unreadable")?;
     if !metadata.is_file() || metadata.len() > 1_048_576 {
-        return Err("无效清单".into());
+        return Err("error.prefs.invalid_manifest".into());
     }
-    let raw = std::fs::read_to_string(path).map_err(|_| "无法读取清单")?;
-    let manifest = ExtensionManifest::parse(&raw).map_err(|_| "无效插件清单")?;
+    let raw = std::fs::read_to_string(path).map_err(|_| "error.prefs.manifest_read_failed")?;
+    let manifest = ExtensionManifest::parse(&raw).map_err(|_| "error.plugin.invalid_manifest")?;
     if manifest.name != id {
-        return Err("插件标识已变更".into());
+        return Err("error.prefs.identity_changed".into());
     }
     let saving = edit.is_some();
     let mut values = match edit {
@@ -47,16 +47,16 @@ pub fn resolve_with_secrets(
         None => serde_json::from_str(
             &store
                 .plugin_preferences(id)
-                .map_err(|_| "无法读取偏好")?
+                .map_err(|_| "error.prefs.read_failed")?
                 .unwrap_or_else(|| "{}".into()),
         )
-        .map_err(|_| "偏好格式错误")?,
+        .map_err(|_| "error.prefs.invalid_format")?,
     };
     if values
         .keys()
         .any(|key| !manifest.preferences.iter().any(|pref| pref.name == *key))
     {
-        return Err("包含未声明的偏好".into());
+        return Err("error.prefs.undeclared".into());
     }
 
     let mut password_updates = Vec::new();
@@ -68,7 +68,7 @@ pub fn resolve_with_secrets(
                         password_updates.push((pref.name.clone(), Some(secret)))
                     }
                     Value::Null => password_updates.push((pref.name.clone(), None)),
-                    _ => return Err("密码偏好必须为字符串".into()),
+                    _ => return Err("error.prefs.credential_not_string".into()),
                 }
             }
         }
@@ -92,11 +92,11 @@ pub fn resolve_with_secrets(
     if saving {
         let json = Value::Object(values).to_string();
         if json.len() > 65536 {
-            return Err("偏好过长".into());
+            return Err("error.prefs.too_large".into());
         }
         store
             .save_plugin_preferences(id, &json)
-            .map_err(|_| "保存失败")?;
+            .map_err(|_| "error.save_failed")?;
         for (name, update) in password_updates {
             let key = pref_secret_key(&name);
             match update {
@@ -142,22 +142,22 @@ pub fn resolve_for_runtime(
     root: &Path,
 ) -> Result<Value, String> {
     let path = root.join("package.json");
-    let metadata = path.symlink_metadata().map_err(|_| "无法读取插件清单")?;
+    let metadata = path.symlink_metadata().map_err(|_| "error.prefs.manifest_unreadable")?;
     if !metadata.is_file() || metadata.len() > 1_048_576 {
-        return Err("无效清单".into());
+        return Err("error.prefs.invalid_manifest".into());
     }
-    let raw = std::fs::read_to_string(path).map_err(|_| "无法读取清单")?;
-    let manifest = ExtensionManifest::parse(&raw).map_err(|_| "无效插件清单")?;
+    let raw = std::fs::read_to_string(path).map_err(|_| "error.prefs.manifest_read_failed")?;
+    let manifest = ExtensionManifest::parse(&raw).map_err(|_| "error.plugin.invalid_manifest")?;
     if manifest.name != id {
-        return Err("插件标识已变更".into());
+        return Err("error.prefs.identity_changed".into());
     }
     let mut values: Map<String, Value> = serde_json::from_str(
         &store
             .plugin_preferences(id)
-            .map_err(|_| "无法读取偏好")?
+            .map_err(|_| "error.prefs.read_failed")?
             .unwrap_or_else(|| "{}".into()),
     )
-    .map_err(|_| "偏好格式错误")?;
+    .map_err(|_| "error.prefs.invalid_format")?;
     // The credentials are not in the database, so they are added here for
     // the manifest check. A required credential that was never set stays
     // missing and fails the run instead of handing out a null.
@@ -193,14 +193,14 @@ pub fn resolve(
     edit: Option<Map<String, Value>>,
 ) -> Result<Value, String> {
     let path = root.join("package.json");
-    let metadata = path.symlink_metadata().map_err(|_| "无法读取插件清单")?;
+    let metadata = path.symlink_metadata().map_err(|_| "error.prefs.manifest_unreadable")?;
     if !metadata.is_file() || metadata.len() > 1_048_576 {
-        return Err("无效清单".into());
+        return Err("error.prefs.invalid_manifest".into());
     }
-    let raw = std::fs::read_to_string(path).map_err(|_| "无法读取清单")?;
-    let manifest = ExtensionManifest::parse(&raw).map_err(|_| "无效插件清单")?;
+    let raw = std::fs::read_to_string(path).map_err(|_| "error.prefs.manifest_read_failed")?;
+    let manifest = ExtensionManifest::parse(&raw).map_err(|_| "error.plugin.invalid_manifest")?;
     if manifest.name != id {
-        return Err("插件标识已变更".into());
+        return Err("error.prefs.identity_changed".into());
     }
     let saving = edit.is_some();
     let values = match edit {
@@ -208,22 +208,22 @@ pub fn resolve(
         None => serde_json::from_str(
             &store
                 .plugin_preferences(id)
-                .map_err(|_| "无法读取偏好")?
+                .map_err(|_| "error.prefs.read_failed")?
                 .unwrap_or_else(|| "{}".into()),
         )
-        .map_err(|_| "偏好格式错误")?,
+        .map_err(|_| "error.prefs.invalid_format")?,
     };
     if values
         .keys()
         .any(|key| !manifest.preferences.iter().any(|pref| pref.name == *key))
     {
-        return Err("包含未声明的偏好".into());
+        return Err("error.prefs.undeclared".into());
     }
     for pref in &manifest.preferences {
         if pref.kind == PreferenceType::Password
             && (pref.required || pref.default.is_some() || values.contains_key(&pref.name))
         {
-            return Err("尚不支持密码偏好，请勿输入凭证".into());
+            return Err("error.prefs.credential_unsupported".into());
         }
     }
     let resolved = manifest
@@ -232,11 +232,11 @@ pub fn resolve(
     if saving {
         let json = Value::Object(values).to_string();
         if json.len() > 65536 {
-            return Err("偏好过长".into());
+            return Err("error.prefs.too_large".into());
         }
         store
             .save_plugin_preferences(id, &json)
-            .map_err(|_| "保存失败")?;
+            .map_err(|_| "error.save_failed")?;
     }
     Ok(Value::Object(resolved))
 }
@@ -247,14 +247,14 @@ pub fn plugin_preferences(
     id: String,
     values: Option<Map<String, Value>>,
 ) -> Result<Value, String> {
-    let store = state.store.lock().map_err(|_| "数据库不可用")?;
+    let store = state.store.lock().map_err(|_| "error.database.unavailable")?;
     if !store
         .plugins()
-        .map_err(|_| "插件不可用")?
+        .map_err(|_| "error.plugin.unavailable")?
         .iter()
         .any(|item| item.id == id)
     {
-        return Err("未安装".into());
+        return Err("error.prefs.not_installed".into());
     }
     resolve_with_secrets(
         &store,

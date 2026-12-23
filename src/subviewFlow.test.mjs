@@ -22,7 +22,7 @@ import { createActivationGuard } from "./selection.ts";
  * are the pure functions, so the flow is tested against exactly the rules the
  * panel draws with.
  */
-function loadComponent(path, names) {
+function loadComponent(path, names, i18nMock) {
   const source = readFileSync(new URL(path, import.meta.url), "utf8");
   const { outputText } = ts.transpileModule(source, {
     fileName: path.split("/").pop(),
@@ -33,18 +33,24 @@ function loadComponent(path, names) {
     },
   });
   const components = {};
-  new Function("require", "exports", outputText)(createRequire(import.meta.url), components);
+  const baseRequire = createRequire(import.meta.url);
+  new Function("require", "exports", outputText)(
+    (id) => (id === "../i18n" ? i18nMock : baseRequire(id)),
+    components,
+  );
   return Object.fromEntries(names.map((name) => [name, components[name]]));
 }
 
+const i18nMock = await import("./i18n.ts");
+i18nMock.setLocale("zh-CN");
 const { clipRows, clampSelection } = loadComponent("./components/ClipboardHistory.tsx", [
   "clipRows",
   "clampSelection",
-]);
+], i18nMock);
 const { activation: fileActivation, fileRows } = loadComponent("./components/FileSearch.tsx", [
   "activation",
   "fileRows",
-]);
+], i18nMock);
 import { acceptRows, subviewKeyAction } from "./subviews.ts";
 
 const clip = (id, text, pinned = false) => ({

@@ -16,25 +16,25 @@ use crate::link::{self, LinkError};
 /// Error returned when a host open target is not acceptable.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum OpenTargetError {
-    #[error("打开目标不能为空")]
+    #[error("error.target.empty")]
     Empty,
-    #[error("打开目标过长")]
+    #[error("error.target.too_long")]
     TooLong,
-    #[error("打开目标包含非法字符")]
+    #[error("error.target.invalid_chars")]
     IllegalCharacter,
-    #[error("打开目标必须以 http://、https:// 或 mailto: 开头")]
+    #[error("error.target.invalid_scheme")]
     UnsupportedScheme,
-    #[error("打开目标的收件人无效")]
+    #[error("error.target.invalid_recipient")]
     InvalidRecipient,
-    #[error("打开目标必须是绝对路径")]
+    #[error("error.target.not_absolute")]
     NotAbsolute,
-    #[error("打开目标不能包含 .. 路径段")]
+    #[error("error.target.parent_traversal")]
     ParentSegment,
-    #[error("打开目标不能包含用户名或密码")]
+    #[error("error.target.credentials")]
     CredentialsNotAllowed,
     #[error("{0}")]
     Web(LinkError),
-    #[error("无法打开目标：{0}")]
+    #[error("error.target.open_failed: {0}")]
     OpenFailed(String),
 }
 

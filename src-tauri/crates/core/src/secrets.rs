@@ -40,25 +40,25 @@ pub const MAX_SECRET_BYTES: usize = 16 * 1024;
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum SecretError {
     /// No secret is stored under that namespace and key.
-    #[error("未找到密钥")]
+    #[error("error.secret.not_found")]
     NotFound,
     /// This machine has no usable system keychain.
-    #[error("当前系统没有可用的凭证库")]
+    #[error("error.secret.no_backend")]
     NotSupported,
     /// The keychain exists but refused the operation.
-    #[error("凭证库拒绝访问")]
+    #[error("error.secret.access_denied")]
     PermissionDenied,
     /// The backend failed for a reason it could not grade.
-    #[error("凭证库错误：{0}")]
+    #[error("error.secret.backend_failed: {0}")]
     Backend(String),
     /// The key is empty, too long or holds characters the host rejects.
-    #[error("密钥名称不合法")]
+    #[error("error.secret.invalid_name")]
     InvalidKey,
     /// The extension identifier is empty, too long or malformed.
-    #[error("扩展命名空间不合法")]
+    #[error("error.secret.invalid_namespace")]
     InvalidNamespace,
     /// The value is larger than the host accepts.
-    #[error("密钥内容超过上限：{size} 字节，最多 {limit} 字节")]
+    #[error("error.secret.value_too_large: size={size}, limit={limit}")]
     TooLarge { size: usize, limit: usize },
 }
 

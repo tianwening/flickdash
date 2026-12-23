@@ -31,6 +31,10 @@ export function secretFieldIds(children) {
 
 //! One error message per field id, empty when everything the plugin asked for
 //! is there. `values` is what the submission carried, keyed by field id.
+//!
+//! The messages are stable keys, not sentences: the panel owns the
+//! dictionary and renders them in the language in effect. A plugin that
+//! writes its own wording still wins, because a sentence is not a key.
 export function validateForm(children, values) {
   const errors = new Map();
   for (const field of formFields(children)) {
@@ -45,17 +49,23 @@ export function validateField(field, value) {
   const props = field.props ?? {};
   const required = props.required === true;
   const empty = isEmpty(field.type, value);
-  // A checkbox says what it needs in its own words: "必填" reads as a text field.
-  if (required && field.type === "Form.Checkbox" && value !== true) return "请勾选此项";
-  if (required && empty) return "此项为必填";
+  // A checkbox says what it needs in its own words: "required" reads as a
+  // text field. The message is a stable key: the panel translates it with
+  // the dictionary of the language in effect.
+  if (required && field.type === "Form.Checkbox" && value !== true) {
+    return "plugin.form.checkRequired";
+  }
+  if (required && empty) return "plugin.form.required";
   if (empty) return null;
 
   if (TEXT_FIELDS.has(field.type)) {
     const text = String(value);
     const min = numberOr(props.minLength);
     const max = numberOr(props.maxLength);
-    if (min !== null && text.length < min) return `至少需要 ${min} 个字符`;
-    if (max !== null && text.length > max) return `不能超过 ${max} 个字符`;
+    // The numbers come from the field itself, so the key only names the
+    // rule and the panel fills in the values.
+    if (min !== null && text.length < min) return "plugin.form.minLength";
+    if (max !== null && text.length > max) return "plugin.form.maxLength";
   }
 
   if (field.type === "Form.Dropdown" || field.type === "Form.TagPicker") {
@@ -64,7 +74,7 @@ export function validateField(field, value) {
     if (allowed.length > 0) {
       const values = Array.isArray(value) ? value : [value];
       for (const entry of values) {
-        if (!allowed.includes(entry)) return "请从列表中选择";
+        if (!allowed.includes(entry)) return "plugin.form.selectFromList";
       }
     }
   }

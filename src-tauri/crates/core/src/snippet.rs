@@ -395,16 +395,16 @@ pub fn validate(name: &str, keyword: &str, body: &str) -> Result<(), &'static st
     let name = name.trim();
     let keyword = keyword.trim();
     if name.is_empty() {
-        return Err("片段需要一个名称");
+        return Err("error.snippet.name_required");
     }
     if name.chars().count() > MAX_NAME_CHARS {
-        return Err("片段名称过长");
+        return Err("error.snippet.name_too_long");
     }
     if keyword.is_empty() {
-        return Err("片段需要一个触发关键词");
+        return Err("error.snippet.keyword_required");
     }
     if keyword.chars().count() > MAX_KEYWORD_CHARS {
-        return Err("触发关键词过长");
+        return Err("error.snippet.keyword_too_long");
     }
     // A trigger is typed as one continuous run. Leading and trailing spaces are
     // forgiven because a form field often carries them, but a space *inside*
@@ -414,16 +414,16 @@ pub fn validate(name: &str, keyword: &str, body: &str) -> Result<(), &'static st
         .chars()
         .any(|value| value.is_whitespace() || value.is_control())
     {
-        return Err("触发关键词不能包含空白字符");
+        return Err("error.snippet.keyword_whitespace");
     }
     if keyword.chars().any(|value| matches!(value, '{' | '}')) {
-        return Err("触发关键词不能包含花括号");
+        return Err("error.snippet.keyword_braces");
     }
     if body.is_empty() {
-        return Err("片段内容不能为空");
+        return Err("error.snippet.body_required");
     }
     if body.chars().count() > MAX_BODY_CHARS {
-        return Err("片段内容过长");
+        return Err("error.snippet.body_too_long");
     }
     Ok(())
 }

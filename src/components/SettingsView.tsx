@@ -30,6 +30,7 @@ import {
   AUTHORIZED_ROOTS_SETTING,
   HISTORY_SETTING,
   HOTKEY_SETTING,
+  LOCALE_SETTING,
   SENSITIVITY_SETTING,
   THEME_SETTING,
   formatShortcut,
@@ -40,6 +41,9 @@ import {
   type Material,
   type Theme,
 } from "../settings";
+import { useI18n, type LocalePreference } from "../i18n";
+import { changeLocale as persistLocale } from "../locale";
+import type { MessageKey } from "../locales";
 import {
   configFromSnapshot,
   isStoredOutcome,
@@ -66,6 +70,7 @@ import { ImportPage } from "./settings/ImportPage";
 import { PrivacyAndFilesPage } from "./settings/PrivacyAndFilesPage";
 import { ExtensionStoreView } from "./ExtensionStoreView";
 
+import { errorMessage } from "../i18n";
 interface SettingsViewProps {
   platform: string;
   /**
@@ -95,17 +100,113 @@ export type Section =
   | "import"
   | "about";
 
-const SECTIONS: { id: Section; label: string; hint: string }[] = [
-  { id: "general", label: "通用", hint: "外观与搜索" },
-  { id: "hotkey", label: "快捷键", hint: "全局呼出" },
-  { id: "aliases", label: "应用别名", hint: "用中文或简称呼出" },
-  { id: "links", label: "快捷链接", hint: "一键打开网页" },
-  { id: "history", label: "搜索历史", hint: "最近搜索记录" },
-  { id: "privacy", label: "隐私与文件", hint: "剪贴板策略与目录授权" },
-  { id: "store", label: "扩展商店", hint: "官方扩展索引与安装" },
-  { id: "import", label: "导入", hint: "Raycast 片段与链接" },
-  { id: "about", label: "关于", hint: "版本与诊断" },
+interface SectionMeta {
+  id: Section;
+  labelKey: MessageKey;
+  hintKey: MessageKey;
+  groupKey: MessageKey;
+  keywords: string;
+}
+
+const SECTIONS: SectionMeta[] = [
+  { id: "general", labelKey: "settings.section.general.label", hintKey: "settings.section.general.hint", groupKey: "settings.group.basic", keywords: "general theme appearance language 主题 材质 灵敏度 搜索 语言" },
+  { id: "hotkey", labelKey: "settings.section.hotkey.label", hintKey: "settings.section.hotkey.hint", groupKey: "settings.group.basic", keywords: "hotkey shortcut 热键 按键" },
+  { id: "aliases", labelKey: "settings.section.aliases.label", hintKey: "settings.section.aliases.hint", groupKey: "settings.group.efficiency", keywords: "alias 别名 简称" },
+  { id: "links", labelKey: "settings.section.links.label", hintKey: "settings.section.links.hint", groupKey: "settings.group.efficiency", keywords: "link quicklink 网址 链接" },
+  { id: "history", labelKey: "settings.section.history.label", hintKey: "settings.section.history.hint", groupKey: "settings.group.efficiency", keywords: "history 记录 最近" },
+  { id: "privacy", labelKey: "settings.section.privacy.label", hintKey: "settings.section.privacy.hint", groupKey: "settings.group.privacy", keywords: "privacy clipboard file 剪贴板 授权 目录 敏感" },
+  { id: "import", labelKey: "settings.section.import.label", hintKey: "settings.section.import.hint", groupKey: "settings.group.privacy", keywords: "import raycast rayconfig 导入 迁移" },
+  { id: "store", labelKey: "settings.section.store.label", hintKey: "settings.section.store.hint", groupKey: "settings.group.extensions", keywords: "store extension plugin 扩展 插件 商店" },
+  { id: "about", labelKey: "settings.section.about.label", hintKey: "settings.section.about.hint", groupKey: "settings.group.other", keywords: "about version diagnostics 版本 诊断" },
 ];
+
+const SECTION_GROUPS: MessageKey[] = [
+  "settings.group.basic",
+  "settings.group.efficiency",
+  "settings.group.privacy",
+  "settings.group.extensions",
+  "settings.group.other",
+];
+
+function SectionIcon({ id }: { id: Section }) {
+  const common = {
+    width: 14,
+    height: 14,
+    viewBox: "0 0 16 16",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.5,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    className: "nav-icon",
+    "aria-hidden": true,
+  };
+  switch (id) {
+    case "general":
+      return (
+        <svg {...common}>
+          <circle cx="8" cy="8" r="2.2" />
+          <path d="M8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1" />
+        </svg>
+      );
+    case "hotkey":
+      return (
+        <svg {...common}>
+          <rect x="2" y="4" width="12" height="8" rx="1.5" />
+          <path d="M5 7h1M7.5 7h1M10 7h1M5.5 9.5h5" />
+        </svg>
+      );
+    case "aliases":
+      return (
+        <svg {...common}>
+          <path d="M2.5 8.5l5.5 5.5 5.5-5.5V3h-5.5L2.5 8.5z" />
+          <circle cx="10.5" cy="5.5" r="0.8" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case "links":
+      return (
+        <svg {...common}>
+          <path d="M6.8 9.2l2.4-2.4M5.8 6.4l-1.6 1.6a2.3 2.3 0 003.2 3.2l1.6-1.6M10.2 9.6l1.6-1.6a2.3 2.3 0 00-3.2-3.2L7 6.4" />
+        </svg>
+      );
+    case "history":
+      return (
+        <svg {...common}>
+          <circle cx="8" cy="8" r="5.5" />
+          <path d="M8 5v3.2l2.2 1.3" />
+        </svg>
+      );
+    case "privacy":
+      return (
+        <svg {...common}>
+          <path d="M8 2.2L3.5 4v3.8c0 3 1.9 5.3 4.5 6 2.6-.7 4.5-3 4.5-6V4L8 2.2z" />
+        </svg>
+      );
+    case "import":
+      return (
+        <svg {...common}>
+          <path d="M8 2.5v7.5M5.2 7.2L8 10l2.8-2.8M3 12.5h10" />
+        </svg>
+      );
+    case "store":
+      return (
+        <svg {...common}>
+          <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
+          <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
+          <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
+          <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
+        </svg>
+      );
+    case "about":
+      return (
+        <svg {...common}>
+          <circle cx="8" cy="8" r="5.5" />
+          <path d="M8 7.5v3.2" />
+          <circle cx="8" cy="5.2" r="0.7" fill="currentColor" stroke="none" />
+        </svg>
+      );
+  }
+}
 
 const DEFAULT_HOTKEY = "ctrl+alt+space";
 
@@ -121,11 +222,25 @@ export default function SettingsView({
   onClose,
   notify,
 }: SettingsViewProps) {
+  const { preference: localePreference, setLocale: applyLocale, t } = useI18n();
   const [section, setSection] = useState<Section>(requestedSection);
+  const [navQuery, setNavQuery] = useState("");
+  const navSearchRef = useRef<HTMLInputElement>(null);
   // The controller can ask for a page while this view is already open.
   useEffect(() => {
     setSection(requestedSection);
   }, [requestedSection]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        navSearchRef.current?.focus();
+        navSearchRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   const [aliases, setAliases] = useState<AliasView[]>([]);
   const [links, setLinks] = useState<LinkView[]>([]);
   const [history, setHistory] = useState<HistoryView[]>([]);
@@ -186,7 +301,7 @@ export default function SettingsView({
       setPrivacy(configFromSnapshot(snapshot, roots));
       setPrivacyError("");
     } catch (failure) {
-      setPrivacyError(String(failure));
+      setPrivacyError(errorMessage(failure));
     }
   }, []);
 
@@ -208,9 +323,9 @@ export default function SettingsView({
       setPrivacyBase(snapshot.policy);
       setPrivacyPaused(snapshot.paused === true);
       setPrivacy(configFromSnapshot(snapshot, privacy.authorizedRoots));
-      notify("隐私设置已保存");
+      notify(t("settings.toast.privacySaved"));
     } catch (failure) {
-      setPrivacyError(String(failure));
+      setPrivacyError(errorMessage(failure));
     } finally {
       setSavingPrivacy(false);
     }
@@ -224,9 +339,9 @@ export default function SettingsView({
           current ? { ...current, authorizedRoots: roots } : current,
         );
         await settingsSet(AUTHORIZED_ROOTS_SETTING, JSON.stringify(roots));
-        notify("已授权该目录");
+        notify(t("settings.toast.rootAuthorized"));
       } catch (failure) {
-        setPrivacyError(String(failure));
+        setPrivacyError(errorMessage(failure));
       }
     },
     [notify],
@@ -238,7 +353,7 @@ export default function SettingsView({
       setPrivacy((current) => (current ? { ...current, authorizedRoots: roots } : current));
       await settingsSet(AUTHORIZED_ROOTS_SETTING, JSON.stringify(roots));
     } catch (failure) {
-      setPrivacyError(String(failure));
+      setPrivacyError(errorMessage(failure));
     }
   }, []);
 
@@ -246,7 +361,7 @@ export default function SettingsView({
     async (processName: string) => {
       const name = processName.trim();
       if (!name) {
-        setPrivacyError("请输入应用名");
+        setPrivacyError(t("settings.privacy.errorMissingApp"));
         return;
       }
       try {
@@ -254,11 +369,11 @@ export default function SettingsView({
         const stored = isStoredOutcome(outcome);
         setPrivacyNotice(
           stored
-            ? `「${name}」的内容被保留在内存历史中`
-            : `「${name}」的内容被隐私策略丢弃`,
+            ? t("settings.privacy.simStored", { name })
+            : t("settings.privacy.simDropped", { name }),
         );
       } catch (failure) {
-        setPrivacyError(String(failure));
+        setPrivacyError(errorMessage(failure));
       }
     },
     [],
@@ -273,7 +388,7 @@ export default function SettingsView({
 
   const refresh = useCallback(async () => {
     try {
-      const [aliasEntries, linkEntries, historyEntries, storedSensitivity, storedTheme, storedHistory, info] =
+      const [aliasEntries, linkEntries, historyEntries, storedSensitivity, storedTheme, storedHistory, storedLocale, info] =
         await Promise.all([
           aliasList(),
           linkList(),
@@ -281,6 +396,7 @@ export default function SettingsView({
           settingsGet(SENSITIVITY_SETTING),
           settingsGet(THEME_SETTING),
           settingsGet(HISTORY_SETTING),
+          settingsGet(LOCALE_SETTING),
           diagnostics(),
         ]);
       setAliases(aliasEntries);
@@ -294,6 +410,9 @@ export default function SettingsView({
       if (storedTheme === "light" || storedTheme === "dark" || storedTheme === "auto") {
         onThemeChange(storedTheme);
       }
+      if (storedLocale === "system" || storedLocale === "zh-CN" || storedLocale === "en-US") {
+        applyLocale(storedLocale);
+      }
       const effective = (await settingsGet(HOTKEY_SETTING)) ?? (await hotkeyGet());
       setAppliedHotkey(effective);
       const draft = hotkeyDraftRef.current;
@@ -301,9 +420,9 @@ export default function SettingsView({
         setHotkeyDraft(effective);
       }
     } catch (failure) {
-      setError(String(failure));
+      setError(errorMessage(failure));
     }
-  }, [onThemeChange]);
+  }, [applyLocale, onThemeChange]);
 
   useEffect(() => {
     void refresh();
@@ -342,7 +461,7 @@ export default function SettingsView({
       try {
         await settingsSet(THEME_SETTING, value);
       } catch (failure) {
-        setError(String(failure));
+        setError(errorMessage(failure));
       }
     },
     [onThemeChange],
@@ -356,10 +475,10 @@ export default function SettingsView({
         await settingsSet(HISTORY_SETTING, enabled ? "true" : "false");
         if (!enabled) {
           setHistory([]);
-          notify("已关闭搜索历史记录");
+          notify(t("settings.toast.historyDisabled"));
         }
       } catch (failure) {
-        setError(String(failure));
+        setError(errorMessage(failure));
       }
     },
     [notify, onHistoryChange],
@@ -370,9 +489,21 @@ export default function SettingsView({
     try {
       await settingsSet(SENSITIVITY_SETTING, value);
     } catch (failure) {
-      setError(String(failure));
+      setError(errorMessage(failure));
     }
   }, []);
+
+  const changeLocale = useCallback(
+    async (value: LocalePreference) => {
+      applyLocale(value);
+      try {
+        await persistLocale(value);
+      } catch (failure) {
+        setError(errorMessage(failure));
+      }
+    },
+    [applyLocale],
+  );
 
   const applyHotkey = useCallback(async () => {
     if (applying) return;
@@ -387,11 +518,13 @@ export default function SettingsView({
       setHotkeyDraft(applied);
       setAppliedHotkey(applied);
       setError("");
-      notify(`全局快捷键已设为 ${formatShortcut(applied, platform)}`);
+      notify(
+        t("settings.toast.hotkeySet", { shortcut: formatShortcut(applied, platform) }),
+      );
     } catch (failure) {
       // The old shortcut is still registered; keep both the applied value and
       // the draft so the user can fix it without retyping.
-      setError(`快捷键不可用：${failure}`);
+      setError(t("settings.error.hotkeyUnavailable", { error: errorMessage(failure) }));
     } finally {
       setApplying(false);
     }
@@ -406,9 +539,11 @@ export default function SettingsView({
       setHotkeyDraft(applied);
       setAppliedHotkey(applied);
       setError("");
-      notify(`已恢复默认快捷键 ${formatShortcut(applied, platform)}`);
+      notify(
+        t("settings.toast.hotkeyRestored", { shortcut: formatShortcut(applied, platform) }),
+      );
     } catch (failure) {
-      setError(`恢复默认快捷键失败：${failure}`);
+      setError(t("settings.error.hotkeyRestoreFailed", { error: errorMessage(failure) }));
     } finally {
       setApplying(false);
     }
@@ -426,7 +561,7 @@ export default function SettingsView({
     // keeps the previous alias.
     const target = aliasPreview;
     if (!target || aliasPreviewFor !== aliasTarget.trim()) {
-      setError("没有找到匹配的命令，请先确认目标");
+      setError(t("settings.error.aliasTargetMissing"));
       return;
     }
     setSavingAlias(true);
@@ -438,7 +573,11 @@ export default function SettingsView({
         previous?.commandId,
         previous?.alias,
       );
-      notify(previous ? `已更新别名「${saved.alias}」` : `已添加别名「${saved.alias}」`);
+      notify(
+        previous
+          ? t("settings.toast.aliasUpdated", { alias: saved.alias })
+          : t("settings.toast.aliasAdded", { alias: saved.alias }),
+      );
       setAlias("");
       setAliasTarget("");
       setEditingAlias(null);
@@ -446,7 +585,7 @@ export default function SettingsView({
       setError("");
       await refresh();
     } catch (failure) {
-      setError(String(failure));
+      setError(errorMessage(failure));
     } finally {
       setSavingAlias(false);
     }
@@ -465,10 +604,10 @@ export default function SettingsView({
     async (entry: AliasView) => {
       try {
         await aliasRemove(entry.commandId, entry.alias);
-        notify(`已删除别名「${entry.alias}」`);
+        notify(t("settings.toast.aliasRemoved", { alias: entry.alias }));
         await refresh();
       } catch (failure) {
-        setError(String(failure));
+        setError(errorMessage(failure));
       }
     },
     [notify, refresh],
@@ -485,10 +624,10 @@ export default function SettingsView({
     try {
       if (editingLink) {
         await linkUpdate(editingLink.id, linkTitle.trim(), linkTarget.trim());
-        notify("已更新快捷链接");
+        notify(t("settings.toast.linkUpdated"));
       } else {
         await linkAdd(linkTitle.trim(), linkTarget.trim());
-        notify("已添加快捷链接");
+        notify(t("settings.toast.linkAdded"));
       }
       setLinkTitle("");
       setLinkTarget("");
@@ -496,7 +635,7 @@ export default function SettingsView({
       setError("");
       await refresh();
     } catch (failure) {
-      setError(String(failure));
+      setError(errorMessage(failure));
     } finally {
       setSavingLink(false);
     }
@@ -506,10 +645,10 @@ export default function SettingsView({
     async (entry: LinkView) => {
       try {
         await linkRemove(entry.id);
-        notify("已删除快捷链接");
+        notify(t("settings.toast.linkRemoved"));
         await refresh();
       } catch (failure) {
-        setError(String(failure));
+        setError(errorMessage(failure));
       }
     },
     [notify, refresh],
@@ -519,9 +658,9 @@ export default function SettingsView({
     try {
       await historyClear();
       setHistory([]);
-      notify("已清空搜索历史");
+      notify(t("settings.toast.historyCleared"));
     } catch (failure) {
-      setError(String(failure));
+      setError(errorMessage(failure));
     }
   }, [notify]);
 
@@ -531,7 +670,7 @@ export default function SettingsView({
         await historyRemove(entry.query);
         setHistory((current) => current.filter((item) => item.query !== entry.query));
       } catch (failure) {
-        setError(String(failure));
+        setError(errorMessage(failure));
       }
     },
     [],
@@ -551,32 +690,95 @@ export default function SettingsView({
     setError("");
   }
 
+  const trimmedNavQuery = navQuery.trim().toLowerCase();
+  const visibleSections = trimmedNavQuery
+    ? SECTIONS.filter(
+        (entry) =>
+          t(entry.labelKey).toLowerCase().includes(trimmedNavQuery) ||
+          t(entry.hintKey).toLowerCase().includes(trimmedNavQuery) ||
+          entry.keywords.toLowerCase().includes(trimmedNavQuery),
+      )
+    : SECTIONS;
+  const activeSection = SECTIONS.find((entry) => entry.id === section);
+
   return (
     <div className="settings">
       <aside className="settings-nav">
-        <div className="settings-nav-title">设置</div>
-        {SECTIONS.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            className={section === entry.id ? "nav-item active" : "nav-item"}
-            onClick={() => {
-              setSection(entry.id);
-              setError("");
+        <div className="settings-nav-search">
+          <input
+            ref={navSearchRef}
+            type="search"
+            className="nav-search-input"
+            value={navQuery}
+            onChange={(event) => setNavQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && navQuery) {
+                event.preventDefault();
+                event.stopPropagation();
+                setNavQuery("");
+                return;
+              }
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                if (visibleSections.length === 0) return;
+                event.preventDefault();
+                const index = visibleSections.findIndex((entry) => entry.id === section);
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                const next =
+                  index === -1
+                    ? 0
+                    : (index + step + visibleSections.length) % visibleSections.length;
+                setSection(visibleSections[next].id);
+                setError("");
+              }
             }}
-          >
-            <span className="nav-label">{entry.label}</span>
-            <span className="nav-hint">{entry.hint}</span>
-          </button>
-        ))}
+            placeholder={t("settings.search.placeholder", {
+              shortcut: platform === "windows" ? "Ctrl+F" : "⌘F",
+            })}
+            aria-label={t("settings.search.ariaLabel")}
+          />
+        </div>
+        <nav className="settings-nav-list" aria-label={t("settings.nav.ariaLabel")}>
+          {visibleSections.length === 0 ? (
+            <div className="settings-nav-empty">{t("settings.nav.empty")}</div>
+          ) : (
+            SECTION_GROUPS.map((group) => {
+              const items = visibleSections.filter((entry) => entry.groupKey === group);
+              if (items.length === 0) return null;
+              return (
+                <div key={group} className="nav-group">
+                  <div className="nav-group-title">{t(group)}</div>
+                  {items.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      className={section === entry.id ? "nav-item active" : "nav-item"}
+                      onClick={() => {
+                        setSection(entry.id);
+                        setError("");
+                      }}
+                    >
+                      <SectionIcon id={entry.id} />
+                      <span className="nav-label">{t(entry.labelKey)}</span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })
+          )}
+        </nav>
         <button type="button" className="nav-close" onClick={onClose}>
-          完成 · Esc
+          {t("settings.close")}
         </button>
       </aside>
 
       <div className="settings-content">
         <header className="settings-header">
-          <h1>{SECTIONS.find((entry) => entry.id === section)?.label}</h1>
+          <div className="settings-header-title">
+            <h1>{activeSection ? t(activeSection.labelKey) : ""}</h1>
+            {activeSection ? (
+              <span className="settings-header-hint">{t(activeSection.hintKey)}</span>
+            ) : null}
+          </div>
           <span className="settings-platform">{platform === "windows" ? "Windows" : "macOS"}</span>
         </header>
 
@@ -589,10 +791,12 @@ export default function SettingsView({
             materialStatus={materialStatus}
             sensitivity={sensitivity}
             historyEnabled={historyEnabled}
+            localePreference={localePreference}
             changeTheme={changeTheme}
             onMaterialChange={onMaterialChange}
             changeSensitivity={changeSensitivity}
             changeHistoryEnabled={changeHistoryEnabled}
+            changeLocale={(value) => void changeLocale(value)}
           />
         ) : null}
 

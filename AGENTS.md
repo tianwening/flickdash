@@ -32,7 +32,29 @@
 - 没有实际运行过的平台或场景一律标为待验，不写成已通过。
 - 测试只用合成数据与临时配置。禁止提交密钥、剪贴板数据、个人配置、下载的插件或真实用户数据。
 - 日志不输出用户内容。
-- 提交前至少跑通：`cargo test`、`cargo clippy -- -D warnings`、`npm run typecheck`、`npm run build`。
+- 提交前至少跑通：`cargo test`、`cargo clippy -- -D warnings`、`npm run typecheck`、`npm run build`、`npm run check:i18n`。
+
+## 国际化（i18n）约定
+
+- 所有用户可见文案必须与代码分离，以分层点分键值对形式写入 `src/locales/*.json` 词典，插值统一使用 `{name}` 占位符。
+- 任何新增功能只要涉及用户可见文本，都必须先在基准语言 `src/locales/zh-CN.json` 中补充条目并同步 `src/locales/en-US.json`，禁止随意硬编码到组件或代码中。
+- `t()` 的参数类型由基准词典推导，写错键名 `npm run typecheck` 报错；不要为了绕过报错把键名写成变量。
+- 词典是**唯一**的文案来源：组件、Hook、工具函数里不得出现面向用户的中文或英文句子，连 `aria-label`、`placeholder`、`title` 这类属性也不例外。
+- 新增语言时只需两步：
+  1. 添加 `src/locales/<code>.json`（键集合必须与基准语言完全一致）；
+  2. 在 `src/locales/index.ts` 的 `SUPPORTED_LOCALES` 中加一条 `{ code, displayName, messages, fallback }`，并 import 该 JSON。
+  - 回退链、语言前缀映射（如 `ja` → `ja-JP`）、语言选择器、键类型全部由该数组自动推导，不需要再改别处。
+  - 基准语言 `zh-CN` 永远不变，因此新增语言不会影响 `MessageKey` 类型。
+- Rust 核心与平台层一律返回稳定 ID 或错误码，**不得**返回面向用户的中文/英文句子；展示文案由前端用 `t()` 映射。
+- Rust 错误码统一为 `error.<域>.<原因>`（如 `error.alias.not_found`），通知码为 `notice.<原因>`，内置命令的标题/描述为 `builtin.<id>.title` / `builtin.<id>.description`。
+  - Rust 侧若需要附带上下文，用 `error.<域>.<原因>: <detail>` 形式追加；前端 `errorMessage()` 会按第一个 `: ` 切分，只翻译码部分。
+  - 新增或改名任何 Rust 错误码/通知码/内置命令键，必须同步在 `src/locales/zh-CN.json` 与 `src/locales/en-US.json` 中补齐对应条目。
+- 前端消费后端稳定 ID 时用 `translateText()`（把纯键字符串翻译，已知普通文本原样返回）与 `errorMessage()`（错误码 → 文案）；不得直接 `String(err)` 展示。
+- 插件运行时（`plugin-runtime/src/*.js`）同样不得内嵌文案：它发送稳定键（`plugin.form.*`、`plugin.action.*`、`plugin.error.*`），由面板用 `translateText()` / `translatePluginText()` 翻译；插件作者自己写的文案原样保留。
+- 系统托盘菜单由前端把翻译好的标题通过 `tray_set_titles` 下发给 Rust，因此新增语言同样不需要改 Rust。
+- 提交前需跑通 `npm run check:i18n`（校验所有语言 JSON 的键集合与 `{placeholder}` 变量名一致，并扫描 `src-tauri/**/*.rs` 与 `plugin-runtime/src/*.js` 中的稳定键，确保都已在基准词典中）。
+- 新增用户可见文本时，除基准词典外还要同步 `en-US.json`；只写中文的条目视为未完成，`npm run check:i18n` 会因此失败。
+- 计数类文案避免复数变化（写「{count} 条」而不是「{count} 项」）；确实需要复数变体时用独立键（`xxx.one` / `xxx.other`）并在所有语言中补齐。
 
 ## 迭代与推送
 
@@ -46,3 +68,9 @@
 - 单平台、单架构 Release 安装包首版目标 ≤ 15 MB。
 - 分别记录主安装包、首次下载量、安装后磁盘占用、Node 与插件增量。
 - 性能目标（待实测）：热键到可输入 P95 ≤ 50 ms，1 万条本地匹配 P95 ≤ 20 ms。
+
+## 打包与 CI 分工
+
+- **macOS 打包只能在本机执行**：在本地 Mac 上运行 `npm run app:build` 产出 `Flickdash.app` 和 DMG。禁止在 GitHub Actions 中使用 `macos-*` 托管 runner 构建或打包。
+- **Windows 打包优先走 GitHub Actions 托管 runner**：通过 `.github/workflows/ci.yml` 的手动 `workflow_dispatch` 在 `windows-latest` 上构建，不设 `push` / `pull_request` 自动触发。
+- **Actions 额度不足时，Windows 改走自托管 runner**：使用 `.github/workflows/windows-self-hosted.yml`（标签 `flickdash-win`），初始化脚本为 `scripts/setup-flickdash-windows.ps1`。详见 `docs/RELEASE_WORKFLOW.md`。

@@ -4,6 +4,7 @@ pub mod clipboard;
 mod focus;
 mod icon;
 pub mod keyring;
+pub mod locale;
 mod lnk;
 mod paths;
 mod png;

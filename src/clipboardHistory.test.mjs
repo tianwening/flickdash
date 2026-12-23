@@ -19,10 +19,16 @@ const { outputText } = ts.transpileModule(source, {
   },
 });
 const components = {};
-new Function("require", "exports", outputText)(createRequire(import.meta.url), components);
+const i18nMock = await import("./i18n.ts");
+i18nMock.setLocale("zh-CN");
+const baseRequire = createRequire(import.meta.url);
+new Function("require", "exports", outputText)(
+  (id) => (id === "../i18n" ? i18nMock : baseRequire(id)),
+  components,
+);
 const {
-  ClipboardHistory, PREVIEW_MAX_CHARS, PINNED_BADGE,
-  clipRows, clampSelection, filterClips, previewOf,
+  ClipboardHistory, PREVIEW_MAX_CHARS, PINNED_BADGE, CONTENT_TYPE_LABELS,
+  classifyClipText, contentTypeOf, clipRows, clampSelection, filterClips, previewOf,
 } = components;
 
 // Synthetic fixtures only: nothing in this file is real clipboard data.
@@ -262,4 +268,42 @@ test("clearing unpinned entries is refused when nothing can be cleared", () => {
   assert.match(allPinned, /disabled=""[^>]*>清空未置顶/, "but it cannot run");
   const clearable = render({ clips: [clip("可清空")] });
   assert.ok(!/disabled=""[^>]*>清空未置顶/.test(clearable), "an unpinned entry can be cleared");
+});
+
+test("content types classify links, colors, code, text and images", () => {
+  assert.equal(classifyClipText("https://example.com/path"), "link");
+  assert.equal(classifyClipText("http://localhost:3000"), "link");
+  assert.equal(classifyClipText("#ff00aa"), "color");
+  assert.equal(classifyClipText("rgb(10, 20, 30)"), "color");
+  assert.equal(classifyClipText("const add = (a, b) => a + b;"), "code");
+  assert.equal(classifyClipText("普通文本"), "text");
+  assert.equal(contentTypeOf({ id: "clip:img", text: "", kind: "image", pinned: false }), "image");
+  assert.equal(CONTENT_TYPE_LABELS.link, "链接");
+});
+
+test("type filtering narrows rows and renders tabs when callback is provided", () => {
+  const clips = [
+    clip("https://example.com"),
+    clip("#336699"),
+    clip("export function run() { return 1; }"),
+    clip("购物清单"),
+    { id: "clip:img-1", text: "", kind: "image", byteSize: 512, pinned: false },
+  ];
+  assert.equal(filterClips(clips, "", "link").length, 1);
+  assert.equal(filterClips(clips, "", "color").length, 1);
+  assert.equal(filterClips(clips, "", "code").length, 1);
+  assert.equal(filterClips(clips, "", "text").length, 1);
+  assert.equal(filterClips(clips, "", "image").length, 1);
+  assert.equal(clipRows(clips, "", "color")[0].contentType, "color");
+
+  const html = render({
+    clips,
+    typeFilter: "link",
+    onTypeFilterChange: () => {},
+    onClearAll: () => {},
+  });
+  assert.ok(html.includes('role="tablist"'));
+  assert.ok(html.includes("清空全部"));
+  assert.ok(html.includes("https://example.com"));
+  assert.ok(!html.includes("购物清单"));
 });

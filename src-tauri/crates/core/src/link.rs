@@ -14,21 +14,21 @@
 /// Error returned when a quick link target is not acceptable.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LinkError {
-    #[error("链接地址不能为空")]
+    #[error("error.link.empty")]
     Empty,
-    #[error("链接地址必须以 http:// 或 https:// 开头")]
+    #[error("error.link.invalid_scheme")]
     UnsupportedScheme,
-    #[error("链接地址缺少主机名")]
+    #[error("error.link.missing_host")]
     MissingHost,
-    #[error("链接地址包含非法字符")]
+    #[error("error.link.invalid_chars")]
     IllegalCharacter,
-    #[error("链接地址不能包含用户名或密码")]
+    #[error("error.link.credentials")]
     CredentialsNotAllowed,
-    #[error("链接地址的端口无效")]
+    #[error("error.link.invalid_port")]
     InvalidPort,
-    #[error("链接地址的主机名无效")]
+    #[error("error.link.invalid_host")]
     InvalidHost,
-    #[error("无法打开链接：{0}")]
+    #[error("error.link.open_failed: {0}")]
     OpenFailed(String),
 }
 

@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 export interface CommandHotkeyBinding {
   command_id: string;
   shortcut: string;
@@ -64,15 +65,18 @@ export function detectHotkeyConflict(
   bindings: CommandHotkeyBinding[],
 ): string | null {
   const norm = normalizeShortcut(requested);
-  if (!norm) return "Invalid shortcut format (requires modifier + key)";
+  if (!norm) return t("hotkey.invalidFormat");
   const mainNorm = normalizeShortcut(launcherHotkey);
   if (mainNorm && mainNorm === norm) {
-    return `Conflicts with launcher hotkey (${mainNorm})`;
+    return t("hotkey.conflictsWithLauncher", { shortcut: mainNorm });
   }
   for (const binding of bindings) {
     if (!binding.enabled || binding.command_id === commandId) continue;
     if (normalizeShortcut(binding.shortcut) === norm) {
-      return `Conflicts with ${binding.command_id} (${norm})`;
+      return t("hotkey.conflictsWithCommand", {
+        command: binding.command_id,
+        shortcut: norm,
+      });
     }
   }
   return null;

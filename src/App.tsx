@@ -15,7 +15,9 @@ import { ToastStack } from "./components/ToastStack";
 import { WindowLayoutView } from "./components/WindowLayoutView";
 import SettingsView from "./components/SettingsView";
 import { useLauncher } from "./hooks/useLauncher";
+import { useI18n } from "./i18n";
 
+import { errorMessage } from "./i18n";
 /**
  * The panel.
  *
@@ -23,6 +25,7 @@ import { useLauncher } from "./hooks/useLauncher";
  * decides something lives in the controller or in the backend.
  */
 export default function App() {
+  const { t } = useI18n();
   const launcher = useLauncher();
   const {
     mode,
@@ -90,7 +93,7 @@ export default function App() {
             value={query}
             placeholder={placeholder}
             inputRef={inputRef}
-            crumb={subview || (mode === "plugin" && launcher.tree) ? "← 返回" : null}
+            crumb={subview || (mode === "plugin" && launcher.tree) ? t("app.backCrumb") : null}
             onChange={launcher.setQueryValue}
             onCompositionStart={launcher.onCompositionStart}
             onCompositionEnd={launcher.onCompositionEnd}
@@ -154,7 +157,7 @@ export default function App() {
                 onSelect={launcher.setSelected}
                 onOpen={(item) => {
                   void bookmarkOpen(item.bookmark.url).catch((error) =>
-                    launcher.notify(String(error), "error"),
+                    launcher.notify(errorMessage(error), "error"),
                   );
                 }}
               />
@@ -169,13 +172,13 @@ export default function App() {
                 <div className="empty">
                   <div className="empty-title">
                     {searching || stale
-                      ? "搜索中…"
+                      ? t("app.empty.searching")
                       : query
-                        ? "没有匹配结果"
-                        : "输入名称开始搜索"}
+                        ? t("app.empty.noResults")
+                        : t("app.empty.startTyping")}
                   </div>
                   {!searching && !stale && query ? (
-                    <div className="empty-hint">试试应用英文名、中文名或别名</div>
+                    <div className="empty-hint">{t("app.empty.hint")}</div>
                   ) : null}
                 </div>
               ) : (
@@ -195,7 +198,7 @@ export default function App() {
                 root={pluginRoot}
                 items={items}
                 selected={selected}
-                emptyText="没有条目"
+                emptyText={t("app.empty.noItems")}
                 sessionId={sessionId}
                 generation={treeGeneration}
                 platform={platformLabel}
@@ -206,7 +209,7 @@ export default function App() {
 
           {showHistory ? (
             <div className="history">
-              <div className="history-title">最近搜索</div>
+              <div className="history-title">{t("app.history.title")}</div>
               <div className="history-items">
                 {history.map((entry) => (
                   <button

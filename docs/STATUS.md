@@ -642,3 +642,178 @@ window_count=30（无窗口覆盖整屏 → 主屏当前没有全屏窗口）
 3. **窗口管理**：授予辅助功能权限后执行左半屏/居中 → 目标窗口准确贴合当前显示器工作区。
 4. **凭证库**：显式启用 `FLICKDASH_SECRET_STORE=system` 写入并读回测试键 → 重启后仍可读回，日志无明文。
 5. **浏览器标签页**：安装宿主清单并加载 `browser-extension/` → 面板可列出、切换并聚焦、关闭测试标签页。
+
+### 11.11 并行模块补齐与离线收口（2026-12-23）
+
+本轮通过 4 个并行子 Agent 完成核心逻辑、桥接骨架与单测，默认安全开关（真实权限、真实剪贴板、真实窗口、托盘 `tray`、`FLICKDASH_SECRET_STORE=system`、浏览器扩展加载）均保持关闭。
+
+- **窗口管理（子 Agent A）**：
+  - `src-tauri/crates/core/src/window_layout.rs` 补齐 `Restore` 与三分屏（`LeftThird` / `CenterThird` / `RightThird` / `FirstTwoThirds` / `LastTwoThirds`），并预留 `HOTKEY_COMMAND_IDS`（共 18 个命令 ID）。
+  - `src-tauri/src/window_bridge.rs` 新增 `WindowCommandDescriptor`、`list_window_layout_commands`、`compute_layout`、`apply_layout_command_id`。
+- **剪贴板体验（子 Agent B）**：
+  - `src-tauri/crates/core/src/clipboard.rs` 新增 `ClipboardContentType`、`classify_text`、`ClipboardEntry::content_type`、`filter`、`toggle_pinned`、`pinned_count`/`unpinned_count`、`clear_unpinned`/`clear_all`、`RetentionPolicy::is_valid`。
+  - 前端 `src/components/ClipboardHistory.tsx` 与 `src/clipboardHistory.test.mjs` 补齐类型分类、筛选与可选 props（向下兼容）。
+- **菜单栏/系统托盘（子 Agent C）**：
+  - `src-tauri/src/tray.rs` 新增 `MenuBarExtraNode`（`Item` / `Submenu` / `Section` / `Separator`）、`MenuBarExtraDescriptor`、`TrayMenuTreeItem`、`MenuBarExtraEvent`、`menu_bar_item_id`、`parse_menu_bar_event_id`、`dispatch_menu_bar_event`、`map_menu_bar_extra`。
+- **浏览器桥接与抖动排查（子 Agent D）**：
+  - `src-tauri/src/browser_tabs.rs` 新增 `BrowserTabSnapshot`、`find_tab`、`snapshot`、`replace_tabs` 及异常/空响应/断开降级单测。
+  - 新建 `plugin-runtime/src/browserExtension.js` 与 `plugin-runtime/src/browserExtension.test.mjs`；主 Agent 已在 `plugin-runtime/src/api.js` 接线 `createBrowserExtensionBridge` 用于 `BrowserExtension` 与 `getFrontmostBrowserTab`。
+  - 排查确认 `generic_pinyin_search_budget` 与 `src/fileSearch.test.mjs` 的偶发抖动源于并发测试时的 CPU/GC 抢占，单独串行均通过，未削弱阈值。
+
+**本轮验证结果**：
+- **已通过**：
+  - `cargo test -p flickdash-core --offline --manifest-path src-tauri/Cargo.toml -- --test-threads=1`：`418 passed; 0 failed`（集成测试 `fuzz_and_chaos`：`6 passed; 0 failed`）
+  - `cargo clippy --workspace --all-targets --offline --manifest-path src-tauri/Cargo.toml -- -D warnings`：通过（0 警告）
+  - `node --test src/clipboardHistory.test.mjs src/fileSearch.test.mjs plugin-runtime/src/browserExtension.test.mjs`：`35 passed; 0 failed`
+  - `npm run typecheck && npm run build && npm run check:ipc && npm run check:contrast && git diff --check`：全部通过（65 个 IPC 命令对齐，310 组对比度通过）
+- **沙盒限制失败（待本地/非沙盒复跑）**：
+  - `cargo test --workspace --offline --manifest-path src-tauri/Cargo.toml -- --test-threads=1`：`flickdash` 单测 `79 passed; 1 failed`，唯一失败项 `oauth_host::tests::the_full_flow_works_against_a_fake_authorization_server` 因沙盒禁止绑定 loopback 端口报 `PermissionDenied`。
+- **待共享入口接线与待真机验收**：
+  - 共享入口待接线：`window_bridge`（`commands.rs`/`state.rs`/`lib.rs`）、`tray` 的 `MenuBarExtra` 渲染与事件转发（`lib.rs`/`tray.rs` `tray` feature）、剪贴板新筛选/清空参数（`tools.rs`/`commands.rs`/`src/App.tsx`）、以及将 `BrowserTabSession` 挂入共享 `AppState`（替换 `src-tauri/src/plugin.rs:546` 的占位新建）。
+  - 待真机验收：真实权限、真实剪贴板、真实窗口移动/还原、系统钥匙串（`FLICKDASH_SECRET_STORE=system`）、浏览器扩展加载及 Windows 实机验证。
+
+### 11.12 国际化（i18n）基础设施与最小试点（2026-12-23）
+
+- **词典与注册表**：
+  - 新建 `src/locales/zh-CN.json`（基准语言）与 `src/locales/en-US.json`，按模块分层点分命名，统一 `{name}` 占位符。
+  - 新建 `src/locales/index.ts`，维护 `SUPPORTED_LOCALES`、`LOCALE_FALLBACKS`（如 `zh-HK` → `zh-CN` → `en-US`）与 `MessageKey` 类型推导。
+- **极简运行时与强校验**：
+  - 新建 `src/i18n.ts`，提供 `t()`、`getLocale()`、`getLocalePreference()`、`setLocale()`、`resolveLocale()`、`getFallbackChain()`、`subscribeLocale()` 与 `useI18n()`，零重型第三方依赖。
+  - 新建 `scripts/check-i18n.mjs` 并在 `package.json` 添加 `check:i18n`，校验键集合与占位符一致。
+  - 新建 `src/i18n.test.mjs`，覆盖 `system` 解析、回退链、占位符插值与缺失键降级。
+- **最小试点接入**：
+  - `src/settings.ts` 新增 `LOCALE_SETTING = "appearance.locale"`（直接复用既有 SQLite 键值表，未改 Rust 代码）。
+  - `src/components/SearchBar.tsx` 接入 `search.ariaLabel`。
+  - `src/components/settings/GeneralPage.tsx` 新增界面语言切换（`system` / `zh-CN` / `en-US`）并迁移外观/搜索文案。
+  - `src/components/SettingsView.tsx` 接入语言偏好读写并迁移侧栏分类、分组与页头文案。
+- **Rust 侧约定**：
+  - 核心与平台层保持返回稳定 ID 或错误码，由前端用 `t()` 映射展示文案，不在 Rust 层拼装面向用户的多语言句子。
+- **文档约束**：
+  - 已在 `AGENTS.md` 新增「国际化（i18n）约定」小节。
+- **后续分批迁移计划**：
+  1. 批次 1：设置其余子页（`HotkeyPage`、`AliasesPage`、`LinksPage`、`HistoryPage`、`PrivacyAndFilesPage`、`ImportPage`、`AboutPage`）与 `src/settings.ts` 校验文案。
+  2. 批次 2：主面板高频视图（`Footer`、`ResultRow`、`ClipboardHistory`、`WindowLayoutView`、`SnippetsView`、`BookmarksView`、`FileSearch`）。
+  3. 批次 3：扩展商店、插件管理与错误码映射（`ExtensionStoreView`、`PluginManager`、`PluginView`、`ConfirmDialog`、`ToastStack`）。
+
+### 11.13 国际化（i18n）设置子页与核心面板迁移（2026-12-23）
+
+- **已完成迁移**：
+  - 设置全系子页：`Controls.tsx`、`HotkeyPage.tsx`、`AliasesPage.tsx`、`LinksPage.tsx`、`HistoryPage.tsx`、`AboutPage.tsx`、`ImportPage.tsx`、`PrivacyAndFilesPage.tsx`，以及 `SettingsView.tsx` 中的提示/错误文案。
+  - 校验与核心面板：`src/settings.ts`、`src/App.tsx`、`src/components/Footer.tsx`、`src/components/ResultRow.tsx`、`src/components/ConfirmDialog.tsx`、`src/components/LocalTools.tsx`、`src/hooks/useLauncher.ts`、`src/pluginTree.ts`。
+  - 词典规模：243 个对齐键（`src/locales/zh-CN.json` 与 `src/locales/en-US.json`）。
+- **测试修复**：
+  - Node 24 默认 `navigator.language` 为 `en-US`，已在 `src/pluginTree.test.mjs`、`src/settings.test.mjs` 与 `src/viewsRender.test.mjs` 中显式设置 `setLocale("zh-CN")` 并为 `viewsRender.test.mjs` 的 `loadTsx` 补充 `../i18n` mock。
+- **验证结果**：
+  - `npm run check:i18n`：通过（`2 locales, 243 keys aligned`）
+  - `node --test src/pluginTree.test.mjs src/settings.test.mjs src/viewsRender.test.mjs src/i18n.test.mjs`：`58/58` 通过
+  - `npm run typecheck && npm run build && npm run check:ipc && npm run check:contrast && git diff --check`：全部通过
+  - `npm test` 全量并发下 `src/fileSearch.test.mjs` 出现已知并发 CPU 抖动（27.37 ms / 20 ms 预算），其余均通过。
+- **待继续迁移**：
+  - `src/components/FileSearch.tsx`、`src/components/ImportView.tsx`、`src/components/WindowLayoutView.tsx`、`src/components/ClipboardHistory.tsx`、`src/components/SnippetsView.tsx`、`src/components/ExtensionStoreView.tsx`、`src/components/PluginPreferences.tsx`、`src/components/PluginView.tsx`、`src/components/PluginManager.tsx`。
+
+### 11.14 国际化（i18n）插件管理与扩展商店迁移（2026-12-23）
+
+- **已完成迁移**：
+  - `src/components/PluginManager.tsx`、`src/components/ExtensionStoreView.tsx`。
+  - 词典规模：283 个对齐键（`src/locales/zh-CN.json` 与 `src/locales/en-US.json`）。
+- **验证结果**：
+  - `npm run check:i18n`：通过（`2 locales, 283 keys aligned`）
+  - `npm run typecheck && npm run build && npm run check:ipc && npm run check:contrast && git diff --check`：全部通过
+- **待继续迁移（剩余 7 个带 `loadTsx` 渲染单测的视图）**：
+  - `FileSearch.tsx`、`ImportView.tsx`、`WindowLayoutView.tsx`、`ClipboardHistory.tsx`、`SnippetsView.tsx`、`PluginPreferences.tsx`、`PluginView.tsx`。
+  - 迁移时需同步在 `src/viewsRender.test.mjs`、`src/pluginPreferences.test.mjs`、`src/pluginViewRender.test.mjs` 的 `loadTsx` mock 中注入 `../i18n`。
+
+### 11.15 国际化（i18n）前端全量迁移收口（2026-12-23）
+
+- **已完成全部剩余 7 个视图迁移**：
+  - `src/components/ClipboardHistory.tsx`、`src/components/SnippetsView.tsx`、`src/components/WindowLayoutView.tsx`、`src/components/PluginPreferences.tsx`、`src/components/PluginView.tsx`、`src/components/FileSearch.tsx`、`src/components/ImportView.tsx`。
+  - 同步更新 `src/viewsRender.test.mjs`、`src/clipboardHistory.test.mjs`、`src/snippetsView.test.mjs`、`src/windowLayoutView.test.mjs`、`src/importView.test.mjs`、`src/pluginPreferences.test.mjs`、`src/pluginViewRender.test.mjs` 的 `../i18n` mock 并显式固定 `setLocale("zh-CN")`。
+- **词典与规范覆盖**：
+  - 词典规模：**515 个对齐键**（`src/locales/zh-CN.json` 与 `src/locales/en-US.json`）。
+  - `src/` 除词典、测试、双语搜索关键词（`SettingsView.tsx:110-118`）、1 条注释及 1 条后端错误匹配（`ImportPage.tsx:111`）外，已无硬编码中文 UI 文案。
+- **验证结果**：
+  - `npm run check:i18n`：通过（`2 locales, 515 keys aligned`）
+  - `node --test`（10 个受影响测试文件）：`126/126` 通过
+  - `npm run typecheck && npm run build && npm run check:ipc && npm run check:contrast && git diff --check`：全部通过
+
+### 11.16 国际化（i18n）Rust 侧错误码化收口（2026-12-23）
+
+- **背景**：前端已在 11.12–11.15 完成全量迁移后，Rust 侧仍存在约 104 处用户可见中文（core 错误 44 处、Tauri 错误 44 处、`Notice` 12 处、托盘菜单 4 处）。按 AGENTS.md 约定全部收口为稳定 ID / 错误码。
+- **Rust 核心（`src-tauri/crates/core/src/`）**：
+  - 全部 `#[error("中文")]` 与 `Err("中文")` 改为稳定错误码：`error.secret.*`、`error.link.*`、`error.setting.*`、`error.snippet.*`、`error.storage.*`、`error.oauth.*`、`error.target.*`、`error.import.*`。
+  - `window_layout.rs`：删除中文 `LayoutCommand::title()`，只保留 `as_str()` 稳定 ID；测试改为 `commands_are_addressable_by_id`。
+  - `clipboard.rs`：图片预览尺寸改为稳定键 `clipboard.imageSize`。
+- **Tauri 层（`src-tauri/src/`）**：
+  - 144 个 `error.*` 错误码，覆盖 `error.plugin.*`、`error.prefs.*`、`error.import.*`、`error.database.*`、`error.clipboard.*`、`error.snippet.*`、`error.listing.*`、`error.alias.*`、`error.link.*`。
+  - `lib.rs`：`Notice { title, message }` 改为 `Notice { code, detail }`，共 5 个 `notice.*` 码（`notice.hotkey_unavailable` 等）。
+  - `state.rs`：`builtin_commands()` 的标题/描述改为 `builtin.<id>.title` / `builtin.<id>.description`；中文短语保留在 `keywords` 中以保证中文搜索仍可命中。
+  - `plugin.rs`：确认框默认标题/按钮置空，由前端 `t("common.confirm")` / `t("common.cancel")` 接管。
+  - `tray.rs`：新增 `LOCALE_SETTING = "appearance.locale"`、`menu_model(locale)`、`tray_locale(stored)`、`rebuild(app)`；托盘菜单按 `zh` / 其他语言出中英文（原生菜单不经过 WebView，是 Rust 侧唯一内嵌双语文案的位置）。
+  - `commands.rs`：`settings_set` 命中 `appearance.locale` 时调用 `crate::tray::rebuild(&app)`，切换语言后托盘菜单立即生效。
+  - `window_bridge.rs`：`WindowCommandDescriptor` 去掉 `title` 字段，只留 `id`；`tools.rs` 的 `ToolStatus.layouts` 由 `Vec<(&str,&str)>` 改为 `Vec<&str>`（只给稳定 ID）。
+- **平台层**：新增 `src-tauri/crates/platform/src/locale.rs`，`system_locale()` 在 macOS/Linux 读 `LC_ALL`/`LC_MESSAGES`/`LANG`，Windows 用 `GetUserDefaultUILanguage`（`platform/Cargo.toml` 增加 `Win32_Globalization` feature）。
+- **前端**：
+  - `src/i18n.ts` 新增 `isMessageKey()`、`translateText()`、`errorMessage()`（后端 `error.x.y` 或 `error.x.y: detail` → 词典翻译，未知原样返回）；`useI18n()` 一并返回。
+  - 所有展示后端错误处由 `String(failure)` 改为 `errorMessage(failure)`：`App.tsx`、`PluginManager.tsx`、`useLauncher.ts`、`LocalTools.tsx`、`PluginPreferences.tsx`、`PluginView.tsx`、`SettingsView.tsx`、`HotkeyPage.tsx`、`ImportPage.tsx`。
+  - `useLauncher.ts` 的 `launcher://notice` 监听改为 `{ code, detail }`，标题用 `translateText(code)`。
+  - `ResultRow.tsx`：标题/副标题用 `translateText()`；标题被翻译时丢弃后端给出的高亮位置。
+  - 新增 `src/windowLayout.ts`：`WINDOW_LAYOUT_KEYS`（19 个 `window.*` 命令 ID → `window.action.*` 键）与 `windowLayoutTitle(id)`。
+  - **修复真实缺陷**：`WindowLayoutView.tsx` 的 `LAYOUT_PRESETS` 原为模块级常量，`t()` 在导入时固化导致切换语言后标题不更新；已改为 `layoutPresets()` 函数，`listLayoutPresets()` / `presetTitle()` 同步更新，`useLauncher.ts` 改用 `layoutPresets().length`。
+  - `ImportPage.tsx`：密码错误判定改为匹配原始码 `error.import.bad_passphrase`（不再匹配中文）。
+- **检查脚本与词典**：
+  - `scripts/check-i18n.mjs` 扩展为同时扫描 `src-tauri/**/*.rs` 中带引号的 `error.` / `notice.` / `builtin.` 键，以及 `src/windowLayout.ts` 的 `window.action.*` 键，校验都存在于基准词典中；支持 `error.x.y: <detail>` 形式。
+  - 词典规模：**693 个对齐键**（含 144 个 `error.*`、5 个 `notice.*`、22 个 `builtin.*`）。
+  - `src/i18n.test.mjs` 新增「后端错误码映射」「键翻译」2 个用例，现 6/6 通过。
+- **验证结果**：
+  - `npm run check:i18n`：通过（`2 locales, 693 keys aligned, 166 backend keys resolved`）
+  - `node --test src/i18n.test.mjs`：`6/6` 通过
+  - `npm run typecheck && npm run build && npm run check:ipc && npm run check:contrast && git diff --check`：全部通过
+  - `cd src-tauri && cargo clippy --workspace --all-targets --offline -- -D warnings`：通过
+  - `cd src-tauri && cargo test --workspace --offline --no-fail-fast -- --test-threads=1`：core 96 + app 418 + 其余全部通过；**唯一失败**为 `oauth_host::tests::the_full_flow_works_against_a_fake_authorization_server`，原因是沙盒禁止绑定 loopback 端口（`PermissionDenied`，见 §11.11 记录的既有问题，与本轮改动无关）。
+  - `npm test`：`272/273` 通过；唯一失败为 `src/fileSearch.test.mjs` 的 10k 行 P95 性能用例，并发下抖动到 27.35 ms（预算 20 ms），单独运行通过，属既有问题。
+- **残留中文说明**：Rust 与前端源码中剩余的中文仅为 (a) 单元测试合成数据，(b) 操作系统原生名称与「- 快捷方式」后缀识别，(c) 双语搜索关键词，(d) 托盘菜单按语言二选一的内嵌文案。四类均非可翻译 UI 文案。
+- **待验项**：
+  - Windows 侧 `system_locale()`（`GetUserDefaultUILanguage`）与托盘英文菜单需在 Windows 实机验证。
+  - 托盘菜单切换语言后的即时重建需在 macOS 实机点验。
+  - 沙盒受限的 OAuth 流程测试与 `cargo test` 需在放开端口后复跑一次。
+- **后续计划**：
+  - 分批补齐 `zh-CN` 之外的语言（先 `en-US` 已完成；如需 `zh-TW`/`ja-JP` 只需加 JSON 并在 `src/locales/index.ts` 注册一行）。
+  - 插件运行时（`plugin-runtime/`）若新增用户可见输出，需同样按稳定 ID + 前端映射处理。
+
+### 11.17 国际化（i18n）扩展能力审计与收口（2026-12-23）
+
+- **审计问题**：复核「所有涉及语言的代码是否都已国际化、后续扩展是否只需改字典」，发现并修复 6 处真实缺口。
+- **已修复的缺口**：
+  1. **语言偏好存不进去**：`appearance.locale` 不在 Rust `settings::validate` 白名单里，`settings_set` 一律返回 `error.setting.unknown_key`。已在 `flickdash-core/src/settings.rs` 放行 `appearance.locale`（接受 `system` 或 BCP 47 标签，如 `zh-CN` / `ja-JP`），并新增错误码 `error.setting.invalid_locale`。
+  2. **重启后语言回到系统语言**：前端从不读取已保存的偏好。新增 `src/locale.ts`（`initLocale` / `changeLocale` / `watchLocale` / `pushTrayTitles`），`src/main.tsx` 在首次绘制前读取偏好（800 ms 超时兜底），`src/components/SettingsView.tsx` 改用共享的 `changeLocale`。
+  3. **文档语言标记写死**：`index.html` 的 `lang="zh-CN"` 从不更新。新增 `applyDocumentLocale()`，跟随当前语言写入 `documentElement.lang` 与 `dir`（右到左语言表已内置，加语言无需改代码）。
+  4. **托盘菜单只认中/英**：Rust 侧硬编码 `locale.starts_with("zh")`。改为由前端把翻译好的标题通过新命令 `tray_set_titles` 下发，Rust 只保留中英文兜底；`tray_locale()` 也改为原样使用已存标签（此前 `ja-JP` 会被当成未知值退回系统语言）。
+  5. **漏迁的前端文案**：`src/components/BookmarksView.tsx`（`Loading bookmarks…` / `No matching bookmarks` / `aria-label`）、`src/components/ExtensionStoreView.tsx`（商店搜索占位符）、`src/commandHotkeys.ts`（快捷键冲突与格式错误三条英文文案）、`src/pluginActions.ts`（`Untitled`）。
+  6. **插件运行时内嵌文案**：`plugin-runtime/src/` 里的中文校验文案、英文动作标题与错误消息全部改为稳定键（`plugin.form.*` / `plugin.action.*` / `plugin.error.*` / `plugin.hud.copiedToClipboard`），由面板用 `translateText()`、`translatePluginText()` 翻译；插件作者自己写的文案原样保留。
+- **扩展能力改造**：
+  - `src/locales/index.ts` 改为**单点注册**：`SUPPORTED_LOCALES` 一个数组是唯一来源，回退链、语言前缀映射（`zh` → `zh-CN`）、`MESSAGES_BY_LOCALE` 全部自动推导；基准语言 `zh-CN` 不变，`MessageKey` 类型不受新增语言影响。
+  - `t()` 的参数收紧为严格 `MessageKey`（原为 `MessageKey | (string & {})`，等于放开了任意字符串）：写错键名现在会被 `npm run typecheck` 拦下。改动后全量 `tsc --noEmit` 零报错，说明现有调用点都是字面量或已收窄的类型。
+  - 未注册语言的回退链补齐了基准语言的后备链：例如 `ja-JP` 现在回退到 `zh-CN → en-US`，而不是只到 `zh-CN`。
+  - `src/ipc.ts` 的片段展开日期/时间改用当前语言格式化（`toLocaleDateString(getLocale())`）。
+  - `scripts/check-i18n.mjs` 加强：Rust 键扫描支持大写与连字符（`builtin.clear-history.title` 这类此前扫不到），新增 `plugin-runtime/src/*.js` 稳定键扫描。
+- **干跑验证（已撤回）**：临时新增 `src/locales/ja-JP.json` 并在 `SUPPORTED_LOCALES` 注册一条，`npm run check:i18n` 显示 `3 locales, 715 keys aligned`；`resolveLocale("ja-JP")` 与 `resolveLocale("system","ja-JP")` 均返回 `ja-JP`，`getFallbackChain("ja")` 返回 `[ja-JP, en-US, zh-CN]`；`tsc --noEmit` 通过。干跑结束后已删除该临时词典文件并还原注册表。
+  - **结论**：新增一种语言 = 1 个 JSON 词典 + `src/locales/index.ts` 里 1 条注册项（加 1 行 import），其余（回退链、前缀映射、语言选择器、类型检查、键一致性检查）自动生效，**不需要改 Rust、不需要改任何组件**。
+- **词典规模**：**715 个对齐键**（`src/locales/zh-CN.json` 与 `src/locales/en-US.json`）。
+- **测试**：
+  - `src/i18n.test.mjs` 由 6 个增至 10 个：新增「注册表是唯一来源」「各语言键集合与基准一致」「未注册语言回退到基准语言」「文档语言标记跟随」4 个用例。
+  - 修复因新增 i18n 依赖而失效的既有测试：`src/bookmarksView.test.mjs`（注入 `../i18n` mock）、`src/pluginActions.test.mjs`、`src/commandHotkeys.test.mjs`（改用可解析的 `./i18n.ts` 导入路径）。
+  - `plugin-runtime/test/compat.test.mjs`、`plugin-runtime/test/utils-compat.test.mjs` 的断言从中文/英文句子改为稳定键。
+- **验证结果**：
+  - `npm run check:i18n`：通过（`2 locales, 715 keys aligned, 175 backend keys, 14 runtime keys resolved`）
+  - `node --test src/i18n.test.mjs`：`10/10` 通过
+  - `npm test`：`277` 个用例，`276` 通过；唯一失败为 `src/fileSearch.test.mjs` 的 10k 行 P95 性能用例，并发下抖动到 29.70 ms（预算 20 ms），单独运行 18/18 通过，属既有问题。
+  - `node --test plugin-runtime/test/*.test.mjs`：`83/83` 通过
+  - `npm run typecheck && npm run build && npm run check:ipc && npm run check:contrast && git diff --check`：全部通过
+  - `cd src-tauri && cargo clippy --workspace --all-targets --offline -- -D warnings`：通过
+  - `cd src-tauri && cargo test --workspace --offline --no-fail-fast -- --test-threads=1`：仅 `oauth_host::tests::the_full_flow_works_against_a_fake_authorization_server` 因沙盒禁止绑定 loopback 端口而失败（既有问题，见 §11.11），其余全部通过；新增 `settings::tests::the_language_setting_accepts_system_or_a_language_tag` 与两个托盘用例均通过。
+  - `cd plugin-runtime && npm run build`：通过（`dist/runtime.cjs` 456.6 kb）
+- **残留非文案中文**：Rust 与前端剩余的中文仅为单元测试合成数据、操作系统原生名称与「- 快捷方式」后缀识别、双语搜索关键词。四类均非可翻译 UI 文案。
+- **待办 / 提醒**：
+  - `plugin-runtime/src/browserExtension.js` 与 `plugin-runtime/src/browserExtension.test.mjs` 目前是**未跟踪文件**，下次提交时需要一并纳入，否则运行时源码会丢失。
+  - Windows 侧 `system_locale()`、托盘菜单的实际显示与切语言即时重建仍需实机验证。
+  - 沙盒受限的 OAuth 用例需在放开端口后复跑。

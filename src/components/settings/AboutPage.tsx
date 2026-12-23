@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { formatShortcut } from "../../settings";
 import type { Diagnostics } from "../../types";
 
@@ -12,30 +13,39 @@ export function AboutPage({
   diagnosticsInfo,
   defaultHotkey,
 }: Props) {
+  const { t } = useI18n();
   return (
     <section className="settings-section">
       <h2>Flickdash</h2>
       <dl className="about-grid">
-        <dt>版本</dt>
+        <dt>{t("settings.about.version")}</dt>
         <dd>{diagnosticsInfo?.version ?? "0.1.0"}</dd>
-        <dt>平台</dt>
+        <dt>{t("settings.about.platform")}</dt>
         <dd>{diagnosticsInfo?.platform ?? platform}</dd>
-        <dt>已索引命令</dt>
+        <dt>{t("settings.about.indexSize")}</dt>
         <dd>{diagnosticsInfo?.indexSize ?? "—"}</dd>
-        <dt>插件目录</dt>
+        <dt>{t("settings.about.pluginDir")}</dt>
         <dd className="about-path">{diagnosticsInfo?.pluginDir ?? "—"}</dd>
-        <dt>插件运行时</dt>
-        <dd>{diagnosticsInfo?.runtimeExists ? "已就绪" : "未找到"}</dd>
-        <dt>最近呼出延迟</dt>
+        <dt>{t("settings.about.runtime")}</dt>
+        <dd>
+          {diagnosticsInfo?.runtimeExists
+            ? t("settings.about.runtimeReady")
+            : t("settings.about.runtimeMissing")}
+        </dd>
+        <dt>{t("settings.about.lastReady")}</dt>
         <dd>
           {diagnosticsInfo?.lastReadyMs != null
             ? `${diagnosticsInfo.lastReadyMs.toFixed(1)} ms`
-            : "尚无样本"}
-          {diagnosticsInfo?.readyFailures ? `（失败 ${diagnosticsInfo.readyFailures} 次）` : ""}
+            : t("settings.about.noSamples")}
+          {diagnosticsInfo?.readyFailures
+            ? t("settings.about.readyFailures", { count: diagnosticsInfo.readyFailures })
+            : ""}
         </dd>
       </dl>
       <p className="settings-note">
-        默认快捷键 {formatShortcut(defaultHotkey, platform)}。数据保存在本机，插件按需启动。
+        {t("settings.about.note", {
+          shortcut: formatShortcut(defaultHotkey, platform),
+        })}
       </p>
     </section>
   );

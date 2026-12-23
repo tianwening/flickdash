@@ -42,113 +42,127 @@ pub fn builtin_commands() -> Vec<Command> {
     vec![
         Command::builtin(
             "settings",
-            "Settings",
-            Some("打开设置".to_string()),
+            "builtin.settings.title",
+            Some("builtin.settings.description".to_string()),
             vec![
                 "settings".to_string(),
                 "preferences".to_string(),
                 "设置".to_string(),
                 "偏好".to_string(),
+                "打开设置".to_string(),
             ],
         ),
         Command::builtin(
             "rescan",
-            "Rescan applications",
-            Some("重新扫描已安装应用".to_string()),
+            "builtin.rescan.title",
+            Some("builtin.rescan.description".to_string()),
             vec![
                 "rescan".to_string(),
                 "refresh".to_string(),
                 "重新扫描".to_string(),
                 "刷新".to_string(),
+                "重新扫描已安装应用".to_string(),
             ],
         ),
         Command::builtin(
             "clear-history",
-            "Clear search history",
-            Some("清空搜索历史".to_string()),
+            "builtin.clear-history.title",
+            Some("builtin.clear-history.description".to_string()),
             vec![
                 "clear".to_string(),
                 "history".to_string(),
                 "清空".to_string(),
                 "历史".to_string(),
+                "清空搜索历史".to_string(),
             ],
         ),
         Command::builtin(
             "quit",
-            "Quit Flickdash",
-            Some("退出 Flickdash".to_string()),
-            vec!["quit".to_string(), "exit".to_string(), "退出".to_string()],
+            "builtin.quit.title",
+            Some("builtin.quit.description".to_string()),
+            vec![
+                "quit".to_string(),
+                "exit".to_string(),
+                "退出".to_string(),
+                "退出 Flickdash".to_string(),
+            ],
         ),
         Command::builtin(
             "clipboard-history",
-            "Clipboard history",
-            Some("查看内存剪贴板历史".to_string()),
+            "builtin.clipboard-history.title",
+            Some("builtin.clipboard-history.description".to_string()),
             vec![
                 "clipboard".to_string(),
                 "剪贴板".to_string(),
                 "粘贴板".to_string(),
                 "历史".to_string(),
+                "查看内存剪贴板历史".to_string(),
             ],
         ),
         Command::builtin(
             "file-search",
-            "Search files",
-            Some("搜索已注入清单中的文件".to_string()),
+            "builtin.file-search.title",
+            Some("builtin.file-search.description".to_string()),
             vec![
                 "file".to_string(),
                 "files".to_string(),
                 "文件".to_string(),
                 "查找文件".to_string(),
+                "搜索已注入清单中的文件".to_string(),
             ],
         ),
         Command::builtin(
             "import",
-            "Import Raycast data",
-            Some("从 Raycast 导出文件导入片段、链接与别名".to_string()),
+            "builtin.import.title",
+            Some("builtin.import.description".to_string()),
             vec![
                 "import".to_string(),
                 "raycast".to_string(),
                 "导入".to_string(),
                 "迁移".to_string(),
+                "从 Raycast 导出文件导入片段、链接与别名".to_string(),
             ],
         ),
         Command::builtin(
             "snippets",
-            "Snippets",
-            Some("搜索并预览文本片段".to_string()),
+            "builtin.snippets.title",
+            Some("builtin.snippets.description".to_string()),
             vec![
                 "snippet".to_string(),
                 "snippets".to_string(),
                 "片段".to_string(),
                 "文本片段".to_string(),
+                "搜索并预览文本片段".to_string(),
             ],
         ),
         Command::builtin(
             "window-layout",
-            "Window layout preview",
-            Some("窗口布局模拟预览与快捷键冲突检查".to_string()),
+            "builtin.window-layout.title",
+            Some("builtin.window-layout.description".to_string()),
             vec![
                 "window".to_string(),
                 "layout".to_string(),
                 "窗口".to_string(),
                 "布局".to_string(),
+                "窗口布局模拟预览与快捷键冲突检查".to_string(),
             ],
         ),
         Command::builtin(
             "bookmarks",
-            "Browser Bookmarks",
-            Some("零扩展搜索本地浏览器书签".to_string()),
+            "builtin.bookmarks.title",
+            Some("builtin.bookmarks.description".to_string()),
             vec![
                 "bookmark".to_string(),
                 "bookmarks".to_string(),
                 "书签".to_string(),
                 "浏览器书签".to_string(),
+                "零扩展搜索本地浏览器书签".to_string(),
             ],
         ),
         Command::builtin(
             "store",
-            "Store",
-            Some("Browse and search Flickdash extensions".to_string()),
+            "builtin.store.title",
+            Some("builtin.store.description".to_string()),
             vec![
                 "store".to_string(),
                 "extensions".to_string(),
@@ -191,7 +205,7 @@ impl IndexedHost {
         }) {
             return Err("plugin command is disabled or unavailable".into());
         }
-        let root = Path::new(entry).parent().ok_or("无效插件入口")?;
+        let root = Path::new(entry).parent().ok_or("error.plugin.invalid_entry")?;
         context["preferences"] = crate::preferences::resolve_for_runtime(
             &store,
             state.secret_store.as_ref(),
@@ -313,6 +327,9 @@ pub struct AppState {
     /// The counter is what keeps two plugins that launch each other from
     /// spinning forever.
     pub launch_depth: Mutex<HashMap<String, u16>>,
+    /// In-memory browser tab session bridge shared across plugin calls.
+    /// Tabs are never persisted or logged.
+    pub browser_tabs: crate::browser_tabs::BrowserTabSession,
 }
 
 pub fn now_seconds() -> i64 {
@@ -350,7 +367,7 @@ fn open_store(data_dir: &Path) -> Result<Store, String> {
             );
             Ok(store)
         }
-        Err(error) => Err(format!("数据库无法打开：{error}")),
+        Err(error) => Err(format!("error.database.open_failed: {error}")),
     }
 }
 
@@ -602,6 +619,7 @@ impl AppState {
             oauth_hosts: Mutex::new(HashMap::new()),
             frontmost_override: Mutex::new(None),
             launch_depth: Mutex::new(HashMap::new()),
+            browser_tabs: crate::browser_tabs::BrowserTabSession::new(),
         })
     }
 }

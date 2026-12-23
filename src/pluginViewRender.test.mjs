@@ -34,7 +34,10 @@ const pluginTree = loadTsx("./pluginTree.ts");
 const pluginActions = loadTsx("./pluginActions.ts");
 const keyboard = loadTsx("./keyboard.ts");
 
+const i18nMock = await import("./i18n.ts");
+i18nMock.setLocale("zh-CN");
 const { PluginView } = loadTsx("./components/PluginView.tsx", {
+  "../i18n": i18nMock,
   "../ipc": { pluginDispatch: async () => undefined },
   "../keyboard": keyboard,
   "../pluginActions": pluginActions,

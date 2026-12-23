@@ -1,5 +1,7 @@
+import { t } from "../i18n";
 import { useEffect, useState } from "react";
 
+import { errorMessage as localizeError } from "../i18n";
 export type PreferenceKind =
   | "textfield"
   | "password"
@@ -89,7 +91,7 @@ export interface PluginPreferencesProps {
 
 const PASSWORD_TYPE: PreferenceKind = "password";
 
-export const PASSWORD_PREFERENCE_NOTICE = "尚不支持密码偏好明文存储，请勿在此输入凭证。";
+export const PASSWORD_PREFERENCE_NOTICE = t("prefs.passwordNotice");
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -251,34 +253,34 @@ export function validatePreferenceValues(
 
     if (isEmptyValue(entry)) {
       if (field.required) {
-        errors[field.key] = `${field.label} 为必填项`;
+        errors[field.key] = t("prefs.error.required", { label: field.label });
       }
       continue;
     }
 
     if (field.type === "checkbox") {
       if (typeof entry !== "boolean") {
-        errors[field.key] = `${field.label} 必须为布尔值`;
+        errors[field.key] = t("prefs.error.boolean", { label: field.label });
       }
       continue;
     }
 
     if (field.type === "appPicker") {
       if (typeof entry !== "string" && !isPlainObject(entry)) {
-        errors[field.key] = `${field.label} 必须为字符串或应用对象`;
+        errors[field.key] = t("prefs.error.app", { label: field.label });
       }
       continue;
     }
 
     if (typeof entry !== "string") {
-      errors[field.key] = `${field.label} 必须为文本`;
+      errors[field.key] = t("prefs.error.text", { label: field.label });
       continue;
     }
 
     if (field.type === "dropdown" && field.options.length > 0) {
       const allowed = field.options.some((option) => option.value === entry);
       if (!allowed) {
-        errors[field.key] = `${field.label} 选项无效`;
+        errors[field.key] = t("prefs.error.option", { label: field.label });
       }
     }
   }
@@ -360,7 +362,7 @@ export function applySaveFailure(
 ): PreferenceDraftState {
   return {
     ...state,
-    saveError: errorMessage.trim() !== "" ? errorMessage : "保存偏好失败",
+    saveError: errorMessage.trim() !== "" ? errorMessage : t("prefs.error.saveFailed"),
     saving: false,
   };
 }
@@ -371,7 +373,7 @@ export function preparePreferencePayload(
 ): PreparePayloadResult {
   const validation = validatePreferenceValues(fields, values);
   if (!validation.valid) {
-    const firstError = Object.values(validation.errors)[0] ?? "偏好校验失败";
+    const firstError = Object.values(validation.errors)[0] ?? t("prefs.error.validationFailed");
     return { ok: false, errors: validation.errors, message: firstError };
   }
   return {
@@ -452,7 +454,7 @@ export function PluginPreferences(props: PluginPreferencesProps) {
         saveError: null,
       }));
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : String(reason);
+      const message = reason instanceof Error ? reason.message : localizeError(reason);
       setDraft((current) => applySaveFailure(current, message));
     }
   }
@@ -481,7 +483,7 @@ export function PluginPreferences(props: PluginPreferencesProps) {
               id={fieldId}
               type="password"
               value=""
-              placeholder="暂不支持存储凭证"
+              placeholder={t("prefs.passwordPlaceholder")}
               disabled={true}
               readOnly={true}
               aria-invalid={Boolean(fieldError)}
@@ -516,7 +518,7 @@ export function PluginPreferences(props: PluginPreferencesProps) {
                 )
               }
             >
-              {field.required ? null : <option value="">请选择</option>}
+              {field.required ? null : <option value="">{t("prefs.selectPlaceholder")}</option>}
               {field.options.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.title}
@@ -529,7 +531,7 @@ export function PluginPreferences(props: PluginPreferencesProps) {
               type="text"
               aria-label={field.label}
               aria-invalid={Boolean(fieldError)}
-              placeholder={field.placeholder || "应用路径或名称"}
+              placeholder={field.placeholder || t("prefs.appPlaceholder")}
               disabled={running}
               value={formatAppPickerValue(rawValue)}
               onChange={(event) =>
@@ -576,24 +578,24 @@ export function PluginPreferences(props: PluginPreferencesProps) {
       className="settings-section"
       data-extension-id={extensionId}
       aria-busy={running}
-      aria-label={`${title ?? manifest.title ?? extensionId} 偏好设置`}
+      aria-label={t("prefs.heading", { title: title ?? manifest.title ?? extensionId })}
     >
-      <h2>{title ?? manifest.title ?? extensionId} 偏好设置</h2>
+      <h2>{t("prefs.heading", { title: title ?? manifest.title ?? extensionId })}</h2>
       <p className="settings-hint">
-        仅保存清单声明的非敏感偏好；保存后下次启动命令生效。
+        {t("prefs.hint")}
       </p>
 
       {fields.length === 0 ? (
         <div className="empty">
-          <div className="empty-title">此扩展未声明偏好项</div>
-          <div className="empty-hint">无需额外配置即可使用。</div>
+          <div className="empty-title">{t("prefs.emptyTitle")}</div>
+          <div className="empty-hint">{t("prefs.emptyHint")}</div>
         </div>
       ) : (
         <>
           {extensionFields.map(renderField)}
           {Array.from(commandGroups.entries()).map(([commandName, group]) => (
             <div key={commandName} data-command-name={commandName}>
-              <h2>命令：{group.title}</h2>
+              <h2>{t("prefs.commandHeading", { title: group.title })}</h2>
               {group.fields.map(renderField)}
             </div>
           ))}
@@ -613,7 +615,7 @@ export function PluginPreferences(props: PluginPreferencesProps) {
           disabled={running || fields.length === 0}
           onClick={() => void handleSave()}
         >
-          保存偏好
+          {t("plugins.savePrefs")}
         </button>
         <button
           type="button"
@@ -621,11 +623,11 @@ export function PluginPreferences(props: PluginPreferencesProps) {
           disabled={running || fields.length === 0}
           onClick={handleReset}
         >
-          重置为默认
+          {t("prefs.resetDefaults")}
         </button>
         {onClose ? (
           <button type="button" className="button ghost" disabled={running} onClick={onClose}>
-            关闭
+            {t("plugins.close")}
           </button>
         ) : null}
       </div>

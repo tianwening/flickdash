@@ -34,7 +34,11 @@ function loadTsx(relativePath, localMocks = {}) {
 }
 
 const noop = () => {};
-const { BookmarksView } = loadTsx("./components/BookmarksView.tsx");
+const i18nMock = await import("./i18n.ts");
+i18nMock.setLocale("en-US");
+const { BookmarksView } = loadTsx("./components/BookmarksView.tsx", {
+  "../i18n": i18nMock,
+});
 
 test("BookmarksView renders loading, error, empty, and active row states", () => {
   const loadingHtml = renderToStaticMarkup(

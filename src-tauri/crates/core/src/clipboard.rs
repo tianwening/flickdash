@@ -42,6 +42,112 @@ impl ClipboardKind {
     }
 }
 
+/// Logical content category derived from an entry for filtering and display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClipboardContentType {
+    Text,
+    Link,
+    Code,
+    Color,
+    Image,
+}
+
+impl ClipboardContentType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ClipboardContentType::Text => "text",
+            ClipboardContentType::Link => "link",
+            ClipboardContentType::Code => "code",
+            ClipboardContentType::Color => "color",
+            ClipboardContentType::Image => "image",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "text" => Some(ClipboardContentType::Text),
+            "link" => Some(ClipboardContentType::Link),
+            "code" => Some(ClipboardContentType::Code),
+            "color" => Some(ClipboardContentType::Color),
+            "image" => Some(ClipboardContentType::Image),
+            _ => None,
+        }
+    }
+}
+
+fn is_hex_color(value: &str) -> bool {
+    let Some(hex) = value.strip_prefix('#') else {
+        return false;
+    };
+    matches!(hex.len(), 3 | 4 | 6 | 8) && hex.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+fn is_functional_color(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    for prefix in ["rgb(", "rgba(", "hsl(", "hsla("] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            if rest.ends_with(')') && rest.len() > 1 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_link(value: &str) -> bool {
+    if value.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let lower = value.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+fn looks_like_code(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let has_multiline = trimmed.contains('\n');
+    let code_markers = [
+        "fn ",
+        "pub fn ",
+        "let ",
+        "const ",
+        "function ",
+        "class ",
+        "import ",
+        "export ",
+        "def ",
+        "return ",
+        "SELECT ",
+        "FROM ",
+        "=>",
+        "::",
+        "->",
+    ];
+    let has_marker = code_markers.iter().any(|marker| trimmed.contains(marker));
+    let has_braces = trimmed.contains('{') && trimmed.contains('}');
+    let has_semicolon_end =
+        has_multiline && trimmed.lines().any(|line| line.trim_end().ends_with(';'));
+    has_marker || (has_multiline && has_braces) || has_semicolon_end
+}
+
+/// Classifies clipboard text into link, color, code, or plain text.
+pub fn classify_text(text: &str) -> ClipboardContentType {
+    let trimmed = text.trim();
+    if is_link(trimmed) {
+        return ClipboardContentType::Link;
+    }
+    if is_hex_color(trimmed) || is_functional_color(trimmed) {
+        return ClipboardContentType::Color;
+    }
+    if looks_like_code(trimmed) {
+        return ClipboardContentType::Code;
+    }
+    ClipboardContentType::Text
+}
+
 /// The size and identity bounds a history has to respect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClipboardLimits {
@@ -157,12 +263,22 @@ impl ClipboardEntry {
         }
     }
 
+    /// Classifies this entry for type filtering in the panel.
+    pub fn content_type(&self) -> ClipboardContentType {
+        match self.kind {
+            ClipboardKind::Image => ClipboardContentType::Image,
+            ClipboardKind::Text => classify_text(self.text.as_deref().unwrap_or_default()),
+        }
+    }
+
     /// A short single-line preview for the list. Newlines would break the row
     /// height, so they become spaces and the text is clipped.
     pub fn preview(&self, max_chars: usize) -> String {
         let text = match self.kind {
             ClipboardKind::Text => self.text.clone().unwrap_or_default(),
-            ClipboardKind::Image => format!("图片 · {} B", self.byte_size),
+            // An image has no text, so the row carries a stable key and the
+            // front end renders the localized placeholder with the size.
+            ClipboardKind::Image => "clipboard.imageSize".to_string(),
         };
         let flattened: String = text
             .chars()
@@ -413,6 +529,62 @@ impl ClipboardHistory {
         self.enforce_limits()
     }
 
+    /// Toggles the pinned state of an entry. Returns the new pinned state
+    /// (false if missing) and any entries evicted by enforcing limits.
+    pub fn toggle_pinned(&mut self, id: &str) -> (bool, Vec<ClipboardEntry>) {
+        let Some(current) = self
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.pinned)
+        else {
+            return (false, Vec::new());
+        };
+        let next = !current;
+        let evicted = self.set_pinned(id, next);
+        (next, evicted)
+    }
+
+    /// Number of pinned entries currently kept.
+    pub fn pinned_count(&self) -> usize {
+        self.entries.iter().filter(|entry| entry.pinned).count()
+    }
+
+    /// Number of unpinned entries currently kept.
+    pub fn unpinned_count(&self) -> usize {
+        self.entries.iter().filter(|entry| !entry.pinned).count()
+    }
+
+    /// Returns entries matching optional text query, content type, and pinned filter.
+    pub fn filter(
+        &self,
+        query: &str,
+        content_type: Option<ClipboardContentType>,
+        pinned_only: bool,
+    ) -> Vec<&ClipboardEntry> {
+        let needle = query.to_lowercase();
+        self.entries
+            .iter()
+            .filter(|entry| {
+                if pinned_only && !entry.pinned {
+                    return false;
+                }
+                if let Some(expected) = content_type {
+                    if entry.content_type() != expected {
+                        return false;
+                    }
+                }
+                if needle.is_empty() {
+                    return true;
+                }
+                entry
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.to_lowercase().contains(&needle))
+            })
+            .collect()
+    }
+
     pub fn remove(&mut self, id: &str) -> bool {
         let before = self.entries.len();
         self.entries.retain(|entry| entry.id != id);
@@ -431,6 +603,16 @@ impl ClipboardHistory {
             keep
         });
         removed
+    }
+
+    /// Removes only unpinned entries, keeping pinned entries intact.
+    pub fn clear_unpinned(&mut self) -> Vec<ClipboardEntry> {
+        self.clear(true)
+    }
+
+    /// Removes every entry, including pinned ones.
+    pub fn clear_all(&mut self) -> Vec<ClipboardEntry> {
+        self.clear(false)
     }
 
     /// Drops whatever the bounds no longer cover and returns it.
@@ -615,6 +797,11 @@ impl RetentionPolicy {
     /// Whether entries expire because they got too old.
     pub fn expires_by_age(&self) -> bool {
         self.max_age_seconds > 0
+    }
+
+    /// Validates that the retention settings are non-negative.
+    pub fn is_valid(&self) -> bool {
+        self.max_age_seconds >= 0
     }
 }
 
@@ -1134,7 +1321,9 @@ mod tests {
         assert_eq!(image.kind, ClipboardKind::Image);
         assert_eq!(image.text, None);
         assert_eq!(image.byte_size, 2048);
-        assert_eq!(image.preview(40), "图片 · 2048 B");
+        // The preview carries a stable key, not a sentence: the front end
+        // renders the localized placeholder with the size it already has.
+        assert_eq!(image.preview(40), "clipboard.imageSize");
         // The fingerprint, not the reported size, decides identity: the same
         // image copied twice is one entry, a different image is another.
         assert_ne!(
@@ -1212,6 +1401,76 @@ mod tests {
         assert_eq!(forward, backward);
         assert_eq!(forward[0].id, a.id);
         assert!(evictions(&[b, c], &limits).is_empty());
+    }
+
+    #[test]
+    fn classify_text_distinguishes_links_colors_code_and_plain_text() {
+        assert_eq!(classify_text("https://example.com/docs"), ClipboardContentType::Link);
+        assert_eq!(classify_text("http://localhost:8080"), ClipboardContentType::Link);
+        assert_eq!(classify_text("not a link https://example.com"), ClipboardContentType::Text);
+        assert_eq!(classify_text("#ff00aa"), ClipboardContentType::Color);
+        assert_eq!(classify_text("#abc"), ClipboardContentType::Color);
+        assert_eq!(classify_text("rgb(12, 34, 56)"), ClipboardContentType::Color);
+        assert_eq!(classify_text("hsl(120, 100%, 50%)"), ClipboardContentType::Color);
+        assert_eq!(classify_text("fn main() {\n    let x = 1;\n}"), ClipboardContentType::Code);
+        assert_eq!(classify_text("const foo = () => bar;"), ClipboardContentType::Code);
+        assert_eq!(classify_text("普通备忘录文本"), ClipboardContentType::Text);
+        assert_eq!(
+            ClipboardEntry::image(64, b"img", 1).content_type(),
+            ClipboardContentType::Image
+        );
+    }
+
+    #[test]
+    fn content_type_names_round_trip() {
+        for kind in [
+            ClipboardContentType::Text,
+            ClipboardContentType::Link,
+            ClipboardContentType::Code,
+            ClipboardContentType::Color,
+            ClipboardContentType::Image,
+        ] {
+            assert_eq!(ClipboardContentType::parse(kind.as_str()), Some(kind));
+        }
+        assert_eq!(ClipboardContentType::parse("unknown"), None);
+    }
+
+    #[test]
+    fn filter_toggle_pin_and_clear_helpers_work_together() {
+        let mut history = ClipboardHistory::new(ClipboardLimits::new(20, 1 << 20));
+        let link = entry("https://example.com", 1);
+        let link_id = link.id.clone();
+        let color = entry("#336699", 2);
+        let code = entry("export const answer = 42;", 3);
+        let note = entry("购物清单", 4);
+        history.push(link, 1);
+        history.push(color, 2);
+        history.push(code, 3);
+        history.push(note, 4);
+        history.push(ClipboardEntry::image(128, b"pic", 5), 5);
+
+        assert_eq!(history.filter("", Some(ClipboardContentType::Link), false).len(), 1);
+        assert_eq!(history.filter("", Some(ClipboardContentType::Color), false).len(), 1);
+        assert_eq!(history.filter("", Some(ClipboardContentType::Code), false).len(), 1);
+        assert_eq!(history.filter("", Some(ClipboardContentType::Text), false).len(), 1);
+        assert_eq!(history.filter("", Some(ClipboardContentType::Image), false).len(), 1);
+        assert_eq!(
+            history.filter("EXAMPLE", Some(ClipboardContentType::Link), false).len(),
+            1
+        );
+
+        let (pinned, evicted) = history.toggle_pinned(&link_id);
+        assert!(pinned);
+        assert!(evicted.is_empty());
+        assert_eq!(history.pinned_count(), 1);
+        assert_eq!(history.unpinned_count(), 4);
+        assert_eq!(history.filter("", None, true).len(), 1);
+
+        let removed_unpinned = history.clear_unpinned();
+        assert_eq!(removed_unpinned.len(), 4);
+        assert_eq!(history.len(), 1);
+        assert_eq!(history.clear_all().len(), 1);
+        assert!(history.is_empty());
     }
 }
 
@@ -1572,5 +1831,13 @@ mod privacy_tests {
         let json = serde_json::to_string(&privacy).expect("serialize");
         let restored: ClipboardPrivacy = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(restored, privacy);
+    }
+
+    #[test]
+    fn retention_policy_validation_rejects_negative_age() {
+        assert!(RetentionPolicy::new(10, 0).is_valid());
+        assert!(RetentionPolicy::new(10, 3600).is_valid());
+        assert!(!RetentionPolicy::new(10, -1).is_valid());
+        assert!(!RetentionPolicy::new(10, -1).expires_by_age());
     }
 }

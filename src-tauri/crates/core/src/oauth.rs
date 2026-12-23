@@ -37,22 +37,22 @@ pub const CODE_CHALLENGE_METHOD: &str = "S256";
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum OAuthError {
     /// There is no authorization request waiting for a callback.
-    #[error("没有待处理的授权请求")]
+    #[error("error.oauth.no_pending_request")]
     NoPendingRequest,
     /// The returned state does not match the one that was sent.
-    #[error("授权 state 校验失败")]
+    #[error("error.oauth.state_mismatch")]
     StateMismatch,
     /// The flow is not in a phase that allows this step.
-    #[error("OAuth 流程处于不允许该操作的阶段")]
+    #[error("error.oauth.invalid_phase")]
     InvalidPhase,
     /// The authorization server refused the request.
-    #[error("授权被拒绝：{0}")]
+    #[error("error.oauth.denied: {0}")]
     AuthorizationDenied(String),
     /// The refresh token is missing, so the client cannot refresh.
-    #[error("缺少刷新令牌")]
+    #[error("error.oauth.missing_refresh_token")]
     NoRefreshToken,
     /// The refresh exchange failed.
-    #[error("刷新失败：{0}")]
+    #[error("error.oauth.refresh_failed: {0}")]
     RefreshFailed(String),
 }
 

@@ -1,3 +1,4 @@
+import { t, translateText } from "../i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 
@@ -23,11 +24,13 @@ import {
 import {
   actionsOf, actionSourcesOf, fieldOptions, fieldValue, formArguments, formProblems,
   handlerOf, iconOf, itemSubtitle, itemTitle, markdownBlocks, nodeProp, primaryAction,
-  textProp, formKeyDecision, formScope, iconGlyph, submitPlan, type FormDraft,
+  textProp, formKeyDecision, formScope, iconGlyph, submitPlan, translatePluginText,
+  type FormDraft,
   type MarkdownNode, type PluginActionRow, type PluginIcon,
 } from "../pluginTree";
 import type { RenderNode, RenderValue } from "../types";
 
+import { errorMessage } from "../i18n";
 interface Props {
   root: RenderNode | null;
   items: RenderNode[];
@@ -62,11 +65,11 @@ interface Props {
 }
 
 const REJECTION_MESSAGE: Record<ActionRejection, string> = {
-  "no-session": "插件会话已结束，动作面板已关闭",
-  "stale-session": "插件会话已切换，动作面板已关闭",
-  "stale-tree": "插件视图已更新，动作面板已关闭",
-  "not-runnable": "该动作没有可执行的处理器",
-  empty: "没有可执行的动作",
+  "no-session": t("plugin.action.noSession"),
+  "stale-session": t("plugin.action.staleSession"),
+  "stale-tree": t("plugin.action.staleTree"),
+  "not-runnable": t("plugin.action.notRunnable"),
+  empty: t("plugin.action.empty"),
 };
 
 const overlayStyle: CSSProperties = {
@@ -260,7 +263,12 @@ function IconTile({ icon, label }: { icon: PluginIcon; label: string }) {
     ...(icon.kind === "symbol" && icon.mask === "circle" ? { borderRadius: "50%" } : {}),
     ...(icon.kind === "blocked" ? { color: "var(--text-faint)" } : {}),
   };
-  const title = icon.kind === "blocked" ? `图标不可用（${icon.reason}）` : icon.kind === "symbol" ? icon.name : undefined;
+  const title =
+    icon.kind === "blocked"
+      ? t("plugin.icon.blocked", { reason: icon.reason })
+      : icon.kind === "symbol"
+        ? icon.name
+        : undefined;
   return (
     <span className="row-icon plugin-icon" style={style} role="img" aria-label={label} title={title}>
       {iconGlyph(icon)}
@@ -304,7 +312,7 @@ function inlineNodes(nodes: readonly MarkdownNode[], onOpen: (href: string) => v
           : { kind: "blocked", reason: node.blocked ?? "no-source" };
         return (
           <span key={key} className="md-image" style={mdImageStyle} title={node.alt || undefined}>
-            <IconTile icon={icon} label={node.alt || "图片"} />
+            <IconTile icon={icon} label={node.alt || t("plugin.image.alt")} />
             {node.alt ? <span className="md-image-alt">{node.alt}</span> : null}
           </span>
         );
@@ -427,7 +435,7 @@ function fieldControl(
     case "Form.TagPicker":
     case "List.Dropdown":
     case "Grid.Dropdown":
-      return <select {...common} aria-label={textProp(field, "title") || common.placeholder || "选择"}
+      return <select {...common} aria-label={textProp(field, "title") || common.placeholder || t("plugin.select.aria")}
         multiple={field.type === "Form.TagPicker"}
         value={Array.isArray(value) ? value.map(String) : text}
         onChange={({ target }) => change(target.multiple
@@ -483,7 +491,7 @@ function PluginScreen({
   const submitting = useRef(false);
   const send = (handler: string | null, args: unknown[]) => {
     if (handler && sessionId) {
-      void pluginDispatch(sessionId, handler, args).catch(() => onNotice?.("插件操作失败"));
+      void pluginDispatch(sessionId, handler, args).catch(() => onNotice?.(t("plugin.error.dispatchFailed")));
     }
   };
   //! Opens a link of a plugin document. Without the launcher wiring it, the
@@ -493,7 +501,7 @@ function PluginScreen({
       onOpenLink(href);
       return;
     }
-    onNotice?.("打开链接需要宿主支持");
+    onNotice?.(t("plugin.error.openLinkHost"));
   };
   const renderLink = (field: RenderNode) => (
     <button type="button" title={textProp(field, "target")}
@@ -551,7 +559,7 @@ function PluginScreen({
 
   const snapshotFor = useCallback(
     (target: RenderNode | null): ActionPanelSnapshot => {
-      const sources = actionSourcesOf(target, "动作");
+      const sources = actionSourcesOf(target, t("plugin.action.heading"));
       rowFlags.current = new Map(sources.map((row) => [`plugin:${row.id}`, row]));
       return buildActionPanel({
         sources,
@@ -624,7 +632,7 @@ function PluginScreen({
       // A row the plugin declared disabled may not run, whatever key was
       // pressed. The panel keeps its state so the user can pick another row.
       if (rowFlags.current.get(run.actionId)?.disabled) {
-        notice.current?.("该动作当前不可用");
+        notice.current?.(t("plugin.action.unavailable"));
         return;
       }
       const finish = (ok: boolean) => {
@@ -645,7 +653,7 @@ function PluginScreen({
         void pluginDispatch(run.sessionId, run.handlerId, formArguments(root, run.handlerId, draft))
           .then(() => finish(true))
           .catch((error: unknown) => {
-            notice.current?.(String(error));
+            notice.current?.(errorMessage(error));
             finish(false);
           });
         return;
@@ -654,7 +662,7 @@ function PluginScreen({
         .then(() => handler(run))
         .then((ok) => finish(ok !== false))
         .catch((error: unknown) => {
-          notice.current?.(String(error));
+          notice.current?.(errorMessage(error));
           finish(false);
         });
     },
@@ -782,16 +790,18 @@ function PluginScreen({
   const shortcutHint = platform === "windows" ? "Ctrl+K" : "⌘K";
 
   const overlay = panel.open ? (
-    <div className="action-panel" style={overlayStyle} role="dialog" aria-label="动作">
+    <div className="action-panel" style={overlayStyle} role="dialog" aria-label={t("plugin.action.heading")}>
       <div style={headStyle}>
         <input
           ref={filterRef}
           style={filterStyle}
           value={panel.query}
           placeholder={
-            actionSource ? `筛选动作 · ${itemTitle(actionSource)}` : "筛选动作"
+            actionSource
+              ? t("plugin.action.filterWithSource", { source: itemTitle(actionSource) })
+              : t("plugin.action.filter")
           }
-          aria-label="筛选动作"
+          aria-label={t("plugin.action.filter")}
           spellCheck={false}
           autoComplete="off"
           onChange={(event) => apply({ type: "query", value: event.target.value })}
@@ -807,11 +817,11 @@ function PluginScreen({
       <div style={listStyle} ref={listRef}>
         {rows.length === 0 ? (
           <div className="empty">
-            <div className="empty-title">没有匹配的动作</div>
-            <div className="empty-hint">按 Esc 返回列表</div>
+            <div className="empty-title">{t("plugin.action.noMatch")}</div>
+            <div className="empty-hint">{t("plugin.action.escHint")}</div>
           </div>
         ) : (
-          <ul className="results" role="listbox" aria-label="动作">
+          <ul className="results" role="listbox" aria-label={t("plugin.action.heading")}>
             {groupsOf(rows).map((group, groupIndex) => (
               <li key={`${groupIndex}-${group.title}`} style={groupItemStyle}>
                 {group.title ? <div style={groupStyle}>{group.title}</div> : null}
@@ -842,7 +852,7 @@ function PluginScreen({
                       }}
                     >
                       <div className="row-main">
-                        <span className="row-title">{action.title}</span>
+                        <span className="row-title">{translateText(action.title)}</span>
                         {action.subtitle ? (
                           <span className="row-subtitle">{action.subtitle}</span>
                         ) : null}
@@ -924,14 +934,15 @@ function PluginScreen({
                 </small>
               ) : null}
               <small className="form-info" style={formInfoStyle}>
-                {textProp(field, "error") || textProp(field, "info")}
+                {translatePluginText(textProp(field, "error"), field) ||
+                  translatePluginText(textProp(field, "info"), field)}
               </small>
             </label>
           );
         })}
         {handler ? (
           <button type="submit" disabled={problems.length > 0}>
-            {submit ? itemTitle(submit) : "提交"}
+            {submit ? itemTitle(submit) : t("plugin.form.submit")}
           </button>
         ) : null}
       </form>
@@ -974,7 +985,9 @@ function PluginScreen({
                   <span className="row-subtitle">{itemSubtitle(entry)}</span>
                 ) : null}
               </div>
-              {action ? <span className="row-action">{textProp(action, "title")}</span> : null}
+              {action ? (
+                      <span className="row-action">{translateText(textProp(action, "title"))}</span>
+                    ) : null}
             </li>
           ];
         })}

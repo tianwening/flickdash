@@ -12,20 +12,20 @@ pub enum StorageError {
     Serialization(#[from] serde_json::Error),
     /// The key is empty, blank or contains control characters. Nothing is
     /// written, so the stored data stays as it was.
-    #[error("存储键名不合法：不能为空，也不能包含控制字符")]
+    #[error("error.storage.invalid_key")]
     InvalidKey,
     /// The key is longer than the host accepts.
-    #[error("存储键名超过上限：{size} 字节，最多 {limit} 字节")]
+    #[error("error.storage.key_too_long: size={size}, limit={limit}")]
     KeyTooLong { size: usize, limit: usize },
     /// A single value is larger than the host accepts.
-    #[error("存储值超过上限：{size} 字节，最多 {limit} 字节")]
+    #[error("error.storage.value_too_large: size={size}, limit={limit}")]
     ValueTooLarge { size: usize, limit: usize },
     /// The extension already holds as many entries as allowed. Updating an
     /// existing key is still possible, only new keys are refused.
-    #[error("扩展存储的条目数超过上限：已有 {count} 条，最多 {limit} 条")]
+    #[error("error.storage.too_many_entries: count={count}, limit={limit}")]
     TooManyEntries { count: usize, limit: usize },
     /// All values of one extension together are larger than allowed.
-    #[error("扩展存储的总大小超过上限：需要 {size} 字节，最多 {limit} 字节")]
+    #[error("error.storage.quota_exceeded: size={size}, limit={limit}")]
     QuotaExceeded { size: usize, limit: usize },
 }
 

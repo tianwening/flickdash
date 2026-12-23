@@ -2,13 +2,27 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import App from "./App";
+import { initLocale, watchLocale } from "./locale";
 import "./styles.css";
 
 const container = document.getElementById("root");
 if (!container) throw new Error("missing #root container");
 
-createRoot(container).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+/**
+ * The stored language is read before the first paint, so the panel never
+ * shows the system language when the user picked another one. The timeout
+ * keeps the panel from waiting for a slow backend.
+ */
+const ready = Promise.race([
+  initLocale(),
+  new Promise((resolve) => setTimeout(resolve, 800)),
+]);
+
+void ready.finally(() => {
+  watchLocale();
+  createRoot(container).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+});

@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import type { HistoryView } from "../../types";
 import { HistorySwitch } from "./Controls";
 
@@ -16,32 +17,35 @@ export function HistoryPage({
   clearHistory,
   removeHistoryEntry,
 }: Props) {
+  const { t } = useI18n();
   return (
     <section className="settings-section">
-      <h2>搜索历史</h2>
+      <h2>{t("settings.history.heading")}</h2>
       <div className="settings-row">
-        <span className="settings-label">记录搜索</span>
+        <span className="settings-label">{t("settings.history.recordLabel")}</span>
         <HistorySwitch enabled={historyEnabled} onChange={changeHistoryEnabled} />
         <button type="button" className="button ghost" onClick={() => void clearHistory()}>
-          清空全部
+          {t("settings.history.clearAll")}
         </button>
       </div>
       {history.length === 0 ? (
-        <div className="settings-empty">没有记录</div>
+        <div className="settings-empty">{t("settings.history.empty")}</div>
       ) : (
         <ul className="settings-list">
           {history.map((entry) => (
             <li key={entry.query}>
               <span className="list-main">
                 <span className="list-title">{entry.query}</span>
-                <span className="list-sub">使用 {entry.useCount} 次</span>
+                <span className="list-sub">
+                  {t("settings.history.useCount", { count: entry.useCount })}
+                </span>
               </span>
               <button
                 type="button"
                 className="button ghost"
                 onClick={() => void removeHistoryEntry(entry)}
               >
-                删除
+                {t("common.delete")}
               </button>
             </li>
           ))}

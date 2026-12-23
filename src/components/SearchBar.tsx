@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { useI18n } from "../i18n";
 
 interface SearchBarProps {
   value: string;
@@ -28,6 +29,7 @@ export function SearchBar({
   onCompositionEnd,
   onCrumb,
 }: SearchBarProps) {
+  const { t } = useI18n();
   return (
     <div className="search">
       <span className="search-glyph" aria-hidden="true">
@@ -43,7 +45,7 @@ export function SearchBar({
         onCompositionEnd={onCompositionEnd}
         spellCheck={false}
         autoComplete="off"
-        aria-label="搜索"
+        aria-label={t("search.ariaLabel")}
       />
       {crumb ? (
         <button type="button" className="crumb" onClick={onCrumb}>

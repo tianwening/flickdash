@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useI18n } from "../i18n";
 import {
   storeGetConfig,
   storeSearchExtensions,
@@ -20,12 +21,6 @@ interface Props {
 
 const PAGE_SIZE = 20;
 
-const STATUS_LABEL: Record<StoreExtensionView["status"], string> = {
-  not_installed: "未安装",
-  installed: "已安装",
-  update_available: "可更新",
-};
-
 const CATEGORIES = ["", "Utilities", "Productivity", "Developer Tools", "Communication"];
 
 export function ExtensionStoreView({
@@ -35,6 +30,12 @@ export function ExtensionStoreView({
   onChanged,
   notify,
 }: Props) {
+  const { t } = useI18n();
+  const statusLabel: Record<StoreExtensionView["status"], string> = {
+    not_installed: t("store.status.notInstalled"),
+    installed: t("store.status.installed"),
+    update_available: t("store.status.updateAvailable"),
+  };
   const [config, setConfig] = useState<StoreConfig | null>(null);
   const [registryUrl, setRegistryUrl] = useState("");
   const [registryJson, setRegistryJson] = useState(initialRegistryJson);
@@ -61,7 +62,7 @@ export function ExtensionStoreView({
     async (targetUrl: string) => {
       const trimmed = targetUrl.trim();
       if (!trimmed.startsWith("https://")) {
-        setError("仅允许使用 https:// 索引 URL");
+        setError(t("store.error.httpsOnly"));
         return;
       }
       setBusy(true);
@@ -73,14 +74,14 @@ export function ExtensionStoreView({
         }
         const text = await response.text();
         setRegistryJson(text);
-        notify?.("已拉取远程索引", "info");
+        notify?.(t("store.toast.fetched"), "info");
       } catch (err) {
-        setError(`拉取失败：${String(err)}`);
+        setError(t("store.error.fetchFailed", { error: String(err) }));
       } finally {
         setBusy(false);
       }
     },
-    [notify],
+    [notify, t],
   );
 
   // Auto-pull the online registry once when opening Store directly.
@@ -140,7 +141,7 @@ export function ExtensionStoreView({
       setError(null);
       try {
         await storeUninstallExtension(id);
-        notify?.(`已卸载 ${id}`, "info");
+        notify?.(t("store.toast.uninstalled", { id }), "info");
         onChanged?.();
         await refresh();
       } catch (err) {
@@ -158,7 +159,10 @@ export function ExtensionStoreView({
         void handleUninstall(entry.extension.id);
       } else {
         notify?.(
-          `${entry.extension.name} v${entry.extension.version} · 请通过 SHA-256 校验后本地安装`,
+          t("store.toast.installLocal", {
+            name: entry.extension.name,
+            version: entry.extension.version,
+          }),
           "info",
         );
       }
@@ -190,26 +194,26 @@ export function ExtensionStoreView({
   return (
     <section
       className={embedded ? "store-shell store-embedded" : "settings-section"}
-      aria-label="扩展商店"
+      aria-label={t("store.aria")}
       onKeyDown={handleKeyDown}
     >
       <header className="store-header">
         {embedded && onBack && (
-          <button type="button" className="store-back" onClick={onBack} aria-label="返回">
+          <button type="button" className="store-back" onClick={onBack} aria-label={t("common.back")}>
             ‹
           </button>
         )}
         <input
           className="store-search"
-          aria-label="搜索扩展"
+          aria-label={t("store.searchAria")}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search Store for Extensions..."
+          placeholder={t("store.searchPlaceholder")}
           autoFocus={embedded}
         />
         <select
           className="store-category"
-          aria-label="筛选分类"
+          aria-label={t("store.categoryAria")}
           value={category}
           onChange={(event) => setCategory(event.target.value)}
         >
@@ -224,20 +228,20 @@ export function ExtensionStoreView({
       {!embedded && (
         <div className="settings-row">
           <input
-            aria-label="索引 URL"
+            aria-label={t("store.indexUrlAria")}
             value={registryUrl}
             onChange={(event) => setRegistryUrl(event.target.value)}
             placeholder="https://raw.githubusercontent.com/tianwening/flickdash-extensions/main/registry.json"
           />
           <button type="button" onClick={() => void fetchRemote(registryUrl)} disabled={busy}>
-            拉取远程索引
+            {t("store.fetchRemote")}
           </button>
           <select
-            aria-label="筛选平台"
+            aria-label={t("store.platformAria")}
             value={platform}
             onChange={(event) => setPlatform(event.target.value)}
           >
-            <option value="">全部平台</option>
+            <option value="">{t("store.allPlatforms")}</option>
             <option value="macos">macOS</option>
             <option value="windows">Windows</option>
           </select>
@@ -245,17 +249,19 @@ export function ExtensionStoreView({
       )}
 
       {!embedded && config && (
-        <p className="settings-hint">HTTPS 白名单：{config.allowedHosts.join(" / ")}</p>
+        <p className="settings-hint">
+          {t("store.allowlist", { hosts: config.allowedHosts.join(" / ") })}
+        </p>
       )}
 
       {!embedded && (
         <div className="settings-row">
           <textarea
-            aria-label="索引 JSON"
+            aria-label={t("store.indexJsonAria")}
             rows={2}
             value={registryJson}
             onChange={(event) => setRegistryJson(event.target.value)}
-            placeholder="粘贴本地或已下载的 registry.json 内容以离线预览和校验"
+            placeholder={t("store.indexJsonPlaceholder")}
           />
         </div>
       )}
@@ -266,11 +272,11 @@ export function ExtensionStoreView({
         </p>
       )}
 
-      <div className="store-list" onScroll={handleScroll} role="listbox" aria-label="扩展列表">
-        {busy && visibleItems.length === 0 && <p className="settings-hint">正在拉取并校验索引…</p>}
+      <div className="store-list" onScroll={handleScroll} role="listbox" aria-label={t("store.listAria")}>
+        {busy && visibleItems.length === 0 && <p className="settings-hint">{t("store.loading")}</p>}
 
         {!busy && visibleItems.length === 0 && (
-          <p className="settings-hint">暂无匹配的扩展。</p>
+          <p className="settings-hint">{t("store.empty")}</p>
         )}
 
         {visibleItems.map((entry, idx) => {
@@ -296,9 +302,11 @@ export function ExtensionStoreView({
                 <p className="store-desc">{extension.description}</p>
               </div>
               <div className="store-right">
-                <span className="store-badge">{STATUS_LABEL[status]}</span>
+                <span className="store-badge">{statusLabel[status]}</span>
                 <span className="store-author">
-                  {installedVersion ? `本地 v${installedVersion}` : extension.author}
+                  {installedVersion
+                    ? t("store.localVersion", { version: installedVersion })
+                    : extension.author}
                 </span>
               </div>
             </article>
@@ -306,7 +314,9 @@ export function ExtensionStoreView({
         })}
 
         {visibleCount < items.length && (
-          <p className="settings-hint store-more">向下滚动加载更多（{visibleCount}/{items.length}）…</p>
+          <p className="settings-hint store-more">
+            {t("store.loadMore", { visible: visibleCount, total: items.length })}
+          </p>
         )}
       </div>
 
@@ -320,9 +330,9 @@ export function ExtensionStoreView({
               disabled={busy}
             >
               {selectedItem.status === "installed"
-                ? "卸载"
+                ? t("plugins.uninstall")
                 : selectedItem.status === "update_available"
-                  ? "更新"
+                  ? t("store.update")
                   : "Show Details ↵"}
             </button>
           )}

@@ -188,8 +188,20 @@ pub enum LayoutCommand {
     BottomRightQuarter,
     /// Fill the work area.
     Maximize,
+    /// Restore the window to its previous frame before tiling/maximizing.
+    Restore,
     /// Keep the size, put the centre on the centre of the screen.
     Center,
+    /// Fill the left third of the screen.
+    LeftThird,
+    /// Fill the center third of the screen.
+    CenterThird,
+    /// Fill the right third of the screen.
+    RightThird,
+    /// Fill the left two thirds of the screen.
+    FirstTwoThirds,
+    /// Fill the right two thirds of the screen.
+    LastTwoThirds,
     /// Keep the size and the relative position, move to the next screen.
     NextScreen,
     /// Keep the size and the relative position, move to the previous screen.
@@ -199,6 +211,28 @@ pub enum LayoutCommand {
         id: u32,
     },
 }
+
+/// Command IDs reserved for `commandHotkeys` bindings.
+pub const HOTKEY_COMMAND_IDS: &[&str] = &[
+    "window.left-half",
+    "window.right-half",
+    "window.top-half",
+    "window.bottom-half",
+    "window.top-left-quarter",
+    "window.top-right-quarter",
+    "window.bottom-left-quarter",
+    "window.bottom-right-quarter",
+    "window.maximize",
+    "window.restore",
+    "window.center",
+    "window.left-third",
+    "window.center-third",
+    "window.right-third",
+    "window.first-two-thirds",
+    "window.last-two-thirds",
+    "window.next-screen",
+    "window.previous-screen",
+];
 
 impl LayoutCommand {
     /// The command ids the front end and the platform layer agree on.
@@ -213,7 +247,13 @@ impl LayoutCommand {
             LayoutCommand::BottomLeftQuarter => "window.bottom-left-quarter",
             LayoutCommand::BottomRightQuarter => "window.bottom-right-quarter",
             LayoutCommand::Maximize => "window.maximize",
+            LayoutCommand::Restore => "window.restore",
             LayoutCommand::Center => "window.center",
+            LayoutCommand::LeftThird => "window.left-third",
+            LayoutCommand::CenterThird => "window.center-third",
+            LayoutCommand::RightThird => "window.right-third",
+            LayoutCommand::FirstTwoThirds => "window.first-two-thirds",
+            LayoutCommand::LastTwoThirds => "window.last-two-thirds",
             LayoutCommand::NextScreen => "window.next-screen",
             LayoutCommand::PreviousScreen => "window.previous-screen",
             LayoutCommand::MoveToScreen { .. } => "window.move-to-screen",
@@ -231,7 +271,13 @@ impl LayoutCommand {
             "window.bottom-left-quarter" => Some(LayoutCommand::BottomLeftQuarter),
             "window.bottom-right-quarter" => Some(LayoutCommand::BottomRightQuarter),
             "window.maximize" => Some(LayoutCommand::Maximize),
+            "window.restore" => Some(LayoutCommand::Restore),
             "window.center" => Some(LayoutCommand::Center),
+            "window.left-third" => Some(LayoutCommand::LeftThird),
+            "window.center-third" => Some(LayoutCommand::CenterThird),
+            "window.right-third" => Some(LayoutCommand::RightThird),
+            "window.first-two-thirds" => Some(LayoutCommand::FirstTwoThirds),
+            "window.last-two-thirds" => Some(LayoutCommand::LastTwoThirds),
             "window.next-screen" => Some(LayoutCommand::NextScreen),
             "window.previous-screen" => Some(LayoutCommand::PreviousScreen),
             _ => None,
@@ -250,30 +296,18 @@ impl LayoutCommand {
             LayoutCommand::BottomLeftQuarter,
             LayoutCommand::BottomRightQuarter,
             LayoutCommand::Maximize,
+            LayoutCommand::Restore,
             LayoutCommand::Center,
+            LayoutCommand::LeftThird,
+            LayoutCommand::CenterThird,
+            LayoutCommand::RightThird,
+            LayoutCommand::FirstTwoThirds,
+            LayoutCommand::LastTwoThirds,
             LayoutCommand::NextScreen,
             LayoutCommand::PreviousScreen,
         ]
     }
 
-    /// The title shown in the panel.
-    pub fn title(self) -> &'static str {
-        match self {
-            LayoutCommand::LeftHalf => "左半屏",
-            LayoutCommand::RightHalf => "右半屏",
-            LayoutCommand::TopHalf => "上半屏",
-            LayoutCommand::BottomHalf => "下半屏",
-            LayoutCommand::TopLeftQuarter => "左上四分之一",
-            LayoutCommand::TopRightQuarter => "右上四分之一",
-            LayoutCommand::BottomLeftQuarter => "左下四分之一",
-            LayoutCommand::BottomRightQuarter => "右下四分之一",
-            LayoutCommand::Maximize => "最大化",
-            LayoutCommand::Center => "居中",
-            LayoutCommand::NextScreen => "移到下一个屏幕",
-            LayoutCommand::PreviousScreen => "移到上一个屏幕",
-            LayoutCommand::MoveToScreen { .. } => "移到指定屏幕",
-        }
-    }
 }
 
 /// The padding kept around a tiled window, in logical points. A small gap stops
@@ -384,6 +418,15 @@ fn split(length: i32) -> (i32, i32) {
     (first.max(1), (length / 2).max(1))
 }
 
+fn split_thirds(length: i32) -> (i32, i32, i32) {
+    let base = length / 3;
+    let rem = length % 3;
+    let first = base + i32::from(rem > 0);
+    let second = base + i32::from(rem > 1);
+    let third = base;
+    (first.max(1), second.max(1), third.max(1))
+}
+
 /// The target rectangle for a tiling command inside one area.
 ///
 /// `insets` is applied first, so a tile never touches the dock. Splitting uses
@@ -397,6 +440,9 @@ pub fn tile(area: Rect, command: LayoutCommand, insets: Insets) -> Rect {
     // rectangle instead of an overflow.
     let right_x = area.right().saturating_sub(right_width);
     let bottom_y = area.bottom().saturating_sub(bottom_height);
+    let (third_left, third_mid, third_right) = split_thirds(area.width);
+    let third_mid_x = area.x.saturating_add(third_left);
+    let third_right_x = area.right().saturating_sub(third_right);
     match command {
         LayoutCommand::LeftHalf => Rect::new(area.x, area.y, left_width, area.height),
         LayoutCommand::RightHalf => Rect::new(right_x, area.y, right_width, area.height),
@@ -409,9 +455,19 @@ pub fn tile(area: Rect, command: LayoutCommand, insets: Insets) -> Rect {
             Rect::new(right_x, bottom_y, right_width, bottom_height)
         }
         LayoutCommand::Maximize => area,
+        LayoutCommand::LeftThird => Rect::new(area.x, area.y, third_left, area.height),
+        LayoutCommand::CenterThird => Rect::new(third_mid_x, area.y, third_mid, area.height),
+        LayoutCommand::RightThird => Rect::new(third_right_x, area.y, third_right, area.height),
+        LayoutCommand::FirstTwoThirds => {
+            Rect::new(area.x, area.y, third_left.saturating_add(third_mid), area.height)
+        }
+        LayoutCommand::LastTwoThirds => {
+            Rect::new(third_mid_x, area.y, third_mid.saturating_add(third_right), area.height)
+        }
         // Center keeps the size; the caller passes the window itself as the
         // thing to centre.
-        LayoutCommand::Center
+        LayoutCommand::Restore
+        | LayoutCommand::Center
         | LayoutCommand::NextScreen
         | LayoutCommand::PreviousScreen
         | LayoutCommand::MoveToScreen { .. } => area,
@@ -423,7 +479,8 @@ pub fn layout_on(screen: &Screen, window: &Rect, command: LayoutCommand, insets:
     let area = screen.usable_area();
     match command {
         LayoutCommand::Center => centered(area, window),
-        LayoutCommand::NextScreen
+        LayoutCommand::Restore
+        | LayoutCommand::NextScreen
         | LayoutCommand::PreviousScreen
         | LayoutCommand::MoveToScreen { .. } => *window,
         tiling => tile(area, tiling, insets),
@@ -932,11 +989,11 @@ mod tests {
     }
 
     #[test]
-    fn commands_are_addressable_by_id_and_carry_a_title() {
+    fn commands_are_addressable_by_id() {
         for command in LayoutCommand::all() {
             let parsed = LayoutCommand::parse(command.as_str()).expect("parses");
             assert_eq!(parsed, command);
-            assert!(!command.title().is_empty());
+            assert!(!command.as_str().is_empty());
         }
         assert_eq!(
             LayoutCommand::parse("window.left-half"),
@@ -1037,5 +1094,40 @@ mod tests {
         assert_eq!(inset.x, i32::MAX - 92);
         assert_eq!(inset.right(), i32::MAX - 8);
         assert!(inset.width >= 1 && inset.height >= 1);
+    }
+
+    #[test]
+    fn thirds_cover_the_work_area_without_gaps() {
+        let area = Rect::new(0, 0, 1000, 800);
+        let left = tile(area, LayoutCommand::LeftThird, Insets::zero());
+        let center = tile(area, LayoutCommand::CenterThird, Insets::zero());
+        let right = tile(area, LayoutCommand::RightThird, Insets::zero());
+        assert_eq!(left, Rect::new(0, 0, 334, 800));
+        assert_eq!(center, Rect::new(334, 0, 333, 800));
+        assert_eq!(right, Rect::new(667, 0, 333, 800));
+        assert_eq!(left.right(), center.x);
+        assert_eq!(center.right(), right.x);
+        assert_eq!(right.right(), area.right());
+
+        let first_two = tile(area, LayoutCommand::FirstTwoThirds, Insets::zero());
+        let last_two = tile(area, LayoutCommand::LastTwoThirds, Insets::zero());
+        assert_eq!(first_two, Rect::new(0, 0, 667, 800));
+        assert_eq!(last_two, Rect::new(334, 0, 666, 800));
+        assert_eq!(first_two.width + right.width, area.width);
+        assert_eq!(left.width + last_two.width, area.width);
+    }
+
+    #[test]
+    fn hotkey_command_ids_match_all_commands() {
+        let all_ids: Vec<&'static str> = LayoutCommand::all()
+            .into_iter()
+            .map(LayoutCommand::as_str)
+            .collect();
+        assert_eq!(all_ids.as_slice(), HOTKEY_COMMAND_IDS);
+        assert_eq!(LayoutCommand::parse("window.restore"), Some(LayoutCommand::Restore));
+        assert_eq!(
+            apply(&single(), &window(), LayoutCommand::Restore, Insets::zero()),
+            window()
+        );
     }
 }

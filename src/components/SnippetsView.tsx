@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type { KeyboardEvent } from "react";
 import type { Snippet } from "../types";
 
@@ -6,7 +7,7 @@ export const CURSOR_TOKEN = "{cursor}";
 export const DATE_TOKEN = "{date}";
 export const TIME_TOKEN = "{time}";
 export const CLIPBOARD_TOKEN = "{clipboard}";
-export const CLIPBOARD_DISABLED_FALLBACK = "[剪贴板已停用]";
+export const CLIPBOARD_DISABLED_FALLBACK = t("snippets.clipboardDisabledFallback");
 
 export interface SnippetPreviewOptions {
   now?: Date;
@@ -323,22 +324,23 @@ export function SnippetsView(props: SnippetsViewProps) {
     >
       <div className="settings-row">
         <span className="settings-hint">
-          共 {rows.length} 条文本片段{filtered ? "（已筛选）" : ""}
+          {t("snippets.count", { count: rows.length })}
+          {filtered ? t("clipboard.filteredSuffix") : ""}
         </span>
         <button className="button ghost" type="button" onClick={onBack}>
-          返回
+          {t("common.back")}
         </button>
       </div>
 
       {clipboardEnabled !== true ? (
         <p className="settings-hint" role="status">
-          剪贴板已禁用：当前不会读取或写入系统剪贴板，仅提供预览与展开。
+          {t("snippets.clipboardDisabledNotice")}
         </p>
       ) : null}
 
       {disabled === true ? (
         <p className="settings-hint" role="status">
-          文本片段操作已禁用，仅可浏览与预览。
+          {t("snippets.disabledNotice")}
         </p>
       ) : null}
 
@@ -351,12 +353,12 @@ export function SnippetsView(props: SnippetsViewProps) {
       {rows.length === 0 ? (
         <div className="empty">
           <div className="empty-title">
-            {filtered ? "没有匹配的文本片段" : "暂无文本片段"}
+            {filtered ? t("snippets.emptyFiltered") : t("snippets.empty")}
           </div>
           <div className="empty-hint">
             {filtered
-              ? "换个关键词，或按 Esc 返回启动器"
-              : "添加片段后在此搜索、预览占位符并展开"}
+              ? t("clipboard.emptyFilteredHint")
+              : t("snippets.emptyHint")}
           </div>
         </div>
       ) : (
@@ -364,11 +366,11 @@ export function SnippetsView(props: SnippetsViewProps) {
           <ul
             className={busy === true ? "results stale" : "results"}
             role="listbox"
-            aria-label="文本片段"
+            aria-label={t("snippets.listAria")}
           >
             {rows.map((row, index) => {
               const isSelected = index === active;
-              const title = stringField(row.snippet.name).trim() || "未命名片段";
+              const title = stringField(row.snippet.name).trim() || t("snippets.untitled");
               return (
                 <li
                   key={snippetKey(row.snippet, index)}
@@ -385,7 +387,7 @@ export function SnippetsView(props: SnippetsViewProps) {
                   <div className="row-main">
                     <span className="row-title">{title}</span>
                     <span className="row-subtitle">
-                      {row.preview === "" ? "（空片段）" : row.preview}
+                      {row.preview === "" ? t("snippets.emptyBody") : row.preview}
                     </span>
                   </div>
                   {row.keywordBadge ? (
@@ -401,7 +403,7 @@ export function SnippetsView(props: SnippetsViewProps) {
                         triggerExpand(row, index);
                       }}
                     >
-                      展开
+                      {t("snippets.expand")}
                     </button>
                     {onCopy ? (
                       <button
@@ -413,7 +415,7 @@ export function SnippetsView(props: SnippetsViewProps) {
                           triggerCopy(row, index);
                         }}
                       >
-                        复制
+                        {t("snippets.copy")}
                       </button>
                     ) : null}
                   </span>
@@ -423,14 +425,16 @@ export function SnippetsView(props: SnippetsViewProps) {
           </ul>
 
           {activeRow && activePreview ? (
-            <div className="empty" aria-label="占位符预览">
+            <div className="empty" aria-label={t("snippets.previewAria")}>
               <div className="empty-title">
-                预览 · {stringField(activeRow.snippet.name).trim() || "未命名片段"}
+                {t("snippets.previewHeading", {
+                  title: stringField(activeRow.snippet.name).trim() || t("snippets.untitled"),
+                })}
               </div>
               <div className="empty-hint">
                 {activePreview.beforeCursor}
                 {activePreview.cursor !== null ? (
-                  <span className="snippet-cursor" aria-label="光标位置">
+                  <span className="snippet-cursor" aria-label={t("snippets.cursorAria")}>
                     |
                   </span>
                 ) : null}
@@ -438,10 +442,16 @@ export function SnippetsView(props: SnippetsViewProps) {
               </div>
               <div className="settings-hint">
                 {activePreview.cursor !== null
-                  ? `光标位置：${activePreview.cursor} / ${activePreview.codePointLength} 字符`
-                  : `总长度：${activePreview.codePointLength} 字符（无 {cursor}）`}
+                  ? t("snippets.cursorInfo", {
+                      cursor: activePreview.cursor,
+                      length: activePreview.codePointLength,
+                    })
+                  : t("snippets.lengthInfo", {
+                      length: activePreview.codePointLength,
+                      cursor: "{cursor}",
+                    })}
                 {activePreview.disabledPlaceholders.length > 0
-                  ? " · 含已停用的剪贴板占位符"
+                  ? t("snippets.containsDisabledClipboard")
                   : ""}
               </div>
             </div>

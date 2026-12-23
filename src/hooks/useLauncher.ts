@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, RefObject } from "react";
 
+import { errorMessage, t, translateText } from "../i18n";
 import {
   activate,
   bookmarkOpen,
@@ -93,7 +94,7 @@ import {
   expandSnippetPreview,
   snippetRows,
 } from "../components/SnippetsView";
-import { LAYOUT_PRESETS } from "../components/WindowLayoutView";
+import { layoutPresets } from "../components/WindowLayoutView";
 import type { BookmarkMatchItem } from "../bookmarks";
 import { requestPluginPreferences } from "../pluginPreferencesTarget";
 import { acceptRows, subviewKeyAction, type Subview } from "../subviews";
@@ -737,7 +738,7 @@ export function useLauncher(): LauncherController {
             if (info.hotkeyError) {
               pushToast({
                 style: "warning",
-                title: "全局快捷键不可用",
+                title: t("launcher.hotkeyUnavailable"),
                 message: info.hotkeyError,
               });
             }
@@ -807,15 +808,21 @@ export function useLauncher(): LauncherController {
         backToRoot();
         pushToast({
           style: "error",
-          title: "插件运行失败",
-          message: payload.message ?? "",
+          title: t("launcher.pluginFailed"),
+          message: translateText(payload.message ?? ""),
         });
       }),
       onEvent<SessionPayload>("plugin://closed", () => {
         backToRoot();
       }),
       onEvent<ToastPayload>("plugin://toast", (payload) => {
-        pushToast(payload);
+        // The plugin runtime sends stable keys for the wording it owns; a
+        // plugin that writes its own text is passed through unchanged.
+        pushToast({
+          ...payload,
+          title: translateText(payload.title),
+          message: translateText(payload.message ?? ""),
+        });
       }),
       onEvent<ConfirmRequest>("plugin://confirm", (payload) => {
         if (!payload.sessionId || payload.sessionId !== sessionIdRef.current) {
@@ -830,10 +837,14 @@ export function useLauncher(): LauncherController {
         setConfirmRequest(payload);
       }),
       onEvent<{ title: string }>("plugin://hud", (payload) => {
-        pushToast({ style: "info", title: payload.title, message: "" });
+        pushToast({ style: "info", title: translateText(payload.title), message: "" });
       }),
-      onEvent<{ title: string; message: string }>("launcher://notice", (payload) => {
-        pushToast({ style: "warning", title: payload.title, message: payload.message });
+      onEvent<{ code: string; detail: string }>("launcher://notice", (payload) => {
+        pushToast({
+          style: "warning",
+          title: translateText(payload.code),
+          message: payload.detail,
+        });
       }),
       onEvent("launcher://settings", () => {
         openSettings();
@@ -915,7 +926,7 @@ export function useLauncher(): LauncherController {
         land({ sequence, generation: requestedFor, ok: true, items });
       })
       .catch((error: unknown) => {
-        land({ sequence, generation: requestedFor, ok: false, error: String(error) });
+        land({ sequence, generation: requestedFor, ok: false, error: errorMessage(error) });
       });
   }, [applyResultsMeta, indexVersion, isVisible, mode, query, searchSequence]);
 
@@ -949,7 +960,7 @@ export function useLauncher(): LauncherController {
       .then((rows) => {
         land(rows, null);
       })
-      .catch((error: unknown) => land(null, String(error)));
+      .catch((error: unknown) => land(null, errorMessage(error)));
   }, [isVisible, mode, query]);
 
   const screen = tree ? activeScreen(tree) : null;
@@ -983,7 +994,7 @@ export function useLauncher(): LauncherController {
             ? snippetVisible.length
             : mode === "window-layout"
               ? layoutPreviewEnabled
-                ? LAYOUT_PRESETS.length
+                ? layoutPresets().length
                 : 0
               : mode === "bookmarks"
                 ? bookmarkEntries.length
@@ -1013,7 +1024,7 @@ export function useLauncher(): LauncherController {
       setSubviewError(null);
       setSelected((current) => clampClipSelection(current, rows.length));
     } catch (error: unknown) {
-      setSubviewError(String(error));
+      setSubviewError(errorMessage(error));
     } finally {
       setSubviewBusy(false);
     }
@@ -1050,7 +1061,7 @@ export function useLauncher(): LauncherController {
           })
           .catch((error) => {
             if (subviewRequest.current !== ticket) return;
-            setSubviewError(String(error));
+            setSubviewError(errorMessage(error));
           })
           .finally(() => {
             if (subviewRequest.current === ticket) setSubviewBusy(false);
@@ -1067,7 +1078,7 @@ export function useLauncher(): LauncherController {
           })
           .catch((error) => {
             if (subviewRequest.current !== ticket) return;
-            setSubviewError(String(error));
+            setSubviewError(errorMessage(error));
           })
           .finally(() => {
             if (subviewRequest.current === ticket) setSubviewBusy(false);
@@ -1114,7 +1125,7 @@ export function useLauncher(): LauncherController {
       if (!activationGuard.start(clip.id, token)) return;
       try {
         await runClip({ op: "restore", id: clip.id });
-        setStatus("已恢复到内存剪贴板");
+        setStatus(t("launcher.clipRestored"));
       } finally {
         activationGuard.finish();
       }
@@ -1169,7 +1180,7 @@ export function useLauncher(): LauncherController {
     const chosen = fileActivation(fileVisibleRef.current, index);
     if (!chosen) return;
     const row = chosen.row;
-    setStatus(row.isDir ? `目录：${row.path}` : row.path);
+    setStatus(row.isDir ? t("launcher.dirPrefix", { path: row.path }) : row.path);
   }, []);
 
   const setLayoutDraft = useCallback((commandId: string, shortcut: string) => {
@@ -1184,8 +1195,8 @@ export function useLauncher(): LauncherController {
     const preview = expandSnippetPreview(chosen.snippet.body);
     setStatus(
       preview.cursor !== null
-        ? `已预览 ${chosen.snippet.name}（光标第 ${preview.cursor} 字符）`
-        : `已预览 ${chosen.snippet.name}`,
+        ? t("launcher.snippetPreviewWithCursor", { name: chosen.snippet.name, cursor: preview.cursor })
+        : t("launcher.snippetPreview", { name: chosen.snippet.name }),
     );
   }, []);
 
@@ -1288,7 +1299,7 @@ export function useLauncher(): LauncherController {
           void refreshHistory();
         }
       } catch (error: unknown) {
-        setStatus(String(error));
+        setStatus(errorMessage(error));
       } finally {
         activationGuard.finish();
       }
@@ -1342,7 +1353,7 @@ export function useLauncher(): LauncherController {
       const entry = bookmarkEntries[selectedRef.current];
       if (entry) {
         void bookmarkOpen(entry.bookmark.url).catch((error) =>
-          notify(String(error), "error"),
+          notify(errorMessage(error), "error"),
         );
       }
       return;
@@ -1361,7 +1372,7 @@ export function useLauncher(): LauncherController {
     try {
       await pluginDispatch(sessionId, handler, []);
     } catch (error: unknown) {
-      setStatus(String(error));
+      setStatus(errorMessage(error));
     } finally {
       activationGuard.finish();
     }
@@ -1535,18 +1546,18 @@ export function useLauncher(): LauncherController {
 
   const placeholder =
     mode === "plugin" && root
-      ? textProp(root, "searchBarPlaceholder") || "搜索"
+      ? textProp(root, "searchBarPlaceholder") || t("launcher.placeholder.plugin")
       : mode === "clipboard"
-        ? "筛选剪贴板记录"
+        ? t("launcher.placeholder.clipboard")
         : mode === "files"
-          ? "搜索文件名称"
+          ? t("launcher.placeholder.files")
           : mode === "snippets"
-            ? "搜索文本片段标题、关键词或内容"
+            ? t("launcher.placeholder.snippets")
             : mode === "window-layout"
-              ? "窗口布局模拟预览"
+              ? t("launcher.placeholder.windowLayout")
               : mode === "bookmarks"
-                ? "搜索浏览器书签标题或域名"
-              : "搜索应用、命令或输入计算式";
+                ? t("launcher.placeholder.bookmarks")
+              : t("launcher.placeholder.root");
 
   return {
     mode,

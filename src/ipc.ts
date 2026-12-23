@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+
+import { getLocale } from "./i18n";
 import type {
   ToolStatus,
   ClipAction,
@@ -67,7 +69,10 @@ export const snippetSave = (draft: Snippet) => invoke<void>("snippet_save", { ..
 export const snippetRemove = (id: string) => invoke<boolean>("snippet_remove", { id });
 export const snippetExpand = (keyword: string, copy: boolean, now = new Date()) =>
   invoke<ExpandedSnippet>("snippet_expand", {
-    keyword, copy, date: now.toLocaleDateString(), time: now.toLocaleTimeString(),
+    keyword,
+    copy,
+    date: now.toLocaleDateString(getLocale()),
+    time: now.toLocaleTimeString(getLocale()),
   });
 export const fileSearch = (query: string) => invoke<FileRow[]>("file_search", { query });
 export const layoutPreview = (command: string) => invoke<Layout>("layout_preview", { command });
@@ -246,6 +251,15 @@ export const settingsGet = (key: string): Promise<string | null> =>
 
 export const settingsSet = (key: string, value: string): Promise<void> =>
   invoke<void>("settings_set", { key, value });
+
+/**
+ * Hands the tray menu titles to the backend.
+ *
+ * The tray is drawn by the operating system and cannot read the dictionary
+ * itself, so the panel pushes the translated titles.
+ */
+export const traySetTitles = (titles: Record<string, string>): Promise<void> =>
+  invoke<void>("tray_set_titles", { titles });
 
 export const hotkeySet = (spec: string): Promise<string> => invoke<string>("hotkey_set", { spec });
 

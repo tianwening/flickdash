@@ -88,12 +88,12 @@ impl StoreSink<'_> {
         match self
             .store
             .save_snippet(snippet)
-            .map_err(|_| "数据库不可写".to_string())?
+            .map_err(|_| "error.database.read_only".to_string())?
         {
             SnippetOutcome::Saved { .. } => Ok(()),
             // A trigger belongs to one row, so the plan should have removed the
             // stored one first. Reaching this means the snapshot went stale.
-            SnippetOutcome::Conflict { .. } => Err("触发词已被占用".to_string()),
+            SnippetOutcome::Conflict { .. } => Err("error.import.keyword_taken".to_string()),
         }
     }
 
@@ -101,18 +101,18 @@ impl StoreSink<'_> {
         let stored = self
             .store
             .link_by_title(title)
-            .map_err(|_| "数据库不可读".to_string())?;
+            .map_err(|_| "error.database.unreadable".to_string())?;
         match stored {
             Some(row) => {
                 self.store
                     .update_link(&row.id, title, target)
-                    .map_err(|_| "链接写入失败".to_string())?;
+                    .map_err(|_| "error.import.link_write_failed".to_string())?;
                 Ok(())
             }
             None => {
                 self.store
                     .add_link(title, target, self.now)
-                    .map_err(|_| "链接写入失败".to_string())?;
+                    .map_err(|_| "error.import.link_write_failed".to_string())?;
                 Ok(())
             }
         }
@@ -133,10 +133,10 @@ impl StoreSink<'_> {
         match self
             .store
             .apply_alias_edit(&edit, self.now)
-            .map_err(|_| "别名写入失败".to_string())?
+            .map_err(|_| "error.import.alias_write_failed".to_string())?
         {
             AliasEditOutcome::Applied => Ok(()),
-            AliasEditOutcome::Conflict { .. } => Err("别名已被其它命令占用".to_string()),
+            AliasEditOutcome::Conflict { .. } => Err("error.import.alias_taken".to_string()),
         }
     }
 }
@@ -154,7 +154,7 @@ impl ImportSink for StoreSink<'_> {
                 if let Some(id) = replaced_id {
                     self.store
                         .remove_snippet(id)
-                        .map_err(|_| "片段删除失败".to_string())?;
+                        .map_err(|_| "error.import.snippet_delete_failed".to_string())?;
                 }
                 self.write_snippet(snippet)
             }
@@ -172,7 +172,7 @@ impl ImportSink for StoreSink<'_> {
             UndoOperation::RemoveSnippet { id } => {
                 self.store
                     .remove_snippet(id)
-                    .map_err(|_| "片段删除失败".to_string())?;
+                    .map_err(|_| "error.import.snippet_delete_failed".to_string())?;
                 Ok(())
             }
             UndoOperation::RestoreSnippet {
@@ -181,26 +181,26 @@ impl ImportSink for StoreSink<'_> {
             } => {
                 self.store
                     .remove_snippet(inserted_id)
-                    .map_err(|_| "片段删除失败".to_string())?;
+                    .map_err(|_| "error.import.snippet_delete_failed".to_string())?;
                 self.write_snippet(previous)
             }
             UndoOperation::RemoveLink { id } => {
                 self.store
                     .remove_link(id)
-                    .map_err(|_| "链接删除失败".to_string())?;
+                    .map_err(|_| "error.import.link_delete_failed".to_string())?;
                 Ok(())
             }
             UndoOperation::RestoreLink { previous } => {
                 self.store
                     .update_link(&previous.id, &previous.title, &previous.target)
-                    .map_err(|_| "链接恢复失败".to_string())?;
+                    .map_err(|_| "error.import.link_restore_failed".to_string())?;
                 Ok(())
             }
             UndoOperation::RemoveAlias { alias } => match self.owner_of(alias) {
                 Some(row) => {
                     self.store
                         .remove_alias(&row.command_id, &row.alias)
-                        .map_err(|_| "别名删除失败".to_string())?;
+                        .map_err(|_| "error.import.alias_delete_failed".to_string())?;
                     Ok(())
                 }
                 // Already detached by an earlier step of the same undo.
@@ -213,12 +213,12 @@ impl ImportSink for StoreSink<'_> {
                     if row.command_id != *command_id {
                         self.store
                             .remove_alias(&row.command_id, &row.alias)
-                            .map_err(|_| "别名解绑失败".to_string())?;
+                            .map_err(|_| "error.import.alias_unbind_failed".to_string())?;
                     }
                 }
                 self.store
                     .set_alias(command_id, alias, self.now)
-                    .map_err(|_| "别名恢复失败".to_string())?;
+                    .map_err(|_| "error.import.alias_restore_failed".to_string())?;
                 Ok(())
             }
         }
@@ -230,15 +230,15 @@ impl ImportSink for StoreSink<'_> {
 /// The classification and the plan are both built from this value, so a record
 /// is never planned against a database that has moved on since the preview.
 fn existing(state: &AppState) -> Result<ExistingData, String> {
-    let store = state.store.lock().map_err(|_| "数据库不可用".to_string())?;
+    let store = state.store.lock().map_err(|_| "error.database.unavailable".to_string())?;
     let mut existing = ExistingData::new();
-    existing.with_snippets(&store.snippets().map_err(|_| "读取片段失败".to_string())?);
-    existing.with_links(&store.links().map_err(|_| "读取链接失败".to_string())?);
-    existing.with_aliases(&store.aliases().map_err(|_| "读取别名失败".to_string())?);
+    existing.with_snippets(&store.snippets().map_err(|_| "error.import.read_snippets_failed".to_string())?);
+    existing.with_links(&store.links().map_err(|_| "error.import.read_links_failed".to_string())?);
+    existing.with_aliases(&store.aliases().map_err(|_| "error.import.read_aliases_failed".to_string())?);
     let candidates: Vec<CommandCandidate> = state
         .index
         .read()
-        .map_err(|_| "索引不可用".to_string())?
+        .map_err(|_| "error.index.unavailable".to_string())?
         .commands()
         .iter()
         .map(CommandCandidate::from)
@@ -265,13 +265,14 @@ fn parse_request(
             let mut selected = Vec::new();
             for name in names {
                 let category =
-                    ImportCategory::parse(&name).ok_or_else(|| format!("未知导入类别：{name}"))?;
+                    ImportCategory::parse(&name)
+                        .ok_or_else(|| format!("error.import.unknown_category: {name}"))?;
                 if !selected.contains(&category) {
                     selected.push(category);
                 }
             }
             if selected.is_empty() {
-                return Err("未选择任何导入类别".into());
+                return Err("error.import.no_category".into());
             }
             selected
         }
@@ -279,7 +280,8 @@ fn parse_request(
     let policy = match policy {
         None => ConflictPolicy::default(),
         Some(name) => {
-            ConflictPolicy::parse(&name).ok_or_else(|| format!("未知冲突策略：{name}"))?
+            ConflictPolicy::parse(&name)
+                .ok_or_else(|| format!("error.import.unknown_policy: {name}"))?
         }
     };
     Ok(Request {
@@ -302,7 +304,7 @@ fn with_analysis<T>(
     use_it: impl FnOnce(&raycast_import::Analysis, &ExistingData) -> Result<T, String>,
 ) -> Result<T, String> {
     if request.path.trim().is_empty() {
-        return Err("未选择导入文件".into());
+        return Err("error.import.no_file".into());
     }
     let (file_name, bytes) =
         raycast_import::read_export(Path::new(&request.path)).map_err(|error| error.to_string())?;
@@ -399,7 +401,7 @@ pub fn raycast_import_report(
 
 /// Runs a plan against the database of this app.
 fn commit(state: &AppState, plan: &ImportPlan) -> Result<ImportReport, String> {
-    let store = state.store.lock().map_err(|_| "数据库不可用".to_string())?;
+    let store = state.store.lock().map_err(|_| "error.database.unavailable".to_string())?;
     let mut sink = StoreSink {
         store: &store,
         now: now_seconds(),

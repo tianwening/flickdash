@@ -9,6 +9,7 @@
     "test": "node --test \"src/**/*.test.mjs\"",
     "check:ipc": "node scripts/check-ipc.mjs",
     "check:contrast": "node scripts/contrast-check.mjs",
+    "check:i18n": "node scripts/check-i18n.mjs",
     "check:all": "npm test && npm run typecheck && npm run check:ipc && npm run check:contrast",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",

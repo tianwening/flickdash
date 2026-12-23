@@ -1,3 +1,4 @@
+import { t, translateText } from "./i18n.ts";
 //! The model and the keyboard state machine of the plugin action panel.
 //!
 //! A plugin item carries an `ActionPanel` in the render tree. `pluginTree.ts`
@@ -264,7 +265,7 @@ export function buildActionPanel(input: {
       id: `plugin:${source.id}`,
       group: source.group,
       kind: "plugin",
-      title: source.title || "Untitled",
+      title: source.title || t("plugin.action.untitled"),
       subtitle: source.subtitle,
       shortcut: formatShortcut(source.shortcut, platform),
       handlerId: source.handlerId,
@@ -278,7 +279,7 @@ export function buildActionPanel(input: {
       id: `builtin:${builtin.id}`,
       group: builtin.group,
       kind: builtin.kind,
-      title: builtin.title,
+      title: translateText(builtin.title),
       subtitle: builtin.subtitle ?? "",
       shortcut: formatShortcut(builtin.shortcut, platform),
       handlerId: null,

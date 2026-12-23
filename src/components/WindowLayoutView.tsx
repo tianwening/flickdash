@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { t } from "../i18n";
 import type { KeyboardEvent } from "react";
 
 export interface LayoutRect {
@@ -111,7 +112,7 @@ export const DEFAULT_WINDOW_RECT: LayoutRect = {
 export const DEFAULT_SCREENS: DisplayScreen[] = [
   {
     id: 1,
-    name: "主显示器（2x）",
+    name: t("window.screen.primary"),
     frame: { x: 0, y: 0, width: 1440, height: 900 },
     workArea: { x: 0, y: 24, width: 1440, height: 876 },
     scaleFactor: 2.0,
@@ -119,7 +120,7 @@ export const DEFAULT_SCREENS: DisplayScreen[] = [
   },
   {
     id: 2,
-    name: "右侧外接屏（1x）",
+    name: t("window.screen.right"),
     frame: { x: 1440, y: -200, width: 2560, height: 1440 },
     workArea: { x: 1440, y: -200, width: 2560, height: 1440 },
     scaleFactor: 1.0,
@@ -127,7 +128,7 @@ export const DEFAULT_SCREENS: DisplayScreen[] = [
   },
   {
     id: 3,
-    name: "左侧副屏（1.5x）",
+    name: t("window.screen.left"),
     frame: { x: -1920, y: 100, width: 1920, height: 1080 },
     workArea: { x: -1920, y: 100, width: 1920, height: 1080 },
     scaleFactor: 1.5,
@@ -135,27 +136,35 @@ export const DEFAULT_SCREENS: DisplayScreen[] = [
   },
 ];
 
-export const LAYOUT_PRESETS: LayoutPreset[] = [
-  { id: "window.left-half", title: "左半屏", group: "half", description: "填充工作区左半部分" },
-  { id: "window.right-half", title: "右半屏", group: "half", description: "填充工作区右半部分" },
-  { id: "window.top-half", title: "上半屏", group: "half", description: "填充工作区上半部分" },
-  { id: "window.bottom-half", title: "下半屏", group: "half", description: "填充工作区下半部分" },
-  { id: "window.top-left-quarter", title: "左上四分之一", group: "quarter", description: "贴靠工作区左上角" },
-  { id: "window.top-right-quarter", title: "右上四分之一", group: "quarter", description: "贴靠工作区右上角" },
-  { id: "window.bottom-left-quarter", title: "左下四分之一", group: "quarter", description: "贴靠工作区左下角" },
-  { id: "window.bottom-right-quarter", title: "右下四分之一", group: "quarter", description: "贴靠工作区右下角" },
-  { id: "window.left-third", title: "左三分之一", group: "third", description: "填充工作区左侧三分之一" },
-  { id: "window.center-third", title: "中三分之一", group: "third", description: "填充工作区中部三分之一" },
-  { id: "window.right-third", title: "右三分之一", group: "third", description: "填充工作区右侧三分之一" },
-  { id: "window.maximize", title: "最大化", group: "general", description: "铺满当前显示器工作区" },
-  { id: "window.center", title: "居中", group: "general", description: "保持尺寸并在工作区居中" },
-  { id: "window.next-screen", title: "移到下一个屏幕", group: "screen", description: "按相对位置迁移到下一屏" },
-  { id: "window.previous-screen", title: "移到上一个屏幕", group: "screen", description: "按相对位置迁移到上一屏" },
-];
+/**
+ * The window layout presets.
+ *
+ * The titles come from the dictionary, so the list is built when it is
+ * asked for and not once at import time; a language change is then visible
+ * right away.
+ */
+export function layoutPresets(): LayoutPreset[] {
+  return [
+    { id: "window.left-half", title: t("window.action.leftHalf"), group: "half", description: t("window.action.leftHalfDesc") },
+    { id: "window.right-half", title: t("window.action.rightHalf"), group: "half", description: t("window.action.rightHalfDesc") },
+    { id: "window.top-half", title: t("window.action.topHalf"), group: "half", description: t("window.action.topHalfDesc") },
+    { id: "window.bottom-half", title: t("window.action.bottomHalf"), group: "half", description: t("window.action.bottomHalfDesc") },
+    { id: "window.top-left-quarter", title: t("window.action.topLeftQuarter"), group: "quarter", description: t("window.action.topLeftQuarterDesc") },
+    { id: "window.top-right-quarter", title: t("window.action.topRightQuarter"), group: "quarter", description: t("window.action.topRightQuarterDesc") },
+    { id: "window.bottom-left-quarter", title: t("window.action.bottomLeftQuarter"), group: "quarter", description: t("window.action.bottomLeftQuarterDesc") },
+    { id: "window.bottom-right-quarter", title: t("window.action.bottomRightQuarter"), group: "quarter", description: t("window.action.bottomRightQuarterDesc") },
+    { id: "window.left-third", title: t("window.action.leftThird"), group: "third", description: t("window.action.leftThirdDesc") },
+    { id: "window.center-third", title: t("window.action.centerThird"), group: "third", description: t("window.action.centerThirdDesc") },
+    { id: "window.right-third", title: t("window.action.rightThird"), group: "third", description: t("window.action.rightThirdDesc") },
+    { id: "window.maximize", title: t("window.action.maximize"), group: "general", description: t("window.action.maximizeDesc") },
+    { id: "window.center", title: t("window.action.center"), group: "general", description: t("window.action.centerDesc") },
+    { id: "window.next-screen", title: t("window.action.nextScreen"), group: "screen", description: t("window.action.nextScreenDesc") },
+    { id: "window.previous-screen", title: t("window.action.prevScreen"), group: "screen", description: t("window.action.prevScreenDesc") },
+  ];
+}
 
-const PRESET_TITLE_MAP = new Map<string, string>(
-  LAYOUT_PRESETS.map((preset) => [preset.id, preset.title]),
-);
+const presetTitle = (id: string): string =>
+  layoutPresets().find((preset) => preset.id === id)?.title ?? id;
 
 const MODIFIER_ORDER = ["Control", "Alt", "Shift", "Command", "Super"] as const;
 
@@ -207,7 +216,7 @@ export function isPreviewEnabled(value: unknown): boolean {
 }
 
 export function listLayoutPresets(): LayoutPreset[] {
-  return LAYOUT_PRESETS.map((preset) => ({ ...preset }));
+  return layoutPresets().map((preset) => ({ ...preset }));
 }
 
 export function effectiveScaleFactor(scaleFactor: number): number {
@@ -542,13 +551,13 @@ export function detectShortcutConflicts(
   const { modifiers, keys } = parseShortcutTokens(raw);
   const normalized = [...modifiers, ...keys].join("+");
   if (keys.length === 0) {
-    return { raw, normalized, valid: false, reason: "缺少主键", conflicts: [] };
+    return { raw, normalized, valid: false, reason: t("window.shortcut.missingKey"), conflicts: [] };
   }
   if (keys.length > 1) {
-    return { raw, normalized, valid: false, reason: "只能包含一个主键", conflicts: [] };
+    return { raw, normalized, valid: false, reason: t("window.shortcut.singleKey"), conflicts: [] };
   }
   if (modifiers.length === 0) {
-    return { raw, normalized, valid: false, reason: "至少需要一个修饰键", conflicts: [] };
+    return { raw, normalized, valid: false, reason: t("window.shortcut.missingModifier"), conflicts: [] };
   }
 
   const conflicts: ShortcutConflict[] = [];
@@ -560,7 +569,7 @@ export function detectShortcutConflicts(
       conflicts.push({
         kind: "global",
         withId: candidate,
-        withTitle: `全局热键 (${candidate})`,
+        withTitle: t("window.shortcut.globalConflict", { shortcut: candidate }),
         normalized: candidate,
       });
     }
@@ -573,7 +582,7 @@ export function detectShortcutConflicts(
       conflicts.push({
         kind: "layout",
         withId: otherId,
-        withTitle: PRESET_TITLE_MAP.get(otherId) ?? otherId,
+        withTitle: presetTitle(otherId),
         normalized: candidate,
       });
     }
@@ -634,7 +643,7 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
   const [internalIndex, setInternalIndex] = useState(0);
   const [internalDrafts, setInternalDrafts] = useState<Record<string, string>>({});
 
-  const presets = LAYOUT_PRESETS;
+  const presets = layoutPresets();
   const activeIndex = moveSelectionIndex(selectedIndex ?? internalIndex, 0, presets.length);
   const activePreset = presets[activeIndex];
   const drafts = shortcutDrafts ?? internalDrafts;
@@ -658,11 +667,11 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
 
   if (!isPreviewEnabled(enabled)) {
     return (
-      <section className={className ? `settings-section ${className}` : "settings-section"} aria-label="窗口布局预览">
+      <section className={className ? `settings-section ${className}` : "settings-section"} aria-label={t("window.preview.aria")}>
         <div className="empty">
-          <div className="empty-title">窗口布局预览已停用</div>
+          <div className="empty-title">{t("window.preview.disabledTitle")}</div>
           <div className="empty-hint">
-            仅在 FLICKDASH_WINDOW_LAYOUT=preview 模拟模式下开启；当前未注册全局快捷键，也不会移动真实窗口。
+            {t("window.preview.disabledHint")}
           </div>
         </div>
       </section>
@@ -720,21 +729,21 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
   return (
     <section
       className={className ? `settings-section ${className}` : "settings-section"}
-      aria-label="窗口布局模拟预览"
+      aria-label={t("window.preview.simAria")}
       onKeyDown={handleKeyDown}
     >
       <div className="settings-row">
         <span className="settings-hint">
-          模拟预览模式（不注册全局热键、不移动真实窗口） · {screens.length} 块屏幕
+          {t("window.preview.banner", { count: screens.length })}
         </span>
         {onBack ? (
           <button className="button ghost" type="button" onClick={onBack}>
-            返回
+            {t("common.back")}
           </button>
         ) : null}
       </div>
 
-      <ul className="results" role="listbox" aria-label="窗口布局预设" tabIndex={0}>
+      <ul className="results" role="listbox" aria-label={t("window.preview.presetsAria")} tabIndex={0}>
         {presets.map((preset, index) => {
           const isSelected = index === activeIndex;
           const check = shortcutChecks.get(preset.id);
@@ -763,61 +772,78 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
               </div>
               <span className="row-kind">
                 {hasConflict
-                  ? "冲突"
+                  ? t("window.preview.conflict")
                   : isInvalid
-                    ? "无效"
-                    : check?.normalized || (draftText.trim() ? draftText : "未设置")}
+                    ? t("window.preview.invalid")
+                    : check?.normalized || (draftText.trim() ? draftText : t("window.preview.unset"))}
               </span>
             </li>
           );
         })}
       </ul>
 
-      <div className="detail" aria-label="布局计算详情">
-        <div className="detail-title">{activePreset.title} · 计算预览</div>
+      <div className="detail" aria-label={t("window.preview.detailAria")}>
+        <div className="detail-title">
+          {t("window.preview.detailTitle", { title: activePreset.title })}
+        </div>
         {preview ? (
           <div className="detail-body">
             <p>
-              目标屏幕：{preview.targetScreen.name}（缩放 {preview.scaleFactor}x）
+              {t("window.preview.targetScreen", {
+                name: preview.targetScreen.name,
+                scale: preview.scaleFactor,
+              })}
             </p>
-            <p>逻辑坐标：{formatRect(preview.logical)}</p>
-            <p>物理像素：{formatRect(preview.physical)}</p>
+            <p>{t("window.preview.logical", { rect: formatRect(preview.logical) })}</p>
+            <p>{t("window.preview.physical", { rect: formatRect(preview.physical) })}</p>
             <p>
-              显示器边界：{formatRect(preview.targetScreen.frame)} · 工作区：
+              {t("window.preview.bounds", { frame: formatRect(preview.targetScreen.frame) })}
               {formatRect(usableWorkArea(preview.targetScreen))}
             </p>
-            <p>边界校验：{preview.withinWorkArea ? "位于工作区内" : "超出工作区"}</p>
+            <p>
+              {t("window.preview.workAreaCheck", {
+                status: preview.withinWorkArea
+                  ? t("window.preview.within")
+                  : t("window.preview.outside"),
+              })}
+            </p>
           </div>
         ) : (
-          <p className="settings-hint">未检测到可用模拟显示器。</p>
+          <p className="settings-hint">{t("window.preview.noScreen")}</p>
         )}
       </div>
 
       <div className="settings-row">
-        <label htmlFor={`layout-shortcut-${activePreset.id}`}>快捷键草稿（{activePreset.title}）</label>
+        <label htmlFor={`layout-shortcut-${activePreset.id}`}>
+          {t("window.preview.draftLabel", { title: activePreset.title })}
+        </label>
         <input
           id={`layout-shortcut-${activePreset.id}`}
           type="text"
-          placeholder="例如：Ctrl+Alt+Left"
+          placeholder={t("window.preview.draftPlaceholder")}
           value={drafts[activePreset.id] ?? ""}
           onChange={(event) => updateDraft(activePreset.id, event.target.value)}
         />
         <button className="button" type="button" onClick={() => applyRow(activeIndex)}>
-          预览布局
+          {t("window.preview.applyBtn")}
         </button>
       </div>
 
       {activeCheck.normalized && activeCheck.valid ? (
-        <p className="settings-hint">归一化快捷键：{activeCheck.normalized}</p>
+        <p className="settings-hint">
+          {t("window.preview.normalized", { shortcut: activeCheck.normalized })}
+        </p>
       ) : null}
       {!activeCheck.valid && activeCheck.reason ? (
         <p className="settings-error" role="alert">
-          快捷键无效：{activeCheck.reason}
+          {t("window.preview.invalidReason", { reason: activeCheck.reason })}
         </p>
       ) : null}
       {activeCheck.conflicts.length > 0 ? (
         <p className="settings-error" role="alert">
-          快捷键冲突：{activeCheck.conflicts.map((conflict) => conflict.withTitle).join("、")}
+          {t("window.preview.conflictWith", {
+            conflicts: activeCheck.conflicts.map((conflict) => conflict.withTitle).join("、"),
+          })}
         </p>
       ) : null}
     </section>

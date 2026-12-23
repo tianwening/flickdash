@@ -1,3 +1,5 @@
+import { useI18n } from "../../i18n";
+
 interface HistorySwitchProps {
   enabled: boolean;
   onChange: (enabled: boolean) => void;
@@ -25,14 +27,15 @@ interface EditorButtonsProps {
 }
 
 export function EditorButtons({ editing, saving, onSave, onCancel }: EditorButtonsProps) {
+  const { t } = useI18n();
   return (
     <>
       <button type="button" className="button primary" onClick={() => onSave()} disabled={saving}>
-        {editing ? "保存" : "添加"}
+        {editing ? t("common.save") : t("common.add")}
       </button>
       {editing ? (
         <button type="button" className="button" onClick={() => onCancel()}>
-          取消
+          {t("common.cancel")}
         </button>
       ) : null}
     </>
@@ -45,13 +48,14 @@ interface EntryActionsProps {
 }
 
 export function EntryActions({ onEdit, onRemove }: EntryActionsProps) {
+  const { t } = useI18n();
   return (
     <span className="list-actions">
       <button type="button" className="button ghost" onClick={() => onEdit()}>
-        编辑
+        {t("common.edit")}
       </button>
       <button type="button" className="button ghost" onClick={() => onRemove()}>
-        删除
+        {t("common.delete")}
       </button>
     </span>
   );
