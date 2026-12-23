@@ -1420,7 +1420,7 @@ export function useLauncher(): LauncherController {
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent) => {
-      if (event.metaKey && event.key === ",") {
+      if ((event.metaKey || event.ctrlKey) && event.key === ",") {
         event.preventDefault();
         applyMode(mode === "settings" ? "root" : "settings");
         return;

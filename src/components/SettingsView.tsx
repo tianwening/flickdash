@@ -208,7 +208,7 @@ function SectionIcon({ id }: { id: Section }) {
   }
 }
 
-const DEFAULT_HOTKEY = "ctrl+alt+space";
+const DEFAULT_HOTKEY = "cmd+space";
 
 export default function SettingsView({
   platform,

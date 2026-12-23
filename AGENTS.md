@@ -71,6 +71,9 @@
 
 ## 打包与 CI 分工
 
+- **日常开发与真机联调统一使用 Dev 模式**：运行 `npm run app:dev`（`tauri dev`），不生成 `.app` 安装包，避免 Spotlight 索引出多个旧副本。
+- **Release 包仅在发版或最终验收时构建**：macOS 产出后只保留并覆盖安装到单一位置 `/Applications/Flickdash.app`，不在 `target/` 或其他目录保留多个旧测试包。
+- **Dev 与 Release 区分**：日常测试优先在 Dev 模式完成；若本机曾安装旧版 `.app`，先退出旧进程再清理旧包。
 - **macOS 打包只能在本机执行**：在本地 Mac 上运行 `npm run app:build` 产出 `Flickdash.app` 和 DMG。禁止在 GitHub Actions 中使用 `macos-*` 托管 runner 构建或打包。
 - **Windows 打包优先走 GitHub Actions 托管 runner**：通过 `.github/workflows/ci.yml` 的手动 `workflow_dispatch` 在 `windows-latest` 上构建，不设 `push` / `pull_request` 自动触发。
 - **Actions 额度不足时，Windows 改走自托管 runner**：使用 `.github/workflows/windows-self-hosted.yml`（标签 `flickdash-win`），初始化脚本为 `scripts/setup-flickdash-windows.ps1`。详见 `docs/RELEASE_WORKFLOW.md`。

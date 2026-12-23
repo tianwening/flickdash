@@ -196,10 +196,9 @@ fn install_test_trigger(app: &AppHandle) {
     }
 }
 
-/// Default global shortcut. `alt+space` is left free on purpose: it is the
-/// default of Raycast and several other launchers, and this launcher is meant
-/// to sit next to them.
-pub const DEFAULT_HOTKEY: &str = "ctrl+alt+space";
+/// Default global shortcut. Changed from `alt+space` to avoid conflicting
+/// with Raycast.
+pub const DEFAULT_HOTKEY: &str = "cmd+space";
 
 fn register_hotkey(app: &AppHandle, spec: &str) -> Result<(), String> {
     let (modifiers, code) = hotkey::parse(spec)?;
