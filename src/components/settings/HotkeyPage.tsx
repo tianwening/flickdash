@@ -9,6 +9,8 @@ import { useI18n } from "../../i18n";
 import { formatShortcut, hotkeyDraftState } from "../../settings";
 
 import { errorMessage } from "../../i18n";
+import { SettingsPageHeader } from "./SettingsPageHeader";
+import { SettingsTable, SettingsTableRow } from "./SettingsTable";
 interface Props {
   platform: string;
   hotkeyDraft: string;
@@ -45,6 +47,11 @@ export function HotkeyPage({
     cmdIdDraft.trim() && cmdShortcutDraft.trim()
       ? detectHotkeyConflict(cmdIdDraft.trim(), cmdShortcutDraft, appliedHotkey, bindings)
       : null;
+  const columns = [
+    { id: "command", label: t("settings.table.command"), grow: 2 },
+    { id: "shortcut", label: t("settings.table.shortcut"), grow: 1 },
+    { id: "actions", label: t("settings.table.actions") },
+  ];
 
   const saveBinding = async () => {
     const commandId = cmdIdDraft.trim();
@@ -78,100 +85,118 @@ export function HotkeyPage({
   };
 
   return (
-    <section className="settings-section">
-      <h2>{t("settings.hotkey.globalHeading")}</h2>
-      <div className="settings-row">
-        <span className="settings-label">{t("settings.hotkey.toggleLabel")}</span>
-        <input
-          value={hotkeyDraft}
-          onChange={(event) => setHotkeyDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              void applyHotkey();
-            }
-          }}
-          aria-label={t("settings.hotkey.globalAria")}
-          placeholder="ctrl+alt+space"
-          spellCheck={false}
-          autoComplete="off"
+    <>
+      <section className="settings-section">
+        <SettingsPageHeader
+          title={t("settings.hotkey.globalHeading")}
+          description={t("settings.hotkey.note", { example: "ctrl+alt+space" })}
+          actions={
+            <button type="button" className="button" onClick={() => void restoreDefaultHotkey()}>
+              {t("common.restoreDefault")}
+            </button>
+          }
         />
-        <button
-          type="button"
-          className="button primary"
-          onClick={() => void applyHotkey()}
-          disabled={applying || !draftState.dirty}
-        >
-          {applying ? t("common.applying") : t("common.apply")}
-        </button>
-      </div>
-      {draftState.hint ? <div className="settings-hint">{draftState.hint}</div> : null}
-      <div className="settings-row">
-        <span className="settings-label">{t("settings.hotkey.currentLabel")}</span>
-        <span className="shortcut-display">{formatShortcut(appliedHotkey, platform)}</span>
-        <button type="button" className="button" onClick={() => void restoreDefaultHotkey()}>
-          {t("common.restoreDefault")}
-        </button>
-      </div>
-      <p className="settings-note">
-        {t("settings.hotkey.note", { example: "ctrl+alt+space" })}
-      </p>
+        <div className="settings-row">
+          <span className="settings-label">{t("settings.hotkey.toggleLabel")}</span>
+          <input
+            value={hotkeyDraft}
+            onChange={(event) => setHotkeyDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                void applyHotkey();
+              }
+            }}
+            aria-label={t("settings.hotkey.globalAria")}
+            placeholder="ctrl+alt+space"
+            spellCheck={false}
+            autoComplete="off"
+          />
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => void applyHotkey()}
+            disabled={applying || !draftState.dirty}
+          >
+            {applying ? t("common.applying") : t("common.apply")}
+          </button>
+        </div>
+        {draftState.hint ? <div className="settings-hint">{draftState.hint}</div> : null}
+        <div className="settings-row">
+          <span className="settings-label">{t("settings.hotkey.currentLabel")}</span>
+          <span className="shortcut-display">{formatShortcut(appliedHotkey, platform)}</span>
+        </div>
+      </section>
 
-      <h2>{t("settings.hotkey.commandHeading")}</h2>
-      <div className="settings-row">
-        <input
-          value={cmdIdDraft}
-          onChange={(event) => setCmdIdDraft(event.target.value)}
-          aria-label={t("settings.hotkey.commandIdAria")}
-          placeholder="app:notes"
-          spellCheck={false}
-          autoComplete="off"
-        />
-        <input
-          value={cmdShortcutDraft}
-          onChange={(event) => {
-            setCmdShortcutDraft(event.target.value);
-            setCmdError(null);
-          }}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            const recorded = shortcutFromKeyEvent(event);
-            if (recorded) {
-              event.preventDefault();
-              setCmdShortcutDraft(recorded);
+      <section className="settings-section">
+        <SettingsPageHeader title={t("settings.hotkey.commandHeading")} />
+        <div className="settings-row">
+          <input
+            value={cmdIdDraft}
+            onChange={(event) => setCmdIdDraft(event.target.value)}
+            aria-label={t("settings.hotkey.commandIdAria")}
+            placeholder="app:notes"
+            spellCheck={false}
+            autoComplete="off"
+          />
+          <input
+            value={cmdShortcutDraft}
+            onChange={(event) => {
+              setCmdShortcutDraft(event.target.value);
               setCmdError(null);
-            }
-          }}
-          aria-label={t("settings.hotkey.recordAria")}
-          placeholder={t("settings.hotkey.recordPlaceholder")}
-          spellCheck={false}
-          autoComplete="off"
-        />
-        <button
-          type="button"
-          className="button"
-          onClick={() => void saveBinding()}
-          disabled={!cmdIdDraft.trim() || !cmdShortcutDraft.trim() || Boolean(conflict)}
-        >
-          {t("common.save")}
-        </button>
-      </div>
-      {conflict || cmdError ? (
-        <div className="settings-hint">{conflict ?? cmdError}</div>
-      ) : null}
-      {bindings.map((binding) => (
-        <div className="settings-row" key={binding.command_id}>
-          <span className="settings-label">{binding.command_id}</span>
-          <span className="shortcut-display">{formatShortcut(binding.shortcut, platform)}</span>
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              const recorded = shortcutFromKeyEvent(event);
+              if (recorded) {
+                event.preventDefault();
+                setCmdShortcutDraft(recorded);
+                setCmdError(null);
+              }
+            }}
+            aria-label={t("settings.hotkey.recordAria")}
+            placeholder={t("settings.hotkey.recordPlaceholder")}
+            spellCheck={false}
+            autoComplete="off"
+          />
           <button
             type="button"
             className="button"
-            onClick={() => void clearBinding(binding.command_id)}
+            onClick={() => void saveBinding()}
+            disabled={!cmdIdDraft.trim() || !cmdShortcutDraft.trim() || Boolean(conflict)}
           >
-            {t("common.clear")}
+            {t("common.save")}
           </button>
         </div>
-      ))}
-    </section>
+        {conflict || cmdError ? (
+          <div className="settings-hint">{conflict ?? cmdError}</div>
+        ) : null}
+      </section>
+
+      <section className="settings-section">
+        <SettingsPageHeader title={t("settings.hotkey.listHeading")} />
+        {bindings.length === 0 ? (
+          <div className="settings-empty">{t("settings.hotkey.commandHeading")}</div>
+        ) : (
+          <SettingsTable columns={columns} ariaLabel={t("settings.hotkey.listHeading")}>
+            {bindings.map((binding) => (
+              <SettingsTableRow key={binding.command_id} columns={columns}>
+                <span className="list-title">{binding.command_id}</span>
+                <span className="shortcut-display">{formatShortcut(binding.shortcut, platform)}</span>
+                <span className="list-actions">
+                  <button
+                    type="button"
+                    className="button ghost"
+                    onClick={() => void clearBinding(binding.command_id)}
+                  >
+                    {t("common.clear")}
+                  </button>
+                </span>
+              </SettingsTableRow>
+            ))}
+          </SettingsTable>
+        )}
+      </section>
+    </>
   );
 }

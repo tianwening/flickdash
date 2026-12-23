@@ -4,6 +4,19 @@
 
 ## 迭代记录
 
+### 2026-12-23 第八批 · 设置页改造成 Raycast v2 布局（左侧边栏 + 右侧内容区 + 表格列表）
+
+在国际化提交（`297fc86`，715 键）之后，把设置页从「顶部图标 Tab + 居中表单」的旧版形态改造成 Raycast v2 的形态：左侧边栏导航、右侧内容区、列表用带表头的表格呈现。全部为前端改动，未触碰 Rust 核心，未新增第三方依赖。未推送、未建远端。
+
+- **左侧边栏（`src/components/SettingsView.tsx`）**。9 个分区归入「基本 / 效率 / 隐私与数据 / 扩展 / 其他」五组，导航项改为「单色 SVG 图标 + 单行标题」；侧边栏顶部新增搜索框，支持 `⌘F` / `Ctrl+F` 聚焦、`↑` / `↓` 在筛选结果中切换分区、`Esc` 优先清空搜索词；筛选同时匹配分区标题、副标题与中英文关键词。
+- **右侧内容区**。头部改为「标题 + 副标题 + 平台标识」；`src/styles.css` 中 `.settings-section` 改为带圆角边框的卡片，相邻 `.settings-row` 之间自动细分隔线，`.settings-list li` 增加悬停底色。
+- **新增通用组件**。`src/components/settings/SettingsTable.tsx` 提供带表头行的表格（列宽可配、单元格按列对齐）；`src/components/settings/SettingsPageHeader.tsx` 提供「标题 + 描述 + 右侧操作按钮」的页头。
+- **四个列表页改表格**。`AliasesPage.tsx`（名称 / 目标 / 操作）、`LinksPage.tsx`（标题 / 链接 / 操作）、`HistoryPage.tsx`（搜索词 / 使用次数 / 操作）、`HotkeyPage.tsx`（命令 / 快捷键 / 操作）。编辑区与已保存列表拆成两张卡片；「清空全部」「恢复默认」移到页头右侧。
+- **国际化**。`src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步新增 13 个键（表格列名 9 个 + 列表标题 4 个），两侧键集合完全一致，无硬编码文案。
+- **已通过**。`npm run typecheck`；`npm run build`（`dist/assets/index-BZzYWjXF.js` 464.84 kB / gzip 137.62 kB，`dist/assets/index-CQjfaeo3.css` 16.94 kB / gzip 3.59 kB）；`npm run check:i18n`（2 locales, 728 keys aligned, 175 backend keys, 14 runtime keys resolved）；`npm run check:contrast`（310 graded pairs 全过）；`npm run check:ipc`（66 invoked / 66 registered / 25 imported types）；`node --test src/viewsRender.test.mjs src/settings.test.mjs src/i18n.test.mjs` 31/31；`git diff --check`。
+- **并发负载备注**。`npm test` 并行执行时 276/277 通过，唯一失败为 `src/fileSearch.test.mjs:353` 的 10k 行前端 p95 在并发负载下抖动至 30.37 ms；单独复跑 18/18 通过，与历史批次记录的同一现象一致，未放宽预算阈值。
+- **待验（真机/人工延后）**。macOS 与 Windows 两端 GUI 实际观感与交互（侧边栏搜索、表格滚动、行内按钮）、Windows NSIS/MSI 打包与真机验收、真实商店插件兼容。
+
 ### 2026-12-23 第七批 · 第六批收口接线（书签/单命令快捷键）与实时标签页/窗口桥接骨架
 
 完成第六批 P0 收口接线与 P1 骨架模块，全部使用合成数据与离线验证。未提交、未推送、未建远端，无新增第三方依赖。
