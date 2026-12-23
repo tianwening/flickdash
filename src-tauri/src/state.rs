@@ -266,6 +266,11 @@ pub struct AppState {
     /// A blur that arrives before that is an activation race, not the user
     /// switching away, and must not hide the panel.
     pub focused_since_show: std::sync::atomic::AtomicBool,
+    /// Set by the web view while the panel is in a state where losing the
+    /// keyboard focus must not dismiss it: the user is typing, or the
+    /// settings are open and a path has to be copied from another app.
+    /// A blur while this is set keeps the panel on screen.
+    pub keep_alive: std::sync::atomic::AtomicBool,
     /// Marks when the native side asked the window to take focus. Latency
     /// reporting waits until the web view actually owns keyboard focus.
     pub focus_wait_started_at: Mutex<Option<Instant>>,
@@ -598,6 +603,7 @@ impl AppState {
             shown_at: Mutex::new(None),
             hotkey_pressed_at: Mutex::new(None),
             focused_since_show: AtomicBool::new(false),
+            keep_alive: AtomicBool::new(false),
             focus_wait_started_at: Mutex::new(None),
             emitted_at: Mutex::new(None),
             show_generation: AtomicU64::new(0),

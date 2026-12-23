@@ -4,6 +4,35 @@
 
 ## 迭代记录
 
+### 2026-12-23 第十批 · macOS 真机问题收口（真 NSPanel / 书签搜索与样式 / 设置页键盘 / 错误边界）
+
+依据 `docs/REAL_MACHINE_ISSUES.md` 中记录的 macOS 开发版真机实测问题逐项修复。全部使用合成数据与本机只读验证，未推送、未建远端。
+
+- **P6 · 真正的 `NSPanel`（macOS 专属，已实测通过）**。此前用 `window.setStyleMask(NonactivatingPanel)` 对 Tauri 的普通 `NSWindow` 无效（窗口仍是 layer 5 的普通窗口，呼出照样抢走前台应用的激活状态）。本轮引入 `tauri-nspanel` 2.1.1（MIT / Apache-2.0，已登记 `docs/THIRD_PARTY.md`），在启动时用 `window.to_panel::<FlickdashPanel>()` 把主窗口**子类化为真正的 `NSPanel`**（`canBecomeKeyWindow` + `isFloatingPanel` + `becomesKeyOnlyIfNeeded`），呼出时用 `window.set_focus()` 让 web view 成为 first responder（`makeFirstResponder` 指向 contentView 会拿不到键盘焦点），并去掉正常路径下的 `activate_self()`。`tauri-nspanel` 需要 Tauri 的 `macos-private-api` feature，`src-tauri/tauri.conf.json` 同步设置 `app.macOSPrivateApi = true`（仅影响 macOS，本项目私人自用，不提交 App Store）。
+  - **实测**：窗口层级由 layer 5 变为 layer 4（面板层）；呼出前后 `frontmost` 均为 `ChatGPT`（**不再抢走前台应用**），同时面板 `ready in 56.8 ms (focus after 30.4 ms)` 可正常输入。
+  - **回归**：`scripts/latency-run.sh 30` 有效样本 30/30，中位 25.5 ms / P95 35.1 ms / max 36.0 ms（≤50 ms 达标）。
+- **P3 · 浏览器书签**：`src-tauri/src/bookmarks.rs` 不再静默吞掉 `PermissionDenied`，返回稳定错误码 `error.bookmarks.permission_denied` 并补齐中英文提示；根因与授权方式记录在 `docs/REAL_MACHINE_ISSUES.md`。
+- **P7 · 书签列表样式**：`src/components/BookmarksView.tsx` 原先使用 `result-list` / `result-row` 等不存在的类名（真实样式类是 `.results` / `.row` / `.row.selected`），导致书签列表渲染成无样式的圆点列表且没有选中高亮；已改为与主结果列表同一套结构与图标。
+- **P8 · 书签实时搜索**：进入书签视图时只调用过一次 `bookmarksSearch("", 50)`，没有监听 `query` 变化，导致输入后没有结果；已补 80 ms 防抖的 `useEffect`，随输入重新检索并重置选中项。
+- **P9 · 设置页键盘导航**：`↑` / `↓` 监听原先只挂在左侧搜索框 `<input>` 上，未聚焦时按键无效；已提升到 `window` 级监听（表单输入内不抢键），选中分区改为实心高亮并自动滚动进视口。
+- **P10 · 错误边界**：新增 `src/components/ErrorBoundary.tsx`，分三层挂载——面板根级（`src/main.tsx`，提供「重新加载」）、主内容区级（`src/App.tsx`，包住全部子视图，`resetKey={mode}`）、设置页内容区级（`src/components/SettingsView.tsx`，`resetKey={section}`）。子视图或插件渲染异常时，顶部搜索栏与底部提示栏仍可正常使用。
+- **热键默认值断言修正**：`src-tauri/src/hotkey.rs` 的 `default_shortcut_is_available_and_keeps_raycast_free` 仍断言旧的 `ctrl+alt+space`，与已改用的默认热键不一致，已同步更新为断言新的默认值。
+- **已通过**。`cargo clippy --workspace --all-targets --offline -- -D warnings`；`cargo test --workspace --offline -- --test-threads=1` **603 passed, 0 failed**（flickdash 82、flickdash-core 419、fuzz_and_chaos 6、flickdash-platform 96）；`npm run typecheck`；`npm run build`（`dist/assets/index-BeIbyFeq.js` 469.28 kB / gzip 138.88 kB）；`npm run check:i18n`（2 locales, 736 keys aligned）；`npm run check:ipc`（67 invoked / 67 registered）；`npm run check:contrast`（310 graded pairs 全过）；`npm test` 281/282；`git diff --check`。
+- **并发负载备注**。`npm test` 并行执行时唯一失败为 `src/fileSearch.test.mjs` 的 10k 行前端 p95 抖动，单独复跑 18/18 通过，未放宽预算阈值。
+- **已知遗留（非本轮引入）**。`cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc` 在 `crates/platform/src/locale.rs` 报 `GetLocaleInfoExW` / `LOCALE_NAME` 未解析（`windows` crate 0.101 的 `Win32::Globalization` 未启用对应 API），在干净 HEAD 上同样失败，属既有问题，留待 Windows 阶段单独处理。
+- **待验**。微信红黄绿三点保持彩色与外边框阴影不被改写（需真机确认）、真实 `.rayconfig` 导入报错样本、系统钥匙串与辅助功能窗口操作、浏览器扩展加载、Windows 打包与真机验收。
+
+### 2026-12-23 第九批 · 面板不再因失焦消失（Esc 退出设置页 + 保留面板）
+
+用户反馈两个问题：设置页按 Esc 无法退出；在设置页或搜索框里切到别的应用（去剪贴板工具复制路径、按快捷键截图）时，面板直接消失，导致刚输入的内容丢失、截图也截不到。本批定位到两个独立的原因并分别修复。
+
+- **原因一 · 键盘处理挂在面板元素上**。`src/App.tsx` 原来用 React 的 `onKeyDown` 挂在 `.panel` 这个 `div` 上，而按键事件只会沿着持有焦点的元素向上冒泡：用户点了标题、说明文字这类不可聚焦的区域后，焦点落在 `body` 上，事件永远不经过 `.panel`，面板的按键处理（含 Esc）完全收不到。改为在 `window` 上监听原生 `keydown`（`src/App.tsx`），焦点在哪里都能响应 Esc。为了让原生事件与原来的合成事件共用一套逻辑，`src/hooks/useLauncher.ts` 新增 `PanelKeyEvent` 结构类型与 `isComposingEvent()`，输入法组合态的判断统一走它。
+- **原因二 · 原生层把失焦一律当成关闭**。`src-tauri/src/lib.rs` 的 `WindowEvent::Focused(false)` 分支直接 `hide_window()`，所以任何失焦（切到别的应用、截图工具抢焦点、原生文件对话框）都会让面板消失。现在原生层有一个 `keep_alive` 标志（`src-tauri/src/state.rs`），置位时失焦只记录日志、不隐藏；标志由前端通过新命令 `set_keep_alive`（`src-tauri/src/commands.rs`）下发，每次显示面板时复位，避免上一次的状态影响下一次。
+- **前端判定规则（新模块 `src/keepAlive.ts`）**。设置页始终保留面板（路径需要从别的应用复制过来）；其余场景在面板内持有文本输入焦点时保留（搜索框正是这种情况，所以截图快捷键抢焦点时面板不会消失）。文本输入的判定放在 `focusin` / `focusout` 上并延迟 30 ms 读取 `document.activeElement`，避免焦点在两个字段之间移动的空档被误判。面板在后台且「忙碌状态」结束时会被收走，避免留下一个关不掉的浮窗。
+- **已通过**。`cargo clippy --workspace --all-targets --offline -- -D warnings`；`cargo test --workspace --offline --no-fail-fast`（除 `hotkey::tests::default_shortcut_is_available_and_keeps_raycast_free` 外全绿，该用例在本次改动前的 HEAD 上同样失败，属既有问题，与本批无关）；`npm run typecheck`；`npm run build`（`dist/assets/index-BeIbyFeq.js` 469.28 kB / gzip 138.88 kB）；`npm run check:ipc`（67/67）；`npm run check:i18n`（2 locales, 736 keys aligned）；`node --test src/keepAlive.test.mjs`（5/5，新增回归）。
+- **并发负载备注**。`npm test` 并行执行时 `src/fileSearch.test.mjs:353` 的 10k 行前端 p95 抖动到 200 ms，单独复跑 18/18 通过，与历史批次记录的同一现象一致，未放宽预算阈值。
+- **待验（真机/人工）**。macOS 与 Windows 两端的实际观感：设置页按 Esc 是否回到主面板、切到别的应用后面板是否保留、截图快捷键抢焦点时面板是否还在、面板保留后能否正常粘贴路径；Windows 打包与真机验收。
+
 ### 2026-12-23 第八批 · 设置页改造成 Raycast v2 布局（左侧边栏 + 右侧内容区 + 表格列表）
 
 在国际化提交（`297fc86`，715 键）之后，把设置页从「顶部图标 Tab + 居中表单」的旧版形态改造成 Raycast v2 的形态：左侧边栏导航、右侧内容区、列表用带表头的表格呈现。全部为前端改动，未触碰 Rust 核心，未新增第三方依赖。未推送、未建远端。

@@ -21,6 +21,9 @@
 | scrypt | 0.11 | MIT / Apache-2.0 | `RAYCFG3` 加密导入文件的口令密钥派生（`N=16384, r=8, p=1, dkLen=32`），仅在用户主动导入时于内存调用 |
 | aes-gcm | 0.10 | MIT / Apache-2.0 | `RAYCFG3` 加密导入文件的 `AES-256-GCM` 认证解密（含 16 字节 tag 校验） |
 | flate2 | 1.1 | MIT / Apache-2.0 | `RAYCFG3` header 与解密后 payload 的 gzip 解压（带上限保护） |
+| tauri-nspanel | 2.1.1 | MIT / Apache-2.0 | macOS 专用。把 Tauri 的窗口**子类化**为真正的 `NSPanel`（`NonactivatingPanel`），让面板在显示时**不抢走**前台应用的激活状态：微信等应用的红黄绿三点保持彩色、窗口阴影不被改写，同时面板仍可正常接收键盘与中文输入法输入。来源：crates.io `tauri-nspanel`（仓库 `ahkohd/tauri-nspanel`）。仅 macOS 生效，Windows 走原有普通窗口路径。 |
+
+> `tauri-nspanel` 要求打开 Tauri 的 `macos-private-api` feature，并在 `src-tauri/tauri.conf.json` 中设置 `app.macOSPrivateApi = true`。该开关只影响 macOS，且意味着本应用不能提交到 Mac App Store（本项目为私人自用，无影响）。
 
 ## 前端与插件运行时
 

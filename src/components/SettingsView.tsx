@@ -68,6 +68,7 @@ import { HistoryPage } from "./settings/HistoryPage";
 import { AboutPage } from "./settings/AboutPage";
 import { ImportPage } from "./settings/ImportPage";
 import { PrivacyAndFilesPage } from "./settings/PrivacyAndFilesPage";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { ExtensionStoreView } from "./ExtensionStoreView";
 
 import { errorMessage } from "../i18n";
@@ -236,11 +237,42 @@ export default function SettingsView({
         event.preventDefault();
         navSearchRef.current?.focus();
         navSearchRef.current?.select();
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const target = event.target as HTMLElement | null;
+        const inOtherField =
+          target &&
+          target !== navSearchRef.current &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable);
+        if (inOtherField) return;
+        const list = navQuery.trim()
+          ? SECTIONS.filter((entry) => {
+              const q = navQuery.trim().toLowerCase();
+              return (
+                t(entry.labelKey).toLowerCase().includes(q) ||
+                t(entry.hintKey).toLowerCase().includes(q) ||
+                entry.keywords.toLowerCase().includes(q)
+              );
+            })
+          : SECTIONS;
+        if (list.length === 0) return;
+        event.preventDefault();
+        setSection((current) => {
+          const idx = list.findIndex((entry) => entry.id === current);
+          const step = event.key === "ArrowDown" ? 1 : -1;
+          const next = idx === -1 ? 0 : (idx + step + list.length) % list.length;
+          return list[next].id;
+        });
+        setError("");
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [navQuery, t]);
   const [aliases, setAliases] = useState<AliasView[]>([]);
   const [links, setLinks] = useState<LinkView[]>([]);
   const [history, setHistory] = useState<HistoryView[]>([]);
@@ -701,6 +733,16 @@ export default function SettingsView({
     : SECTIONS;
   const activeSection = SECTIONS.find((entry) => entry.id === section);
 
+  // Keep the selected entry visible: the keyboard can walk past the fold of
+  // a long sidebar, and a selection that cannot be seen looks like nothing
+  // happened.
+  useEffect(() => {
+    const nav = document.querySelector<HTMLElement>(
+      `.settings-nav .nav-item[data-section="${section}"]`,
+    );
+    nav?.scrollIntoView({ block: "nearest" });
+  }, [section]);
+
   return (
     <div className="settings">
       <aside className="settings-nav">
@@ -751,6 +793,7 @@ export default function SettingsView({
                     <button
                       key={entry.id}
                       type="button"
+                      data-section={entry.id}
                       className={section === entry.id ? "nav-item active" : "nav-item"}
                       onClick={() => {
                         setSection(entry.id);
@@ -784,6 +827,7 @@ export default function SettingsView({
 
         {error ? <div className="settings-error">{error}</div> : null}
 
+        <ErrorBoundary scope="settings" resetKey={section}>
         {section === "general" ? (
           <GeneralPage
             theme={theme}
@@ -883,6 +927,7 @@ export default function SettingsView({
             defaultHotkey={DEFAULT_HOTKEY}
           />
         ) : null}
+        </ErrorBoundary>
       </div>
     </div>
   );

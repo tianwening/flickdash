@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import App from "./App";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { initLocale, watchLocale } from "./locale";
 import "./styles.css";
 
@@ -22,7 +23,9 @@ void ready.finally(() => {
   watchLocale();
   createRoot(container).render(
     <StrictMode>
-      <App />
+      <ErrorBoundary scope="root">
+        <App />
+      </ErrorBoundary>
     </StrictMode>,
   );
 });

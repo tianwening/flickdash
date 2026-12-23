@@ -20,16 +20,24 @@ export function BookmarksView({
 }: BookmarksViewProps) {
   const { t } = useI18n();
   if (loading) {
-    return <div className="empty-state">{t("bookmarks.loading")}</div>;
+    return <div className="empty">{t("bookmarks.loading")}</div>;
   }
   if (error) {
-    return <div className="empty-state">{error}</div>;
+    return (
+      <div className="empty">
+        <div className="empty-title">{error}</div>
+      </div>
+    );
   }
   if (items.length === 0) {
-    return <div className="empty-state">{t("bookmarks.empty")}</div>;
+    return (
+      <div className="empty">
+        <div className="empty-title">{t("bookmarks.empty")}</div>
+      </div>
+    );
   }
   return (
-    <ul className="result-list" role="listbox" aria-label={t("bookmarks.ariaLabel")}>
+    <ul className="results" role="listbox" aria-label={t("bookmarks.ariaLabel")}>
       {items.map((item, index) => {
         const active = index === selectedIndex;
         return (
@@ -37,15 +45,19 @@ export function BookmarksView({
             key={item.bookmark.id}
             role="option"
             aria-selected={active}
-            className={active ? "result-row selected" : "result-row"}
+            className={active ? "row selected" : "row"}
+            data-index={index}
             onMouseEnter={() => onSelect(index)}
             onClick={() => onOpen(item)}
           >
-            <div className="result-main">
-              <span className="result-title">{item.bookmark.title}</span>
-              <span className="result-subtitle">{item.domain}</span>
+            <span className="row-icon kind-link" aria-hidden="true">
+              ↗
+            </span>
+            <div className="row-main">
+              <span className="row-title">{item.bookmark.title}</span>
+              <span className="row-subtitle">{item.domain}</span>
             </div>
-            <span className="result-meta">{item.bookmark.browser}</span>
+            <span className="row-kind kind-link">{item.bookmark.browser}</span>
           </li>
         );
       })}

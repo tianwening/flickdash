@@ -26,10 +26,31 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+#[cfg(target_os = "macos")]
+use tauri_nspanel::{tauri_panel, ManagerExt, WebviewWindowExt};
+
 use crate::hotkey::HotkeyRegistry;
 use crate::state::AppState;
 
 const BLUR_GRACE: Duration = Duration::from_millis(300);
+
+// The panel class of the launcher window on macOS.
+//
+// The window is a real `NSPanel`, so showing it does not take the
+// application activation away from the app the user was working in: the
+// traffic lights of that app keep their colour and its window shadow is
+// untouched. The panel still takes the keyboard, so the search field and
+// the Chinese input method work as usual.
+#[cfg(target_os = "macos")]
+tauri_panel! {
+    panel!(FlickdashPanel {
+        config: {
+            can_become_key_window: true,
+            is_floating_panel: true,
+            becomes_key_only_if_needed: true
+        }
+    })
+}
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +83,9 @@ pub fn show_window(app: &AppHandle) {
         *guard = None;
     }
     state.focused_since_show.store(false, Ordering::Relaxed);
+    // The flag belongs to the show that just ended: a new panel starts with
+    // the normal rule that a focus loss dismisses it.
+    state.keep_alive.store(false, Ordering::Relaxed);
     if let Some(window) = app.get_webview_window("main") {
         if std::env::var_os("FLICKDASH_WINDOW_BUILTIN").is_none() {
             if let Some(origin) = std::env::var_os("FLICKDASH_WINDOW_ORIGIN") {
@@ -84,7 +108,28 @@ pub fn show_window(app: &AppHandle) {
                 eprintln!("flickdash: could not activate application: {error}");
             }
         }
-        let _ = window.set_focus();
+        #[cfg(target_os = "macos")]
+        {
+            // A real `NSPanel` takes the keyboard without activating the
+            // application, so the app behind keeps its focus ring.
+            // `set_focus` makes the web view the first responder, which is
+            // what the search field needs. On a `NonactivatingPanel` this
+            // does not activate the application.
+            let _ = window.set_focus();
+            if std::env::var_os("FLICKDASH_DEBUG").is_some() {
+                if let Ok(panel) = app.get_webview_panel("main") {
+                    eprintln!(
+                        "flickdash: debug panel key={} visible={}",
+                        panel.as_panel().isKeyWindow(),
+                        panel.is_visible()
+                    );
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = window.set_focus();
+        }
         if let Ok(mut guard) = state.focus_wait_started_at.lock() {
             *guard = Some(Instant::now());
         }
@@ -128,6 +173,7 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
         *guard = None;
     }
     state.focused_since_show.store(false, Ordering::Relaxed);
+    state.keep_alive.store(false, Ordering::Relaxed);
     let previous = state
         .previous_app
         .lock()
@@ -399,6 +445,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_nspanel::init())
         .setup(|app| {
             let handle = app.handle().clone();
             // A launcher lives in the background. Without this macOS treats it
@@ -406,6 +453,27 @@ pub fn run() {
             // window hides, which kills the global shortcut with it.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            // Turn the launcher window into a real `NSPanel`. Showing a
+            // panel does not activate the application, so the app the user
+            // was working in keeps its focus ring and its window shadow.
+            #[cfg(target_os = "macos")]
+            {
+                let panel_handle = app.handle().clone();
+                let _ = panel_handle.clone().run_on_main_thread(move || {
+                    let Some(window) = panel_handle.get_webview_window("main") else {
+                        return;
+                    };
+                    match window.to_panel::<FlickdashPanel>() {
+                        Ok(panel) => {
+                            panel.set_hides_on_deactivate(false);
+                            panel.set_level(i64::from(tauri_nspanel::PanelLevel::Floating));
+                        }
+                        Err(error) => {
+                            eprintln!("flickdash: could not create the panel: {error}");
+                        }
+                    }
+                });
+            }
             let state = AppState::initialize(&handle)?;
             app.manage(tools::Tools::from_env());
             app.manage(state);
@@ -434,12 +502,6 @@ pub fn run() {
             std::thread::spawn(move || {
                 let _ = state::rebuild_index(&scan_handle);
             });
-            #[cfg(target_os = "macos")]
-            if let Some(window) = handle.get_webview_window("main") {
-                if let Ok(ns_window) = window.ns_window() {
-                    let _ = flickdash_platform::configure_nonactivating_panel(ns_window);
-                }
-            }
             if builtin_preview() {
                 #[cfg(target_os = "macos")]
                 {
@@ -527,6 +589,7 @@ pub fn run() {
             commands::panel_material,
             commands::panel_material_set,
             commands::panel_material_apply,
+            commands::set_keep_alive,
         ])
         .on_window_event(|window, event| {
             let app = window.app_handle();
@@ -546,6 +609,14 @@ pub fn run() {
                     // switching to another app. Hiding there closed the panel
                     // right after the shortcut was pressed.
                     if !state.focused_since_show.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    // The panel is busy: the user is typing, or the settings
+                    // are open and a value has to be copied from another app.
+                    // Losing the keyboard focus is not a dismissal then, and
+                    // hiding the panel would throw the work away.
+                    if state.keep_alive.load(Ordering::Relaxed) {
+                        eprintln!("flickdash: window lost focus, staying (keep alive)");
                         return;
                     }
                     state.focused_since_show.store(false, Ordering::Relaxed);

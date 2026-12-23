@@ -20,7 +20,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 flickdash-core = { path = "crates/core" }
 flickdash-platform = { path = "crates/platform" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["macos-private-api"] }
+tauri-nspanel = "2.1"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-opener = "2"

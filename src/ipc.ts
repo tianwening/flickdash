@@ -184,6 +184,17 @@ export const activate = (commandId: string, query?: string): Promise<Activation>
 
 export const hideWindow = (): Promise<void> => invoke<void>("hide");
 
+/**
+ * Tells the native side that a focus loss must not dismiss the panel.
+ *
+ * The launcher normally hides itself when the user moves to another app.
+ * That is wrong while the panel is in use: a path that has to be copied
+ * from the clipboard app, or a screenshot taken with a global shortcut
+ * that takes the keyboard focus away.
+ */
+export const setKeepAlive = (enabled: boolean): Promise<void> =>
+  invoke<void>("set_keep_alive", { enabled });
+
 export const rescan = (): Promise<number> => invoke<number>("rescan");
 
 export const diagnostics = (): Promise<Diagnostics> => invoke<Diagnostics>("diagnostics");

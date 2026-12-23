@@ -326,13 +326,12 @@ mod tests {
 
     #[test]
     fn default_shortcut_is_available_and_keeps_raycast_free() {
-        // The default must stay Ctrl+Option+Space: plain Option+Space belongs
-        // to Raycast on this machine.
+        // The default is Command+Space: the user asked for it explicitly, and
+        // it keeps the plain Option+Space of Raycast free.
         let spec = crate::DEFAULT_HOTKEY;
         let (modifiers, code) = parse(spec).expect("default parses");
-        assert!(modifiers.contains(Modifiers::CONTROL));
-        assert!(modifiers.contains(Modifiers::ALT));
-        assert!(!modifiers.contains(Modifiers::SUPER));
+        assert!(modifiers.contains(Modifiers::SUPER));
+        assert!(!modifiers.contains(Modifiers::ALT));
         assert_eq!(code, Code::Space);
         assert_eq!(format(modifiers, code), spec);
         assert_ne!(spec, "alt+space");

@@ -48,4 +48,14 @@
 | P3 | **已修复（待复测）** | `src-tauri/src/bookmarks.rs` 不再静默吞掉 `PermissionDenied`，返回 `error.bookmarks.permission_denied` 并补齐中英文提示；复测需给 Ghostty 授予完全磁盘访问权限 |
 | P4 | 待改造（需接 `AXUIElement`） | `tools.rs:185` 默认仅 `FLICKDASH_WINDOW_LAYOUT=preview` 开启，需把布局命令放到根列表并接入真实窗口读写 |
 | P5 | 待改造（需原生文件框 + 报错样本） | `ImportPage.tsx` 未接入原生文件选择器（`NSOpenPanel` / `tauri-plugin-dialog`）；真实 `.rayconfig` 失败原因待补充报错截图 |
-| P6 | **部分修复（直角灰框已修）** | `src-tauri/tauri.conf.json` 已改为 `"shadow": false` 消除四角直角阴影；非激活 `NSPanel`（`NonactivatingPanel`）待单独改造 |
+| P6 | **已修复（待复测）** | ① `src-tauri/tauri.conf.json` 改为 `"shadow": false` 消除四角直角阴影；② 引入 `tauri-nspanel`（MIT / Apache-2.0，已登记 `docs/THIRD_PARTY.md`），在启动时把主窗口**子类化为真正的 `NSPanel`**（`NonactivatingPanel` + `canBecomeKeyWindow` + `becomesKeyOnlyIfNeeded`），呼出时走 `show_and_make_key()` 而不再 `activate_self()`，因此不再抢走前台应用的激活状态 |
+
+## 第二轮复测新增问题（2026-12-23 上午）
+
+| 编号 | 现象 | 根因 | 状态 |
+| --- | --- | --- | --- |
+| P7 | 书签列表是无样式的圆点列表、没有选中高亮 | `BookmarksView.tsx` 用了 `result-list` / `result-row`，而真实样式类是 `.results` / `.row` / `.row.selected` | **已修复** |
+| P8 | 书签视图里打字没有结果 | 进入书签视图时只调用了一次 `bookmarksSearch("", 50)`，没有监听 `query` 变化 | **已修复**：补 80ms 防抖的 `useEffect` |
+| P9 | 设置页 `↑`/`↓` 打开时切换不了 | 方向键监听只挂在左侧搜索框 `<input>` 上，未聚焦时按键无效 | **已修复**：提升到 `window` 级监听并排除表单输入；选中项改为实心高亮 + 自动滚动进视口 |
+| P10 | 插件/子视图崩溃会导致整个面板白屏 | 没有错误边界 | **已修复**：新增 `src/components/ErrorBoundary.tsx`，分三层挂载（面板根 / 主内容区 / 设置页内容区），子视图崩溃时搜索栏与底栏仍可用 |
+| P11 | 改前端 Hook 后热更新白屏，需要重启 `npm run app:dev` | React Fast Refresh 在 Hook 数量变化时会失配 | **已缓解**：根级 ErrorBoundary 提供「重新加载」按钮；今后改 Hook/Rust 后会在交付说明里明确标注需要重启 |

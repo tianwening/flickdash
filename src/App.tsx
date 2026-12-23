@@ -5,6 +5,7 @@ import { ExtensionStoreView } from "./components/ExtensionStoreView";
 import { bookmarkOpen } from "./ipc";
 import { ClipboardHistory } from "./components/ClipboardHistory";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FileSearch } from "./components/FileSearch";
 import { Footer } from "./components/Footer";
 import { PluginView } from "./components/PluginView";
@@ -72,8 +73,21 @@ export default function App() {
   const showHistory =
     mode === "root" && query.trim().length === 0 && historyEnabled && history.length > 0;
 
+  // The keys of the panel are handled on the window, not on the panel
+  // element. A key press only bubbles through the element that holds the
+  // focus, so a handler on the panel stayed silent whenever the focus sat
+  // outside of it — after a click on a heading, for example. Escape then
+  // did nothing, and the settings could not be left.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      launcher.onKeyDown(event);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [launcher.onKeyDown]);
+
   return (
-    <div className={`panel mode-${mode}`} onKeyDown={launcher.onKeyDown}>
+    <div className={`panel mode-${mode}`}>
       {mode === "settings" ? (
         <SettingsView
           platform={platform}
@@ -101,6 +115,7 @@ export default function App() {
           />
 
           <div className="body" ref={listRef}>
+            <ErrorBoundary scope="view" resetKey={mode}>
             {mode === "clipboard" ? (
               <ClipboardHistory
                 clips={launcher.clipEntries}
@@ -205,6 +220,7 @@ export default function App() {
                 onNotice={(message) => launcher.notify(message, "warning")}
               />
             )}
+            </ErrorBoundary>
           </div>
 
           {showHistory ? (

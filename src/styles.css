@@ -658,8 +658,8 @@ input {
 }
 
 .nav-item.active {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--accent);
+  color: var(--c-on-accent);
   font-weight: 500;
 }
 
@@ -669,7 +669,7 @@ input {
 }
 
 .nav-item.active .nav-icon {
-  color: var(--accent);
+  color: var(--c-on-accent);
 }
 
 .nav-label {

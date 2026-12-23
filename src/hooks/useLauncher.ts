@@ -6,7 +6,7 @@
 //! used without touching the logic.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent, RefObject } from "react";
+import type { RefObject } from "react";
 
 import { errorMessage, t, translateText } from "../i18n";
 import {
@@ -29,6 +29,7 @@ import {
   pluginConfirmReply,
   reportReady,
   search,
+  setKeepAlive,
   settingsGet,
   shownGeneration,
   snippetList,
@@ -47,6 +48,7 @@ import {
   textProp,
 } from "../pluginTree";
 import { keyAction, nextIndex } from "../keyboard";
+import { isTextEntryElement, shouldKeepAlive } from "../keepAlive";
 import {
   cancelProbe,
   startProbe,
@@ -115,6 +117,28 @@ import type {
 } from "../types";
 
 export type LauncherMode = "root" | "plugin" | "settings" | Subview;
+
+/**
+ * The part of a key event the panel needs.
+ *
+ * The keys are read from the window, so the event can be the native one.
+ * The synthetic event of React carries the same information, and both are
+ * accepted here.
+ */
+export interface PanelKeyEvent {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  preventDefault: () => void;
+  /** Set while an input method editor is choosing a candidate. */
+  isComposing?: boolean;
+  nativeEvent?: { isComposing?: boolean };
+}
+
+/** True while an input method editor owns the key. */
+export function isComposingEvent(event: PanelKeyEvent): boolean {
+  return event.nativeEvent?.isComposing ?? event.isComposing ?? false;
+}
 
 /** The pages of the settings view. */
 export type SettingsSection =
@@ -209,7 +233,7 @@ export interface LauncherController {
   runResult: (result: SearchResult, via?: ActivationVia) => Promise<void>;
   runPrimary: () => Promise<void>;
   escape: () => Promise<void>;
-  onKeyDown: (event: KeyboardEvent) => void;
+  onKeyDown: (event: PanelKeyEvent) => void;
   onCompositionStart: () => void;
   onCompositionEnd: () => void;
   requestIcon: (result: SearchResult) => void;
@@ -257,6 +281,11 @@ export function useLauncher(): LauncherController {
   // The page of the settings a command asked for. The settings view owns the
   // navigation once it is open; this only says where to land.
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
+  // True while a text field of the panel holds the keyboard focus. The
+  // native side hides the panel when it loses the focus, which is wrong
+  // while the user is typing: a path has to be copied from another app, or
+  // a screenshot is taken with a shortcut that steals the focus.
+  const [textEntryFocused, setTextEntryFocused] = useState(false);
   const [icons, setIcons] = useState<Record<string, string>>({});
   const [composing, setComposing] = useState(false);
   const [status, setStatus] = useState("");
@@ -475,6 +504,46 @@ export function useLauncher(): LauncherController {
     inputRef.current?.focus();
   }, []);
 
+  // The panel must survive a focus loss while it is in use. The native side
+  // hides the panel when the focus goes away, so the web view has to say
+  // when that loss is not a dismissal.
+  const keepAlive = shouldKeepAlive(mode, textEntryFocused);
+  const keepAliveRef = useRef(keepAlive);
+  keepAliveRef.current = keepAlive;
+  const wasKeepAlive = useRef(keepAlive);
+
+  useEffect(() => {
+    void setKeepAlive(keepAlive).catch(() => undefined);
+    // The panel stayed on screen because it was busy. When the busy state
+    // ends while the panel is already in the background, the panel has
+    // served its purpose and goes away.
+    if (wasKeepAlive.current && !keepAlive && !document.hasFocus()) {
+      void hideWindow().catch(() => undefined);
+    }
+    wasKeepAlive.current = keepAlive;
+  }, [keepAlive]);
+
+  useEffect(() => {
+    let timer = 0;
+    const update = () => {
+      window.clearTimeout(timer);
+      // The focus moves in two steps: the old field gives it up, the new
+      // one takes it. Reading the active element right away would see the
+      // gap and report "no text entry" for a moment.
+      timer = window.setTimeout(() => {
+        setTextEntryFocused(isTextEntryElement(document.activeElement));
+      }, 30);
+    };
+    document.addEventListener("focusin", update);
+    document.addEventListener("focusout", update);
+    update();
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("focusin", update);
+      document.removeEventListener("focusout", update);
+    };
+  }, []);
+
   // Application icons are only asked for when a row is about to be seen.
   // The icon is cached for as long as the index is current, the backend
   // keeps its own copy as well.
@@ -655,6 +724,10 @@ export function useLauncher(): LauncherController {
       setIndexVersion((value) => value + 1);
       const input = inputRef.current;
       input?.focus();
+      // The native side starts every show with the normal rule that a focus
+      // loss dismisses the panel, so the state of this show has to be sent
+      // again.
+      void setKeepAlive(keepAliveRef.current).catch(() => undefined);
       // Measure from the shortcut press until the input is painted *and*
       // owns keyboard focus. A frame counter alone is not evidence: the
       // checks below are what makes the sample meaningful.
@@ -1218,6 +1291,29 @@ export function useLauncher(): LauncherController {
     [applyMode],
   );
 
+  useEffect(() => {
+    if (mode !== "bookmarks") return;
+    const ticket = ++subviewRequest.current;
+    const timer = window.setTimeout(() => {
+      setSubviewBusy(true);
+      void bookmarksSearch(query, 50)
+        .then((rows) => {
+          if (subviewRequest.current !== ticket) return;
+          setBookmarkEntries(rows);
+          setSelected(0);
+          setSubviewError(null);
+        })
+        .catch((error) => {
+          if (subviewRequest.current !== ticket) return;
+          setSubviewError(errorMessage(error));
+        })
+        .finally(() => {
+          if (subviewRequest.current === ticket) setSubviewBusy(false);
+        });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [mode, query]);
+
   // The backend answers an activation of a builtin subview with an event, the
   // same way it does for the settings page. The listener lives here rather
   // than with the others because it needs the callbacks above.
@@ -1419,7 +1515,7 @@ export function useLauncher(): LauncherController {
   }, [applyMode, backToRoot, closeSubview, focusInput, mode, sessionId, tree]);
 
   const onKeyDown = useCallback(
-    (event: KeyboardEvent) => {
+    (event: PanelKeyEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ",") {
         event.preventDefault();
         applyMode(mode === "settings" ? "root" : "settings");
@@ -1427,7 +1523,7 @@ export function useLauncher(): LauncherController {
       }
       if (mode === "settings") {
         // Escape must not cancel an IME candidate window.
-        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+        if (event.key === "Escape" && !isComposingEvent(event)) {
           event.preventDefault();
           void escape();
         }
@@ -1441,7 +1537,7 @@ export function useLauncher(): LauncherController {
         mode === "bookmarks"
       ) {
         // An IME candidate window owns the key while it is open.
-        if (composing || event.nativeEvent.isComposing) return;
+        if (composing || isComposingEvent(event)) return;
         const shortcut = subviewKeyAction(mode, event);
         if (shortcut === "pin") {
           event.preventDefault();
@@ -1454,7 +1550,14 @@ export function useLauncher(): LauncherController {
           return;
         }
       }
-      const action = keyAction(event, composing);
+      const action = keyAction(
+        {
+          key: event.key,
+          keyCode: (event as { keyCode?: number }).keyCode ?? 0,
+          nativeEvent: { isComposing: isComposingEvent(event) },
+        },
+        composing,
+      );
       if (action === "move-down") {
         event.preventDefault();
         move(1);

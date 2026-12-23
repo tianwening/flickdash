@@ -415,6 +415,20 @@ pub fn hide(app: AppHandle) {
     crate::hide_window(&app, true, true);
 }
 
+/// Tells the native side that the panel must survive a focus loss.
+///
+/// A launcher normally disappears when the user clicks another app. That is
+/// wrong while the user is in the middle of something: typing a path that
+/// has to be copied from another app, or taking a screenshot with a global
+/// shortcut that steals the keyboard focus. The web view knows when the
+/// panel is busy with text entry, so it raises this flag.
+#[tauri::command]
+pub fn set_keep_alive(app: AppHandle, enabled: bool) {
+    app.state::<AppState>()
+        .keep_alive
+        .store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 #[tauri::command]
 pub fn rescan(app: AppHandle) -> Result<usize, String> {
     crate::state::rebuild_index(&app)
