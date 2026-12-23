@@ -72,6 +72,7 @@
 ## 打包与 CI 分工
 
 - **日常开发与真机联调统一使用 Dev 模式**：运行 `npm run app:dev`（`tauri dev`），不生成 `.app` 安装包，避免 Spotlight 索引出多个旧副本。
+- **开发启动方式**：不要在代理内部终端常驻运行 `npm run app:dev`，改为在用户的外部终端 **Ghostty** 中打开并运行（如 `open -a Ghostty ...`）。
 - **Release 包仅在发版或最终验收时构建**：macOS 产出后只保留并覆盖安装到单一位置 `/Applications/Flickdash.app`，不在 `target/` 或其他目录保留多个旧测试包。
 - **Dev 与 Release 区分**：日常测试优先在 Dev 模式完成；若本机曾安装旧版 `.app`，先退出旧进程再清理旧包。
 - **macOS 打包只能在本机执行**：在本地 Mac 上运行 `npm run app:build` 产出 `Flickdash.app` 和 DMG。禁止在 GitHub Actions 中使用 `macos-*` 托管 runner 构建或打包。
