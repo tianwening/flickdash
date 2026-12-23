@@ -79,6 +79,7 @@
   "error.alias.taken": "The alias is already taken",
   "error.alias.target_missing": "The target command does not exist",
   "error.alias.too_long": "The alias must be at most 40 characters",
+  "error.bookmarks.permission_denied": "Permission denied while reading browser bookmarks (grant Full Disk Access in System Settings → Privacy & Security)",
   "error.clipboard.content_too_long": "The clipboard content is too long",
   "error.clipboard.empty_or_full": "The memory clipboard is empty or over the limit",
   "error.clipboard.limit_exceeded": "The memory clipboard is over the limit",

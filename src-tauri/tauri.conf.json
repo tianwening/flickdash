@@ -23,7 +23,7 @@
         "skipTaskbar": true,
         "center": true,
         "visible": false,
-        "shadow": true,
+        "shadow": false,
         "transparent": true
       }
     ],

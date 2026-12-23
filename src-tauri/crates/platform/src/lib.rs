@@ -119,6 +119,16 @@ pub fn activate_self() -> Result<(), PlatformError> {
     imp::activate_self()
 }
 
+#[cfg(target_os = "macos")]
+pub fn configure_nonactivating_panel(ns_window: *mut std::ffi::c_void) -> Result<(), PlatformError> {
+    imp::configure_nonactivating_panel(ns_window)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn configure_nonactivating_panel(_ns_window: *mut std::ffi::c_void) -> Result<(), PlatformError> {
+    Ok(())
+}
+
 /// PNG bytes for an application icon, when the platform can render one.
 pub fn application_icon(path: &str) -> Option<Vec<u8>> {
     imp::application_icon(path)

@@ -79,6 +79,7 @@
   "error.alias.taken": "别名已被占用",
   "error.alias.target_missing": "目标命令不存在",
   "error.alias.too_long": "别名最多 40 个字符",
+  "error.bookmarks.permission_denied": "无权读取浏览器书签（请在系统设置 → 隐私与安全性 → 完全磁盘访问权限中授权）",
   "error.clipboard.content_too_long": "剪贴板内容过长",
   "error.clipboard.empty_or_full": "内存剪贴板为空或已超限",
   "error.clipboard.limit_exceeded": "内存剪贴板已超限",

@@ -571,6 +571,26 @@ pub fn activate_self() -> Result<(), PlatformError> {
     })
 }
 
+/// Marks the panel window as non-activating so showing it can receive key
+/// events without deactivating the previously focused app (keeping traffic
+/// lights colored on macOS).
+pub fn configure_nonactivating_panel(ns_window: *mut std::ffi::c_void) -> Result<(), PlatformError> {
+    let _mtm = MainThreadMarker::new()
+        .ok_or_else(|| PlatformError::Unsupported("must run on the main thread".into()))?;
+    if ns_window.is_null() {
+        return Err(PlatformError::Unsupported("null NSWindow pointer".into()));
+    }
+    autoreleasepool(|_| {
+        use objc2_app_kit::NSWindowStyleMask;
+        // SAFETY: `ns_window` is provided by Tauri's `window.ns_window()` on the main thread.
+        let window = unsafe { &*(ns_window as *const NSWindow) };
+        let mask = window.styleMask() | NSWindowStyleMask::NonactivatingPanel;
+        window.setStyleMask(mask);
+        window.setHidesOnDeactivate(false);
+        Ok(())
+    })
+}
+
 /// The edge length of a rendered icon in pixels.
 ///
 /// The list shows the icons at 30 points. Rendering the full size image of

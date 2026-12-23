@@ -79,8 +79,10 @@ pub fn show_window(app: &AppHandle) {
         // looking at. With the window already shown the activation brings
         // its Space forward.
         let _ = window.show();
-        if let Err(error) = flickdash_platform::activate_self() {
-            eprintln!("flickdash: could not activate application: {error}");
+        if std::env::var_os("FLICKDASH_WINDOW_BUILTIN").is_some() {
+            if let Err(error) = flickdash_platform::activate_self() {
+                eprintln!("flickdash: could not activate application: {error}");
+            }
         }
         let _ = window.set_focus();
         if let Ok(mut guard) = state.focus_wait_started_at.lock() {
@@ -432,6 +434,12 @@ pub fn run() {
             std::thread::spawn(move || {
                 let _ = state::rebuild_index(&scan_handle);
             });
+            #[cfg(target_os = "macos")]
+            if let Some(window) = handle.get_webview_window("main") {
+                if let Ok(ns_window) = window.ns_window() {
+                    let _ = flickdash_platform::configure_nonactivating_panel(ns_window);
+                }
+            }
             if builtin_preview() {
                 #[cfg(target_os = "macos")]
                 {
