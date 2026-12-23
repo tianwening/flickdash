@@ -1,5 +1,7 @@
 import { useI18n } from "../../i18n";
 import type { HistoryView } from "../../types";
+import { Button } from "../ui/button";
+import { Card } from "../ui/card";
 import { HistorySwitch } from "./Controls";
 import { SettingsPageHeader } from "./SettingsPageHeader";
 import { SettingsTable, SettingsTableRow } from "./SettingsTable";
@@ -26,49 +28,52 @@ export function HistoryPage({
     { id: "actions", label: t("settings.table.actions") },
   ];
   return (
-    <>
-      <section className="settings-section">
+    <div className="space-y-4">
+      <Card className="p-3.5">
         <SettingsPageHeader
           title={t("settings.history.heading")}
           description={t("settings.history.note")}
           actions={
-            <button type="button" className="button ghost" onClick={() => void clearHistory()}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => void clearHistory()}>
               {t("settings.history.clearAll")}
-            </button>
+            </Button>
           }
         />
-        <div className="settings-row">
-          <span className="settings-label">{t("settings.history.recordLabel")}</span>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[13px] text-foreground">{t("settings.history.recordLabel")}</span>
           <HistorySwitch enabled={historyEnabled} onChange={changeHistoryEnabled} />
         </div>
-      </section>
+      </Card>
 
-      <section className="settings-section">
+      <Card className="p-3.5">
         <SettingsPageHeader title={t("settings.history.listHeading")} />
         {history.length === 0 ? (
-          <div className="settings-empty">{t("settings.history.empty")}</div>
+          <div className="rounded-control border border-dashed border-border py-6 text-center text-[12px] text-muted-foreground">
+            {t("settings.history.empty")}
+          </div>
         ) : (
           <SettingsTable columns={columns} ariaLabel={t("settings.history.listHeading")}>
             {history.map((entry) => (
               <SettingsTableRow key={entry.query} columns={columns}>
-                <span className="list-title">{entry.query}</span>
-                <span className="list-sub">
+                <span className="font-medium text-foreground">{entry.query}</span>
+                <span className="text-muted-foreground">
                   {t("settings.history.useCount", { count: entry.useCount })}
                 </span>
-                <span className="list-actions">
-                  <button
+                <span className="inline-flex items-center gap-1">
+                  <Button
                     type="button"
-                    className="button ghost"
+                    variant="ghost"
+                    size="xs"
                     onClick={() => void removeHistoryEntry(entry)}
                   >
                     {t("common.delete")}
-                  </button>
+                  </Button>
                 </span>
               </SettingsTableRow>
             ))}
           </SettingsTable>
         )}
-      </section>
-    </>
+      </Card>
+    </div>
   );
 }

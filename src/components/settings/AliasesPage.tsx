@@ -1,5 +1,8 @@
 import { useI18n } from "../../i18n";
 import type { AliasView, TargetView } from "../../types";
+import { Button } from "../ui/button";
+import { Card } from "../ui/card";
+import { Input } from "../ui/input";
 import { EditorButtons } from "./Controls";
 import { SettingsPageHeader } from "./SettingsPageHeader";
 import { SettingsTable, SettingsTableRow } from "./SettingsTable";
@@ -38,21 +41,21 @@ export function AliasesPage({
     { id: "actions", label: t("settings.table.actions") },
   ];
   return (
-    <>
-      <section className="settings-section">
+    <div className="space-y-4">
+      <Card className="p-3.5">
         <SettingsPageHeader
           title={
             editingAlias ? t("settings.aliases.editHeading") : t("settings.aliases.addHeading")
           }
         />
-        <div className="settings-row">
-          <input
+        <div className="flex items-center gap-2">
+          <Input
             value={alias}
             onChange={(event) => setAlias(event.target.value)}
             aria-label={t("settings.aliases.aliasAria")}
             placeholder={t("settings.aliases.aliasPlaceholder")}
           />
-          <input
+          <Input
             value={aliasTarget}
             onChange={(event) => setAliasTarget(event.target.value)}
             aria-label={t("settings.aliases.targetAria")}
@@ -66,39 +69,45 @@ export function AliasesPage({
           />
         </div>
         {aliasTarget.trim() ? (
-          <div className="settings-hint">
+          <div className="mt-2 text-[12px] text-muted-foreground">
             {aliasPreview
               ? t("settings.aliases.previewTarget", { title: aliasPreview.title })
               : t("settings.aliases.previewMissing")}
           </div>
         ) : null}
-      </section>
+      </Card>
 
-      <section className="settings-section">
+      <Card className="p-3.5">
         <SettingsPageHeader title={t("settings.aliases.listHeading")} />
         {aliases.length === 0 ? (
-          <div className="settings-empty">{t("settings.aliases.empty")}</div>
+          <div className="rounded-control border border-dashed border-border py-6 text-center text-[12px] text-muted-foreground">
+            {t("settings.aliases.empty")}
+          </div>
         ) : (
           <SettingsTable columns={columns} ariaLabel={t("settings.aliases.listHeading")}>
             {aliases.map((entry) => (
               <SettingsTableRow key={`${entry.commandId}:${entry.alias}`} columns={columns}>
-                <span className="list-title">{entry.alias}</span>
-                <span className={entry.missing ? "list-sub missing" : "list-sub"}>
+                <span className="font-medium text-foreground">{entry.alias}</span>
+                <span
+                  className={
+                    entry.missing ? "text-destructive" : "text-muted-foreground"
+                  }
+                >
                   {entry.missing ? t("settings.aliases.targetGone") : entry.title}
                 </span>
-                <span className="list-actions">
-                  <button type="button" className="button ghost" onClick={() => editAlias(entry)}>
+                <span className="inline-flex items-center gap-1">
+                  <Button type="button" variant="ghost" size="xs" onClick={() => editAlias(entry)}>
                     {t("common.edit")}
-                  </button>
-                  <button type="button" className="button ghost" onClick={() => dropAlias(entry)}>
+                  </Button>
+                  <Button type="button" variant="ghost" size="xs" onClick={() => dropAlias(entry)}>
                     {t("common.delete")}
-                  </button>
+                  </Button>
                 </span>
               </SettingsTableRow>
             ))}
           </SettingsTable>
         )}
-      </section>
-    </>
+      </Card>
+    </div>
   );
 }

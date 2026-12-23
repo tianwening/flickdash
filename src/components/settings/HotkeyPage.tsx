@@ -1,16 +1,33 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  buildUnifiedCommandGroups,
   detectHotkeyConflict,
+  filterUnifiedCommands,
   shortcutFromKeyEvent,
   type CommandHotkeyBinding,
+  type HotkeyGroupId,
+  type UnifiedCommandItem,
 } from "../../commandHotkeys";
-import { commandHotkeyClear, commandHotkeySave, commandHotkeysList } from "../../ipc";
-import { useI18n } from "../../i18n";
+import {
+  aliasApply,
+  aliasList,
+  aliasRemove,
+  commandHotkeyClear,
+  commandHotkeySave,
+  commandHotkeysList,
+  linkList,
+  search,
+} from "../../ipc";
+import { errorMessage, useI18n } from "../../i18n";
 import { formatShortcut, hotkeyDraftState } from "../../settings";
-
-import { errorMessage } from "../../i18n";
+import type { AliasView, LinkView, SearchResult } from "../../types";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Card } from "../ui/card";
+import { Input } from "../ui/input";
 import { SettingsPageHeader } from "./SettingsPageHeader";
 import { SettingsTable, SettingsTableRow } from "./SettingsTable";
+
 interface Props {
   platform: string;
   hotkeyDraft: string;
@@ -20,6 +37,8 @@ interface Props {
   applyHotkey: () => void;
   restoreDefaultHotkey: () => void;
 }
+
+const GROUP_ORDER: HotkeyGroupId[] = ["commands", "applications", "quicklinks"];
 
 export function HotkeyPage({
   platform,
@@ -33,72 +52,163 @@ export function HotkeyPage({
   const { t } = useI18n();
   const draftState = hotkeyDraftState(hotkeyDraft, appliedHotkey);
   const [bindings, setBindings] = useState<CommandHotkeyBinding[]>([]);
-  const [cmdIdDraft, setCmdIdDraft] = useState("");
-  const [cmdShortcutDraft, setCmdShortcutDraft] = useState("");
-  const [cmdError, setCmdError] = useState<string | null>(null);
+  const [commands, setCommands] = useState<SearchResult[]>([]);
+  const [links, setLinks] = useState<LinkView[]>([]);
+  const [aliases, setAliases] = useState<AliasView[]>([]);
+  const [filterQuery, setFilterQuery] = useState("");
+  const [recordingId, setRecordingId] = useState<string | null>(null);
+  const [aliasDrafts, setAliasDrafts] = useState<Record<string, string>>({});
+  const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    void commandHotkeysList()
-      .then(setBindings)
-      .catch(() => setBindings([]));
+    let active = true;
+    void Promise.all([
+      commandHotkeysList().catch(() => [] as CommandHotkeyBinding[]),
+      search("").catch(() => [] as SearchResult[]),
+      linkList().catch(() => [] as LinkView[]),
+      aliasList().catch(() => [] as AliasView[]),
+    ]).then(([loadedBindings, loadedCommands, loadedLinks, loadedAliases]) => {
+      if (!active) return;
+      setBindings(loadedBindings);
+      setCommands(loadedCommands);
+      setLinks(loadedLinks);
+      setAliases(loadedAliases);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const conflict =
-    cmdIdDraft.trim() && cmdShortcutDraft.trim()
-      ? detectHotkeyConflict(cmdIdDraft.trim(), cmdShortcutDraft, appliedHotkey, bindings)
-      : null;
+  const grouped = useMemo(
+    () => buildUnifiedCommandGroups(commands, links, aliases, bindings),
+    [commands, links, aliases, bindings],
+  );
+
+  const filteredGroups = useMemo(() => {
+    return {
+      commands: filterUnifiedCommands(grouped.commands, filterQuery),
+      applications: filterUnifiedCommands(grouped.applications, filterQuery),
+      quicklinks: filterUnifiedCommands(grouped.quicklinks, filterQuery),
+    };
+  }, [grouped, filterQuery]);
+
   const columns = [
     { id: "command", label: t("settings.table.command"), grow: 2 },
-    { id: "shortcut", label: t("settings.table.shortcut"), grow: 1 },
-    { id: "actions", label: t("settings.table.actions") },
+    { id: "alias", label: t("settings.table.alias"), width: 136, noTruncate: true },
+    { id: "shortcut", label: t("settings.table.shortcut"), width: 184, noTruncate: true },
   ];
 
-  const saveBinding = async () => {
-    const commandId = cmdIdDraft.trim();
-    if (!commandId) return;
-    const err = detectHotkeyConflict(commandId, cmdShortcutDraft, appliedHotkey, bindings);
+  const groupLabel = (groupId: HotkeyGroupId) => {
+    if (groupId === "applications") return t("settings.hotkey.groupApplications");
+    if (groupId === "quicklinks") return t("settings.hotkey.groupQuicklinks");
+    return t("settings.hotkey.groupCommands");
+  };
+
+  const setRowError = (commandId: string, message: string | null) => {
+    setRowErrors((prev) => {
+      if (message === null) {
+        if (!(commandId in prev)) return prev;
+        const next = { ...prev };
+        delete next[commandId];
+        return next;
+      }
+      return { ...prev, [commandId]: message };
+    });
+  };
+
+  const saveInlineHotkey = async (commandId: string, shortcut: string) => {
+    const err = detectHotkeyConflict(commandId, shortcut, appliedHotkey, bindings);
     if (err) {
-      setCmdError(err);
+      setRowError(commandId, err);
       return;
     }
     try {
-      const saved = await commandHotkeySave(commandId, cmdShortcutDraft);
+      const saved = await commandHotkeySave(commandId, shortcut);
       setBindings((prev) => [
         ...prev.filter((item) => item.command_id !== saved.command_id),
         saved,
       ]);
-      setCmdIdDraft("");
-      setCmdShortcutDraft("");
-      setCmdError(null);
+      setRowError(commandId, null);
+      setRecordingId(null);
     } catch (error) {
-      setCmdError(errorMessage(error));
+      setRowError(commandId, errorMessage(error));
     }
   };
 
-  const clearBinding = async (commandId: string) => {
+  const clearInlineHotkey = async (commandId: string) => {
     try {
       await commandHotkeyClear(commandId);
       setBindings((prev) => prev.filter((item) => item.command_id !== commandId));
+      setRowError(commandId, null);
+      if (recordingId === commandId) setRecordingId(null);
     } catch (error) {
-      setCmdError(errorMessage(error));
+      setRowError(commandId, errorMessage(error));
+    }
+  };
+
+  const commitInlineAlias = async (item: UnifiedCommandItem) => {
+    const hasDraft = item.commandId in aliasDrafts;
+    if (!hasDraft) return;
+    const nextAlias = aliasDrafts[item.commandId].trim();
+    const prevAlias = item.alias ?? "";
+    if (nextAlias === prevAlias) {
+      setAliasDrafts((prev) => {
+        const copy = { ...prev };
+        delete copy[item.commandId];
+        return copy;
+      });
+      return;
+    }
+    try {
+      if (!nextAlias) {
+        if (prevAlias) {
+          await aliasRemove(item.commandId, prevAlias);
+          setAliases((prev) =>
+            prev.filter((entry) => !(entry.commandId === item.commandId && entry.alias === prevAlias)),
+          );
+        }
+      } else {
+        const saved = await aliasApply(
+          nextAlias,
+          item.commandId,
+          prevAlias ? item.commandId : undefined,
+          prevAlias || undefined,
+        );
+        setAliases((prev) => [
+          ...prev.filter(
+            (entry) =>
+              !(entry.commandId === item.commandId && entry.alias === prevAlias) &&
+              entry.alias !== saved.alias,
+          ),
+          saved,
+        ]);
+      }
+      setRowError(item.commandId, null);
+      setAliasDrafts((prev) => {
+        const copy = { ...prev };
+        delete copy[item.commandId];
+        return copy;
+      });
+    } catch (error) {
+      setRowError(item.commandId, errorMessage(error));
     }
   };
 
   return (
-    <>
-      <section className="settings-section">
+    <div className="space-y-4">
+      <Card className="space-y-3 p-3.5">
         <SettingsPageHeader
           title={t("settings.hotkey.globalHeading")}
           description={t("settings.hotkey.note", { example: "ctrl+alt+space" })}
           actions={
-            <button type="button" className="button" onClick={() => void restoreDefaultHotkey()}>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void restoreDefaultHotkey()}>
               {t("common.restoreDefault")}
-            </button>
+            </Button>
           }
         />
-        <div className="settings-row">
-          <span className="settings-label">{t("settings.hotkey.toggleLabel")}</span>
-          <input
+        <div className="flex items-center gap-2">
+          <span className="shrink-0 text-[13px] text-foreground">{t("settings.hotkey.toggleLabel")}</span>
+          <Input
             value={hotkeyDraft}
             onChange={(event) => setHotkeyDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -112,91 +222,155 @@ export function HotkeyPage({
             spellCheck={false}
             autoComplete="off"
           />
-          <button
+          <Button
             type="button"
-            className="button primary"
+            variant="default"
+            size="sm"
             onClick={() => void applyHotkey()}
             disabled={applying || !draftState.dirty}
           >
             {applying ? t("common.applying") : t("common.apply")}
-          </button>
+          </Button>
         </div>
-        {draftState.hint ? <div className="settings-hint">{draftState.hint}</div> : null}
-        <div className="settings-row">
-          <span className="settings-label">{t("settings.hotkey.currentLabel")}</span>
-          <span className="shortcut-display">{formatShortcut(appliedHotkey, platform)}</span>
-        </div>
-      </section>
-
-      <section className="settings-section">
-        <SettingsPageHeader title={t("settings.hotkey.commandHeading")} />
-        <div className="settings-row">
-          <input
-            value={cmdIdDraft}
-            onChange={(event) => setCmdIdDraft(event.target.value)}
-            aria-label={t("settings.hotkey.commandIdAria")}
-            placeholder="app:notes"
-            spellCheck={false}
-            autoComplete="off"
-          />
-          <input
-            value={cmdShortcutDraft}
-            onChange={(event) => {
-              setCmdShortcutDraft(event.target.value);
-              setCmdError(null);
-            }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              const recorded = shortcutFromKeyEvent(event);
-              if (recorded) {
-                event.preventDefault();
-                setCmdShortcutDraft(recorded);
-                setCmdError(null);
-              }
-            }}
-            aria-label={t("settings.hotkey.recordAria")}
-            placeholder={t("settings.hotkey.recordPlaceholder")}
-            spellCheck={false}
-            autoComplete="off"
-          />
-          <button
-            type="button"
-            className="button"
-            onClick={() => void saveBinding()}
-            disabled={!cmdIdDraft.trim() || !cmdShortcutDraft.trim() || Boolean(conflict)}
-          >
-            {t("common.save")}
-          </button>
-        </div>
-        {conflict || cmdError ? (
-          <div className="settings-hint">{conflict ?? cmdError}</div>
+        {draftState.hint ? (
+          <div className="text-[12px] text-muted-foreground">{draftState.hint}</div>
         ) : null}
-      </section>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[13px] text-foreground">{t("settings.hotkey.currentLabel")}</span>
+          <Badge className="font-mono">{formatShortcut(appliedHotkey, platform)}</Badge>
+        </div>
+      </Card>
 
-      <section className="settings-section">
-        <SettingsPageHeader title={t("settings.hotkey.listHeading")} />
-        {bindings.length === 0 ? (
-          <div className="settings-empty">{t("settings.hotkey.commandHeading")}</div>
-        ) : (
-          <SettingsTable columns={columns} ariaLabel={t("settings.hotkey.listHeading")}>
-            {bindings.map((binding) => (
-              <SettingsTableRow key={binding.command_id} columns={columns}>
-                <span className="list-title">{binding.command_id}</span>
-                <span className="shortcut-display">{formatShortcut(binding.shortcut, platform)}</span>
-                <span className="list-actions">
-                  <button
-                    type="button"
-                    className="button ghost"
-                    onClick={() => void clearBinding(binding.command_id)}
-                  >
-                    {t("common.clear")}
-                  </button>
-                </span>
-              </SettingsTableRow>
-            ))}
-          </SettingsTable>
-        )}
-      </section>
-    </>
+      <Card className="space-y-4 p-3.5">
+        <SettingsPageHeader title={t("settings.hotkey.unifiedHeading")} />
+        <Input
+          value={filterQuery}
+          onChange={(event) => setFilterQuery(event.target.value)}
+          aria-label={t("settings.hotkey.searchAria")}
+          placeholder={t("settings.hotkey.searchPlaceholder")}
+          spellCheck={false}
+          autoComplete="off"
+        />
+        {GROUP_ORDER.map((groupId) => {
+          const items = filteredGroups[groupId];
+          return (
+            <section key={groupId} className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-[12px] font-medium text-muted-foreground">
+                  {groupLabel(groupId)}
+                </h3>
+                <span className="text-[11px] text-muted-foreground">{items.length}</span>
+              </div>
+              {items.length === 0 ? (
+                <div className="rounded-control border border-dashed border-border py-4 text-center text-[12px] text-muted-foreground">
+                  {t("settings.hotkey.emptyGroup")}
+                </div>
+              ) : (
+                <SettingsTable columns={columns} ariaLabel={groupLabel(groupId)}>
+                  {items.map((item) => {
+                    const isRecording = recordingId === item.commandId;
+                    const aliasValue =
+                      item.commandId in aliasDrafts
+                        ? aliasDrafts[item.commandId]
+                        : (item.alias ?? "");
+                    const rowError = rowErrors[item.commandId] ?? null;
+                    return (
+                      <div key={item.commandId}>
+                        <SettingsTableRow columns={columns}>
+                          <span className="block truncate" title={item.subtitle ?? item.commandId}>
+                            <span className="font-medium text-foreground">{item.title}</span>
+                            {item.subtitle ? (
+                              <span className="ml-2 text-[12px] text-muted-foreground">
+                                {item.subtitle}
+                              </span>
+                            ) : null}
+                          </span>
+                          <Input
+                            value={aliasValue}
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              setAliasDrafts((prev) => ({ ...prev, [item.commandId]: value }));
+                            }}
+                            onBlur={() => void commitInlineAlias(item)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                                event.preventDefault();
+                                void commitInlineAlias(item);
+                              } else if (event.key === "Escape") {
+                                setAliasDrafts((prev) => {
+                                  const copy = { ...prev };
+                                  delete copy[item.commandId];
+                                  return copy;
+                                });
+                              }
+                            }}
+                            aria-label={t("settings.hotkey.aliasAria", { name: item.title })}
+                            placeholder={t("settings.hotkey.aliasPlaceholder")}
+                            className="h-7 px-2 text-[12px]"
+                            spellCheck={false}
+                            autoComplete="off"
+                          />
+                          <span className="inline-flex items-center justify-end gap-1">
+                            <Button
+                              type="button"
+                              variant={isRecording ? "default" : "secondary"}
+                              size="xs"
+                              aria-label={t("settings.hotkey.recordAria")}
+                              onClick={() => {
+                                setRecordingId(isRecording ? null : item.commandId);
+                                setRowError(item.commandId, null);
+                              }}
+                              onKeyDown={(event) => {
+                                if (!isRecording || event.nativeEvent.isComposing) return;
+                                if (event.key === "Escape") {
+                                  event.preventDefault();
+                                  setRecordingId(null);
+                                  setRowError(item.commandId, null);
+                                  return;
+                                }
+                                if (event.key === "Backspace" || event.key === "Delete") {
+                                  event.preventDefault();
+                                  void clearInlineHotkey(item.commandId);
+                                  return;
+                                }
+                                const recorded = shortcutFromKeyEvent(event);
+                                if (recorded) {
+                                  event.preventDefault();
+                                  void saveInlineHotkey(item.commandId, recorded);
+                                }
+                              }}
+                              className="font-mono"
+                            >
+                              {isRecording
+                                ? t("settings.hotkey.recording")
+                                : item.shortcut
+                                  ? formatShortcut(item.shortcut, platform)
+                                  : t("settings.hotkey.setShortcut")}
+                            </Button>
+                            {item.shortcut ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => void clearInlineHotkey(item.commandId)}
+                              >
+                                {t("common.clear")}
+                              </Button>
+                            ) : null}
+                          </span>
+                        </SettingsTableRow>
+                        {rowError ? (
+                          <div className="px-3 pb-2 text-[12px] text-destructive">{rowError}</div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </SettingsTable>
+              )}
+            </section>
+          );
+        })}
+      </Card>
+    </div>
   );
 }

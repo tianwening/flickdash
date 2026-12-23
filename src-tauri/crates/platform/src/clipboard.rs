@@ -103,6 +103,37 @@ impl SystemClipboardBackend {
     pub const fn is_enabled(&self) -> bool {
         self.enabled
     }
+
+    /// Reads raw PNG or TIFF image bytes from the system pasteboard when present.
+    pub fn read_image(&self) -> Result<Option<Vec<u8>>, ClipboardError> {
+        if !self.enabled {
+            return Err(ClipboardError::Disabled);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeTIFF};
+            let pasteboard = NSPasteboard::generalPasteboard();
+            let png_type = unsafe { NSPasteboardTypePNG };
+            if let Some(data) = pasteboard.dataForType(png_type) {
+                let bytes = unsafe { data.as_bytes_unchecked() };
+                if bytes.len() <= 16 * 1024 * 1024 {
+                    return Ok(Some(bytes.to_vec()));
+                }
+            }
+            let tiff_type = unsafe { NSPasteboardTypeTIFF };
+            if let Some(data) = pasteboard.dataForType(tiff_type) {
+                let bytes = unsafe { data.as_bytes_unchecked() };
+                if bytes.len() <= 16 * 1024 * 1024 {
+                    return Ok(Some(bytes.to_vec()));
+                }
+            }
+            Ok(None)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err(ClipboardError::Unsupported)
+        }
+    }
 }
 
 impl Default for SystemClipboardBackend {
@@ -116,14 +147,43 @@ impl ClipboardBackend for SystemClipboardBackend {
         if !self.enabled {
             return Err(ClipboardError::Disabled);
         }
-        Err(ClipboardError::Unsupported)
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_app_kit::NSPasteboard;
+            let pasteboard = NSPasteboard::generalPasteboard();
+            let count = pasteboard.changeCount();
+            Ok(count.max(0) as u64)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err(ClipboardError::Unsupported)
+        }
     }
 
     fn read_text(&self) -> Result<Option<String>, ClipboardError> {
         if !self.enabled {
             return Err(ClipboardError::Disabled);
         }
-        Err(ClipboardError::Unsupported)
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+            let pasteboard = NSPasteboard::generalPasteboard();
+            let string_type = unsafe { NSPasteboardTypeString };
+            let value = pasteboard.stringForType(string_type).map(|s| s.to_string());
+            if let Some(ref text) = value {
+                if text.len() > MAX_CLIPBOARD_TEXT_BYTES {
+                    return Err(ClipboardError::TooLarge {
+                        size: text.len(),
+                        limit: MAX_CLIPBOARD_TEXT_BYTES,
+                    });
+                }
+            }
+            Ok(value)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err(ClipboardError::Unsupported)
+        }
     }
 
     fn write_text(&self, text: &str) -> Result<(), ClipboardError> {
@@ -136,7 +196,24 @@ impl ClipboardBackend for SystemClipboardBackend {
                 limit: MAX_CLIPBOARD_TEXT_BYTES,
             });
         }
-        Err(ClipboardError::Unsupported)
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+            use objc2_foundation::NSString;
+            let pasteboard = NSPasteboard::generalPasteboard();
+            pasteboard.clearContents();
+            let string_type = unsafe { NSPasteboardTypeString };
+            let ns_text = NSString::from_str(text);
+            if pasteboard.setString_forType(&ns_text, string_type) {
+                Ok(())
+            } else {
+                Err(ClipboardError::Backend)
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err(ClipboardError::Unsupported)
+        }
     }
 }
 

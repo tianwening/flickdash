@@ -43,12 +43,12 @@
 
 | 编号 | 状态 | 备注 |
 | --- | --- | --- |
-| P1 | 待改造（需接入系统轮询） | `tools.rs:209` 仅在 `FLICKDASH_CLIPBOARD=memory` 时启用，需接 `NSPasteboard` `changeCount` 后台轮询 |
-| P2 | 待改造（需前后端参数态） | `SearchBar.tsx` / `useLauncher.ts` 缺少 `{Query}` / `{argument}` 内联输入与 URL 编码 |
+| P1 | **已修复（待复测）** | `flickdash-platform` 接入 macOS `NSPasteboard` 读写与 `changeCount` 轮询；`tools.rs` 默认启用真实系统剪贴板并写入 SQLite `clipboard_items` 表（保留 `FLICKDASH_CLIPBOARD=memory` 给测试）；`SnippetsView` 启用剪贴板并真正写入系统剪贴板。 |
+| P2 | **已修复（待复测）** | 新增 `src/quicklink.ts`（及 `src/quicklink.test.mjs`），在 `SearchBar.tsx` / `useLauncher.ts` / `App.tsx` 支持 `{Query}` 与 `{argument}` 大小写兼容识别、搜索栏内联查询词输入与回车 `encodeURIComponent` 替换后通过 `bookmark_open` 打开；文案已同步 `zh-CN.json` / `en-US.json` |
 | P3 | **已修复（待复测）** | `src-tauri/src/bookmarks.rs` 不再静默吞掉 `PermissionDenied`，返回 `error.bookmarks.permission_denied` 并补齐中英文提示；复测需给 Ghostty 授予完全磁盘访问权限 |
 | P4 | 待改造（需接 `AXUIElement`） | `tools.rs:185` 默认仅 `FLICKDASH_WINDOW_LAYOUT=preview` 开启，需把布局命令放到根列表并接入真实窗口读写 |
 | P5 | 待改造（需原生文件框 + 报错样本） | `ImportPage.tsx` 未接入原生文件选择器（`NSOpenPanel` / `tauri-plugin-dialog`）；真实 `.rayconfig` 失败原因待补充报错截图 |
-| P6 | **已修复（待复测）** | ① `src-tauri/tauri.conf.json` 改为 `"shadow": false` 消除四角直角阴影；② 引入 `tauri-nspanel`（MIT / Apache-2.0，已登记 `docs/THIRD_PARTY.md`），在启动时把主窗口**子类化为真正的 `NSPanel`**（`NonactivatingPanel` + `canBecomeKeyWindow` + `becomesKeyOnlyIfNeeded`），呼出时走 `show_and_make_key()` 而不再 `activate_self()`，因此不再抢走前台应用的激活状态 |
+| P6 | **已修复（已通过真机复测 2026-12-23）** | **最终根因**：① `window.to_panel::<FlickdashPanel>()` 子类化后不会自动加上 `NSWindowStyleMask::NonactivatingPanel`；② `show_window()` 里仍调用了 `window.show()` 和 `window.set_focus()`，`tao` 的 `set_focus()` 在 macOS 上会主动激活整个应用，导致后方微信左上角红黄绿三点置灰。**最终方案**：① `src-tauri/tauri.conf.json` 保持 `"shadow": false` 消除四角直角阴影；② 在 `src-tauri/src/lib.rs` 的 `to_panel` 成功后显式调用 `panel.add_style_mask(StyleMask::empty().nonactivating_panel().value())`；③ 在 `show_window()` 的 macOS 分支改为直接调用 `panel.show_and_make_key()`（仅发送 `makeFirstResponder`、`orderFrontRegardless`、`makeKeyWindow`，不激活应用）。 |
 
 ## 第二轮复测新增问题（2026-12-23 上午）
 

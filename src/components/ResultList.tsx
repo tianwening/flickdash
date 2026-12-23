@@ -58,7 +58,7 @@ export function ResultList({
   }, [results, onVisible]);
 
   return (
-    <ul className={`results${stale ? " stale" : ""}`} ref={listRef}>
+    <ul className={`m-0 flex list-none flex-col gap-0.5 p-0${stale ? " opacity-60 transition-opacity" : ""}`} ref={listRef}>
       {results.map((result, index) => (
         <ResultRow
           key={result.id}

@@ -509,3 +509,32 @@ unsafe fn bitmap_size(bitmap: HBITMAP) -> Option<(u32, u32)> {
         Some((width, height))
     }
 }
+
+pub fn should_dismiss_on_blur(_own_id: &str) -> bool {
+    unsafe {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowLongW, GetWindowThreadProcessId, GWL_EXSTYLE,
+            WS_EX_TOOLWINDOW,
+        };
+
+        if (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0
+        {
+            return true;
+        }
+        let foreground = GetForegroundWindow();
+        if foreground.0.is_null() {
+            return false;
+        }
+        let mut foreground_pid = 0u32;
+        GetWindowThreadProcessId(foreground, Some(&mut foreground_pid));
+        if foreground_pid == GetCurrentProcessId() {
+            return false;
+        }
+        let ex_style = GetWindowLongW(foreground, GWL_EXSTYLE) as u32;
+        (ex_style & WS_EX_TOOLWINDOW.0) == 0
+    }
+}

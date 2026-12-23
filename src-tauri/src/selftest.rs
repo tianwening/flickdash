@@ -148,13 +148,14 @@ fn execute(app: &AppHandle) -> Result<String, String> {
             "字{cursor}{date}".into(),
         )?;
         let expanded = tools::snippet_expand(
+            app.clone(),
             app.state(),
             keyword.into(),
             "2026-12-21".into(),
             String::new(),
             true,
         )?;
-        let clips = tools::clip_history(app.state(), app.state::<Tools>(), ClipAction::Capture)?;
+        let clips = tools::clip_history(app.clone(), app.state(), app.state::<Tools>(), ClipAction::Capture)?;
         if expanded.cursor != Some(1)
             || clips.first().and_then(|entry| entry.text.as_deref()) != Some("字2026-12-21")
         {
@@ -165,7 +166,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
             .find(|row| row.keyword == keyword)
             .ok_or("missing snippet")?;
         tools::snippet_remove(app.state(), row.id)?;
-        tools::clip_history(app.state(), app.state(), ClipAction::Clear)?;
+        tools::clip_history(app.clone(), app.state(), app.state(), ClipAction::Clear)?;
         report.push("snippet expansion, cursor and memory history verified".into());
         // The list holds every fixture extension the run needs. The first
         // one is the sample plugin; the others exist to cover the behaviour
@@ -253,7 +254,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         }
         drop(index);
         let tools = app.state::<Tools>();
-        let clips = tools::clip_history(app.state(), app.state::<Tools>(), ClipAction::List)?;
+        let clips = tools::clip_history(app.clone(), app.state(), app.state::<Tools>(), ClipAction::List)?;
         let status = tools::tools_status(app.state(), app.state::<Tools>());
         let sensitivity = *state
             .sensitivity

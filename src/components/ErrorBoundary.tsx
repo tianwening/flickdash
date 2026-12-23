@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
 import { t } from "../i18n";
+import { Button } from "./ui/button";
 
 export type ErrorBoundaryScope = "root" | "view" | "settings";
 
@@ -69,9 +70,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       <div className="empty" role="alert">
         <div className="empty-title">{t(titleKey)}</div>
         <div className="empty-hint">{t(hintKey)}</div>
-        <button type="button" className="button" onClick={this.handleReset}>
+        <Button type="button" variant="secondary" size="sm" onClick={this.handleReset}>
           {t(actionKey)}
-        </button>
+        </Button>
       </div>
     );
   }

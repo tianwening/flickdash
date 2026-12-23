@@ -47,7 +47,7 @@ tauri_panel! {
         config: {
             can_become_key_window: true,
             is_floating_panel: true,
-            becomes_key_only_if_needed: true
+            becomes_key_only_if_needed: false
         }
     })
 }
@@ -97,37 +97,38 @@ pub fn show_window(app: &AppHandle) {
                 }
             }
         }
-        // Show first, then activate: an application that is activated while
-        // its panel is still hidden has no window on screen to switch to, so
-        // the panel can stay in the Space of a display the user is not
-        // looking at. With the window already shown the activation brings
-        // its Space forward.
-        let _ = window.show();
-        if std::env::var_os("FLICKDASH_WINDOW_BUILTIN").is_some() {
-            if let Err(error) = flickdash_platform::activate_self() {
-                eprintln!("flickdash: could not activate application: {error}");
-            }
-        }
         #[cfg(target_os = "macos")]
         {
-            // A real `NSPanel` takes the keyboard without activating the
-            // application, so the app behind keeps its focus ring.
-            // `set_focus` makes the web view the first responder, which is
-            // what the search field needs. On a `NonactivatingPanel` this
-            // does not activate the application.
-            let _ = window.set_focus();
-            if std::env::var_os("FLICKDASH_DEBUG").is_some() {
-                if let Ok(panel) = app.get_webview_panel("main") {
+            if let Ok(panel) = app.get_webview_panel("main") {
+                panel.show_and_make_key();
+                let _ = window.set_focus();
+                // The web view is the only view that can take the keyboard,
+                // and it has to become the first responder *after* the panel
+                // is key. `tao`'s `set_focus` only makes the window key, and
+                // `tauri-nspanel` asks the content view, which is the wry
+                // parent rather than the web view itself. Without this the
+                // panel is visible but deaf from the second show on.
+                focus_webview_with_retry(app);
+                if std::env::var_os("FLICKDASH_DEBUG").is_some() {
                     eprintln!(
                         "flickdash: debug panel key={} visible={}",
                         panel.as_panel().isKeyWindow(),
                         panel.is_visible()
                     );
                 }
+            } else {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            if std::env::var_os("FLICKDASH_WINDOW_BUILTIN").is_some() {
+                if let Err(error) = flickdash_platform::activate_self() {
+                    eprintln!("flickdash: could not activate application: {error}");
+                }
             }
         }
         #[cfg(not(target_os = "macos"))]
         {
+            let _ = window.show();
             let _ = window.set_focus();
         }
         if let Ok(mut guard) = state.focus_wait_started_at.lock() {
@@ -141,6 +142,57 @@ pub fn show_window(app: &AppHandle) {
     if let Ok(mut guard) = state.emitted_at.lock() {
         *guard = Some(Instant::now());
     };
+}
+
+/// Hands the keyboard to the web view of the launcher panel.
+///
+/// The wry web view becomes the first responder exactly once, while the
+/// window is created. Every later show has to do it again, otherwise the
+/// panel is visible but no key ever reaches the search field.
+#[cfg(target_os = "macos")]
+fn focus_webview_first_responder(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = window.with_webview(|webview| {
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        use objc2_app_kit::{NSResponder, NSWindow};
+        unsafe {
+            let responder: &NSResponder = &*(webview.inner() as *const NSResponder);
+            let ns_window: &NSWindow = &*(webview.ns_window() as *const NSWindow);
+            let accepted = ns_window.makeFirstResponder(Some(responder));
+            if std::env::var_os("FLICKDASH_DEBUG").is_some() {
+                let current = ns_window.firstResponder().map(|first| {
+                    let any: &AnyObject = &*(Retained::as_ptr(&first) as *const AnyObject);
+                    String::from_utf8_lossy(any.class().name().to_bytes()).into_owned()
+                });
+                eprintln!(
+                    "flickdash: webview first responder accepted={accepted} current={current:?}"
+                );
+            }
+        }
+    });
+}
+
+/// Hands the keyboard to the web view and keeps asking for it.
+///
+/// Activating the application is asynchronous, and the activation can take
+/// the first responder back from the web view. The last attempt therefore
+/// has to happen after the activation has settled.
+#[cfg(target_os = "macos")]
+fn focus_webview_with_retry(app: &AppHandle) {
+    focus_webview_first_responder(app);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        for delay in [40u64, 120, 300] {
+            std::thread::sleep(Duration::from_millis(delay));
+            let retry = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                focus_webview_first_responder(&retry);
+            });
+        }
+    });
 }
 
 pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
@@ -163,6 +215,15 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
     if stop_session {
         plugin::stop_active_session(app);
     }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(panel) = app.get_webview_panel("main") {
+            panel.hide();
+        } else if let Some(window) = app.get_webview_window("main") {
+            let _ = window.hide();
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
@@ -188,11 +249,36 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
 }
 
 fn toggle_window(app: &AppHandle) {
-    let visible = app
-        .get_webview_window("main")
+    #[cfg(target_os = "macos")]
+    let (visible, focused) = if let Ok(panel) = app.get_webview_panel("main") {
+        (panel.is_visible(), panel.as_panel().isKeyWindow())
+    } else {
+        let window = app.get_webview_window("main");
+        (
+            window
+                .as_ref()
+                .and_then(|window| window.is_visible().ok())
+                .unwrap_or(false),
+            window
+                .as_ref()
+                .and_then(|window| window.is_focused().ok())
+                .unwrap_or(false),
+        )
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (visible, focused) = {
+    let window = app.get_webview_window("main");
+    let visible = window
+        .as_ref()
         .and_then(|window| window.is_visible().ok())
         .unwrap_or(false);
-    if visible {
+    let focused = window
+        .as_ref()
+        .and_then(|window| window.is_focused().ok())
+        .unwrap_or(false);
+        (visible, focused)
+    };
+    if visible && focused {
         hide_window(app, true, true);
     } else {
         show_window(app);
@@ -465,6 +551,11 @@ pub fn run() {
                     };
                     match window.to_panel::<FlickdashPanel>() {
                         Ok(panel) => {
+                            let _ = panel.add_style_mask(
+                                tauri_nspanel::StyleMask::empty()
+                                    .nonactivating_panel()
+                                    .value(),
+                            );
                             panel.set_hides_on_deactivate(false);
                             panel.set_level(i64::from(tauri_nspanel::PanelLevel::Floating));
                         }
@@ -475,7 +566,11 @@ pub fn run() {
                 });
             }
             let state = AppState::initialize(&handle)?;
-            app.manage(tools::Tools::from_env());
+            let tools_state = tools::Tools::from_env();
+            if let Ok(store) = state.store.lock() {
+                tools_state.load_persisted_roots(&store);
+            }
+            app.manage(tools_state);
             app.manage(state);
             // The reports of an import live for the session only: an import is
             // one run, and a report that described it is not user data worth
@@ -486,6 +581,9 @@ pub fn run() {
             let selftest_enabled = std::env::var_os("FLICKDASH_SELFTEST").is_some();
             if !selftest_enabled && !builtin_preview() {
                 install_hotkey(&handle);
+                if !handle.state::<AppState>().simulated_clipboard {
+                    tools::start_clipboard_watcher(handle.clone());
+                }
             }
             // The material is applied once at startup, so the first reveal
             // already shows the right surface.
@@ -554,8 +652,12 @@ pub fn run() {
             tools::file_roots_add_canonical,
             tools::file_roots_list,
             tools::file_roots_remove,
+            tools::file_roots_pick,
+            tools::file_open,
+            tools::file_reveal,
             tools::file_apply_changes_simulated,
             import::raycast_import_preview,
+            import::raycast_import_pick_file,
             import::raycast_import_commit,
             import::raycast_import_report,
             commands::activate,
@@ -590,6 +692,8 @@ pub fn run() {
             commands::panel_material_set,
             commands::panel_material_apply,
             commands::set_keep_alive,
+            commands::window_layout_commands,
+            commands::window_layout_apply,
         ])
         .on_window_event(|window, event| {
             let app = window.app_handle();
@@ -628,8 +732,13 @@ pub fn run() {
                         .map(|shown_at| shown_at.elapsed() < BLUR_GRACE)
                         .unwrap_or(false);
                     if !recently_shown {
-                        eprintln!("flickdash: window lost focus, hiding");
-                        hide_window(app, true, true);
+                        let own_id = state::own_identifier(app);
+                        if flickdash_platform::should_dismiss_on_blur(&own_id) {
+                            eprintln!("flickdash: window lost focus, hiding");
+                            hide_window(app, true, true);
+                        } else {
+                            eprintln!("flickdash: window lost focus, staying (transient blur)");
+                        }
                     }
                 }
                 WindowEvent::CloseRequested { api, .. } => {

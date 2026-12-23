@@ -8,6 +8,7 @@ pub mod locale;
 mod lnk;
 mod paths;
 mod png;
+pub mod system;
 pub mod window_ops;
 
 #[cfg(target_os = "macos")]
@@ -117,6 +118,14 @@ pub fn activate_application(id: &str) -> Result<(), PlatformError> {
 /// lets the window lose focus immediately after it appears.
 pub fn activate_self() -> Result<(), PlatformError> {
     imp::activate_self()
+}
+
+/// Returns true when a focus-loss event should dismiss the launcher panel.
+/// On macOS, transient focus losses (such as screenshot overlays) keep the
+/// panel visible; only an outside mouse click or switching to another regular
+/// application dismisses it.
+pub fn should_dismiss_on_blur(own_id: &str) -> bool {
+    imp::should_dismiss_on_blur(own_id)
 }
 
 

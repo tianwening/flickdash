@@ -7,6 +7,10 @@ export interface SettingsColumn {
   label: string;
   /** How much of the row the column takes. */
   grow?: number;
+  /** Optional fixed width (e.g. px number or CSS width string) for non-growing columns. */
+  width?: number | string;
+  /** Prevent content truncation (useful for action buttons or inline inputs). */
+  noTruncate?: boolean;
 }
 
 interface SettingsTableProps {
@@ -23,20 +27,33 @@ interface SettingsTableProps {
  */
 export function SettingsTable({ columns, children, ariaLabel }: SettingsTableProps) {
   return (
-    <div className="settings-table" role="table" aria-label={ariaLabel}>
-      <div className="settings-table-head" role="row">
+    <div
+      className="overflow-hidden rounded-control border border-border bg-background/70"
+      role="table"
+      aria-label={ariaLabel}
+    >
+      <div
+        className="flex items-center gap-3 border-b border-border bg-sunken/70 px-3 py-1.5 text-[11px] font-medium text-muted-foreground"
+        role="row"
+      >
         {columns.map((column) => (
           <span
             key={column.id}
-            className="settings-table-head-cell"
+            className={column.grow ? "min-w-0" : "shrink-0 whitespace-nowrap"}
             role="columnheader"
-            style={column.grow ? { flexGrow: column.grow } : undefined}
+            style={
+              column.grow
+                ? { flexGrow: column.grow, flexBasis: 0 }
+                : column.width !== undefined
+                  ? { width: column.width, flexShrink: 0 }
+                  : undefined
+            }
           >
             {column.label}
           </span>
         ))}
       </div>
-      <div className="settings-table-body" role="rowgroup">
+      <div className="divide-y divide-border" role="rowgroup">
         {children}
       </div>
     </div>
@@ -55,13 +72,30 @@ interface SettingsTableRowProps {
  */
 export function SettingsTableRow({ columns, children }: SettingsTableRowProps) {
   return (
-    <div className="settings-table-row" role="row">
+    <div
+      className="flex items-center gap-3 px-3 py-2 text-[13px] transition-colors hover:bg-elevated/60"
+      role="row"
+    >
       {columns.map((column, index) => (
         <span
           key={column.id}
-          className="settings-table-cell"
+          className={
+            column.grow
+              ? column.noTruncate
+                ? "min-w-0"
+                : "min-w-0 truncate"
+              : column.noTruncate
+                ? "shrink-0 whitespace-nowrap"
+                : "shrink-0"
+          }
           role="cell"
-          style={column.grow ? { flexGrow: column.grow } : undefined}
+          style={
+            column.grow
+              ? { flexGrow: column.grow, flexBasis: 0 }
+              : column.width !== undefined
+                ? { width: column.width, flexShrink: 0 }
+                : undefined
+          }
         >
           {children[index]}
         </span>

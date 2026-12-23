@@ -4,6 +4,99 @@
 
 ## 迭代记录
 
+### 2026-12-23 第十四批 · 唤醒后「第 2 次起键盘失灵」根因定位与修复
+
+本轮只改 macOS 面板的键盘交接，未新增第三方依赖，未提交、未推送。
+
+- **根因（读 wry / tao / tauri-nspanel 源码确认，非猜测）**
+  - wry 的 macOS 实现只**在窗口创建时**调用一次 `makeFirstResponder(WKWebView)`（条件 `visible && focused`），这正是**第 1 次**呼出能用的唯一原因。
+  - 面板隐藏后 `WKWebView` 交出第一响应者，之后**没有任何代码再设回去**：`tao` 的 `set_focus()` 只做 `makeKeyAndOrderFront` + `activateIgnoringOtherApps`（无 `makeFirstResponder`）；`tauri-nspanel` 的 `show_and_make_key()` 传的是 contentView（wry 父容器，非 `WKWebView`）且在 `makeKeyWindow` **之前**调用，顺序颠倒必然失败。
+  - 现场日志佐证：`show 1` 为 `ready in 211.4 ms`，`show 2/3/5` 均为 `input did not become ready`，同时 `debug panel key=true visible=true`。
+- **修复**（`src-tauri/src/lib.rs`）
+  - 新增 `focus_webview_first_responder()`：经 Tauri 官方 `with_webview` 取真正的 `WKWebView` 与其 `NSWindow`，在面板成为 key 之后调用 `makeFirstResponder`。
+  - 新增 `focus_webview_with_retry()`：立即尝试一次，并在 40 / 120 / 300 ms 后重试，覆盖 `activateIgnoringOtherApps` 异步完成可能抢回第一响应者的竞态。
+  - 调试日志新增 `webview first responder accepted=… current=…`，可直接确认当前第一响应者。
+- **风险控制**
+  - 纯增量改动：不触碰 show / hide / blur / keep-alive 逻辑，不改动 `NSPanel` 的 nonactivating 语义、窗口层级与样式；`makeFirstResponder` 失败时行为与修复前完全一致。
+  - 与前端配合：`src/hooks/useLauncher.ts` 已有 0 / 16 / 40 ms 三次 `input.focus()`，`src/ready.ts` 探针预算 12 帧（约 200 ms）可覆盖原生最坏落位。
+- **已通过**
+  - `cargo clippy --workspace --all-targets --offline --manifest-path src-tauri/Cargo.toml -- -D warnings`：零警告。
+  - `cargo test --workspace --offline --manifest-path src-tauri/Cargo.toml -- --test-threads=1`：**608 passed, 0 failed**。
+- **待验**
+  - macOS 真机：连续第 2、3 次呼出面板是否可正常输入、点击与方向键操作；`/tmp/flickdash-debug.log` 中 `webview first responder accepted=true current="WKWebView"` 是否稳定出现。
+  - Windows 端不受本改动影响。
+
+### 2026-12-23 第十三批 · 文件搜索真机链路持久化、常用系统命令（`system.*`）、窗口门控与 `⌘K` 文件动作面板
+
+并发完成 3 个模块并统一收口 i18n 与全量验证。未提交、未推送、未建远端。
+
+- **文件搜索真机链路（持久化 + 目录变更刷新 + 选择/打开/定位）**
+  - `src-tauri/src/tools.rs` / `src-tauri/src/lib.rs`：新增 `file_roots_pick`（`rfd`）、`file_open` / `file_reveal`（`tauri-plugin-opener`，经 `AuthorizedRoots::validate` 防逃逸校验）；授权目录持久化到 SQLite（`file.authorized_roots`），启动时自动恢复并重建索引；`file_search` 前比对根目录 `mtime` 快照按需重建索引。
+  - `src/ipc.ts` / `src/components/settings/PrivacyAndFilesPage.tsx` / `src/App.tsx`：接入 `fileRootsPick`、`fileOpen`、`fileReveal`、`windowLayoutCommands`、`windowLayoutApply`；设置页新增「选择文件夹…」按钮；文件搜索回车打开失败时回退到在访达/资源管理器中定位；为文件搜索接入 `⌘K` / `Ctrl+K` `ActionPanel`（打开、显示、复制绝对路径）。
+- **常用系统命令（`system.*`）**
+  - `src-tauri/crates/platform/src/system.rs`（及 `lib.rs`）：新增 `SystemAction` 与双端条件编译执行（macOS 支持 `pmset` 锁屏/睡眠与 `osascript` 切换外观/清空废纸篓；Windows 支持 `LockWorkStation` 与 `SetSuspendState`，其余暂返 `Unsupported`）。
+  - `src-tauri/src/state.rs` / `src-tauri/src/commands.rs`：注册并分派 `system.lock-screen`、`system.sleep`、`system.toggle-appearance`、`system.empty-trash`。
+- **窗口管理权限校验与门控**
+  - `src-tauri/crates/platform/src/window_ops.rs`：新增 `FLICKDASH_ENABLE_WINDOW_OPS` 门控与 `WindowOpError::PermissionDenied`；macOS 接通 `AXIsProcessTrusted()` 权限校验。
+  - `src-tauri/src/window_bridge.rs` / `src-tauri/src/commands.rs`：映射 `error.window.permission_denied`，`window_layout_apply` 接入环境变量门控。
+- **i18n 收口**
+  - `src/locales/zh-CN.json` 与 `src/locales/en-US.json` 补齐 `settings.privacy.pickFolder`、`files.action.copyPath`、`files.action.pathCopied`、`builtin.system.*` 与 `error.system.*`。
+- **已通过**
+  - `cargo test --workspace --offline --manifest-path src-tauri/Cargo.toml -- --test-threads=1`：**608 passed, 0 failed**（`flickdash` 85、`flickdash-core` 419、`fuzz_and_chaos` 6、`flickdash-platform` 98）。
+  - `cargo clippy --workspace --all-targets --offline --manifest-path src-tauri/Cargo.toml -- -D warnings`：零警告。
+  - `npm run typecheck`、`npm run build`（`dist/assets/index-CfZ_AjBe.js` 560.41 kB / gzip 166.99 kB）。
+  - `npm run check:i18n`：OK（2 locales, 792 keys aligned, 197 backend keys, 14 runtime keys resolved）。
+  - `npm run check:ipc`：OK（73 invoked / 73 registered，零警告）。
+- **待验**
+  - macOS 真机：文件搜索授权目录重启持久化与增删文件自动刷新、`⌘K` 动作面板（打开/显示/复制路径）、4 个 `system.*` 命令实际执行、窗口辅助功能权限校验。
+  - Windows 真机：对应系统命令与窗口管理实机验收。
+
+### 2026-12-23 第十二批 · 统一行内 Alias/Hotkey、`window_bridge` 接线与文件搜索核查
+
+并行完成三个模块并在主 Agent 统一收口 i18n 与全量验证。未提交、未推送、未建远端。
+
+- **统一命令 / 应用 / 快捷链接行内 Alias + Hotkey 设置页（子 Agent 1）**
+  - `src/components/settings/SettingsTable.tsx`：增长列补充 `flexBasis: 0`，新增 `width` / `noTruncate`，非增长列使用 `shrink-0` 防止被长内容挤压裁切。
+  - `src/components/settings/LinksPage.tsx`：`actions` 列固定 `width: 112` 与 `noTruncate: true`，避免右侧「删除」按钮被裁切，并为截断内容补充 `title` 提示。
+  - `src/commandHotkeys.ts`：新增 `buildUnifiedCommandGroups` / `filterUnifiedCommands` / `classifyCommandGroup`，将 `search("")`、`linkList()`、`aliasList()`、`commandHotkeysList()` 合并分组为 `commands`、`applications`、`quicklinks`。
+  - `src/components/settings/HotkeyPage.tsx`：保留全局热键卡片，下方改为统一分组表，支持关键词筛选、行内 Alias 编辑/保存/清空、行内点击录制 Hotkey、实时冲突检测、Esc 取消与清空。
+  - `src/commandHotkeys.test.mjs`：补充统一分组与筛选单测（5/5 通过）。
+- **`window_bridge` 窗口管理命令接入统一命令入口（子 Agent 2）**
+  - `src-tauri/src/window_bridge.rs`：新增稳定错误码与 `map_window_op_error`、`command_i18n_keys`、`window_layout_builtin_commands`、`clamp_min_size`、`plan_layout_command`，补充单测（6/6 通过）。
+  - `src-tauri/src/state.rs`：`builtin_commands()` 合入 18 个 `window.*` 命令，可直接搜索并绑定 Alias / Hotkey。
+  - `src-tauri/src/commands.rs` / `src-tauri/src/lib.rs`：`activate()` 分派 `window.*` 并发射 `launcher://window-command`；注册 `window_layout_commands` 与 `window_layout_apply`（默认 `dry_run = false` 走门控）。
+- **文件搜索现状核查（子 Agent 3）**
+  - 前端 `node --test src/fileSearch.test.mjs src/privacyAndFiles.test.mjs`（27/27）与 Rust `flickdash-core --lib files`（29/29）在合成数据下全部通过；文案已全部走 i18n。
+  - 明确缺口：`PrivacyAndFilesPage` 尚无原生目录选择器、`App.tsx` 的 `onRun` 目前仅预览、`tools.rs` 尚无打开文件 / 在访达或资源管理器定位命令、`tools::file_search` 仍只搜注入清单 `FLICKDASH_FILE_LISTINGS`。
+- **i18n 收口（主 Agent）**
+  - `src/locales/zh-CN.json` 与 `src/locales/en-US.json` 补齐 `error.import.failed`、`error.import.unrecognized_shape`、8 个 `error.window.*` 错误码及 5 个 `files.*` 预留键。
+- **已通过**
+  - `cargo test --workspace --offline --manifest-path src-tauri/Cargo.toml -- --test-threads=1`：**606 passed, 0 failed**（`flickdash` 85、`flickdash-core` 419、`fuzz_and_chaos` 6、`flickdash-platform` 96）。
+  - `cargo clippy --workspace --all-targets --offline --manifest-path src-tauri/Cargo.toml -- -D warnings`：零警告。
+  - `npm run typecheck`、`npm run build`（`dist/assets/index-DOacDI0v.js` 557.57 kB / gzip 166.29 kB）。
+  - `npm run check:i18n`：OK（2 locales, 778 keys aligned, 186 backend keys, 14 runtime keys resolved）。
+  - `npm run check:ipc`：68 invoked / 70 registered（仅新增的 `window_layout_commands` / `window_layout_apply` 尚未被前端直接调用，无错误）。
+- **待验**
+  - macOS / Windows 真机下统一 Alias + Hotkey 录制、冲突恢复与 `LinksPage` 宽窄窗口展示。
+  - 窗口管理实机移动（macOS Accessibility / Windows `SetWindowPos`）默认门控关闭，待接入权限弹窗与真机联调。
+  - 文件搜索真实目录授权、原生目录选择器、打开/定位命令与增量索引实测。
+
+### 2026-12-23 第十一批 · 弹窗失焦隐藏策略（双端一致规则 + 截屏不消失）
+
+明确 **macOS 与 Windows 交互一致性约定**：凡双端能保持一致的交互体验（尤其是面板唤醒、失焦隐藏、截屏/覆盖层保活），必须按同一规则对齐。
+
+- **统一规则**：
+  - 主面板与设置页在用户**点击面板外部**或**切换到其他常规应用**时自动隐藏；
+  - 按全局热键时，仅当窗口**可见且聚焦**才隐藏，后台失焦态按热键会唤回前台并聚焦；
+  - 截屏工具、系统覆盖层等临时抢走键盘焦点（未点击外部、未切换到常规应用）时，面板保持显示。
+- **已实现**：
+  - `src/keepAlive.ts` / `src/keepAlive.test.mjs`：`shouldKeepAlive` 统一返回 `false`，主面板与设置页失焦均按上述规则处理（单测 5/5 通过）。
+  - `src-tauri/src/lib.rs`：`toggle_window` 改为 `visible && focused` 才隐藏，修复设置页在后台时热键唤不醒的问题；`WindowEvent::Focused(false)` 接入 `flickdash_platform::should_dismiss_on_blur(&own_id)`。
+  - `src-tauri/crates/platform/src/macos.rs`（及 `Cargo.toml` 启用 `NSEvent`）：通过 `NSEvent::pressedMouseButtons()` 与 `NSWorkspace::frontmostApplication().activationPolicy()` 判断是否真正点击外部或切换到 `Regular` 应用，否则视为临时失焦保活。
+  - `src-tauri/crates/platform/src/windows.rs`（及 `Cargo.toml` 启用 `Win32_UI_Input_KeyboardAndMouse`）：同步实现 `should_dismiss_on_blur`，通过 `GetAsyncKeyState(VK_LBUTTON/VK_RBUTTON)`、`GetForegroundWindow` 进程 ID 与 `WS_EX_TOOLWINDOW` 扩展样式对齐 macOS 的「点击外部/切换常规应用才隐藏，覆盖层临时失焦保活」规则。
+- **验证**：`node --test src/keepAlive.test.mjs` 5/5 通过；`cargo check --manifest-path src-tauri/Cargo.toml` 通过。
+- **待验**：macOS 真机下第三方截屏工具（微信/Snipaste/Shottr 等）与点击外部/切应用的实测；Windows 真机验收（Snipping Tool `Win+Shift+S`、PixPin、Snipaste 等，本机未装 Windows 交叉工具链，未在 Windows 目标下编译运行）。
+
 ### 2026-12-23 第十批 · macOS 真机问题收口（真 NSPanel / 书签搜索与样式 / 设置页键盘 / 错误边界）
 
 依据 `docs/REAL_MACHINE_ISSUES.md` 中记录的 macOS 开发版真机实测问题逐项修复。全部使用合成数据与本机只读验证，未推送、未建远端。

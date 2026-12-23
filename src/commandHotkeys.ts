@@ -1,9 +1,112 @@
 import { t } from "./i18n.ts";
+import type { AliasView, CommandKind, LinkView, SearchResult } from "./types.ts";
 export interface CommandHotkeyBinding {
   command_id: string;
   shortcut: string;
   enabled: boolean;
   updated_at: number;
+}
+
+export type HotkeyGroupId = "commands" | "applications" | "quicklinks";
+
+export interface UnifiedCommandItem {
+  commandId: string;
+  title: string;
+  subtitle: string | null;
+  group: HotkeyGroupId;
+  alias: string | null;
+  shortcut: string | null;
+}
+
+export function classifyCommandGroup(kind: CommandKind | string, commandId: string): HotkeyGroupId {
+  if (kind === "app" || commandId.startsWith("app:")) return "applications";
+  if (kind === "link" || commandId.startsWith("link:")) return "quicklinks";
+  return "commands";
+}
+
+export function buildUnifiedCommandGroups(
+  items: SearchResult[],
+  links: LinkView[],
+  aliases: AliasView[],
+  bindings: CommandHotkeyBinding[],
+): Record<HotkeyGroupId, UnifiedCommandItem[]> {
+  const aliasByCommand = new Map<string, string>();
+  for (const entry of aliases) {
+    if (!entry.missing && !aliasByCommand.has(entry.commandId)) {
+      aliasByCommand.set(entry.commandId, entry.alias);
+    }
+  }
+
+  const shortcutByCommand = new Map<string, string>();
+  for (const binding of bindings) {
+    if (binding.enabled) {
+      shortcutByCommand.set(binding.command_id, binding.shortcut);
+    }
+  }
+
+  const byId = new Map<string, UnifiedCommandItem>();
+
+  for (const item of items) {
+    if (item.kind === "calculator") continue;
+    if (byId.has(item.id)) continue;
+    byId.set(item.id, {
+      commandId: item.id,
+      title: item.title,
+      subtitle: item.subtitle,
+      group: classifyCommandGroup(item.kind, item.id),
+      alias: aliasByCommand.get(item.id) ?? null,
+      shortcut: shortcutByCommand.get(item.id) ?? null,
+    });
+  }
+
+  for (const link of links) {
+    const commandId = link.id.startsWith("link:") ? link.id : `link:${link.id}`;
+    if (byId.has(commandId)) continue;
+    byId.set(commandId, {
+      commandId,
+      title: link.title,
+      subtitle: link.target,
+      group: "quicklinks",
+      alias: aliasByCommand.get(commandId) ?? null,
+      shortcut: shortcutByCommand.get(commandId) ?? null,
+    });
+  }
+
+  for (const binding of bindings) {
+    if (byId.has(binding.command_id)) continue;
+    byId.set(binding.command_id, {
+      commandId: binding.command_id,
+      title: binding.command_id,
+      subtitle: null,
+      group: classifyCommandGroup("", binding.command_id),
+      alias: aliasByCommand.get(binding.command_id) ?? null,
+      shortcut: binding.enabled ? binding.shortcut : null,
+    });
+  }
+
+  const groups: Record<HotkeyGroupId, UnifiedCommandItem[]> = {
+    commands: [],
+    applications: [],
+    quicklinks: [],
+  };
+  for (const item of byId.values()) {
+    groups[item.group].push(item);
+  }
+  return groups;
+}
+
+export function filterUnifiedCommands(
+  items: UnifiedCommandItem[],
+  query: string,
+): UnifiedCommandItem[] {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return items;
+  return items.filter((item) => {
+    const haystack = [item.title, item.subtitle ?? "", item.commandId, item.alias ?? ""]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(trimmed);
+  });
 }
 
 const MODIFIER_MAP: Record<string, "cmd" | "ctrl" | "alt" | "shift"> = {

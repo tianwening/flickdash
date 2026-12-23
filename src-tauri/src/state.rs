@@ -39,7 +39,7 @@ pub fn own_identifier(app: &AppHandle) -> String {
 /// Built-in commands always present in the index so they can be reached by
 /// typing instead of only through the settings view.
 pub fn builtin_commands() -> Vec<Command> {
-    vec![
+    let mut commands = vec![
         Command::builtin(
             "settings",
             "builtin.settings.title",
@@ -170,7 +170,60 @@ pub fn builtin_commands() -> Vec<Command> {
                 "扩展商店".to_string(),
             ],
         ),
-    ]
+        Command::builtin(
+            "system.lock-screen",
+            "builtin.system.lock-screen.title",
+            Some("builtin.system.lock-screen.description".to_string()),
+            vec![
+                "lock".to_string(),
+                "lock screen".to_string(),
+                "system".to_string(),
+                "锁屏".to_string(),
+                "锁定屏幕".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "system.sleep",
+            "builtin.system.sleep.title",
+            Some("builtin.system.sleep.description".to_string()),
+            vec![
+                "sleep".to_string(),
+                "system".to_string(),
+                "睡眠".to_string(),
+                "休眠".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "system.toggle-appearance",
+            "builtin.system.toggle-appearance.title",
+            Some("builtin.system.toggle-appearance.description".to_string()),
+            vec![
+                "appearance".to_string(),
+                "theme".to_string(),
+                "dark mode".to_string(),
+                "light mode".to_string(),
+                "外观".to_string(),
+                "深色".to_string(),
+                "浅色".to_string(),
+                "切换外观".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "system.empty-trash",
+            "builtin.system.empty-trash.title",
+            Some("builtin.system.empty-trash.description".to_string()),
+            vec![
+                "trash".to_string(),
+                "empty trash".to_string(),
+                "bin".to_string(),
+                "废纸篓".to_string(),
+                "回收站".to_string(),
+                "清空废纸篓".to_string(),
+            ],
+        ),
+    ];
+    commands.extend(crate::window_bridge::window_layout_builtin_commands());
+    commands
 }
 
 pub struct IndexedHost {

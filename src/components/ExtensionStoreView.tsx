@@ -193,7 +193,7 @@ export function ExtensionStoreView({
 
   return (
     <section
-      className={embedded ? "store-shell store-embedded" : "settings-section"}
+      className={embedded ? "store-shell store-embedded" : "rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm"}
       aria-label={t("store.aria")}
       onKeyDown={handleKeyDown}
     >
@@ -226,7 +226,7 @@ export function ExtensionStoreView({
       </header>
 
       {!embedded && (
-        <div className="settings-row">
+        <div className="flex items-center gap-2 py-1.5">
           <input
             aria-label={t("store.indexUrlAria")}
             value={registryUrl}
@@ -249,13 +249,13 @@ export function ExtensionStoreView({
       )}
 
       {!embedded && config && (
-        <p className="settings-hint">
+        <p className="text-[12px] text-muted-foreground">
           {t("store.allowlist", { hosts: config.allowedHosts.join(" / ") })}
         </p>
       )}
 
       {!embedded && (
-        <div className="settings-row">
+        <div className="flex items-center gap-2 py-1.5">
           <textarea
             aria-label={t("store.indexJsonAria")}
             rows={2}
@@ -267,16 +267,16 @@ export function ExtensionStoreView({
       )}
 
       {error && (
-        <p className="settings-error" role="alert">
+        <p className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
           {error}
         </p>
       )}
 
       <div className="store-list" onScroll={handleScroll} role="listbox" aria-label={t("store.listAria")}>
-        {busy && visibleItems.length === 0 && <p className="settings-hint">{t("store.loading")}</p>}
+        {busy && visibleItems.length === 0 && <p className="text-[12px] text-muted-foreground">{t("store.loading")}</p>}
 
         {!busy && visibleItems.length === 0 && (
-          <p className="settings-hint">{t("store.empty")}</p>
+          <p className="text-[12px] text-muted-foreground">{t("store.empty")}</p>
         )}
 
         {visibleItems.map((entry, idx) => {
@@ -314,7 +314,7 @@ export function ExtensionStoreView({
         })}
 
         {visibleCount < items.length && (
-          <p className="settings-hint store-more">
+          <p className="store-more text-[12px] text-muted-foreground">
             {t("store.loadMore", { visible: visibleCount, total: items.length })}
           </p>
         )}

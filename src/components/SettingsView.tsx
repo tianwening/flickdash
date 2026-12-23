@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
 
 import {
   aliasApply,
@@ -738,19 +740,19 @@ export default function SettingsView({
   // happened.
   useEffect(() => {
     const nav = document.querySelector<HTMLElement>(
-      `.settings-nav .nav-item[data-section="${section}"]`,
+      `[data-section="${section}"]`,
     );
     nav?.scrollIntoView({ block: "nearest" });
   }, [section]);
 
   return (
-    <div className="settings">
-      <aside className="settings-nav">
-        <div className="settings-nav-search">
-          <input
+    <div className="grid h-full min-h-0 flex-1 grid-cols-[204px_1fr]">
+      <aside className="flex min-h-0 flex-col gap-2 border-r border-border bg-sunken px-2 pt-3 pb-2">
+        <div className="px-0.5">
+          <Input
             ref={navSearchRef}
             type="search"
-            className="nav-search-input"
+            className="h-7 bg-background text-[12px]"
             value={navQuery}
             onChange={(event) => setNavQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -779,29 +781,37 @@ export default function SettingsView({
             aria-label={t("settings.search.ariaLabel")}
           />
         </div>
-        <nav className="settings-nav-list" aria-label={t("settings.nav.ariaLabel")}>
+        <nav className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pt-0.5" aria-label={t("settings.nav.ariaLabel")}>
           {visibleSections.length === 0 ? (
-            <div className="settings-nav-empty">{t("settings.nav.empty")}</div>
+            <div className="px-2 py-3 text-center text-[12px] text-faint-foreground">
+              {t("settings.nav.empty")}
+            </div>
           ) : (
             SECTION_GROUPS.map((group) => {
               const items = visibleSections.filter((entry) => entry.groupKey === group);
               if (items.length === 0) return null;
               return (
-                <div key={group} className="nav-group">
-                  <div className="nav-group-title">{t(group)}</div>
+                <div key={group} className="flex flex-col gap-px">
+                  <div className="px-2 pt-0.5 pb-1 text-[11px] font-semibold tracking-wider text-faint-foreground">
+                    {t(group)}
+                  </div>
                   {items.map((entry) => (
                     <button
                       key={entry.id}
                       type="button"
                       data-section={entry.id}
-                      className={section === entry.id ? "nav-item active" : "nav-item"}
+                      className={
+                        section === entry.id
+                          ? "flex flex-row items-center gap-2 rounded-control bg-primary px-2 py-1.5 text-left font-medium text-primary-foreground"
+                          : "flex flex-row items-center gap-2 rounded-control bg-transparent px-2 py-1.5 text-left text-foreground hover:bg-elevated"
+                      }
                       onClick={() => {
                         setSection(entry.id);
                         setError("");
                       }}
                     >
                       <SectionIcon id={entry.id} />
-                      <span className="nav-label">{t(entry.labelKey)}</span>
+                      <span className="truncate text-[13px]">{t(entry.labelKey)}</span>
                     </button>
                   ))}
                 </div>
@@ -809,23 +819,39 @@ export default function SettingsView({
             })
           )}
         </nav>
-        <button type="button" className="nav-close" onClick={onClose}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mt-auto w-full bg-background text-muted-foreground hover:text-foreground"
+          onClick={onClose}
+        >
           {t("settings.close")}
-        </button>
+        </Button>
       </aside>
 
-      <div className="settings-content">
-        <header className="settings-header">
-          <div className="settings-header-title">
-            <h1>{activeSection ? t(activeSection.labelKey) : ""}</h1>
+      <div className="settings-content flex min-h-0 flex-col overflow-y-auto px-5 pt-4 pb-5">
+        <header className="mb-3 flex items-center justify-between border-b border-border pb-3">
+          <div className="flex min-w-0 items-baseline gap-2.5">
+            <h1 className="text-[16px] font-semibold text-foreground">
+              {activeSection ? t(activeSection.labelKey) : ""}
+            </h1>
             {activeSection ? (
-              <span className="settings-header-hint">{t(activeSection.hintKey)}</span>
+              <span className="truncate text-[12px] text-faint-foreground">
+                {t(activeSection.hintKey)}
+              </span>
             ) : null}
           </div>
-          <span className="settings-platform">{platform === "windows" ? "Windows" : "macOS"}</span>
+          <span className="text-[11px] text-faint-foreground">
+            {platform === "windows" ? "Windows" : "macOS"}
+          </span>
         </header>
 
-        {error ? <div className="settings-error">{error}</div> : null}
+        {error ? (
+          <div className="mb-3 rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
+            {error}
+          </div>
+        ) : null}
 
         <ErrorBoundary scope="settings" resetKey={section}>
         {section === "general" ? (

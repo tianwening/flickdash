@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, MutexGuard};
 use tauri::State;
 
+pub const AUTHORIZED_ROOTS_KEY: &str = "file.authorized_roots";
+
 #[derive(Default)]
 pub struct Tools {
     history: Mutex<ClipboardHistory>,
@@ -25,6 +27,7 @@ pub struct Tools {
     authorized_roots: Mutex<AuthorizedRoots>,
     ignore_rules: Mutex<IgnoreRules>,
     incremental_files: Mutex<FileIndex>,
+    root_mtimes: Mutex<std::collections::BTreeMap<std::path::PathBuf, std::time::SystemTime>>,
     preview: bool,
 }
 
@@ -176,6 +179,71 @@ impl Tools {
         &self.files
     }
 
+    /// Loads persisted authorized roots from SQLite and indexes them.
+    pub fn load_persisted_roots(&self, store: &Store) {
+        let raw = match store.get_setting(AUTHORIZED_ROOTS_KEY) {
+            Ok(Some(value)) => value,
+            _ => return,
+        };
+        let paths: Vec<String> = match serde_json::from_str(&raw) {
+            Ok(list) => list,
+            Err(_) => return,
+        };
+        let mut roots = match self.authorized_roots.lock() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+        for path in paths {
+            if !path.trim().is_empty() && !files::has_parent_traversal(std::path::Path::new(&path)) {
+                roots.add_canonical_root(path);
+            }
+        }
+        let mtimes = snapshot_root_mtimes(&roots);
+        let rules = match self.ignore_rules.lock() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+        let rebuilt = files::scan_authorized_dirs(&roots, &rules, &ScanOptions::default());
+        if let Ok(mut indexed) = self.incremental_files.lock() {
+            *indexed = rebuilt;
+        }
+        if let Ok(mut saved) = self.root_mtimes.lock() {
+            *saved = mtimes;
+        }
+    }
+
+    /// Rescans authorized directories when any root mtime changed.
+    pub fn refresh_if_changed(&self) -> bool {
+        let roots = match self.authorized_roots.lock() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        if roots.is_empty() {
+            return false;
+        }
+        let current = snapshot_root_mtimes(&roots);
+        let changed = self
+            .root_mtimes
+            .lock()
+            .map(|prev| *prev != current)
+            .unwrap_or(false);
+        if !changed {
+            return false;
+        }
+        let rules = match self.ignore_rules.lock() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let rebuilt = files::scan_authorized_dirs(&roots, &rules, &ScanOptions::default());
+        if let Ok(mut indexed) = self.incremental_files.lock() {
+            *indexed = rebuilt;
+        }
+        if let Ok(mut saved) = self.root_mtimes.lock() {
+            *saved = current;
+        }
+        true
+    }
+
     pub fn from_env() -> Self {
         Self {
             files: std::env::var("FLICKDASH_FILE_LISTINGS")
@@ -184,6 +252,28 @@ impl Tools {
                 .unwrap_or_default(),
             preview: std::env::var("FLICKDASH_WINDOW_LAYOUT").as_deref() == Ok("preview"),
             ..Self::default()
+        }
+    }
+}
+
+fn snapshot_root_mtimes(
+    roots: &AuthorizedRoots,
+) -> std::collections::BTreeMap<std::path::PathBuf, std::time::SystemTime> {
+    let mut map = std::collections::BTreeMap::new();
+    for root in roots.roots() {
+        if let Ok(meta) = std::fs::metadata(root) {
+            if let Ok(modified) = meta.modified() {
+                map.insert(root.clone(), modified);
+            }
+        }
+    }
+    map
+}
+
+fn persist_roots(state: &AppState, list: &[String]) {
+    if let Ok(json) = serde_json::to_string(list) {
+        if let Ok(store) = state.store.lock() {
+            let _ = store.set_setting(AUTHORIZED_ROOTS_KEY, &json);
         }
     }
 }
@@ -205,8 +295,9 @@ impl Status {
 
 #[tauri::command]
 pub fn tools_status(state: State<'_, AppState>, tools: State<'_, Tools>) -> Status {
+    let _ = state;
     Status {
-        memory: state.simulated_clipboard,
+        memory: true,
         files: tools.files.len(),
         layouts: if tools.preview {
             LayoutCommand::all()
@@ -274,16 +365,112 @@ fn update_history(
 
 #[tauri::command]
 pub fn clip_history(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     tools: State<'_, Tools>,
     action: ClipAction,
 ) -> Result<Vec<ClipboardEntry>, String> {
+    if !state.simulated_clipboard {
+        let limits = flickdash_core::clipboard::ClipboardLimits::default();
+        let now = now_seconds();
+        match action {
+            ClipAction::List => {}
+            ClipAction::Capture => {
+                let text = crate::commands::read_clipboard(&app, &state)
+                    .map_err(|_| "error.clipboard.read_failed")?;
+                if text.is_empty() || text.len() > limits.max_bytes {
+                    return Err("error.clipboard.empty_or_full".into());
+                }
+                let store = db(&state)?;
+                store
+                    .push_clipboard(ClipboardEntry::text(text.as_str(), now), &limits, now)
+                    .map_err(|_| "error.save_failed")?;
+            }
+            ClipAction::Pin { id, pinned } => {
+                db(&state)?
+                    .set_clipboard_pinned(&id, pinned, &limits)
+                    .map_err(|_| "error.save_failed")?;
+            }
+            ClipAction::Remove { id } => {
+                db(&state)?
+                    .remove_clipboard(&id)
+                    .map_err(|_| "error.delete_failed")?;
+            }
+            ClipAction::Clear => {
+                db(&state)?
+                    .clear_clipboard(true)
+                    .map_err(|_| "error.delete_failed")?;
+            }
+            ClipAction::Restore { id } => {
+                let entries = db(&state)?
+                    .clipboard_history(limits.max_items)
+                    .map_err(|_| "error.read_failed")?;
+                let text = entries
+                    .into_iter()
+                    .find(|entry| entry.id == id)
+                    .and_then(|entry| entry.text)
+                    .ok_or("error.record.not_found")?;
+                crate::commands::write_clipboard(&app, &state, text)
+                    .map_err(|_| "error.clipboard.unavailable")?;
+                let _ = db(&state)?.touch_clipboard(&id, now);
+            }
+        }
+        return db(&state)?
+            .clipboard_history(limits.max_items)
+            .map_err(|_| "error.read_failed".into());
+    }
     let mut history = tools.history.lock().map_err(|_| "error.history.unavailable")?;
     let mut mirror = state
         .clipboard_mirror
         .lock()
         .map_err(|_| "error.clipboard.unavailable")?;
     update_history(state.simulated_clipboard, &mut history, &mut mirror, action)
+}
+
+/// Starts a lightweight background loop that polls the system clipboard via
+/// `NSPasteboard::changeCount` and stores new text entries in SQLite.
+pub fn start_clipboard_watcher(handle: tauri::AppHandle) {
+    use tauri::Manager;
+    use flickdash_platform::clipboard::ClipboardBackend;
+    std::thread::spawn(move || {
+        let backend = flickdash_platform::clipboard::SystemClipboardBackend::new(true);
+        let mut monitor = flickdash_platform::clipboard::ClipboardMonitor::new(backend);
+        let _ = monitor.sync_baseline();
+        let limits = flickdash_core::clipboard::ClipboardLimits::default();
+        let mut last_change_count = monitor.backend().change_count().ok();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let Ok(current) = monitor.backend().change_count() else {
+                continue;
+            };
+            if last_change_count == Some(current) {
+                continue;
+            }
+            last_change_count = Some(current);
+            let state = handle.state::<AppState>();
+            if state.quitting.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            let entry = match monitor.poll_change() {
+                Ok(Some(text)) if !text.is_empty() && text.len() <= limits.max_bytes => {
+                    Some(ClipboardEntry::text(text.as_str(), now_seconds()))
+                }
+                _ => match monitor.backend().read_image() {
+                    Ok(Some(bytes)) if !bytes.is_empty() => {
+                        Some(ClipboardEntry::image(bytes.len(), &bytes, now_seconds()))
+                    }
+                    _ => None,
+                },
+            };
+            let Some(entry) = entry else {
+                continue;
+            };
+            if let Ok(store) = state.store.lock() {
+                let now = now_seconds();
+                let _ = store.push_clipboard(entry, &limits, now);
+            };
+        }
+    });
 }
 
 fn db(state: &AppState) -> Result<MutexGuard<'_, Store>, String> {
@@ -328,38 +515,42 @@ pub fn snippet_remove(state: State<'_, AppState>, id: String) -> Result<bool, St
 
 #[tauri::command]
 pub fn snippet_expand(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     keyword: String,
     date: String,
     time: String,
     copy: bool,
 ) -> Result<Expansion, String> {
-    if date.len() > 32 || time.len() > 32 || copy && !state.simulated_clipboard {
+    if date.len() > 32 || time.len() > 32 {
         return Err("error.snippet.expand_failed".into());
     }
     let library = db(&state)?.snippet_library().map_err(|_| "error.read_failed")?;
     let snippet = library.by_keyword(&keyword).ok_or("error.snippet.keyword_not_found")?;
     let mut context = ExpansionContext::new().with_date(date).with_time(time);
-    if state.simulated_clipboard && snippet.body.contains("{clipboard}") {
-        let mirror = state
-            .clipboard_mirror
-            .lock()
-            .map_err(|_| "error.clipboard.unavailable")?;
-        if mirror
+    if snippet.body.contains("{clipboard}") {
+        let clip_text = if state.simulated_clipboard {
+            state
+                .clipboard_mirror
+                .lock()
+                .map_err(|_| "error.clipboard.unavailable")?
+                .clone()
+        } else {
+            crate::commands::read_clipboard(&app, &state).unwrap_or_default()
+        };
+        if clip_text
             .len()
             .saturating_mul(snippet.body.matches("{clipboard}").count())
             > 262144
         {
             return Err("error.snippet.expansion_too_long".into());
         }
-        context = context.with_clipboard(mirror.as_str());
+        context = context.with_clipboard(clip_text.as_str());
     }
     let result = snippet.expand(&context);
     if copy {
-        *state
-            .clipboard_mirror
-            .lock()
-            .map_err(|_| "error.clipboard.unavailable")? = result.text.clone();
+        crate::commands::write_clipboard(&app, &state, result.text.clone())
+            .map_err(|_| "error.clipboard.unavailable")?;
     }
     Ok(result)
 }
@@ -417,6 +608,12 @@ pub fn file_search(
     query: String,
 ) -> Result<Vec<FileRow>, String> {
     let sensitivity = *state.sensitivity.read().map_err(|_| "error.search.unavailable")?;
+    let _ = tools.refresh_if_changed();
+    if let Ok(indexed) = tools.incremental_files.lock() {
+        if !indexed.is_empty() {
+            return Ok(search_rows(&indexed, &query, sensitivity));
+        }
+    }
     Ok(search_rows(&tools.files, &query, sensitivity))
 }
 
@@ -498,6 +695,7 @@ pub fn clip_apply_retention(tools: State<'_, Tools>) -> Result<usize, String> {
 
 #[tauri::command]
 pub fn file_roots_add_canonical(
+    state: State<'_, AppState>,
     tools: State<'_, Tools>,
     root: String,
 ) -> Result<Vec<String>, String> {
@@ -512,11 +710,25 @@ pub fn file_roots_add_canonical(
         .lock()
         .map_err(|_| "error.listing.allowlist_unavailable")?;
     roots.add_canonical_root(root);
-    Ok(roots
+    let mtimes = snapshot_root_mtimes(&roots);
+    let rules = tools
+        .ignore_rules
+        .lock()
+        .map_err(|_| "error.listing.allowlist_unavailable")?;
+    let rebuilt = files::scan_authorized_dirs(&roots, &rules, &ScanOptions::default());
+    if let Ok(mut indexed) = tools.incremental_files.lock() {
+        *indexed = rebuilt;
+    }
+    if let Ok(mut saved) = tools.root_mtimes.lock() {
+        *saved = mtimes;
+    }
+    let list: Vec<String> = roots
         .roots()
         .iter()
         .map(|path| path.to_string_lossy().to_string())
-        .collect())
+        .collect();
+    persist_roots(&state, &list);
+    Ok(list)
 }
 
 /// The directories the user authorized.
@@ -535,7 +747,11 @@ pub fn file_roots_list(tools: State<'_, Tools>) -> Result<Vec<String>, String> {
 
 /// Withdraws the authorization of one directory.
 #[tauri::command]
-pub fn file_roots_remove(tools: State<'_, Tools>, root: String) -> Result<Vec<String>, String> {
+pub fn file_roots_remove(
+    state: State<'_, AppState>,
+    tools: State<'_, Tools>,
+    root: String,
+) -> Result<Vec<String>, String> {
     let mut roots = tools
         .authorized_roots
         .lock()
@@ -552,11 +768,64 @@ pub fn file_roots_remove(tools: State<'_, Tools>, root: String) -> Result<Vec<St
         next.add_canonical_root(path);
     }
     *roots = next;
-    Ok(roots
+    let mtimes = snapshot_root_mtimes(&roots);
+    let rules = tools
+        .ignore_rules
+        .lock()
+        .map_err(|_| "error.listing.allowlist_unavailable")?;
+    let rebuilt = files::scan_authorized_dirs(&roots, &rules, &ScanOptions::default());
+    if let Ok(mut indexed) = tools.incremental_files.lock() {
+        *indexed = rebuilt;
+    }
+    if let Ok(mut saved) = tools.root_mtimes.lock() {
+        *saved = mtimes;
+    }
+    let list: Vec<String> = roots
         .roots()
         .iter()
         .map(|path| path.to_string_lossy().to_string())
-        .collect())
+        .collect();
+    persist_roots(&state, &list);
+    Ok(list)
+}
+
+/// Opens a native folder picker dialog for authorizing a search root.
+#[tauri::command]
+pub fn file_roots_pick() -> Option<String> {
+    rfd::FileDialog::new()
+        .pick_folder()
+        .map(|path| path.to_string_lossy().to_string())
+}
+
+fn ensure_authorized_file(tools: &Tools, path: &str) -> Result<std::path::PathBuf, String> {
+    let candidate = std::path::PathBuf::from(path);
+    if path.trim().is_empty() || !candidate.is_absolute() || files::has_parent_traversal(&candidate) {
+        return Err("error.target.not_absolute".into());
+    }
+    let roots = tools
+        .authorized_roots
+        .lock()
+        .map_err(|_| "error.listing.allowlist_unavailable")?;
+    if !roots.is_empty() {
+        return roots
+            .validate(&candidate)
+            .map_err(|_| "files.error.permissionDenied".into());
+    }
+    Ok(candidate)
+}
+
+#[tauri::command]
+pub fn file_open(tools: State<'_, Tools>, path: String) -> Result<(), String> {
+    let target = ensure_authorized_file(&tools, &path)?;
+    tauri_plugin_opener::open_path(target, None::<&str>)
+        .map_err(|err| format!("error.target.open_failed: {err}"))
+}
+
+#[tauri::command]
+pub fn file_reveal(tools: State<'_, Tools>, path: String) -> Result<(), String> {
+    let target = ensure_authorized_file(&tools, &path)?;
+    tauri_plugin_opener::reveal_item_in_dir(target)
+        .map_err(|err| format!("error.target.open_failed: {err}"))
 }
 
 #[tauri::command]

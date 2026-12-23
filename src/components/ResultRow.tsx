@@ -1,3 +1,19 @@
+import { useState } from "react";
+import {
+  ArrowUpRight,
+  Blocks,
+  Bookmark,
+  Calculator,
+  ClipboardList,
+  Download,
+  FileSearch,
+  LayoutGrid,
+  Scissors,
+  Settings,
+  Sparkles,
+  Store,
+} from "lucide-react";
+import { faviconUrlFor, markFaviconFailed } from "../favicon";
 import { t, translateText } from "../i18n";
 import { Highlighted } from "./Highlighted";
 import type { SearchResult } from "../types";
@@ -50,33 +66,149 @@ export function ResultRow({
   const positions = title === result.title ? result.positions : [];
   return (
     <li
-      className={selected ? "row selected" : "row"}
+      className={
+        selected
+          ? "flex cursor-pointer items-center gap-3 rounded-[10px] bg-accent px-3 py-2 transition-colors"
+          : "flex cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2 transition-colors hover:bg-elevated/60"
+      }
       data-index={index}
       onMouseEnter={() => onSelect(index)}
       onClick={() => onRun(result)}
     >
       <ResultIcon result={result} icon={icon} />
-      <div className="row-main">
-        <span className="row-title">
+      <div className="flex min-w-0 flex-1 items-baseline gap-2">
+        <span className="truncate text-[14px] font-medium text-foreground [&_mark]:rounded-sm [&_mark]:bg-primary/15 [&_mark]:px-0.5 [&_mark]:text-primary">
           <Highlighted text={title} positions={positions} />
         </span>
         {result.subtitle ? (
-          <span className="row-subtitle">{translateText(result.subtitle)}</span>
+          <span className="min-w-0 truncate text-[12px] text-faint-foreground">
+            {translateText(result.subtitle)}
+          </span>
         ) : null}
       </div>
-      <span className={`row-kind kind-${result.kind}`}>{kindLabel(result.kind)}</span>
+      <span className="shrink-0 text-[11px] text-faint-foreground">{kindLabel(result.kind)}</span>
     </li>
   );
 }
 
+const iconBox =
+  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-[13px] font-semibold";
+
 function ResultIcon({ result, icon }: { result: SearchResult; icon?: string }) {
+  const [failed, setFailed] = useState(false);
   if (icon) {
-    return <img className="row-icon app-icon" src={icon} alt="" />;
+    return <img className="h-7 w-7 shrink-0 rounded-[7px] object-contain" src={icon} alt="" />;
   }
-  const label = result.kind === "calculator" ? "=" : Array.from(result.title)[0] ?? "?";
+  if (result.kind === "builtin") {
+    return <BuiltinGlyph titleKey={result.title} />;
+  }
+  if (result.kind === "link" && !failed) {
+    const fav = faviconUrlFor(result.subtitle);
+    if (fav) {
+      return (
+        <img
+          className="h-7 w-7 shrink-0 rounded-[7px] object-contain"
+          src={fav.url}
+          alt=""
+          loading="lazy"
+          onError={() => {
+            markFaviconFailed(fav.host);
+            setFailed(true);
+          }}
+        />
+      );
+    }
+  }
+  if (result.kind === "calculator") {
+    return (
+      <span className={`${iconBox} bg-emerald-500/15 text-emerald-600`} aria-hidden="true">
+        <Calculator size={16} />
+      </span>
+    );
+  }
+  if (result.kind === "link") {
+    return (
+      <span className={`${iconBox} bg-blue-500/15 text-blue-600`} aria-hidden="true">
+        <ArrowUpRight size={16} />
+      </span>
+    );
+  }
+  if (result.kind === "plugin") {
+    return (
+      <span className={`${iconBox} bg-violet-500/15 text-violet-600`} aria-hidden="true">
+        <Blocks size={16} />
+      </span>
+    );
+  }
+  const label = Array.from(result.title)[0] ?? "?";
   return (
-    <span className={`row-icon kind-${result.kind}`} aria-hidden="true">
-      {result.kind === "link" ? "↗" : result.kind === "plugin" ? "⌘" : label.toUpperCase()}
+    <span className={`${iconBox} bg-sunken text-muted-foreground`} aria-hidden="true">
+      {label.toUpperCase()}
+    </span>
+  );
+}
+
+function BuiltinGlyph({ titleKey }: { titleKey: string }) {
+  const lower = titleKey.toLowerCase();
+  if (lower.includes("clipboard")) {
+    return (
+      <span className={`${iconBox} bg-gradient-to-br from-amber-500 to-orange-600 text-white`} aria-hidden="true">
+        <ClipboardList size={15} />
+      </span>
+    );
+  }
+  if (lower.includes("snippet")) {
+    return (
+      <span className={`${iconBox} bg-gradient-to-br from-rose-500 to-rose-600 text-white`} aria-hidden="true">
+        <Scissors size={15} />
+      </span>
+    );
+  }
+  if (lower.includes("file")) {
+    return (
+      <span className={`${iconBox} bg-gradient-to-br from-blue-500 to-blue-600 text-white`} aria-hidden="true">
+        <FileSearch size={15} />
+      </span>
+    );
+  }
+  if (lower.includes("layout") || lower.includes("window")) {
+    return (
+      <span className={`${iconBox} bg-gradient-to-br from-indigo-500 to-indigo-600 text-white`} aria-hidden="true">
+        <LayoutGrid size={15} />
+      </span>
+    );
+  }
+  if (lower.includes("bookmark")) {
+    return (
+      <span className={`${iconBox} bg-gradient-to-br from-sky-500 to-sky-600 text-white`} aria-hidden="true">
+        <Bookmark size={15} />
+      </span>
+    );
+  }
+  if (lower.includes("import")) {
+    return (
+      <span className={`${iconBox} bg-gradient-to-br from-emerald-500 to-emerald-600 text-white`} aria-hidden="true">
+        <Download size={15} />
+      </span>
+    );
+  }
+  if (lower.includes("store")) {
+    return (
+      <span className={`${iconBox} bg-gradient-to-br from-violet-500 to-violet-600 text-white`} aria-hidden="true">
+        <Store size={15} />
+      </span>
+    );
+  }
+  if (lower.includes("setting")) {
+    return (
+      <span className={`${iconBox} bg-gradient-to-br from-slate-500 to-slate-600 text-white`} aria-hidden="true">
+        <Settings size={15} />
+      </span>
+    );
+  }
+  return (
+    <span className={`${iconBox} bg-gradient-to-br from-indigo-500 to-indigo-600 text-white`} aria-hidden="true">
+      <Sparkles size={15} />
     </span>
   );
 }

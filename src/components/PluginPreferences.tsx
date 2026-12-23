@@ -472,8 +472,8 @@ export function PluginPreferences(props: PluginPreferencesProps) {
 
     return (
       <div key={field.key}>
-        <div className="settings-row">
-          <label className="settings-label" htmlFor={fieldId}>
+        <div className="flex items-center gap-2 py-1">
+          <label className="w-36 shrink-0 text-[13px] font-medium text-foreground" htmlFor={fieldId}>
             {field.label}
             {field.required ? <span aria-hidden="true"> *</span> : null}
           </label>
@@ -489,22 +489,17 @@ export function PluginPreferences(props: PluginPreferencesProps) {
               aria-invalid={Boolean(fieldError)}
             />
           ) : field.type === "checkbox" ? (
-            <button
+            <Switch
               id={fieldId}
-              type="button"
-              role="switch"
-              aria-checked={rawValue === true}
+              checked={rawValue === true}
               aria-label={field.label}
-              className={rawValue === true ? "switch on" : "switch"}
               disabled={running}
-              onClick={() =>
+              onCheckedChange={(checked) =>
                 setDraft((current) =>
-                  updatePreferenceValue(current, fields, field.key, rawValue !== true),
+                  updatePreferenceValue(current, fields, field.key, checked),
                 )
               }
-            >
-              <span className="switch-knob" />
-            </button>
+            />
           ) : field.type === "dropdown" ? (
             <select
               id={fieldId}
@@ -559,13 +554,13 @@ export function PluginPreferences(props: PluginPreferencesProps) {
         </div>
 
         {isPassword ? (
-          <p className="settings-note">{PASSWORD_PREFERENCE_NOTICE}</p>
+          <p className="mt-1 text-[12px] text-muted-foreground">{PASSWORD_PREFERENCE_NOTICE}</p>
         ) : field.description ? (
-          <p className="settings-note">{field.description}</p>
+          <p className="mt-1 text-[12px] text-muted-foreground">{field.description}</p>
         ) : null}
 
         {fieldError ? (
-          <p className="settings-error" role="alert">
+          <p className="mt-1 rounded-control border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[12px] text-destructive" role="alert">
             {fieldError}
           </p>
         ) : null}
@@ -575,13 +570,13 @@ export function PluginPreferences(props: PluginPreferencesProps) {
 
   return (
     <section
-      className="settings-section"
+      className="space-y-3 rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm"
       data-extension-id={extensionId}
       aria-busy={running}
       aria-label={t("prefs.heading", { title: title ?? manifest.title ?? extensionId })}
     >
       <h2>{t("prefs.heading", { title: title ?? manifest.title ?? extensionId })}</h2>
-      <p className="settings-hint">
+      <p className="text-[12px] text-muted-foreground">
         {t("prefs.hint")}
       </p>
 
@@ -603,34 +598,38 @@ export function PluginPreferences(props: PluginPreferencesProps) {
       )}
 
       {displayedError ? (
-        <p className="settings-error" role="alert">
+        <p className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
           {displayedError}
         </p>
       ) : null}
 
-      <div className="settings-row">
-        <button
+      <div className="flex items-center gap-2 pt-1">
+        <Button
           type="button"
-          className="button primary"
+          variant="default"
+          size="sm"
           disabled={running || fields.length === 0}
           onClick={() => void handleSave()}
         >
           {t("plugins.savePrefs")}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="button"
+          variant="secondary"
+          size="sm"
           disabled={running || fields.length === 0}
           onClick={handleReset}
         >
           {t("prefs.resetDefaults")}
-        </button>
+        </Button>
         {onClose ? (
-          <button type="button" className="button ghost" disabled={running} onClick={onClose}>
+          <Button type="button" variant="ghost" size="sm" disabled={running} onClick={onClose}>
             {t("plugins.close")}
-          </button>
+          </Button>
         ) : null}
       </div>
     </section>
   );
 }
+import { Button } from "./ui/button";
+import { Switch } from "./ui/switch";

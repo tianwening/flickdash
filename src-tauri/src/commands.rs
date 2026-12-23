@@ -405,9 +405,113 @@ pub fn activate(
                     hidden: false,
                 })
             }
+            action if action.starts_with("window.") => {
+                flickdash_core::window_layout::LayoutCommand::parse(action).ok_or_else(|| {
+                    format!("{}: {action}", crate::window_bridge::ERR_UNKNOWN_COMMAND)
+                })?;
+                record_use(&state, &command.id)?;
+                record_history(
+                    &state,
+                    "builtin",
+                    &command.id,
+                    query.as_deref().unwrap_or(""),
+                );
+                let _ = app.emit("launcher://window-command", action);
+                Ok(Activation {
+                    kind: "builtin".into(),
+                    session_id: None,
+                    mode: None,
+                    hidden: false,
+                })
+            }
+            action if action.starts_with("system.") => {
+                let system_action = flickdash_platform::system::SystemAction::parse(action)
+                    .ok_or_else(|| format!("error.system.unknown_command: {action}"))?;
+                flickdash_platform::system::execute(system_action).map_err(|error| match error {
+                    flickdash_platform::PlatformError::Unsupported(detail) => {
+                        format!("error.system.unsupported: {detail}")
+                    }
+                    other => format!("error.system.action_failed: {other}"),
+                })?;
+                record_use(&state, &command.id)?;
+                record_history(
+                    &state,
+                    "builtin",
+                    &command.id,
+                    query.as_deref().unwrap_or(""),
+                );
+                crate::hide_window(&app, false, true);
+                Ok(Activation {
+                    kind: "builtin".into(),
+                    session_id: None,
+                    mode: None,
+                    hidden: true,
+                })
+            }
             other => Err(format!("unsupported builtin action: {other}")),
         },
     }
+}
+
+#[tauri::command]
+pub fn window_layout_commands() -> Vec<crate::window_bridge::WindowCommandDescriptor> {
+    crate::window_bridge::list_window_layout_commands()
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowRectInput {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowLayoutResultView {
+    pub applied: bool,
+    pub dry_run: bool,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[tauri::command]
+pub fn window_layout_apply(
+    command_id: String,
+    current_rect: WindowRectInput,
+    previous_rect: Option<WindowRectInput>,
+    screens: Vec<flickdash_core::window_layout::Screen>,
+    insets: Option<flickdash_core::window_layout::Insets>,
+    dry_run: Option<bool>,
+) -> Result<WindowLayoutResultView, String> {
+    let current = flickdash_platform::window_ops::WindowRect::new(
+        current_rect.x,
+        current_rect.y,
+        current_rect.width,
+        current_rect.height,
+    );
+    let previous = previous_rect.map(|rect| {
+        flickdash_platform::window_ops::WindowRect::new(rect.x, rect.y, rect.width, rect.height)
+    });
+    let result = crate::window_bridge::plan_layout_command(
+        flickdash_platform::window_ops::window_ops_enabled(dry_run),
+        &screens,
+        current,
+        &command_id,
+        previous,
+        insets.unwrap_or_else(flickdash_core::window_layout::Insets::zero),
+    )?;
+    Ok(WindowLayoutResultView {
+        applied: result.applied,
+        dry_run: result.dry_run,
+        x: result.target.x,
+        y: result.target.y,
+        width: result.target.width,
+        height: result.target.height,
+    })
 }
 
 #[tauri::command]

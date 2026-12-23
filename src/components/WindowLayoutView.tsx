@@ -667,7 +667,7 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
 
   if (!isPreviewEnabled(enabled)) {
     return (
-      <section className={className ? `settings-section ${className}` : "settings-section"} aria-label={t("window.preview.aria")}>
+      <section className={className ? `rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm ${className}` : "rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm"} aria-label={t("window.preview.aria")}>
         <div className="empty">
           <div className="empty-title">{t("window.preview.disabledTitle")}</div>
           <div className="empty-hint">
@@ -728,18 +728,18 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
 
   return (
     <section
-      className={className ? `settings-section ${className}` : "settings-section"}
+      className={className ? `space-y-3 rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm ${className}` : "space-y-3 rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm"}
       aria-label={t("window.preview.simAria")}
       onKeyDown={handleKeyDown}
     >
-      <div className="settings-row">
-        <span className="settings-hint">
+      <div className="flex items-center gap-2">
+        <span className="text-[12px] text-muted-foreground">
           {t("window.preview.banner", { count: screens.length })}
         </span>
         {onBack ? (
-          <button className="button ghost" type="button" onClick={onBack}>
+          <Button variant="ghost" size="xs" type="button" onClick={onBack}>
             {t("common.back")}
-          </button>
+          </Button>
         ) : null}
       </div>
 
@@ -809,11 +809,11 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
             </p>
           </div>
         ) : (
-          <p className="settings-hint">{t("window.preview.noScreen")}</p>
+          <p className="text-[12px] text-muted-foreground">{t("window.preview.noScreen")}</p>
         )}
       </div>
 
-      <div className="settings-row">
+      <div className="flex items-center gap-2">
         <label htmlFor={`layout-shortcut-${activePreset.id}`}>
           {t("window.preview.draftLabel", { title: activePreset.title })}
         </label>
@@ -824,23 +824,23 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
           value={drafts[activePreset.id] ?? ""}
           onChange={(event) => updateDraft(activePreset.id, event.target.value)}
         />
-        <button className="button" type="button" onClick={() => applyRow(activeIndex)}>
+        <Button variant="secondary" size="sm" type="button" onClick={() => applyRow(activeIndex)}>
           {t("window.preview.applyBtn")}
-        </button>
+        </Button>
       </div>
 
       {activeCheck.normalized && activeCheck.valid ? (
-        <p className="settings-hint">
+        <p className="text-[12px] text-muted-foreground">
           {t("window.preview.normalized", { shortcut: activeCheck.normalized })}
         </p>
       ) : null}
       {!activeCheck.valid && activeCheck.reason ? (
-        <p className="settings-error" role="alert">
+        <p className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
           {t("window.preview.invalidReason", { reason: activeCheck.reason })}
         </p>
       ) : null}
       {activeCheck.conflicts.length > 0 ? (
-        <p className="settings-error" role="alert">
+        <p className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
           {t("window.preview.conflictWith", {
             conflicts: activeCheck.conflicts.map((conflict) => conflict.withTitle).join("、"),
           })}
@@ -849,3 +849,4 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
     </section>
   );
 }
+import { Button } from "./ui/button";

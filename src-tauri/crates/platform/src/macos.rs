@@ -183,6 +183,24 @@ fn localized_name_fn() -> Option<LocalizedNameFn> {
     })
 }
 
+pub fn should_dismiss_on_blur(own_id: &str) -> bool {
+    autoreleasepool(|_| {
+        let buttons = objc2_app_kit::NSEvent::pressedMouseButtons();
+        if buttons != 0 {
+            return true;
+        }
+        let Some(application) = NSWorkspace::sharedWorkspace().frontmostApplication() else {
+            return false;
+        };
+        if let Some(bundle_id) = application.bundleIdentifier() {
+            if bundle_id.to_string() == own_id {
+                return false;
+            }
+        }
+        application.activationPolicy() == objc2_app_kit::NSApplicationActivationPolicy::Regular
+    })
+}
+
 pub fn default_search_scopes() -> Vec<PathBuf> {
     let mut scopes = vec![
         PathBuf::from("/Applications"),

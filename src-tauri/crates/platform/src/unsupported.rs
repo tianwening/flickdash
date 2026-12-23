@@ -30,6 +30,10 @@ pub fn activate_self() -> Result<(), PlatformError> {
     Ok(())
 }
 
+pub fn should_dismiss_on_blur(_own_id: &str) -> bool {
+    true
+}
+
 pub fn application_icon(_path: &str) -> Option<Vec<u8>> {
     None
 }

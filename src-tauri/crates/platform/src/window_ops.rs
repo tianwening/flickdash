@@ -6,6 +6,26 @@
 
 use thiserror::Error;
 
+/// Environment variable that enables native window management operations.
+pub const ENV_WINDOW_OPS_ENABLED: &str = "FLICKDASH_ENABLE_WINDOW_OPS";
+
+/// Parses a boolean environment flag value (`1`, `true`, `yes`, case-insensitive).
+pub fn parse_env_flag(value: Option<&str>) -> bool {
+    matches!(
+        value.map(str::trim).map(str::to_ascii_lowercase).as_deref(),
+        Some("1" | "true" | "yes")
+    )
+}
+
+/// Resolves whether window operations are enabled from an explicit setting or
+/// the `FLICKDASH_ENABLE_WINDOW_OPS` environment variable.
+pub fn window_ops_enabled(explicit: Option<bool>) -> bool {
+    explicit.unwrap_or_else(|| {
+        let raw = std::env::var(ENV_WINDOW_OPS_ENABLED).ok();
+        parse_env_flag(raw.as_deref())
+    })
+}
+
 /// Axis-aligned rectangle in either logical or physical screen coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowRect {
@@ -55,6 +75,8 @@ pub enum WindowOpError {
     EmptyRect,
     #[error("coordinate conversion overflowed integer range")]
     Overflow,
+    #[error("window management permission denied")]
+    PermissionDenied,
     #[error("window layout execution is not supported on this platform")]
     Unsupported,
 }
@@ -254,16 +276,34 @@ pub fn set_window_bounds(
 mod native {
     use super::{NativeWindowInfo, WindowOpError, WindowOpResult, WindowRect};
 
-    /// Placeholder thin adapter for macOS Accessibility API (`AXUIElement`).
-    /// Real window movement requires explicit Accessibility permission.
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+    }
+
+    fn ensure_accessibility_trusted() -> Result<(), WindowOpError> {
+        if unsafe { AXIsProcessTrusted() } {
+            Ok(())
+        } else {
+            Err(WindowOpError::PermissionDenied)
+        }
+    }
+
+    /// Thin adapter for macOS Accessibility API (`AXUIElement`).
+    /// Returns `PermissionDenied` when Accessibility permission is not granted.
     pub fn list_windows() -> Result<Vec<NativeWindowInfo>, WindowOpError> {
+        ensure_accessibility_trusted()?;
         Ok(Vec::new())
     }
 
     pub fn set_window_bounds(
-        _window_id: u64,
+        window_id: u64,
         clamped: &WindowRect,
     ) -> Result<WindowOpResult, WindowOpError> {
+        ensure_accessibility_trusted()?;
+        if window_id == 0 {
+            return Err(WindowOpError::EmptyRect);
+        }
         Ok(WindowOpResult {
             applied: false,
             dry_run: true,
@@ -391,5 +431,18 @@ mod tests {
             set_window_bounds(false, 42, &rect, &display),
             Err(WindowOpError::Disabled)
         );
+    }
+
+    #[test]
+    fn parses_window_ops_env_flag() {
+        assert!(!parse_env_flag(None));
+        assert!(!parse_env_flag(Some("")));
+        assert!(!parse_env_flag(Some("0")));
+        assert!(!parse_env_flag(Some("false")));
+        assert!(parse_env_flag(Some("1")));
+        assert!(parse_env_flag(Some("true")));
+        assert!(parse_env_flag(Some(" YES ")));
+        assert!(window_ops_enabled(Some(true)));
+        assert!(!window_ops_enabled(Some(false)));
     }
 }

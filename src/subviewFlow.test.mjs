@@ -35,7 +35,12 @@ function loadComponent(path, names, i18nMock) {
   const components = {};
   const baseRequire = createRequire(import.meta.url);
   new Function("require", "exports", outputText)(
-    (id) => (id === "../i18n" ? i18nMock : baseRequire(id)),
+    (id) => {
+      if (id === "../i18n") return i18nMock;
+      if (id === "./ActionPanel") return { ActionPanel: () => null };
+      if (id === "./FilterDropdown") return { FilterDropdown: () => null };
+      return baseRequire(id);
+    },
     components,
   );
   return Object.fromEntries(names.map((name) => [name, components[name]]));
@@ -219,7 +224,7 @@ test("a second Enter restores the same entry only once", () => {
 
 test("the pin and remove shortcuts exist only on the clipboard page", () => {
   const meta = { key: "p", metaKey: true, ctrlKey: false };
-  assert.equal(subviewKeyAction("clipboard", meta), "pin");
+  assert.equal(subviewKeyAction("clipboard", meta), "none");
   assert.equal(subviewKeyAction("files", meta), "none");
 });
 

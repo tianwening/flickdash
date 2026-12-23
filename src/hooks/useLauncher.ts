@@ -32,6 +32,7 @@ import {
   setKeepAlive,
   settingsGet,
   shownGeneration,
+  snippetExpand,
   snippetList,
   toolsStatus,
 } from "../ipc";
@@ -49,6 +50,7 @@ import {
 } from "../pluginTree";
 import { keyAction, nextIndex } from "../keyboard";
 import { isTextEntryElement, shouldKeepAlive } from "../keepAlive";
+import { applyQuickLinkPlaceholder, isParameterizedQuickLink } from "../quicklink";
 import {
   cancelProbe,
   startProbe,
@@ -93,7 +95,6 @@ import {
 } from "../components/FileSearch";
 import {
   clampSelection as clampSnippetSelection,
-  expandSnippetPreview,
   snippetRows,
 } from "../components/SnippetsView";
 import { layoutPresets } from "../components/WindowLayoutView";
@@ -222,6 +223,10 @@ export interface LauncherController {
   expandSnippetAt: (index: number) => void;
   inputRef: RefObject<HTMLInputElement | null>;
   listRef: RefObject<HTMLDivElement | null>;
+  quickLinkTarget: SearchResult | null;
+  quickLinkArg: string;
+  quickLinkInputRef: RefObject<HTMLInputElement | null>;
+  setQuickLinkArg: (value: string) => void;
   setQueryValue: (value: string) => void;
   setSelected: (index: number) => void;
   move: (delta: number) => void;
@@ -258,6 +263,8 @@ export function useLauncher(): LauncherController {
   const [searching, setSearching] = useState(false);
   const [indexVersion, setIndexVersion] = useState(0);
   const [selected, setSelected] = useState(0);
+  const [quickLinkTarget, setQuickLinkTarget] = useState<SearchResult | null>(null);
+  const [quickLinkArg, setQuickLinkArg] = useState("");
   const [mode, setMode] = useState<LauncherMode>("root");
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [tree, setTree] = useState<RenderTree | null>(null);
@@ -319,6 +326,7 @@ export function useLauncher(): LauncherController {
   const fileVisibleRef = useRef<ReturnType<typeof fileRows>>([]);
   const snippetListRef = useRef<ReturnType<typeof snippetRows>>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const quickLinkInputRef = useRef<HTMLInputElement | null>(null);
   // The session that is on screen. A tree of an older session is ignored.
   const sessionIdRef = useRef<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -713,6 +721,7 @@ export function useLauncher(): LauncherController {
       generationRef.current = handled;
       visibleSignaled.current = true;
       visibleRef.current = true;
+      setComposing(false);
       setStatus("");
       // Whatever is still in flight belongs to the previous show. The panel
       // is empty from here on, and the search of this show is the only one
@@ -724,6 +733,18 @@ export function useLauncher(): LauncherController {
       setIndexVersion((value) => value + 1);
       const input = inputRef.current;
       input?.focus();
+      // On macOS the native window can become key ~18 ms after `launcher://shown`,
+      // so a single synchronous focus() may land too early for arrow keys to work.
+      requestAnimationFrame(() => {
+        if (visibleRef.current) {
+          inputRef.current?.focus();
+        }
+      });
+      window.setTimeout(() => {
+        if (visibleRef.current) {
+          inputRef.current?.focus();
+        }
+      }, 40);
       // The native side starts every show with the normal rule that a focus
       // loss dismisses the panel, so the state of this show has to be sent
       // again.
@@ -822,6 +843,7 @@ export function useLauncher(): LauncherController {
     const subscriptions = [
       onEvent<ShownPayload>("launcher://shown", handleShown),
       onEvent("launcher://hidden", () => {
+        setComposing(false);
         // Reset while the window is still hidden so showing it again is just
         // a paint of an already empty panel.
         readyProbe.current?.cancel();
@@ -1265,12 +1287,13 @@ export function useLauncher(): LauncherController {
     if (list.length === 0) return;
     const chosen = list[clampSnippetSelection(index, list.length)];
     if (!chosen) return;
-    const preview = expandSnippetPreview(chosen.snippet.body);
-    setStatus(
-      preview.cursor !== null
-        ? t("launcher.snippetPreviewWithCursor", { name: chosen.snippet.name, cursor: preview.cursor })
-        : t("launcher.snippetPreview", { name: chosen.snippet.name }),
-    );
+    void snippetExpand(chosen.snippet.keyword, true)
+      .then(() => {
+        setStatus(t("launcher.snippetCopied", { name: chosen.snippet.name }));
+      })
+      .catch((error: unknown) => {
+        setSubviewError(errorMessage(error));
+      });
   }, []);
 
   const pinSelectedClip = useCallback(() => {
@@ -1372,6 +1395,11 @@ export function useLauncher(): LauncherController {
               via: "keyboard",
             });
       if (!resolved) return;
+      if (isParameterizedQuickLink(resolved)) {
+        setQuickLinkTarget(resolved);
+        setQuickLinkArg("");
+        return;
+      }
       // A second Enter while the first one runs, or an Enter right after the
       // activation ended, would open the same command twice. A row of a newer
       // result set is a different action and is never held back.
@@ -1416,6 +1444,20 @@ export function useLauncher(): LauncherController {
 
   const runPrimary = useCallback(async () => {
     if (mode === "root") {
+      if (quickLinkTarget && quickLinkTarget.subtitle) {
+        const targetUrl = applyQuickLinkPlaceholder(quickLinkTarget.subtitle, quickLinkArg);
+        try {
+          await bookmarkOpen(targetUrl);
+          setQuickLinkTarget(null);
+          setQuickLinkArg("");
+          setQuery("");
+          setSelected(0);
+          void refreshHistory();
+        } catch (error: unknown) {
+          notify(errorMessage(error), "error");
+        }
+        return;
+      }
       // Never run a result that belongs to an older query: fast typing plus
       // Enter used to launch whatever was selected before the search settled.
       // The decision itself is made by `runResult`, which knows whether the
@@ -1477,7 +1519,11 @@ export function useLauncher(): LauncherController {
     isVisible,
     items,
     mode,
+    notify,
     previewFileAt,
+    quickLinkArg,
+    quickLinkTarget,
+    refreshHistory,
     restoreClipAt,
     results,
     runResult,
@@ -1486,6 +1532,12 @@ export function useLauncher(): LauncherController {
   ]);
 
   const escape = useCallback(async () => {
+    if (quickLinkTarget) {
+      setQuickLinkTarget(null);
+      setQuickLinkArg("");
+      focusInput();
+      return;
+    }
     if (mode === "settings") {
       applyMode("root");
       setStatus("");
@@ -1512,7 +1564,7 @@ export function useLauncher(): LauncherController {
       return;
     }
     await hideWindow().catch(() => undefined);
-  }, [applyMode, backToRoot, closeSubview, focusInput, mode, sessionId, tree]);
+  }, [applyMode, backToRoot, closeSubview, focusInput, mode, quickLinkTarget, sessionId, tree]);
 
   const onKeyDown = useCallback(
     (event: PanelKeyEvent) => {
@@ -1709,6 +1761,10 @@ export function useLauncher(): LauncherController {
     previewFileAt,
     inputRef,
     listRef,
+    quickLinkTarget,
+    quickLinkArg,
+    quickLinkInputRef,
+    setQuickLinkArg,
     setQueryValue,
     setSelected,
     move,

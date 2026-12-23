@@ -31,11 +31,10 @@ export function isTextEntryElement(element: Element | null): boolean {
 /**
  * True when a focus loss must not dismiss the panel.
  *
- * The settings are always a workspace: a value can have to be copied from
- * another app while the settings are open. Everywhere else it depends on
- * the panel holding a text field, which is where the user works.
+ * Both the launcher palette and settings view dismiss when the user clicks
+ * outside or switches to another app.
  */
-export function shouldKeepAlive(mode: string, textEntryFocused: boolean): boolean {
-  return mode === "settings" || textEntryFocused;
+export function shouldKeepAlive(_mode: string, _textEntryFocused: boolean): boolean {
+  return false;
 }
 

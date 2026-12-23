@@ -9,6 +9,10 @@ import type { LocalPlugin } from "../types";
 import { PluginPreferences } from "./PluginPreferences";
 
 import { errorMessage } from "../i18n";
+import { Button } from "./ui/button";
+import { Card } from "./ui/card";
+import { Input } from "./ui/input";
+import { SettingsPageHeader } from "./settings/SettingsPageHeader";
 export function PluginManager() {
   const { t } = useI18n();
   const [plugins, setPlugins] = useState<LocalPlugin[]>([]);
@@ -58,34 +62,33 @@ export function PluginManager() {
     }
   }
 
-  return <fieldset disabled={busy}>
-    <h2>{t("plugins.heading")}</h2>
-    <p className="settings-hint">{t("plugins.hint")}</p>
-    <div className="settings-row">
-      <input placeholder={t("plugins.sourcePlaceholder")} aria-label={t("plugins.sourceAria")} value={source}
+  return <Card className="p-3.5"><fieldset className="space-y-3" disabled={busy}>
+    <SettingsPageHeader title={t("plugins.heading")} description={t("plugins.hint")} />
+    <div className="flex items-center gap-2">
+      <Input placeholder={t("plugins.sourcePlaceholder")} aria-label={t("plugins.sourceAria")} value={source}
         onChange={event => setSource(event.target.value)}/>
-      <button className="button" disabled={!source.trim()} onClick={() => void run(async () => {
+      <Button variant="secondary" size="sm" disabled={!source.trim()} onClick={() => void run(async () => {
         await ipc.installPlugin(source.trim());
         setSource("");
-      })}>{t("plugins.installDisabled")}</button>
+      })}>{t("plugins.installDisabled")}</Button>
     </div>
     {plugins.map(({id, version, enabled}) => <div key={id}>
-      <div className="settings-row">
-        <span>{id} {version}</span>
-        <button className="button" onClick={() => void run(() => ipc.setPluginEnabled(id, !enabled))}>
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">{id} {version}</span>
+        <Button variant="secondary" size="sm" onClick={() => void run(() => ipc.setPluginEnabled(id, !enabled))}>
           {enabled ? t("plugins.disable") : t("plugins.enable")}
-        </button>
-        <button className="button" onClick={() => void run(async () => {
+        </Button>
+        <Button variant="secondary" size="sm" onClick={() => void run(async () => {
           setEditing(id);
           setJson("{}");
           const loaded = await ipc.pluginPreferences(id);
           setSavedValues(loaded);
           setJson(JSON.stringify(loaded, null, 2));
-        })}>{t("plugins.preferences")}</button>
-        <button className="button" onClick={() => void run(async () => {
+        })}>{t("plugins.preferences")}</Button>
+        <Button variant="ghost" size="xs" onClick={() => void run(async () => {
           await ipc.uninstallPlugin(id);
           setEditing("");
-        })}>{t("plugins.uninstall")}</button>
+        })}>{t("plugins.uninstall")}</Button>
       </div>
       {editing === id && <>
         <PluginPreferences
@@ -102,17 +105,19 @@ export function PluginManager() {
           }}
           onClose={() => setEditing("")}
         />
-        <p className="settings-hint">{t("plugins.prefsHint")}</p>
-        <textarea aria-label={t("plugins.prefsAria", { id })} value={json} onChange={event => setJson(event.target.value)}/>
-        <button className="button" onClick={() => void run(async () => {
+        <p className="text-[12px] text-muted-foreground">{t("plugins.prefsHint")}</p>
+        <textarea className="w-full rounded-control border border-border bg-sunken px-2.5 py-1.5 font-mono text-[12px] text-foreground focus-visible:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25" aria-label={t("plugins.prefsAria", { id })} value={json} onChange={event => setJson(event.target.value)}/>
+        <div className="flex items-center gap-2">
+          <Button variant="default" size="sm" onClick={() => void run(async () => {
           const values = JSON.parse(json);
           if (!values || typeof values !== "object" || Array.isArray(values)) throw new SyntaxError();
           await ipc.pluginPreferences(id, values);
           setEditing("");
-        })}>{t("plugins.savePrefs")}</button>
-        <button className="button" onClick={() => setEditing("")}>{t("plugins.close")}</button>
+        })}>{t("plugins.savePrefs")}</Button>
+          <Button variant="secondary" size="sm" onClick={() => setEditing("")}>{t("plugins.close")}</Button>
+        </div>
       </>}
     </div>)}
-    {error && <p className="settings-error" role="alert">{error}</p>}
-  </fieldset>;
+    {error && <p className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">{error}</p>}
+  </fieldset></Card>;
 }

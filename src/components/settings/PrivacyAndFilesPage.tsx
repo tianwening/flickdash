@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { useI18n } from "../../i18n";
+import { fileRootsPick } from "../../ipc";
+import { Button } from "../ui/button";
+import { Card } from "../ui/card";
+import { Input } from "../ui/input";
 import { HistorySwitch } from "./Controls";
+import { SettingsPageHeader } from "./SettingsPageHeader";
 import {
   addAuthorizedRoot,
   addExcludedApp,
@@ -75,6 +80,21 @@ export function PrivacyAndFilesPage({
     setRootInput("");
   };
 
+  const handlePickRoot = async () => {
+    const picked = await fileRootsPick();
+    if (!picked) {
+      return;
+    }
+    if (onAuthorizeRoot) {
+      onAuthorizeRoot(picked);
+    } else {
+      const next = addAuthorizedRoot(value.authorizedRoots, picked);
+      if (next !== value.authorizedRoots) {
+        update({ authorizedRoots: next });
+      }
+    }
+  };
+
   const handleRemoveRoot = (root: string) => {
     if (onRevokeRoot) {
       onRevokeRoot(root);
@@ -88,14 +108,26 @@ export function PrivacyAndFilesPage({
   };
 
   return (
-    <div className="settings-page">
-      {error ? <div className="settings-error">{error}</div> : null}
-      {notice ? <div className="settings-hint">{notice}</div> : null}
-      <section className="settings-section">
-        <div className="settings-row">
+    <div className="space-y-4">
+      {error ? (
+        <div className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
+          {error}
+        </div>
+      ) : null}
+      {notice ? (
+        <div className="rounded-control border border-border bg-elevated px-3 py-2 text-[12px] text-muted-foreground">
+          {notice}
+        </div>
+      ) : null}
+      <Card className="space-y-3 p-3.5">
+        <div className="flex items-center justify-between gap-3">
           <div>
-            <div className="settings-label">{t("settings.privacy.enableTitle")}</div>
-            <div className="settings-desc">{t("settings.privacy.enableDesc")}</div>
+            <div className="text-[13px] font-medium text-foreground">
+              {t("settings.privacy.enableTitle")}
+            </div>
+            <div className="text-[12px] text-muted-foreground">
+              {t("settings.privacy.enableDesc")}
+            </div>
           </div>
           <HistorySwitch
             enabled={value.enabled}
@@ -103,10 +135,14 @@ export function PrivacyAndFilesPage({
           />
         </div>
 
-        <div className="settings-row">
+        <div className="flex items-center justify-between gap-3">
           <div>
-            <div className="settings-label">{t("settings.privacy.pauseTitle")}</div>
-            <div className="settings-desc">{t("settings.privacy.pauseDesc")}</div>
+            <div className="text-[13px] font-medium text-foreground">
+              {t("settings.privacy.pauseTitle")}
+            </div>
+            <div className="text-[12px] text-muted-foreground">
+              {t("settings.privacy.pauseDesc")}
+            </div>
           </div>
           <HistorySwitch
             enabled={value.paused}
@@ -114,11 +150,14 @@ export function PrivacyAndFilesPage({
           />
         </div>
 
-        <div className="settings-row">
+        <div className="flex items-center justify-between gap-3">
           <div>
-            <div className="settings-label">{t("settings.privacy.maxAgeLabel")}</div>
+            <div className="text-[13px] font-medium text-foreground">
+              {t("settings.privacy.maxAgeLabel")}
+            </div>
           </div>
-          <input
+          <Input
+            className="w-28"
             type="number"
             min={0}
             value={value.maxAgeSeconds}
@@ -128,11 +167,14 @@ export function PrivacyAndFilesPage({
           />
         </div>
 
-        <div className="settings-row">
+        <div className="flex items-center justify-between gap-3">
           <div>
-            <div className="settings-label">{t("settings.privacy.maxItemsLabel")}</div>
+            <div className="text-[13px] font-medium text-foreground">
+              {t("settings.privacy.maxItemsLabel")}
+            </div>
           </div>
-          <input
+          <Input
+            className="w-28"
             type="number"
             min={1}
             max={2000}
@@ -144,97 +186,105 @@ export function PrivacyAndFilesPage({
         </div>
 
         {onApplyRetention ? (
-          <div className="settings-row">
-            <button type="button" className="button" onClick={onApplyRetention}>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="secondary" size="sm" onClick={onApplyRetention}>
               {t("settings.privacy.applyRetention")}
-            </button>
+            </Button>
           </div>
         ) : null}
         {onSave ? (
-          <div className="settings-row">
-            <button type="button" className="button primary" disabled={saving} onClick={onSave}>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="default" size="sm" disabled={saving} onClick={onSave}>
               {saving ? t("common.saving") : t("settings.privacy.save")}
-            </button>
+            </Button>
           </div>
         ) : null}
         {onSimulateCapture ? (
-          <div className="settings-row">
-            <input
+          <div className="flex items-center gap-2">
+            <Input
               type="text"
               placeholder={t("settings.privacy.simPlaceholder")}
               aria-label={t("settings.privacy.simAria")}
               value={simulatedApp}
               onChange={(event) => setSimulatedApp(event.target.value)}
             />
-            <button
+            <Button
               type="button"
-              className="button"
+              variant="secondary"
+              size="sm"
               onClick={() => onSimulateCapture(simulatedApp)}
             >
               {t("settings.privacy.simButton")}
-            </button>
+            </Button>
           </div>
         ) : null}
-      </section>
+      </Card>
 
-      <section className="settings-section">
-        <div className="settings-label">{t("settings.privacy.excludedHeading")}</div>
-        <div className="settings-inline-form">
-          <input
+      <Card className="space-y-3 p-3.5">
+        <SettingsPageHeader title={t("settings.privacy.excludedHeading")} />
+        <div className="flex items-center gap-2">
+          <Input
             type="text"
             placeholder={t("settings.privacy.excludedPlaceholder")}
             value={appInput}
             onChange={(event) => setAppInput(event.target.value)}
           />
-          <button type="button" className="button primary" onClick={handleAddApp}>
+          <Button type="button" variant="default" size="sm" onClick={handleAddApp}>
             {t("common.add")}
-          </button>
+          </Button>
         </div>
-        <ul className="settings-list">
+        <ul className="divide-y divide-border overflow-hidden rounded-control border border-border">
           {value.excludedApps.map((app) => (
-            <li key={app} className="settings-list-item">
-              <span>{app}</span>
-              <button
+            <li key={app} className="flex items-center justify-between gap-2 px-3 py-1.5 text-[13px]">
+              <span className="truncate text-foreground">{app}</span>
+              <Button
                 type="button"
-                className="button ghost"
+                variant="ghost"
+                size="xs"
                 onClick={() => handleRemoveApp(app)}
               >
                 {t("common.remove")}
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
-      </section>
+      </Card>
 
-      <section className="settings-section">
-        <div className="settings-label">{t("settings.privacy.rootsHeading")}</div>
-        <div className="settings-desc">{t("settings.privacy.rootsDesc")}</div>
-        <div className="settings-inline-form">
-          <input
+      <Card className="space-y-3 p-3.5">
+        <SettingsPageHeader
+          title={t("settings.privacy.rootsHeading")}
+          description={t("settings.privacy.rootsDesc")}
+        />
+        <div className="flex items-center gap-2">
+          <Input
             type="text"
             placeholder={t("settings.privacy.rootsPlaceholder")}
             value={rootInput}
             onChange={(event) => setRootInput(event.target.value)}
           />
-          <button type="button" className="button primary" onClick={handleAddRoot}>
+          <Button type="button" variant="default" size="sm" onClick={handleAddRoot}>
             {t("settings.privacy.authorize")}
-          </button>
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => void handlePickRoot()}>
+            {t("settings.privacy.pickFolder")}
+          </Button>
         </div>
-        <ul className="settings-list">
+        <ul className="divide-y divide-border overflow-hidden rounded-control border border-border">
           {value.authorizedRoots.map((root) => (
-            <li key={root} className="settings-list-item">
-              <span>{root}</span>
-              <button
+            <li key={root} className="flex items-center justify-between gap-2 px-3 py-1.5 text-[13px]">
+              <span className="truncate font-mono text-[12px] text-foreground">{root}</span>
+              <Button
                 type="button"
-                className="button ghost"
+                variant="ghost"
+                size="xs"
                 onClick={() => handleRemoveRoot(root)}
               >
                 {t("common.remove")}
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
-      </section>
+      </Card>
     </div>
   );
 }

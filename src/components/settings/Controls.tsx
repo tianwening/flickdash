@@ -1,4 +1,6 @@
 import { useI18n } from "../../i18n";
+import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
 
 interface HistorySwitchProps {
   enabled: boolean;
@@ -7,15 +9,10 @@ interface HistorySwitchProps {
 
 export function HistorySwitch({ enabled, onChange }: HistorySwitchProps) {
   return (
-    <button
-      type="button"
-      className={enabled ? "switch on" : "switch"}
-      role="switch"
-      aria-checked={enabled}
-      onClick={() => onChange(!enabled)}
-    >
-      <span className="switch-knob" />
-    </button>
+    <Switch
+      checked={enabled}
+      onCheckedChange={(checked) => onChange(checked)}
+    />
   );
 }
 
@@ -30,13 +27,13 @@ export function EditorButtons({ editing, saving, onSave, onCancel }: EditorButto
   const { t } = useI18n();
   return (
     <>
-      <button type="button" className="button primary" onClick={() => onSave()} disabled={saving}>
+      <Button type="button" variant="default" size="sm" onClick={() => onSave()} disabled={saving}>
         {editing ? t("common.save") : t("common.add")}
-      </button>
+      </Button>
       {editing ? (
-        <button type="button" className="button" onClick={() => onCancel()}>
+        <Button type="button" variant="secondary" size="sm" onClick={() => onCancel()}>
           {t("common.cancel")}
-        </button>
+        </Button>
       ) : null}
     </>
   );
@@ -50,13 +47,13 @@ interface EntryActionsProps {
 export function EntryActions({ onEdit, onRemove }: EntryActionsProps) {
   const { t } = useI18n();
   return (
-    <span className="list-actions">
-      <button type="button" className="button ghost" onClick={() => onEdit()}>
+    <span className="inline-flex items-center gap-1">
+      <Button type="button" variant="ghost" size="xs" onClick={() => onEdit()}>
         {t("common.edit")}
-      </button>
-      <button type="button" className="button ghost" onClick={() => onRemove()}>
+      </Button>
+      <Button type="button" variant="ghost" size="xs" onClick={() => onRemove()}>
         {t("common.delete")}
-      </button>
+      </Button>
     </span>
   );
 }

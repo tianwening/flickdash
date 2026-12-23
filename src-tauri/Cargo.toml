@@ -28,6 +28,7 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.23"
+rfd = "0.17"
 
 # The tray icon stays out of the default build. With the feature compiled in,
 # the runtime still needs the stored setting `tray.enabled` to be "true".

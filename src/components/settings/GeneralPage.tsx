@@ -3,7 +3,10 @@ import { SUPPORTED_LOCALES } from "../../locales";
 import { type Theme, type Material } from "../../settings";
 import type { MaterialStatus, Sensitivity } from "../../types";
 import { LocalTools } from '../LocalTools';
+import { Button } from "../ui/button";
+import { Card } from "../ui/card";
 import { HistorySwitch } from "./Controls";
+import { SettingsPageHeader } from "./SettingsPageHeader";
 
 const SENSITIVITIES: Sensitivity[] = ["low", "medium", "high"];
 
@@ -62,88 +65,92 @@ export function GeneralPage({
     }
   };
   return (
-    <>
-      <section className="settings-section">
-        <h2>{t("settings.appearance.heading")}</h2>
-        <div className="settings-row">
-          <span className="settings-label">{t("settings.theme.label")}</span>
-          <div className="segmented">
+    <div className="space-y-4">
+      <Card className="space-y-3 p-3.5">
+        <SettingsPageHeader title={t("settings.appearance.heading")} />
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[13px] text-foreground">{t("settings.theme.label")}</span>
+          <div className="inline-flex items-center gap-0.5 rounded-control border border-border bg-sunken p-0.5">
             {themes.map((entry) => (
-              <button
+              <Button
                 key={entry.id}
                 type="button"
-                className={theme === entry.id ? "segment active" : "segment"}
+                size="xs"
+                variant={theme === entry.id ? "default" : "ghost"}
                 onClick={() => void changeTheme(entry.id)}
               >
                 {entry.label}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
-        <div className="settings-row">
-          <span className="settings-label">{t("settings.material.label")}</span>
-          <div className="segmented">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[13px] text-foreground">{t("settings.material.label")}</span>
+          <div className="inline-flex items-center gap-0.5 rounded-control border border-border bg-sunken p-0.5">
             {materials.map((entry) => (
-              <button
+              <Button
                 key={entry.id}
                 type="button"
-                className={material === entry.id ? "segment active" : "segment"}
+                size="xs"
+                variant={material === entry.id ? "default" : "ghost"}
                 onClick={() => onMaterialChange(entry.id)}
               >
                 {entry.label}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
-        <div className="settings-row">
-          <span className="settings-label">{t("settings.language.label")}</span>
-          <div className="segmented">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[13px] text-foreground">{t("settings.language.label")}</span>
+          <div className="inline-flex items-center gap-0.5 rounded-control border border-border bg-sunken p-0.5">
             {languages.map((entry) => (
-              <button
+              <Button
                 key={entry.id}
                 type="button"
-                className={localePreference === entry.id ? "segment active" : "segment"}
+                size="xs"
+                variant={localePreference === entry.id ? "default" : "ghost"}
                 onClick={() => changeLocale(entry.id)}
               >
                 {entry.label}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
         {materialStatus && !materialStatus.supported ? (
-          <p className="settings-note">{t("settings.material.unsupported")}</p>
+          <p className="text-[12px] text-muted-foreground">{t("settings.material.unsupported")}</p>
         ) : null}
         {materialStatus?.reason ? (
-          <p className="settings-note">{materialStatus.reason}</p>
+          <p className="text-[12px] text-muted-foreground">{materialStatus.reason}</p>
         ) : null}
         {materialStatus && materialStatus.effective !== material ? (
-          <p className="settings-note">{t("settings.material.fallback")}</p>
+          <p className="text-[12px] text-muted-foreground">{t("settings.material.fallback")}</p>
         ) : null}
-      </section>
-      <section className="settings-section">
-        <h2>{t("settings.search.heading")}</h2>
-        <div className="settings-row">
-          <span className="settings-label">{t("settings.sensitivity.label")}</span>
-          <div className="segmented">
+      </Card>
+      <Card className="space-y-3 p-3.5">
+        <SettingsPageHeader title={t("settings.search.heading")} />
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[13px] text-foreground">{t("settings.sensitivity.label")}</span>
+          <div className="inline-flex items-center gap-0.5 rounded-control border border-border bg-sunken p-0.5">
             {SENSITIVITIES.map((value) => (
-              <button
+              <Button
                 key={value}
                 type="button"
-                className={sensitivity === value ? "segment active" : "segment"}
+                size="xs"
+                variant={sensitivity === value ? "default" : "ghost"}
                 onClick={() => void changeSensitivity(value)}
               >
                 {sensitivityText(value)}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
-        <div className="settings-row">
-          <span className="settings-label">{t("settings.history.label")}</span>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[13px] text-foreground">{t("settings.history.label")}</span>
           <HistorySwitch enabled={historyEnabled} onChange={changeHistoryEnabled} />
         </div>
-        <p className="settings-note">{t("settings.history.note")}</p>
-      </section>
+        <p className="text-[12px] text-muted-foreground">{t("settings.history.note")}</p>
+      </Card>
       <LocalTools />
-    </>
+    </div>
   );
 }

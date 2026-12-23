@@ -1,6 +1,14 @@
 import { useCallback, useRef, useState } from "react";
+import { Button } from "../ui/button";
+import { Card } from "../ui/card";
+import { Input } from "../ui/input";
+import { SettingsPageHeader } from "./SettingsPageHeader";
 
-import { raycastImportCommit, raycastImportPreview } from "../../ipc";
+import {
+  raycastImportCommit,
+  raycastImportPickFile,
+  raycastImportPreview,
+} from "../../ipc";
 import { useI18n } from "../../i18n";
 import {
   canCommit,
@@ -79,10 +87,15 @@ export function ImportPage({ onImported, notify }: Props) {
     forgetPassphrase();
   }, [forgetPassphrase]);
 
-  const pickFile = useCallback(() => {
-    // There is no native dialog in the build: the path is typed, exactly like
-    // the source of a local plugin. The field is only brought into focus.
-    pathField.current?.focus();
+  const pickFile = useCallback(async () => {
+    const chosen = await raycastImportPickFile();
+    if (chosen) {
+      setPath(chosen);
+      setPreview(null);
+      setReport(null);
+      setError(null);
+      setRow(0);
+    }
   }, []);
 
   const runPreview = useCallback(async () => {
@@ -108,7 +121,11 @@ export function ImportPage({ onImported, notify }: Props) {
       }
     } catch (failure) {
       setPreview(null);
-      setError(errorMessage(failure));
+      const raw = typeof failure === "string" ? failure : String(failure);
+      const sep = raw.indexOf(": ");
+      const detail = sep >= 0 ? raw.slice(sep + 2).trim() : "";
+      const base = errorMessage(failure);
+      setError(detail ? `${base} (${detail})` : base);
       // The backend answers with a stable code, so the check is on the code
       // and not on a translated sentence.
       if (String(failure).includes("error.import.bad_passphrase")) {
@@ -164,15 +181,17 @@ export function ImportPage({ onImported, notify }: Props) {
   }, []);
 
   return (
-    <>
+    <div className="space-y-4">
       {!skippedOnboarding && (
-        <section className="settings-section">
-          <h2>{t("settings.import.onboardingHeading")}</h2>
-          <p className="settings-hint">
-            {t("settings.import.onboardingDesc")}
-          </p>
-          <button
+        <Card className="space-y-2.5 p-3.5">
+          <SettingsPageHeader
+            title={t("settings.import.onboardingHeading")}
+            description={t("settings.import.onboardingDesc")}
+          />
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
             onClick={() => {
               try {
                 globalThis.localStorage?.setItem(ONBOARDING_SKIP_KEY, "1");
@@ -183,13 +202,13 @@ export function ImportPage({ onImported, notify }: Props) {
             }}
           >
             {t("settings.import.skipOnboarding")}
-          </button>
-        </section>
+          </Button>
+        </Card>
       )}
-      <section className="settings-section">
-        <h2>{t("settings.import.fileHeading")}</h2>
-        <div className="settings-row">
-          <input
+      <Card className="space-y-2.5 p-3.5">
+        <SettingsPageHeader title={t("settings.import.fileHeading")} />
+        <div className="flex items-center gap-2">
+          <Input
             ref={pathField}
             placeholder={t("settings.import.filePlaceholder")}
             aria-label={t("settings.import.fileAria")}
@@ -202,10 +221,10 @@ export function ImportPage({ onImported, notify }: Props) {
             }}
           />
         </div>
-        <p className="settings-hint">
+        <p className="text-[12px] text-muted-foreground">
           {t("settings.import.fileHint")}
         </p>
-      </section>
+      </Card>
 
       <ImportView
         sourceName={fileNameOf(path)}
@@ -231,6 +250,6 @@ export function ImportPage({ onImported, notify }: Props) {
         onSelectRow={setRow}
         onBack={reset}
       />
-    </>
+    </div>
   );
 }

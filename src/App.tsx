@@ -1,12 +1,18 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { BookmarksView } from "./components/BookmarksView";
 import { ExtensionStoreView } from "./components/ExtensionStoreView";
-import { bookmarkOpen } from "./ipc";
-import { ClipboardHistory } from "./components/ClipboardHistory";
+import { bookmarkOpen, fileOpen, fileReveal } from "./ipc";
+import { ActionPanel, type ActionItem } from "./components/ActionPanel";
+import {
+  ClipboardHistory,
+  CONTENT_TYPE_LABELS,
+  type ClipboardTypeFilter,
+} from "./components/ClipboardHistory";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FileSearch } from "./components/FileSearch";
+import { FilterDropdown, type FilterOption } from "./components/FilterDropdown";
 import { Footer } from "./components/Footer";
 import { PluginView } from "./components/PluginView";
 import { ResultList } from "./components/ResultList";
@@ -17,8 +23,9 @@ import { WindowLayoutView } from "./components/WindowLayoutView";
 import SettingsView from "./components/SettingsView";
 import { useLauncher } from "./hooks/useLauncher";
 import { useI18n } from "./i18n";
+import { getQuickLinkPlaceholderLabel } from "./quicklink";
 
-import { errorMessage } from "./i18n";
+import { errorMessage, translateText } from "./i18n";
 /**
  * The panel.
  *
@@ -28,6 +35,19 @@ import { errorMessage } from "./i18n";
 export default function App() {
   const { t } = useI18n();
   const launcher = useLauncher();
+  const [clipTypeFilter, setClipTypeFilter] = useState<ClipboardTypeFilter>("all");
+  const [clipFilterOpen, setClipFilterOpen] = useState(false);
+  const [rootActionsOpen, setRootActionsOpen] = useState(false);
+  const clipFilterOptions = useMemo<FilterOption<ClipboardTypeFilter>[]>(
+    () =>
+      (["all", "text", "link", "email", "code", "color", "image"] as ClipboardTypeFilter[]).map(
+        (value) => ({
+          value,
+          label: CONTENT_TYPE_LABELS[value],
+        }),
+      ),
+    [],
+  );
   const {
     mode,
     query,
@@ -43,8 +63,6 @@ export default function App() {
     toasts,
     confirmRequest,
     replyConfirm,
-    history,
-    historyEnabled,
     theme,
     material,
     platform,
@@ -70,9 +88,6 @@ export default function App() {
     mode === "window-layout" ||
     mode === "bookmarks" ||
     mode === "store";
-  const showHistory =
-    mode === "root" && query.trim().length === 0 && historyEnabled && history.length > 0;
-
   // The keys of the panel are handled on the window, not on the panel
   // element. A key press only bubbles through the element that holds the
   // focus, so a handler on the panel stayed silent whenever the focus sat
@@ -86,8 +101,120 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [launcher.onKeyDown]);
 
+  useEffect(() => {
+    const onWindowFocus = () => {
+      if (mode === "settings" || rootActionsOpen || clipFilterOpen) return;
+      if (launcher.quickLinkTarget) {
+        launcher.quickLinkInputRef.current?.focus();
+        return;
+      }
+      inputRef.current?.focus();
+    };
+    window.addEventListener("focus", onWindowFocus);
+    return () => window.removeEventListener("focus", onWindowFocus);
+  }, [clipFilterOpen, inputRef, launcher.quickLinkInputRef, launcher.quickLinkTarget, mode, rootActionsOpen]);
+
+  useEffect(() => {
+    if (mode !== "clipboard") {
+      setClipFilterOpen(false);
+    }
+    if (mode !== "root" && mode !== "files") {
+      setRootActionsOpen(false);
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (!(event.metaKey || event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
+      if (mode === "clipboard" && key === "p") {
+        event.preventDefault();
+        event.stopPropagation();
+        setClipFilterOpen((prev) => !prev);
+        return;
+      }
+      if ((mode === "root" || mode === "files") && key === "k") {
+        event.preventDefault();
+        event.stopPropagation();
+        setRootActionsOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [mode]);
+
+  const selectedRootResult = mode === "root" ? results[selected] ?? null : null;
+  const selectedFile = mode === "files" ? launcher.fileEntries[selected] ?? null : null;
+  const rootPanelActions: ActionItem[] = [];
+  if (mode === "files") {
+    if (selectedFile) {
+      rootPanelActions.push(
+        {
+          id: "file-open",
+          title: t("files.action.open"),
+          icon: "↩",
+          shortcut: ["↩"],
+          section: "primary",
+          onSelect: () => {
+            launcher.previewFileAt(selected);
+            void fileOpen(selectedFile.path).catch((error) =>
+              launcher.notify(errorMessage(error), "error"),
+            );
+          },
+        },
+        {
+          id: "file-reveal",
+          title: t("files.action.reveal"),
+          icon: "⌖",
+          shortcut: platformLabel === "macos" ? ["⌘", "↵"] : ["Ctrl", "Enter"],
+          section: "primary",
+          onSelect: () => {
+            void fileReveal(selectedFile.path).catch((error) =>
+              launcher.notify(errorMessage(error), "error"),
+            );
+          },
+        },
+        {
+          id: "file-copy-path",
+          title: translateText("files.action.copyPath"),
+          icon: "⧉",
+          shortcut: platformLabel === "macos" ? ["⌘", "⇧", "C"] : ["Ctrl", "Shift", "C"],
+          section: "primary",
+          onSelect: () => {
+            if (!navigator.clipboard?.writeText) return;
+            void navigator.clipboard
+              .writeText(selectedFile.path)
+              .then(() => {
+                launcher.notify(translateText("files.action.pathCopied"), "info");
+              })
+              .catch((error) => launcher.notify(errorMessage(error), "error"));
+          },
+        },
+      );
+    }
+  } else if (selectedRootResult) {
+    rootPanelActions.push({
+      id: "open",
+      title: t("footer.open"),
+      icon: "↩",
+      shortcut: ["↩"],
+      section: "primary",
+      onSelect: () => {
+        void launcher.runResult(selectedRootResult, "keyboard");
+      },
+    });
+  }
+  rootPanelActions.push({
+    id: "settings",
+    title: t("footer.settings"),
+    icon: "⚙",
+    shortcut: platformLabel === "macos" ? ["⌘", ","] : ["Ctrl", ","],
+    section: "app",
+    onSelect: () => {
+      launcher.openSettings();
+    },
+  });
+
   return (
-    <div className={`panel mode-${mode}`}>
+    <div className={`relative flex h-full flex-col overflow-hidden rounded-panel border border-border bg-background shadow-[var(--shadow)] mode-${mode}`}>
       {mode === "settings" ? (
         <SettingsView
           platform={platform}
@@ -107,14 +234,51 @@ export default function App() {
             value={query}
             placeholder={placeholder}
             inputRef={inputRef}
-            crumb={subview || (mode === "plugin" && launcher.tree) ? t("app.backCrumb") : null}
+            crumb={
+              launcher.quickLinkTarget ||
+              (subview && mode !== "clipboard") ||
+              (mode === "plugin" && launcher.tree)
+                ? t("app.backCrumb")
+                : null
+            }
+            accessory={
+              mode === "clipboard" ? (
+                <FilterDropdown
+                  open={clipFilterOpen}
+                  value={clipTypeFilter}
+                  options={clipFilterOptions}
+                  disabled={launcher.subviewBusy}
+                  ariaLabel={t("clipboard.filterAria")}
+                  onToggle={() => setClipFilterOpen((prev) => !prev)}
+                  onClose={() => setClipFilterOpen(false)}
+                  onChange={(next) => {
+                    setClipTypeFilter(next);
+                    launcher.setSelected(0);
+                  }}
+                />
+              ) : null
+            }
+            quickLinkParam={
+              launcher.quickLinkTarget
+                ? {
+                    label: launcher.quickLinkTarget.title,
+                    url: launcher.quickLinkTarget.subtitle ?? undefined,
+                    value: launcher.quickLinkArg,
+                    placeholder:
+                      getQuickLinkPlaceholderLabel(launcher.quickLinkTarget.subtitle ?? "") ??
+                      t("quicklink.paramPlaceholder"),
+                    inputRef: launcher.quickLinkInputRef,
+                    onChange: launcher.setQuickLinkArg,
+                  }
+                : null
+            }
             onChange={launcher.setQueryValue}
             onCompositionStart={launcher.onCompositionStart}
             onCompositionEnd={launcher.onCompositionEnd}
             onCrumb={() => void launcher.escape()}
           />
 
-          <div className="body" ref={listRef}>
+          <div className="body flex-1 overflow-y-auto scroll-smooth p-2" ref={listRef}>
             <ErrorBoundary scope="view" resetKey={mode}>
             {mode === "clipboard" ? (
               <ClipboardHistory
@@ -124,6 +288,8 @@ export default function App() {
                 memoryOnly={launcher.subviewMemory}
                 busy={launcher.subviewBusy}
                 error={launcher.subviewError}
+                typeFilter={clipTypeFilter}
+                onTypeFilterChange={setClipTypeFilter}
                 onSelect={launcher.setSelected}
                 onRun={(_clip, index) => void launcher.restoreClipAt(index)}
                 onTogglePin={launcher.pinClip}
@@ -140,14 +306,19 @@ export default function App() {
                 requestId={launcher.fileRequestId}
                 error={launcher.subviewError}
                 onSelect={launcher.setSelected}
-                onRun={(_row, index) => launcher.previewFileAt(index)}
+                onRun={(row, index) => {
+                  launcher.previewFileAt(index);
+                  void fileOpen(row.path).catch(() => {
+                    void fileReveal(row.path).catch(() => {});
+                  });
+                }}
               />
             ) : mode === "snippets" ? (
               <SnippetsView
                 snippets={launcher.snippetEntries}
                 query={query}
                 selected={selected}
-                clipboardEnabled={false}
+                clipboardEnabled={true}
                 busy={launcher.subviewBusy}
                 error={launcher.subviewError}
                 onSelect={launcher.setSelected}
@@ -223,39 +394,34 @@ export default function App() {
             </ErrorBoundary>
           </div>
 
-          {showHistory ? (
-            <div className="history">
-              <div className="history-title">{t("app.history.title")}</div>
-              <div className="history-items">
-                {history.map((entry) => (
-                  <button
-                    key={entry.query}
-                    type="button"
-                    className="history-chip"
-                    onClick={() => {
-                      launcher.setQueryValue(entry.query);
-                      launcher.setSelected(0);
-                      launcher.focusInput();
-                    }}
-                  >
-                    {entry.query}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
           <Footer
             mode={mode}
             settingsHint={settingsHint}
             status={status}
             modifier={platformLabel === "macos" ? "⌘" : "Ctrl+"}
+            onOpenActions={
+              mode === "root" || mode === "files"
+                ? () => setRootActionsOpen((prev) => !prev)
+                : undefined
+            }
           />
         </>
       )}
 
       <ConfirmDialog request={confirmRequest} onReply={replyConfirm} />
       <ToastStack toasts={toasts} />
+      <ActionPanel
+        open={(mode === "root" || mode === "files") && rootActionsOpen}
+        title={
+          mode === "files"
+            ? selectedFile?.name
+            : selectedRootResult
+              ? translateText(selectedRootResult.title)
+              : undefined
+        }
+        actions={rootPanelActions}
+        onClose={() => setRootActionsOpen(false)}
+      />
     </div>
   );
 }

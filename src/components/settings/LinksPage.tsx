@@ -1,5 +1,8 @@
 import { useI18n } from "../../i18n";
 import type { LinkView } from "../../types";
+import { Button } from "../ui/button";
+import { Card } from "../ui/card";
+import { Input } from "../ui/input";
 import { EditorButtons } from "./Controls";
 import { SettingsPageHeader } from "./SettingsPageHeader";
 import { SettingsTable, SettingsTableRow } from "./SettingsTable";
@@ -33,22 +36,22 @@ export function LinksPage({
   const columns = [
     { id: "title", label: t("settings.table.title"), grow: 1 },
     { id: "link", label: t("settings.table.link"), grow: 2 },
-    { id: "actions", label: t("settings.table.actions") },
+    { id: "actions", label: t("settings.table.actions"), width: 112, noTruncate: true },
   ];
   return (
-    <>
-      <section className="settings-section">
+    <div className="space-y-4">
+      <Card className="p-3.5">
         <SettingsPageHeader
           title={editingLink ? t("settings.links.editHeading") : t("settings.links.addHeading")}
         />
-        <div className="settings-row">
-          <input
+        <div className="flex items-center gap-2">
+          <Input
             value={linkTitle}
             onChange={(event) => setLinkTitle(event.target.value)}
             aria-label={t("settings.links.titleAria")}
             placeholder={t("settings.links.titlePlaceholder")}
           />
-          <input
+          <Input
             value={linkTarget}
             onChange={(event) => setLinkTarget(event.target.value)}
             aria-label={t("settings.links.targetAria")}
@@ -61,36 +64,43 @@ export function LinksPage({
             onCancel={() => editLink(null)}
           />
         </div>
-        <p className="settings-note">{t("settings.links.note")}</p>
-      </section>
+        <p className="mt-2 text-[12px] text-muted-foreground">{t("settings.links.note")}</p>
+      </Card>
 
-      <section className="settings-section">
+      <Card className="p-3.5">
         <SettingsPageHeader title={t("settings.links.listHeading")} />
         {links.length === 0 ? (
-          <div className="settings-empty">{t("settings.links.empty")}</div>
+          <div className="rounded-control border border-dashed border-border py-6 text-center text-[12px] text-muted-foreground">
+            {t("settings.links.empty")}
+          </div>
         ) : (
           <SettingsTable columns={columns} ariaLabel={t("settings.links.listHeading")}>
             {links.map((entry) => (
               <SettingsTableRow key={entry.id} columns={columns}>
-                <span className="list-title">{entry.title}</span>
-                <span className={entry.valid ? "list-sub" : "list-sub missing"}>
+                <span className="font-medium text-foreground" title={entry.title}>
+                  {entry.title}
+                </span>
+                <span
+                  className={entry.valid ? "text-muted-foreground" : "text-destructive"}
+                  title={entry.target}
+                >
                   {entry.valid
                     ? entry.target
                     : `${entry.target} · ${entry.error ?? t("settings.links.invalidUrl")}`}
                 </span>
-                <span className="list-actions">
-                  <button type="button" className="button ghost" onClick={() => editLink(entry)}>
+                <span className="inline-flex items-center justify-end gap-1">
+                  <Button type="button" variant="ghost" size="xs" onClick={() => editLink(entry)}>
                     {t("common.edit")}
-                  </button>
-                  <button type="button" className="button ghost" onClick={() => dropLink(entry)}>
+                  </Button>
+                  <Button type="button" variant="ghost" size="xs" onClick={() => dropLink(entry)}>
                     {t("common.delete")}
-                  </button>
+                  </Button>
                 </span>
               </SettingsTableRow>
             ))}
           </SettingsTable>
         )}
-      </section>
-    </>
+      </Card>
+    </div>
   );
 }

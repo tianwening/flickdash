@@ -1,4 +1,7 @@
 import { t } from "../i18n";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Switch } from "./ui/switch";
 //! The Raycast import view: preview, confirm, report.
 //!
 //! The component is a pure function of its props. It never calls `invoke`, it
@@ -461,46 +464,41 @@ export function ImportView(props: ImportViewProps) {
   const reportList = reportRows(report);
 
   return (
-    <section className="settings-section local-tools">
-      <h2>{t("import.heading")}</h2>
+    <section className="space-y-3 rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm">
+      <h2 className="text-[15px] font-semibold tracking-tight text-foreground">{t("import.heading")}</h2>
 
-      <div className="settings-row">
-        <span className="settings-label">{t("import.exportFile")}</span>
-        <span className="list-title">{sourceLabel(sourceName)}</span>
-        <button type="button" className="button" onClick={() => onPickFile()} disabled={busy}>
+      <div className="flex items-center gap-2">
+        <span className="shrink-0 text-[13px] font-medium text-foreground">{t("import.exportFile")}</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">{sourceLabel(sourceName)}</span>
+        <Button type="button" variant="secondary" size="sm" onClick={() => onPickFile()} disabled={busy}>
           {t("import.pickFile")}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="button"
+          variant="secondary"
+          size="sm"
           onClick={() => onPreview()}
           disabled={busy || sourceLabel(sourceName) === t("import.noFile")}
         >
           {busy ? t("import.parsing") : t("import.parsePreview")}
-        </button>
+        </Button>
       </div>
 
-      <p className="settings-note">
+      <p className="text-[12px] text-muted-foreground">
         {t("import.guideHint")}
       </p>
 
-      {encrypted ? (
-        <div className="settings-error" role="alert">
-          {t("import.encryptedNotice")}
-        </div>
-      ) : null}
-
       {error ? (
-        <div className="settings-error" role="alert">
+        <div className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
           {error}
         </div>
       ) : null}
 
       {/* The password field is uncontrolled on purpose: the value is never a
           prop, never rendered back, and never logged. */}
-      <div className="settings-row">
-        <span className="settings-label">{t("import.passphraseLabel")}</span>
-        <input
+      <div className="flex items-center gap-2">
+        <span className="shrink-0 text-[13px] font-medium text-foreground">{t("import.passphraseLabel")}</span>
+        <Input
           type="password"
           name="raycast-import-passphrase"
           autoComplete="off"
@@ -508,7 +506,7 @@ export function ImportView(props: ImportViewProps) {
           placeholder={t("import.passphrasePlaceholder")}
           onChange={(event) => onPassphraseChange(event.target.value)}
         />
-        <span className="settings-note">
+        <span className="shrink-0 text-[12px] text-muted-foreground">
           {passphraseState === "entered"
             ? t("import.passphraseEntered")
             : passphraseState === "refused"
@@ -519,37 +517,32 @@ export function ImportView(props: ImportViewProps) {
 
       {preview ? (
         <>
-          <div className="settings-row">
-            <span className="settings-label">{t("import.formatLabel")}</span>
-            <span className="list-sub">{FORMAT_LABELS[preview.format] ?? preview.format}</span>
-            <span className="list-sub">
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 text-[13px] font-medium text-foreground">{t("import.formatLabel")}</span>
+            <span className="text-[11px] text-faint-foreground">{FORMAT_LABELS[preview.format] ?? preview.format}</span>
+            <span className="text-[11px] text-faint-foreground">
               {t("import.summaryStats", { total: summary.total, importable: summary.importable, duplicates: summary.duplicates, conflicts: summary.conflicts, unsupported: summary.unsupported })}
               {summary.pending > 0 ? t("import.summaryPending", { count: summary.pending }) : ""}
             </span>
           </div>
 
-          <h2>{t("import.categoriesHeading")}</h2>
+          <h2 className="text-[14px] font-semibold text-foreground">{t("import.categoriesHeading")}</h2>
           {CATEGORIES.map((category) => {
             const counts = summary.categories.find((row) => row.category === category.id);
             const ticked = activeCategories.includes(category.id);
             return (
-              <div className="settings-row" key={category.id}>
-                <button
-                  type="button"
-                  className={ticked ? "switch on" : "switch"}
-                  role="switch"
-                  aria-checked={ticked}
+              <div className="flex items-center gap-2" key={category.id}>
+                <Switch
+                  checked={ticked}
                   aria-label={t("import.categoryToggleAria", { label: category.label })}
-                  onClick={() => onToggleCategory(category.id)}
+                  onCheckedChange={() => onToggleCategory(category.id)}
                   disabled={busy}
-                >
-                  <span className="switch-knob" />
-                </button>
-                <span className="list-main">
-                  <span className="list-title">{category.label}</span>
-                  <span className="list-sub">{category.hint}</span>
+                />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-[13px] text-foreground">{category.label}</span>
+                  <span className="truncate text-[11px] text-faint-foreground">{category.hint}</span>
                 </span>
-                <span className="list-sub">
+                <span className="text-[11px] text-faint-foreground">
                   {counts
                     ? t("import.categoryStats", { total: counts.total, importable: counts.importable, conflicts: counts.conflicts })
                     : t("import.categoryEmpty")}
@@ -558,38 +551,39 @@ export function ImportView(props: ImportViewProps) {
             );
           })}
 
-          <h2>{t("import.policyHeading")}</h2>
-          <div className="settings-row">
-            <div className="segmented">
+          <h2 className="text-[14px] font-semibold text-foreground">{t("import.policyHeading")}</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-0.5 rounded-control border border-border bg-sunken p-0.5">
               {POLICIES.map((entry) => (
-                <button
+                <Button
                   key={entry.id}
                   type="button"
-                  className={activePolicy === entry.id ? "segment active" : "segment"}
+                  size="xs"
+                  variant={activePolicy === entry.id ? "default" : "ghost"}
                   title={entry.hint}
                   onClick={() => onPolicyChange(entry.id)}
                   disabled={busy}
                 >
                   {entry.label}
-                </button>
+                </Button>
               ))}
             </div>
-            <span className="settings-note">
+            <span className="text-[12px] text-muted-foreground">
               {POLICIES.find((entry) => entry.id === activePolicy)?.hint}
             </span>
           </div>
 
           {summary.pending > 0 ? (
             <>
-              <h2>{t("import.pendingAliasesHeading")}</h2>
-              <ul className="settings-list">
+              <h2 className="text-[14px] font-semibold text-foreground">{t("import.pendingAliasesHeading")}</h2>
+              <ul className="divide-y divide-border overflow-hidden rounded-control border border-border">
                 {(preview.pendingAliases ?? []).map((entry) => (
-                  <li key={entry.alias}>
-                    <span className="list-main">
-                      <span className="list-title">{entry.alias}</span>
-                      <span className="list-sub missing">{entry.reason}</span>
+                  <li className="flex items-center justify-between gap-2 px-3 py-1.5" key={entry.alias}>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="text-[13px] text-foreground">{entry.alias}</span>
+                      <span className="truncate text-[11px] text-destructive">{entry.reason}</span>
                     </span>
-                    <span className="list-sub">
+                    <span className="truncate text-[11px] text-faint-foreground">
                       {(entry.candidates ?? [])
                         .map((candidate) => candidate.title)
                         .slice(0, 3)
@@ -598,17 +592,17 @@ export function ImportView(props: ImportViewProps) {
                   </li>
                 ))}
               </ul>
-              <p className="settings-note">
+              <p className="text-[12px] text-muted-foreground">
                 {t("import.pendingAliasesNote")}
               </p>
             </>
           ) : null}
 
-          <h2>{t("import.previewHeading")}</h2>
+          <h2 className="text-[14px] font-semibold text-foreground">{t("import.previewHeading")}</h2>
           {/* The list reuses `.results` and `.row`, so a keyboard selection is
               highlighted exactly like the root list and no new style is needed. */}
           {rows.length === 0 ? (
-            <div className="settings-empty">
+            <div className="rounded-control border border-dashed border-border py-6 text-center text-[12px] text-muted-foreground">
               {t("import.previewEmpty")}{summary.total > 0 ? t("import.previewEmptyOther") : ""}
             </div>
           ) : (
@@ -621,52 +615,56 @@ export function ImportView(props: ImportViewProps) {
                   aria-current={index === activeRow ? "true" : undefined}
                   onMouseEnter={() => onSelectRow(index)}
                 >
-                  <span className="list-main">
-                    <span className="list-title">{row.key}</span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="text-[13px] text-foreground">{row.key}</span>
                     <span
                       className={
                         row.status === "unsupported" || row.status === "pending"
-                          ? "list-sub missing"
-                          : "list-sub"
+                          ? "truncate text-[11px] text-destructive"
+                          : "truncate text-[11px] text-faint-foreground"
                       }
                     >
                       {[row.reason, ...row.notes].filter(Boolean).join("；") || t("import.canImport")}
                     </span>
                   </span>
-                  <span className="list-sub">{STATUS_LABELS[row.status] ?? row.status}</span>
+                  <span className="text-[11px] text-faint-foreground">{STATUS_LABELS[row.status] ?? row.status}</span>
                 </li>
               ))}
             </ul>
           )}
           {preview.truncated ? (
-            <p className="settings-note">
+            <p className="text-[12px] text-muted-foreground">
               {t("import.truncatedNote", { count: rows.length })}
             </p>
           ) : null}
 
-          <p className="settings-note">{PRIVACY_NOTE}</p>
+          <p className="text-[12px] text-muted-foreground">{PRIVACY_NOTE}</p>
 
           {/* An encrypted archive is recognized and refused, so there is no
               commit step to offer — only the way out. */}
           {encrypted || preview.encrypted ? (
-            <div className="settings-row">
-              <button type="button" className="button ghost" onClick={() => onCancel()} disabled={busy}>
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={() => onCancel()} disabled={busy}>
                 {t("common.cancel")}
-              </button>
+              </Button>
             </div>
           ) : (
-            <div className="settings-row">
-              <button
+            <div className="flex items-center gap-2">
+              <Button
                 type="button"
-                className="button primary"
+                variant="default"
+                size="sm"
                 onClick={() => onCommit()}
                 disabled={!commitEnabled}
+                aria-busy={busy}
               >
-                {t("import.commitCount", { count: selectedCount(summary, activeCategories) })}
-              </button>
-              <button type="button" className="button ghost" onClick={() => onCancel()} disabled={busy}>
+                {busy
+                  ? t("import.committing")
+                  : t("import.commitCount", { count: selectedCount(summary, activeCategories) })}
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => onCancel()} disabled={busy}>
                 {t("common.cancel")}
-              </button>
+              </Button>
             </div>
           )}
         </>
@@ -679,30 +677,30 @@ export function ImportView(props: ImportViewProps) {
 
       {report ? (
         <>
-          <h2>{t("import.reportHeading")}</h2>
-          <div className="settings-row">
-            <span className="settings-label">{t("import.reportResultLabel")}</span>
-            <span className="list-sub">
+          <h2 className="text-[14px] font-semibold text-foreground">{t("import.reportHeading")}</h2>
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 text-[13px] font-medium text-foreground">{t("import.reportResultLabel")}</span>
+            <span className="text-[11px] text-faint-foreground">
               {t("import.reportStats", { created: totals.created, updated: totals.updated, skipped: totals.skipped })}
               {totals.failed}
             </span>
           </div>
           {!report.committed ? (
-            <div className="settings-error" role="alert">
+            <div className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
               {report.rolledBack
                 ? t("import.reportRolledBack")
                 : t("import.reportRollbackIncomplete", { error: report.rollbackError ?? t("import.reportCheckDb") })}
             </div>
           ) : null}
           {reportList.length === 0 ? (
-            <div className="settings-empty">{t("import.reportEmpty")}</div>
+            <div className="rounded-control border border-dashed border-border py-6 text-center text-[12px] text-muted-foreground">{t("import.reportEmpty")}</div>
           ) : (
-            <ul className="settings-list" aria-label={t("import.reportAria")}>
+            <ul className="divide-y divide-border overflow-hidden rounded-control border border-border" aria-label={t("import.reportAria")}>
               {reportList.map((row, index) => (
-                <li key={`${row.outcome}:${row.key}:${index}`}>
-                  <span className="list-main">
-                    <span className="list-title">{row.key || t("import.reportNoKey")}</span>
-                    <span className={row.failed ? "list-sub missing" : "list-sub"}>
+                <li className="flex items-center justify-between gap-2 px-3 py-1.5" key={`${row.outcome}:${row.key}:${index}`}>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="text-[13px] text-foreground">{row.key || t("import.reportNoKey")}</span>
+                    <span className={row.failed ? "truncate text-[11px] text-destructive" : "truncate text-[11px] text-faint-foreground"}>
                       {[row.outcomeLabel, row.categoryLabel, row.reason]
                         .filter(Boolean)
                         .join(" · ")}
@@ -712,10 +710,10 @@ export function ImportView(props: ImportViewProps) {
               ))}
             </ul>
           )}
-          <div className="settings-row">
-            <button type="button" className="button" onClick={() => onBack()}>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="secondary" size="sm" onClick={() => onBack()}>
               {t("common.back")}
-            </button>
+            </Button>
           </div>
         </>
       ) : null}

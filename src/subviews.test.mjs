@@ -21,7 +21,7 @@ test("only the newest search answer lands", () => {
 });
 
 test("the clipboard shortcuts only exist on the clipboard page", () => {
-  assert.equal(subviewKeyAction("clipboard", { key: "p", metaKey: true, ctrlKey: false }), "pin");
+  assert.equal(subviewKeyAction("clipboard", { key: "p", metaKey: true, ctrlKey: false }), "none");
   assert.equal(
     subviewKeyAction("clipboard", { key: "Backspace", metaKey: false, ctrlKey: true }),
     "remove",

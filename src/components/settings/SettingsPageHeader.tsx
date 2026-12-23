@@ -13,12 +13,14 @@ interface SettingsPageHeaderProps {
  */
 export function SettingsPageHeader({ title, description, actions }: SettingsPageHeaderProps) {
   return (
-    <header className="settings-page-header">
-      <div className="settings-page-header-text">
-        <h2>{title}</h2>
-        {description ? <p className="settings-page-header-desc">{description}</p> : null}
+    <header className="mb-3 flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <h2 className="text-[15px] font-semibold tracking-tight text-foreground">{title}</h2>
+        {description ? (
+          <p className="mt-0.5 text-[12px] text-muted-foreground">{description}</p>
+        ) : null}
       </div>
-      {actions ? <div className="settings-page-header-actions">{actions}</div> : null}
+      {actions ? <div className="flex shrink-0 items-center gap-1.5">{actions}</div> : null}
     </header>
   );
 }

@@ -8,15 +8,14 @@ function element(tag, attributes = {}) {
   return node;
 }
 
-test("the settings stay on screen when the focus goes away", () => {
-  // A path has to be copied from another app while the settings are open.
-  assert.equal(shouldKeepAlive("settings", false), true);
+test("the settings also dismiss when the focus goes away", () => {
+  assert.equal(shouldKeepAlive("settings", false), false);
+  assert.equal(shouldKeepAlive("settings", true), false);
 });
 
-test("a panel with a text field in it stays on screen", () => {
-  // The search field of the launcher: a screenshot shortcut takes the
-  // keyboard focus away, and the panel must not vanish with it.
-  assert.equal(shouldKeepAlive("root", true), true);
+test("the launcher palette dismisses on focus loss even when its search field is focused", () => {
+  assert.equal(shouldKeepAlive("root", true), false);
+  assert.equal(shouldKeepAlive("clipboard", true), false);
 });
 
 test("a panel without text entry follows the normal rule", () => {

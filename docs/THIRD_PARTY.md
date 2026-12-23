@@ -46,6 +46,21 @@
 
 ## 仅参考、未复制代码
 
+## 运行时依赖（前端）
+
+| 依赖 | 版本 | 许可证 | 用途 |
+| --- | --- | --- | --- |
+| `lucide-react` | `^1.96.0` | ISC | 按需引入的统一矢量 UI 图标（内置命令、筛选下拉、操作面板等），支持 tree-shaking |
+| `tailwindcss` / `@tailwindcss/vite` | `^4` | MIT | Tailwind CSS v4 原子化样式框架与 Vite 插件，仅打包实际使用的类名 |
+| `clsx` | `^2` | MIT | 条件 className 拼接（shadcn/ui 工具函数 `cn()`） |
+| `tailwind-merge` | `^3` | MIT | Tailwind 类名冲突合并（shadcn/ui 工具函数 `cn()`） |
+| `class-variance-authority` | `^0.7` | Apache-2.0 | 组件变体样式管理（Button / Badge 等） |
+| `@radix-ui/react-slot` | `^1` | MIT | shadcn/ui `asChild` 多态渲染原语 |
+| `@radix-ui/react-switch` | `^1` | MIT | 无障碍开关原语 |
+| `@radix-ui/react-dialog` | `^1` | MIT | 无障碍对话框原语 |
+| `@radix-ui/react-separator` | `^1` | MIT | 无障碍分隔线原语 |
+
+## 仅参考、未复制代码
 | 项目 | 许可证 | 说明 |
 | --- | --- | --- |
 | Tinycast（`abue-ammar/tinycast` @ 78ad5a9b） | AGPL-3.0 | 只读参考设计与实现思路，不复制源码。已参考搜索排序、插件协议（元素槽位与处理器句柄）、焦点还原。后续还将对照其 Raycast API 兼容层、插件安装与宿主能力，详见 [TINYCAST_COMPATIBILITY.md](TINYCAST_COMPATIBILITY.md)。 |

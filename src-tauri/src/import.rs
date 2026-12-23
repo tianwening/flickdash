@@ -25,6 +25,7 @@ use flickdash_core::raycast_import::{
 use flickdash_core::snippet::{Snippet, SnippetOutcome};
 use flickdash_core::store::{AliasEdit, AliasEditOutcome, AliasEntry, Store};
 use tauri::{AppHandle, State};
+use tauri::Manager;
 
 use crate::state::{now_seconds, AppState};
 
@@ -307,7 +308,21 @@ fn with_analysis<T>(
         return Err("error.import.no_file".into());
     }
     let (file_name, bytes) =
-        raycast_import::read_export(Path::new(&request.path)).map_err(|error| error.to_string())?;
+        raycast_import::read_export(Path::new(&request.path)).map_err(|error| match error {
+            raycast_import::ImportError::Unreadable => {
+                let target = Path::new(&request.path);
+                let detail = match std::fs::metadata(target) {
+                    Ok(meta) if !meta.is_file() => "not a regular file".to_string(),
+                    Ok(_) => match std::fs::read(target) {
+                        Ok(_) => "unknown read failure".to_string(),
+                        Err(io_error) => format!("{:?}: {}", io_error.kind(), io_error),
+                    },
+                    Err(io_error) => format!("{:?}: {}", io_error.kind(), io_error),
+                };
+                format!("error.import.file_unreadable: {detail}")
+            }
+            other => other.to_string(),
+        })?;
     let snapshot = existing(state)?;
     let parsed = match &passphrase {
         // The public single-export formats need no password. An encrypted
@@ -320,7 +335,22 @@ fn with_analysis<T>(
         }
         None => raycast_import::parse_export(&file_name, &bytes),
     };
-    let parsed = parsed.map_err(|error| error.to_string())?;
+    let parsed = parsed.map_err(|error| match error {
+        raycast_import::ImportError::UnrecognizedShape(_) => {
+            let keys = if let Some(text) = &passphrase {
+                let secret = Passphrase::new(text.clone());
+                raycast_import::raycfg3_top_level_keys(&bytes, &secret).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            if keys.is_empty() {
+                error.to_string()
+            } else {
+                format!("error.import.unrecognized_shape: top-level keys = [{}]", keys.join(", "))
+            }
+        }
+        other => other.to_string(),
+    })?;
     let analysis = raycast_import::analyze_parsed(&file_name, &parsed, &snapshot, now_seconds())
         .map_err(|error| error.to_string())?;
     use_it(&analysis, &snapshot)
@@ -338,14 +368,29 @@ pub fn preview_for(
     })
 }
 
+/// `raycast_import_pick_file`: opens a native file dialog for `.rayconfig` or `.json`.
+#[tauri::command]
+pub async fn raycast_import_pick_file() -> Option<String> {
+    rfd::AsyncFileDialog::new()
+        .add_filter("Raycast", &["rayconfig", "json"])
+        .pick_file()
+        .await
+        .map(|handle| handle.path().to_string_lossy().to_string())
+}
+
 /// `raycast_import_preview`: what a file would change, without changing it.
 #[tauri::command]
-pub fn raycast_import_preview(
-    state: State<'_, AppState>,
+pub async fn raycast_import_preview(
+    app: AppHandle,
     path: String,
     passphrase: Option<String>,
 ) -> Result<ImportPreview, String> {
-    preview_for(&state, path, passphrase)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        preview_for(&state, path, passphrase)
+    })
+    .await
+    .map_err(|error| format!("error.import.failed: {error}"))?
 }
 
 /// Writes the categories the user ticked, and reports what happened.
@@ -371,23 +416,27 @@ pub fn commit_for(
 
 /// `raycast_import_commit`: writes the categories the user ticked.
 #[tauri::command]
-pub fn raycast_import_commit(
+pub async fn raycast_import_commit(
     app: AppHandle,
-    state: State<'_, AppState>,
-    reports: State<'_, Reports>,
     path: String,
     passphrase: Option<String>,
     categories: Option<Vec<String>>,
     policy: Option<String>,
 ) -> Result<ImportReport, String> {
-    let report = commit_for(&state, path, passphrase, categories, policy)?;
-    // New rows have to reach the index before the launcher can find them, and
-    // an alias has to reach the commands it now answers to.
-    if report.created > 0 || report.updated > 0 {
-        let _ = crate::state::refresh_aliases(&app);
-        let _ = crate::state::rebuild_index(&app);
-    }
-    Ok(reports.remember(report))
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let reports = app.state::<Reports>();
+        let report = commit_for(&state, path, passphrase, categories, policy)?;
+        // New rows have to reach the index before the launcher can find them, and
+        // an alias has to reach the commands it now answers to.
+        if report.created > 0 || report.updated > 0 {
+            let _ = crate::state::refresh_aliases(&app);
+            let _ = crate::state::rebuild_index(&app);
+        }
+        Ok(reports.remember(report))
+    })
+    .await
+    .map_err(|error| format!("error.import.failed: {error}"))?
 }
 
 /// `raycast_import_report`: reads back a report of this session.

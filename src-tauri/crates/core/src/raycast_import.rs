@@ -636,6 +636,21 @@ pub fn parse_export(file_name: &str, bytes: &[u8]) -> Result<ParsedExport, Impor
                         records.extend(items.iter());
                         found = true;
                     }
+                    Some(serde_json::Value::Object(sub))
+                        if matches!(key, "snippets" | "quicklinks" | "quickLinks") =>
+                    {
+                        let mut nested = false;
+                        for inner_key in ["items", "snippets", "quicklinks", "quickLinks", "data", "records"] {
+                            if let Some(serde_json::Value::Array(items)) = sub.get(inner_key) {
+                                records.extend(items.iter());
+                                nested = true;
+                            }
+                        }
+                        if !nested {
+                            records.extend(sub.values());
+                        }
+                        found = true;
+                    }
                     // `{"aliases": {"gh": "GitHub"}}` is an alias table as
                     // well, sitting next to the other categories.
                     Some(serde_json::Value::Object(table)) if key == "aliases" => {
@@ -750,10 +765,21 @@ const RAYCFG3_TAG_BYTES: usize = 16;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Raycfg3Header {
-    schema_version: u64,
+struct Raycfg3Encryption {
     iv: String,
     salt: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Raycfg3Header {
+    schema_version: u64,
+    #[serde(default)]
+    encryption: Option<Raycfg3Encryption>,
+    #[serde(default)]
+    iv: Option<String>,
+    #[serde(default)]
+    salt: Option<String>,
 }
 
 fn is_raycfg3(bytes: &[u8]) -> bool {
@@ -789,6 +815,23 @@ fn gunzip_limited(compressed: &[u8], max_bytes: usize, label: &'static str) -> R
         return Err(ImportError::CorruptArchive(label));
     }
     Ok(out)
+}
+
+pub fn raycfg3_top_level_keys(bytes: &[u8], passphrase: &Passphrase) -> Result<Vec<String>, ImportError> {
+    if !is_raycfg3(bytes) || passphrase.is_empty() {
+        return Ok(Vec::new());
+    }
+    let payload = decrypt_raycfg3(bytes, passphrase)?;
+    let text = std::str::from_utf8(&payload).map_err(|_| ImportError::NotText)?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|_| ImportError::MalformedJson)?;
+    let Some(map) = value.as_object() else {
+        return Ok(Vec::new());
+    };
+    let mut keys: Vec<String> = map.keys().cloned().collect();
+    keys.sort();
+    Ok(keys)
 }
 
 fn decrypt_raycfg3(bytes: &[u8], passphrase: &Passphrase) -> Result<Vec<u8>, ImportError> {
@@ -830,8 +873,13 @@ fn decrypt_raycfg3(bytes: &[u8], passphrase: &Passphrase) -> Result<Vec<u8>, Imp
     if header.schema_version != 3 {
         return Err(ImportError::CorruptArchive("仅支持 schemaVersion == 3"));
     }
-    let iv = decode_hex_16(&header.iv, "iv 必须是 16 字节 hex")?;
-    let salt = decode_hex_16(&header.salt, "salt 必须是 16 字节 hex")?;
+    let (iv_hex, salt_hex) = match (&header.encryption, &header.iv, &header.salt) {
+        (Some(enc), _, _) => (enc.iv.as_str(), enc.salt.as_str()),
+        (None, Some(iv), Some(salt)) => (iv.as_str(), salt.as_str()),
+        _ => return Err(ImportError::CorruptArchive("header 缺少 encryption.iv 或 encryption.salt")),
+    };
+    let iv = decode_hex_16(iv_hex, "iv 必须是 16 字节 hex")?;
+    let salt = decode_hex_16(salt_hex, "salt 必须是 16 字节 hex")?;
 
     let params = scrypt::Params::new(14, 8, 1, 32)
         .map_err(|_| ImportError::CorruptArchive("scrypt 参数无效"))?;

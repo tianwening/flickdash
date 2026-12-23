@@ -105,6 +105,18 @@ export const fileRootsList = (): Promise<string[]> =>
 export const fileRootsRemove = (root: string): Promise<string[]> =>
   invoke<string[]>("file_roots_remove", { root });
 
+/** Opens a native folder picker dialog and returns the selected path, if any. */
+export const fileRootsPick = (): Promise<string | null> =>
+  invoke<string | null>("file_roots_pick");
+
+/** Opens an authorized file using the system default application. */
+export const fileOpen = (path: string): Promise<void> =>
+  invoke<void>("file_open", { path });
+
+/** Reveals an authorized file in Finder or File Explorer. */
+export const fileReveal = (path: string): Promise<void> =>
+  invoke<void>("file_reveal", { path });
+
 /**
  * Runs one capture through the privacy engine without touching the real
  * clipboard.
@@ -137,6 +149,9 @@ export const fileApplyChangesSimulated = (changes: unknown[]): Promise<number> =
  * an answer. An encrypted archive is refused with the same reason whether the
  * passphrase is right or not.
  */
+export const raycastImportPickFile = () =>
+  invoke<string | null>("raycast_import_pick_file");
+
 export const raycastImportPreview = (path: string, passphrase?: string) =>
   invoke<ImportPreview>("raycast_import_preview", { path, passphrase: passphrase ?? null });
 
@@ -387,6 +402,31 @@ export const storeVerifyAndInstallLocal = (
 
 export const storeUninstallExtension = (id: string): Promise<void> =>
   invoke<void>("store_uninstall_extension", { id });
+
+/** Lists registered window layout commands and their i18n keys. */
+export const windowLayoutCommands = (): Promise<
+  Array<{ id: string; titleKey: string; descriptionKey: string }>
+> => invoke("window_layout_commands");
+
+/** Plans or applies a window layout command. */
+export const windowLayoutApply = (params: {
+  commandId: string;
+  currentRect: { x: number; y: number; width: number; height: number };
+  previousRect?: { x: number; y: number; width: number; height: number } | null;
+  screens: Array<{
+    id: number;
+    name: string;
+    frame: { x: number; y: number; width: number; height: number };
+    workArea: { x: number; y: number; width: number; height: number };
+    scaleFactor: number;
+    isPrimary: boolean;
+  }>;
+  insets?: { left: number; top: number; right: number; bottom: number } | null;
+  dryRun?: boolean;
+}): Promise<{
+  rect: { x: number; y: number; width: number; height: number };
+  previousRect?: { x: number; y: number; width: number; height: number } | null;
+}> => invoke("window_layout_apply", params);
 
 export const onEvent = <T>(
   name: string,

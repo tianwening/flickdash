@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import { t } from "../i18n";
 import type { Clip } from "../types";
+import { ActionPanel, type ActionItem } from "./ActionPanel";
 
 /**
  * The clipboard history view of the launcher.
@@ -17,13 +19,14 @@ export const PREVIEW_MAX_CHARS = 64;
 /** The badge a pinned row carries. `null` for a row that is not pinned. */
 export const PINNED_BADGE = t("clipboard.pinnedBadge");
 
-export type ClipboardContentType = "text" | "link" | "code" | "color" | "image";
+export type ClipboardContentType = "text" | "link" | "email" | "code" | "color" | "image";
 export type ClipboardTypeFilter = "all" | ClipboardContentType;
 
 export const CONTENT_TYPE_LABELS: Record<ClipboardTypeFilter, string> = {
   all: t("clipboard.filter.all"),
   text: t("clipboard.filter.text"),
   link: t("clipboard.filter.link"),
+  email: t("clipboard.filter.email"),
   code: t("clipboard.filter.code"),
   color: t("clipboard.filter.color"),
   image: t("clipboard.filter.image"),
@@ -36,7 +39,6 @@ export interface ClipRow {
   contentType: ClipboardContentType;
   badge: string | null;
 }
-
 export interface ClipboardHistoryProps {
   /** The entries the launcher fetched with `clip_history({ op: "list" })`. */
   clips: Clip[];
@@ -80,6 +82,7 @@ function isPinned(clip: Clip): boolean {
 
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const FUNC_COLOR = /^(?:rgb|rgba|hsl|hsla)\(.+\)$/i;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CODE_MARKERS = [
   "fn ",
   "pub fn ",
@@ -103,6 +106,7 @@ export function classifyClipText(text: string): Exclude<ClipboardContentType, "i
   const trimmed = (typeof text === "string" ? text : "").trim();
   if (trimmed === "") return "text";
   if (!/\s/.test(trimmed) && /^https?:\/\//i.test(trimmed)) return "link";
+  if (!/\s/.test(trimmed) && EMAIL_RE.test(trimmed)) return "email";
   if (HEX_COLOR.test(trimmed) || FUNC_COLOR.test(trimmed)) return "color";
   const hasMultiline = trimmed.includes("\n");
   const hasMarker = CODE_MARKERS.some((marker) => trimmed.includes(marker));
@@ -273,13 +277,10 @@ function ClipHistoryRow(props: {
   row: ClipRow;
   index: number;
   selected: boolean;
-  busy: boolean;
   onSelect: (index: number) => void;
   onRun: (clip: Clip, index: number) => void;
-  onTogglePin: (clip: Clip) => void;
-  onRemove: (clip: Clip) => void;
 }) {
-  const { row, index, selected, busy, onSelect, onRun, onTogglePin, onRemove } = props;
+  const { row, index, selected, onSelect, onRun } = props;
   return (
     <li
       className={selected ? "row selected" : "row"}
@@ -290,51 +291,14 @@ function ClipHistoryRow(props: {
       onClick={() => onRun(row.clip, index)}
     >
       <span className="row-icon" aria-hidden="true">
-        {row.pinned ? "📌" : "❐"}
+        {row.pinned ? "📌" : typeIcon(row.contentType, textOf(row.clip))}
       </span>
       <div className="row-main">
         <span className="row-title">
           {row.preview === "" ? placeholderLabel(row.clip) : row.preview}
         </span>
-        {selected ? <span className="row-subtitle">{t("clipboard.rowHint")}</span> : null}
       </div>
       {row.badge ? <span className="row-kind">{row.badge}</span> : null}
-      <span className="row-action">
-        <button
-          className="button ghost"
-          type="button"
-          disabled={busy}
-          aria-label={t("clipboard.restoreAria")}
-          onClick={(event) => {
-            event.stopPropagation();
-            onRun(row.clip, index);
-          }}
-        >
-          {t("clipboard.restore")}
-        </button>
-        <button
-          className="button ghost"
-          type="button"
-          disabled={busy}
-          onClick={(event) => {
-            event.stopPropagation();
-            onTogglePin(row.clip);
-          }}
-        >
-          {row.pinned ? t("clipboard.unpin") : t("clipboard.pin")}
-        </button>
-        <button
-          className="button ghost"
-          type="button"
-          disabled={busy}
-          onClick={(event) => {
-            event.stopPropagation();
-            onRemove(row.clip);
-          }}
-        >
-          {t("clipboard.remove")}
-        </button>
-      </span>
     </li>
   );
 }
@@ -359,11 +323,29 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
     onTogglePin,
     onRemove,
     onClearUnpinned,
-    typeFilter = "all",
-    onTypeFilterChange,
+    typeFilter,
     onClearAll,
   } = props;
+  const [localFilter] = useState<ClipboardTypeFilter>("all");
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const activeFilter = typeFilter ?? localFilter;
   const running = busy === true;
+
+  useEffect(() => {
+    if (memoryOnly !== true) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (!(event.metaKey || event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === "k") {
+        event.preventDefault();
+        event.stopPropagation();
+        setActionsOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [memoryOnly]);
 
   if (memoryOnly !== true) {
     return (
@@ -376,62 +358,67 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
     );
   }
 
-  const rows = clipRows(clips, query, typeFilter);
+  const rows = clipRows(clips, query, activeFilter);
   const active = clampSelection(selected, rows.length);
-  const filtered = (typeof query === "string" && query !== "") || typeFilter !== "all";
+  const filtered = (typeof query === "string" && query !== "") || activeFilter !== "all";
   const unpinned = (Array.isArray(clips) ? clips : []).filter((clip) => !isPinned(clip)).length;
   const totalCount = Array.isArray(clips) ? clips.length : 0;
+  const activeRow = rows[active] ?? null;
+
+  const panelActions: ActionItem[] = [];
+  if (activeRow) {
+    panelActions.push({
+      id: "restore",
+      title: t("clipboard.restore"),
+      icon: "↩",
+      shortcut: ["↩"],
+      section: "item",
+      disabled: running,
+      onSelect: () => onRun(activeRow.clip, active),
+    });
+    panelActions.push({
+      id: "toggle-pin",
+      title: activeRow.pinned ? t("clipboard.unpin") : t("clipboard.pin"),
+      icon: "📌",
+      section: "item",
+      disabled: running,
+      onSelect: () => onTogglePin(activeRow.clip),
+    });
+    panelActions.push({
+      id: "remove",
+      title: t("clipboard.remove"),
+      icon: "⌫",
+      shortcut: ["⌘", "⌫"],
+      section: "danger",
+      destructive: true,
+      disabled: running,
+      onSelect: () => onRemove(activeRow.clip),
+    });
+  }
+  panelActions.push({
+    id: "clear-unpinned",
+    title: t("clipboard.clearUnpinned"),
+    icon: "🧹",
+    section: "danger",
+    disabled: running || unpinned === 0,
+    onSelect: onClearUnpinned,
+  });
+  if (onClearAll) {
+    panelActions.push({
+      id: "clear-all",
+      title: t("clipboard.clearAll"),
+      icon: "🗑",
+      section: "danger",
+      destructive: true,
+      disabled: running || totalCount === 0,
+      onSelect: onClearAll,
+    });
+  }
 
   return (
     <section className="clip-history" aria-busy={running}>
-      {onTypeFilterChange ? (
-        <div className="settings-row" role="tablist" aria-label={t("clipboard.filterAria")}>
-          {(["all", "text", "link", "code", "color", "image"] as ClipboardTypeFilter[]).map(
-            (tab) => (
-              <button
-                key={tab}
-                className={typeFilter === tab ? "button primary" : "button ghost"}
-                type="button"
-                role="tab"
-                aria-selected={typeFilter === tab}
-                disabled={running}
-                onClick={() => onTypeFilterChange(tab)}
-              >
-                {CONTENT_TYPE_LABELS[tab]}
-              </button>
-            ),
-          )}
-        </div>
-      ) : null}
-      <div className="settings-row">
-        <span className="settings-hint">
-          {t("clipboard.count", { count: rows.length })}
-          {filtered ? t("clipboard.filteredSuffix") : ""}
-        </span>
-        <span>
-          <button
-            className="button"
-            type="button"
-            disabled={running || unpinned === 0}
-            onClick={onClearUnpinned}
-          >
-            {t("clipboard.clearUnpinned")}
-          </button>
-          {onClearAll ? (
-            <button
-              className="button ghost"
-              type="button"
-              disabled={running || totalCount === 0}
-              onClick={onClearAll}
-            >
-              {t("clipboard.clearAll")}
-            </button>
-          ) : null}
-        </span>
-      </div>
-
       {error ? (
-        <p className="settings-error" role="alert">
+        <p className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
           {error}
         </p>
       ) : null}
@@ -448,26 +435,128 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
           </div>
         </div>
       ) : (
-        <ul
-          className={running ? "results stale" : "results"}
-          role="listbox"
-          aria-label={t("clipboard.listAria")}
-        >
-          {rows.map((row, index) => (
-            <ClipHistoryRow
-              key={idOf(row.clip) === "" ? `row-${index}` : idOf(row.clip)}
-              row={row}
-              index={index}
-              selected={index === active}
-              busy={running}
-              onSelect={onSelect}
-              onRun={onRun}
-              onTogglePin={onTogglePin}
-              onRemove={onRemove}
-            />
-          ))}
-        </ul>
+        <div className="grid max-h-[390px] min-h-[280px] grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] gap-3 px-3.5 pt-2.5 pb-3">
+          <ul
+            className={
+              running
+                ? "results stale flex min-w-0 flex-col gap-0.5 overflow-y-auto"
+                : "results flex min-w-0 flex-col gap-0.5 overflow-y-auto"
+            }
+            role="listbox"
+            aria-label={t("clipboard.listAria")}
+          >
+            {rows.map((row, index) => (
+              <ClipHistoryRow
+                key={idOf(row.clip) === "" ? `row-${index}` : idOf(row.clip)}
+                row={row}
+                index={index}
+                selected={index === active}
+                onSelect={onSelect}
+                onRun={onRun}
+              />
+            ))}
+          </ul>
+          {activeRow ? (
+            <aside
+              className="flex min-w-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-elevated/70 p-3.5 shadow-xs"
+              aria-label={t("clipboard.preview.title")}
+            >
+              {activeRow.contentType === "color" ? (
+                <div
+                  className="h-[76px] rounded-lg border border-border"
+                  style={{ backgroundColor: textOf(activeRow.clip).trim() }}
+                />
+              ) : null}
+              <div
+                className={
+                  activeRow.contentType === "code"
+                    ? "flex-1 whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed"
+                    : "flex-1 whitespace-pre-wrap break-words text-[13px] leading-relaxed"
+                }
+              >
+                {activeRow.contentType === "image"
+                  ? t("clipboard.preview.imageNote")
+                  : textOf(activeRow.clip) || placeholderLabel(activeRow.clip)}
+              </div>
+              <div className="flex flex-col gap-1.5 border-t border-border pt-2.5 text-[12px] tabular-nums">
+                <div className="flex justify-between gap-2 rounded-md bg-sunken/70 px-1.5 py-0.5">
+                  <span className="text-muted-foreground">{t("clipboard.preview.type")}</span>
+                  <span>{CONTENT_TYPE_LABELS[activeRow.contentType]}</span>
+                </div>
+                {activeRow.contentType === "image" &&
+                typeof ((activeRow.clip as { byte_size?: unknown; size?: unknown }).byte_size ??
+                  (activeRow.clip as { size?: unknown }).size) === "number" ? (
+                  <div className="flex justify-between gap-2 rounded-md bg-sunken/70 px-1.5 py-0.5">
+                    <span className="text-muted-foreground">{t("clipboard.preview.size")}</span>
+                    <span>
+                      {formatBytes(
+                        ((activeRow.clip as { byte_size?: number; size?: number }).byte_size ??
+                          (activeRow.clip as unknown as { size: number }).size) as number,
+                      )}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex justify-between gap-2 rounded-md bg-sunken/70 px-1.5 py-0.5">
+                    <span className="text-muted-foreground">{t("clipboard.preview.chars")}</span>
+                    <span>{textOf(activeRow.clip).length}</span>
+                  </div>
+                )}
+              </div>
+            </aside>
+          ) : null}
+        </div>
       )}
+      <ActionPanel
+        open={actionsOpen}
+        title={
+          activeRow
+            ? activeRow.preview === ""
+              ? placeholderLabel(activeRow.clip)
+              : activeRow.preview
+            : undefined
+        }
+        actions={panelActions}
+        onClose={() => setActionsOpen(false)}
+      />
     </section>
   );
+}
+function typeIcon(type: ClipboardContentType, text: string) {
+  if (type === "color") {
+    return (
+      <span
+        className="inline-block h-[22px] w-[22px] shrink-0 rounded-md border border-border"
+        style={{ backgroundColor: text.trim() }}
+        aria-hidden="true"
+      />
+    );
+  }
+  const glyph: Record<Exclude<ClipboardContentType, "color">, string> = {
+    text: "T",
+    link: "↗",
+    email: "@",
+    code: "</>",
+    image: "▣",
+  };
+  const tone: Record<Exclude<ClipboardContentType, "color">, string> = {
+    text: "text-muted-foreground",
+    link: "text-blue-600",
+    email: "text-violet-600",
+    code: "text-[9px] text-emerald-600",
+    image: "text-amber-600",
+  };
+  return (
+    <span
+      className={`inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md bg-sunken text-[11px] font-semibold ${tone[type]}`}
+      aria-hidden="true"
+    >
+      {glyph[type]}
+    </span>
+  );
+}
+
+function formatBytes(size: number): string {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(2)} MB`;
 }

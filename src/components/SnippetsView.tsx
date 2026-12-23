@@ -322,30 +322,30 @@ export function SnippetsView(props: SnippetsViewProps) {
       tabIndex={-1}
       onKeyDown={handleKeyDown}
     >
-      <div className="settings-row">
-        <span className="settings-hint">
+      <div className="flex items-center gap-2 py-1">
+        <span className="text-[12px] text-muted-foreground">
           {t("snippets.count", { count: rows.length })}
           {filtered ? t("clipboard.filteredSuffix") : ""}
         </span>
-        <button className="button ghost" type="button" onClick={onBack}>
+        <Button variant="ghost" size="xs" type="button" onClick={onBack}>
           {t("common.back")}
-        </button>
+        </Button>
       </div>
 
       {clipboardEnabled !== true ? (
-        <p className="settings-hint" role="status">
+        <p className="text-[12px] text-muted-foreground" role="status">
           {t("snippets.clipboardDisabledNotice")}
         </p>
       ) : null}
 
       {disabled === true ? (
-        <p className="settings-hint" role="status">
+        <p className="text-[12px] text-muted-foreground" role="status">
           {t("snippets.disabledNotice")}
         </p>
       ) : null}
 
       {error ? (
-        <p className="settings-error" role="alert">
+        <p className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
           {error}
         </p>
       ) : null}
@@ -394,8 +394,9 @@ export function SnippetsView(props: SnippetsViewProps) {
                     <span className="row-kind">{row.keywordBadge}</span>
                   ) : null}
                   <span className="row-action">
-                    <button
-                      className="button ghost"
+                    <Button
+                      variant="ghost"
+                      size="xs"
                       type="button"
                       disabled={blocked}
                       onClick={(event) => {
@@ -404,10 +405,11 @@ export function SnippetsView(props: SnippetsViewProps) {
                       }}
                     >
                       {t("snippets.expand")}
-                    </button>
+                    </Button>
                     {onCopy ? (
-                      <button
-                        className="button ghost"
+                      <Button
+                        variant="ghost"
+                        size="xs"
                         type="button"
                         disabled={blocked || clipboardEnabled !== true}
                         onClick={(event) => {
@@ -416,7 +418,7 @@ export function SnippetsView(props: SnippetsViewProps) {
                         }}
                       >
                         {t("snippets.copy")}
-                      </button>
+                      </Button>
                     ) : null}
                   </span>
                 </li>
@@ -440,7 +442,7 @@ export function SnippetsView(props: SnippetsViewProps) {
                 ) : null}
                 {activePreview.afterCursor}
               </div>
-              <div className="settings-hint">
+              <div className="text-[12px] text-muted-foreground">
                 {activePreview.cursor !== null
                   ? t("snippets.cursorInfo", {
                       cursor: activePreview.cursor,
@@ -461,3 +463,4 @@ export function SnippetsView(props: SnippetsViewProps) {
     </section>
   );
 }
+import { Button } from "./ui/button";

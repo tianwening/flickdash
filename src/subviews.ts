@@ -40,7 +40,7 @@ export function acceptRows(landed: number, incoming: number): boolean {
   return incoming >= landed;
 }
 
-/** The keyboard of a subview. `⌘P` pins, `⌘⌫` removes, both clipboard only. */
+/** The keyboard of a subview. `⌘⌫` removes a clipboard entry; `⌘P` / `⌘K` are handled by the view. */
 export function subviewKeyAction(
   view: Subview,
   event: { key: string; metaKey: boolean; ctrlKey: boolean },
@@ -48,7 +48,6 @@ export function subviewKeyAction(
   if (view !== "clipboard") return "none";
   const modified = event.metaKey || event.ctrlKey;
   if (!modified) return "none";
-  if (event.key === "p" || event.key === "P") return "pin";
   if (event.key === "Backspace") return "remove";
   return "none";
 }

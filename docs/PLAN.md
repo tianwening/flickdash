@@ -80,7 +80,7 @@ Tinycast 是另一个仓库，只允许查阅，禁止向其中写入或提交�
 | 层 | 首选实现 | 边界 |
 | --- | --- | --- |
 | 桌面壳 | Tauri 2 | 生命周期、托盘、窗口、IPC、打包。Mac 用 WKWebView，Windows 用 WebView2 |
-| 界面 | React、TypeScript、Vite、CSS 变量 | 键盘导航、搜索、列表、设置、插件组件展示。按需引入 UI 组件 |
+| 界面 | React、TypeScript、Vite、Tailwind CSS v4、shadcn/ui（Radix UI）、CSS 变量 | 键盘导航、搜索、列表、设置、插件组件展示。基础原语置于 `src/components/ui/`，复用 `--c-*` 浅色/深色主题变量 |
 | 核心 | Rust、SQLite、模糊匹配库 | 应用索引、排序、命令、历史、偏好。核心可脱离 Tauri 做单元测试 |
 | 系统适配 | macOS 的 AppKit、辅助功能 API 和 Windows 的 Win32、UI Automation | 快捷键、窗口焦点、剪贴板、粘贴、应用枚举，按需写少量原生桥接 |
 | 插件 | 按需启动的 Node.js 子进程、TypeScript 兼容层 | 执行可信插件，适配 Raycast API，输出可校验的组件树。宿主处理交互和系统能力 |
