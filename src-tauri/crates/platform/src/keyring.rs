@@ -13,6 +13,47 @@ pub const SECRET_STORE_ENV: &str = "FLICKDASH_SECRET_STORE";
 pub const MAX_NAMESPACE_BYTES: usize = 64;
 pub const MAX_KEY_BYTES: usize = 256;
 pub const MAX_VALUE_BYTES: usize = 16 * 1024;
+/// Prefix of every credential this crate writes.
+pub const SERVICE_PREFIX: &str = "flickdash.";
+/// Largest secret the Windows credential manager accepts (5 * 512 bytes).
+pub const MAX_SYSTEM_CREDENTIAL_BYTES: usize = 2560;
+
+/// The credential target name of one secret.
+///
+/// The Windows credential manager addresses a secret by a single string, so
+/// the namespace and the key are joined into one target.
+pub fn credential_target(namespace: &str, key: &str) -> String {
+    format!("{SERVICE_PREFIX}{namespace}/{key}")
+}
+
+/// Splits a credential target back into its namespace and its key.
+///
+/// Targets that were not written by this crate, and the macOS style targets
+/// that carry no key, are rejected.
+pub fn parse_credential_target(target: &str) -> Option<(String, String)> {
+    let rest = target.strip_prefix(SERVICE_PREFIX)?;
+    let (namespace, key) = rest.split_once('/')?;
+    if namespace.is_empty() || key.is_empty() {
+        return None;
+    }
+    Some((namespace.to_owned(), key.to_owned()))
+}
+
+/// Maps a system error code to the error the callers understand.
+pub fn map_system_credential_error(code: u32) -> KeyringError {
+    // A system error is often reported as `HRESULT_FROM_WIN32`, which keeps
+    // the error number in the low word of the status code.
+    let number = if code & 0xFFFF_0000 == 0x8007_0000 {
+        code & 0xFFFF
+    } else {
+        code
+    };
+    match number {
+        1168 => KeyringError::NotFound,
+        5 => KeyringError::PermissionDenied,
+        _ => KeyringError::Backend(format!("system error {number}")),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyringBackend {
@@ -224,9 +265,8 @@ mod os_backend {
         delete_generic_password, get_generic_password, set_generic_password,
     };
 
-    use super::{configured_backend, KeyringBackend, KeyringError, KeyringValue};
+    use super::{configured_backend, KeyringBackend, KeyringError, KeyringValue, SERVICE_PREFIX};
 
-    const SERVICE_PREFIX: &str = "flickdash.";
     const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
     const ERR_SEC_AUTH_FAILED: i32 = -25293;
     const ERR_SEC_INTERACTION_NOT_ALLOWED: i32 = -25308;
@@ -296,8 +336,6 @@ mod os_backend {
 mod os_backend {
     use super::{configured_backend, KeyringBackend, KeyringError, KeyringValue};
 
-    const SERVICE_PREFIX: &str = "flickdash.";
-
     fn ensure_enabled() -> Result<(), KeyringError> {
         if configured_backend() == KeyringBackend::SystemKeychain {
             Ok(())
@@ -307,40 +345,37 @@ mod os_backend {
     }
 
     fn target_name(namespace: &str, key: &str) -> String {
-        format!("{SERVICE_PREFIX}{namespace}/{key}")
+        super::credential_target(namespace, key)
     }
 
-    pub fn set(_namespace: &str, _key: &str, _value: &str) -> Result<(), KeyringError> {
+    pub fn set(namespace: &str, key: &str, value: &str) -> Result<(), KeyringError> {
         ensure_enabled()?;
-        let _target = target_name(_namespace, _key);
-        Err(KeyringError::NotSupported)
+        crate::windows_keyring::set(&target_name(namespace, key), value)
     }
 
-    pub fn get(_namespace: &str, _key: &str) -> Result<KeyringValue, KeyringError> {
+    pub fn get(namespace: &str, key: &str) -> Result<KeyringValue, KeyringError> {
         ensure_enabled()?;
-        let _target = target_name(_namespace, _key);
-        Err(KeyringError::NotSupported)
+        crate::windows_keyring::get(&target_name(namespace, key))
     }
 
-    pub fn delete(_namespace: &str, _key: &str) -> Result<(), KeyringError> {
+    pub fn delete(namespace: &str, key: &str) -> Result<(), KeyringError> {
         ensure_enabled()?;
-        let _target = target_name(_namespace, _key);
-        Err(KeyringError::NotSupported)
+        crate::windows_keyring::delete(&target_name(namespace, key))
     }
 
-    pub fn list_keys(_namespace: &str) -> Result<Vec<String>, KeyringError> {
+    pub fn list_keys(namespace: &str) -> Result<Vec<String>, KeyringError> {
         ensure_enabled()?;
-        Err(KeyringError::NotSupported)
+        crate::windows_keyring::list_keys(namespace)
     }
 
     pub fn list_namespaces() -> Result<Vec<String>, KeyringError> {
         ensure_enabled()?;
-        Err(KeyringError::NotSupported)
+        crate::windows_keyring::list_namespaces()
     }
 
-    pub fn delete_by_namespace(_namespace: &str) -> Result<usize, KeyringError> {
+    pub fn delete_by_namespace(namespace: &str) -> Result<usize, KeyringError> {
         ensure_enabled()?;
-        Err(KeyringError::NotSupported)
+        crate::windows_keyring::delete_by_namespace(namespace)
     }
 }
 
@@ -555,6 +590,50 @@ mod tests {
                 size: oversized.len(),
                 limit: MAX_VALUE_BYTES,
             }
+        );
+    }
+
+    #[test]
+    fn credential_targets_round_trip_through_the_namespace_and_the_key() {
+        let target = credential_target("ext-a", "token");
+        assert_eq!(target, "flickdash.ext-a/token");
+        assert_eq!(
+            parse_credential_target(&target),
+            Some(("ext-a".to_owned(), "token".to_owned()))
+        );
+    }
+
+    #[test]
+    fn credential_targets_of_other_tools_are_rejected() {
+        assert_eq!(parse_credential_target("other-app/token"), None);
+        assert_eq!(parse_credential_target("flickdash.ext-a"), None);
+        assert_eq!(parse_credential_target("flickdash./token"), None);
+        assert_eq!(parse_credential_target("flickdash.ext-a/"), None);
+    }
+
+    #[test]
+    fn system_errors_map_to_the_errors_the_callers_expect() {
+        assert_eq!(map_system_credential_error(1168), KeyringError::NotFound);
+        assert_eq!(
+            map_system_credential_error(5),
+            KeyringError::PermissionDenied
+        );
+        assert!(matches!(
+            map_system_credential_error(1),
+            KeyringError::Backend(_)
+        ));
+    }
+
+    #[test]
+    fn system_errors_are_also_read_from_a_wrapped_status_code() {
+        // `HRESULT_FROM_WIN32` keeps the error number in the low word.
+        assert_eq!(
+            map_system_credential_error(0x8007_0490),
+            KeyringError::NotFound
+        );
+        assert_eq!(
+            map_system_credential_error(0x8007_0005),
+            KeyringError::PermissionDenied
         );
     }
 }

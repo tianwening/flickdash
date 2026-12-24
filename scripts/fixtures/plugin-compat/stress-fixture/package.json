@@ -1,0 +1,14 @@
+{
+  "name": "compat-stress-fixture",
+  "title": "Compat Stress Fixture",
+  "version": "1.0.0",
+  "description": "Lightweight stress fixture exercising concurrent hostCalls and large list render.",
+  "commands": [
+    {
+      "name": "stress-view",
+      "title": "Stress View",
+      "mode": "view",
+      "entry": "index.cjs"
+    }
+  ]
+}

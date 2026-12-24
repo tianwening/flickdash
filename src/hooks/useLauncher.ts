@@ -51,6 +51,7 @@ import {
 import { keyAction, nextIndex } from "../keyboard";
 import { isTextEntryElement, shouldKeepAlive } from "../keepAlive";
 import { applyQuickLinkPlaceholder, isParameterizedQuickLink } from "../quicklink";
+import { mergeSnippetResults } from "../snippetSearch";
 import {
   cancelProbe,
   startProbe,
@@ -260,6 +261,16 @@ export function useLauncher(): LauncherController {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [resultsQuery, setResultsQuery] = useState("");
+  // The rows the backend sent, without the snippets that answer the query.
+  // The rows on screen are the merge of the two, so the order of the
+  // applications and the commands is the one the backend chose.
+  const rawResultsRef = useRef<SearchResult[]>([]);
+  const resultsQueryRef = useRef("");
+  // The snippets the panel knows about. They are loaded when the root view
+  // is entered, so a keyword typed into the main search field can answer
+  // with a snippet.
+  const [snippetIndex, setSnippetIndex] = useState<Snippet[]>([]);
+  const snippetIndexRef = useRef<Snippet[]>([]);
   const [searching, setSearching] = useState(false);
   const [indexVersion, setIndexVersion] = useState(0);
   const [selected, setSelected] = useState(0);
@@ -729,6 +740,8 @@ export function useLauncher(): LauncherController {
       applyResultsMeta({ sequence: searchSequence.current(), generation: 0 });
       setResults([]);
       setResultsQuery("");
+      rawResultsRef.current = [];
+      resultsQueryRef.current = "";
       // The index may have finished scanning while the panel was hidden.
       setIndexVersion((value) => value + 1);
       const input = inputRef.current;
@@ -860,6 +873,8 @@ export function useLauncher(): LauncherController {
         applyResultsMeta({ sequence: 0, generation: 0 });
         setResults([]);
         setResultsQuery("");
+        rawResultsRef.current = [];
+        resultsQueryRef.current = "";
         setSearching(false);
       }),
       onEvent("launcher://history-cleared", () => {
@@ -1010,7 +1025,12 @@ export function useLauncher(): LauncherController {
         return;
       }
       const items = decision.items ?? [];
-      setResults(items);
+      // The rows of the backend and the snippets that answer the query are
+      // merged here, so the list on screen and the list the activation
+      // guard knows are the same list.
+      rawResultsRef.current = items;
+      resultsQueryRef.current = query;
+      setResults(mergeSnippetResults(items, snippetIndexRef.current, query));
       setResultsQuery(query);
       applyResultsMeta({ sequence: response.sequence, generation: requestedFor });
       setSelected(0);
@@ -1024,6 +1044,35 @@ export function useLauncher(): LauncherController {
         land({ sequence, generation: requestedFor, ok: false, error: errorMessage(error) });
       });
   }, [applyResultsMeta, indexVersion, isVisible, mode, query, searchSequence]);
+
+  // The snippets are loaded when the root view is entered, so a keyword that
+  // is typed into the main search field can answer with a snippet. The list
+  // is read again every time the view is entered, because the user may have
+  // changed a snippet while the panel was open.
+  useEffect(() => {
+    if (mode !== "root") return;
+    let cancelled = false;
+    void snippetList()
+      .then((rows) => {
+        if (cancelled) return;
+        snippetIndexRef.current = rows;
+        setSnippetIndex(rows);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
+
+  // The rows on screen are the rows of the backend and the snippets that
+  // answer the query. When the snippets arrive after the search has settled,
+  // the list is built again.
+  useEffect(() => {
+    if (mode !== "root") return;
+    setResults(
+      mergeSnippetResults(rawResultsRef.current, snippetIndex, resultsQueryRef.current),
+    );
+  }, [mode, snippetIndex]);
 
   // The file page searches on every keystroke. Only the newest request may
   // land: a late answer of an earlier keystroke would replace what the user
@@ -1398,6 +1447,21 @@ export function useLauncher(): LauncherController {
       if (isParameterizedQuickLink(resolved)) {
         setQuickLinkTarget(resolved);
         setQuickLinkArg("");
+        return;
+      }
+      // A snippet answers a search with its own text: the keyword is
+      // expanded and written to the clipboard. The body of the snippet is
+      // never part of the row, so nothing but the keyword travels here.
+      if (resolved.kind === "snippet") {
+        const keyword = resolved.subtitle ?? "";
+        if (keyword.trim() === "") return;
+        void snippetExpand(keyword, true)
+          .then(() => {
+            setStatus(t("launcher.snippetCopied", { name: resolved.title }));
+          })
+          .catch((error: unknown) => {
+            setStatus(errorMessage(error));
+          });
         return;
       }
       // A second Enter while the first one runs, or an Enter right after the

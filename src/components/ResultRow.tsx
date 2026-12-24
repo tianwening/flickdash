@@ -40,6 +40,8 @@ export function kindLabel(kind: string): string {
       return t("result.kind.builtin");
     case "calculator":
       return t("result.kind.calculator");
+    case "snippet":
+      return t("result.kind.snippet");
     default:
       return kind;
   }
@@ -137,6 +139,13 @@ function ResultIcon({ result, icon }: { result: SearchResult; icon?: string }) {
     return (
       <span className={`${iconBox} bg-violet-500/15 text-violet-600`} aria-hidden="true">
         <Blocks size={16} />
+      </span>
+    );
+  }
+  if (result.kind === "snippet") {
+    return (
+      <span className={`${iconBox} bg-rose-500/15 text-rose-600`} aria-hidden="true">
+        <Scissors size={16} />
       </span>
     );
   }

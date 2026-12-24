@@ -6,6 +6,10 @@ use crate::open_target;
 pub enum Capability {
     ClipboardCopy,
     ClipboardRead,
+    /// Reads the clipboard as a whole, not only its text.
+    ClipboardReadContents,
+    /// Puts text into the application in front.
+    ClipboardPaste,
     ClipboardClear,
     OpenTarget,
     ShowToast,
@@ -41,6 +45,18 @@ pub enum Capability {
     BrowserExtensionGetTabs,
     /// Returns the frontmost active tab from the local browser bridge extension.
     BrowserExtensionGetFrontmostTab,
+    /// Reads the text the user has selected in the frontmost application.
+    GetSelectedText,
+    /// Reads the files the user has selected in the file manager.
+    GetSelectedFinderItems,
+    /// Lists the windows on the active desktop.
+    WindowManagementGetWindows,
+    /// Returns the window that currently has the focus.
+    WindowManagementGetActiveWindow,
+    /// Moves or resizes a window.
+    WindowManagementSetWindowBounds,
+    /// Lists the desktops of the current session.
+    WindowManagementGetDesktops,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -65,11 +81,16 @@ const MAX_CLIENT_ID: usize = 512;
 const MAX_SCOPE: usize = 1_024;
 const MAX_CODE: usize = 4_096;
 const MAX_TOKEN: usize = 16 * 1024;
+const MAX_WINDOW_ID: u64 = u32::MAX as u64;
+const MAX_WINDOW_COORDINATE: i64 = 100_000;
+const MAX_WINDOW_EXTENT: u64 = 100_000;
 
 pub fn resolve(api: &str, method: &str) -> Result<Capability, CapabilityError> {
     let capability = match (api, method) {
         ("Clipboard", "copy") => Capability::ClipboardCopy,
         ("Clipboard", "readText") => Capability::ClipboardRead,
+        ("Clipboard", "read") => Capability::ClipboardReadContents,
+        ("Clipboard", "paste") => Capability::ClipboardPaste,
         ("Clipboard", "clear") => Capability::ClipboardClear,
         ("System", "open") => Capability::OpenTarget,
         ("System", "showToast") => Capability::ShowToast,
@@ -93,6 +114,12 @@ pub fn resolve(api: &str, method: &str) -> Result<Capability, CapabilityError> {
         ("OAuth", "removeTokens") => Capability::OAuthRemoveTokens,
         ("BrowserExtension", "getTabs") => Capability::BrowserExtensionGetTabs,
         ("BrowserExtension", "getFrontmostTab") => Capability::BrowserExtensionGetFrontmostTab,
+        ("System", "getSelectedText") => Capability::GetSelectedText,
+        ("System", "getSelectedFinderItems") => Capability::GetSelectedFinderItems,
+        ("WindowManagement", "getWindowsOnActiveDesktop") => Capability::WindowManagementGetWindows,
+        ("WindowManagement", "getActiveWindow") => Capability::WindowManagementGetActiveWindow,
+        ("WindowManagement", "setWindowBounds") => Capability::WindowManagementSetWindowBounds,
+        ("WindowManagement", "getDesktops") => Capability::WindowManagementGetDesktops,
         _ => {
             return Err(CapabilityError::Unknown {
                 api: api.to_string(),
@@ -107,6 +134,8 @@ fn invalid(capability: Capability, reason: &str) -> CapabilityError {
     let (api, method) = match capability {
         Capability::ClipboardCopy => ("Clipboard", "copy"),
         Capability::ClipboardRead => ("Clipboard", "readText"),
+        Capability::ClipboardReadContents => ("Clipboard", "read"),
+        Capability::ClipboardPaste => ("Clipboard", "paste"),
         Capability::ClipboardClear => ("Clipboard", "clear"),
         Capability::OpenTarget => ("System", "open"),
         Capability::ShowToast => ("System", "showToast"),
@@ -130,6 +159,12 @@ fn invalid(capability: Capability, reason: &str) -> CapabilityError {
         Capability::OAuthRemoveTokens => ("OAuth", "removeTokens"),
         Capability::BrowserExtensionGetTabs => ("BrowserExtension", "getTabs"),
         Capability::BrowserExtensionGetFrontmostTab => ("BrowserExtension", "getFrontmostTab"),
+        Capability::GetSelectedText => ("System", "getSelectedText"),
+        Capability::GetSelectedFinderItems => ("System", "getSelectedFinderItems"),
+        Capability::WindowManagementGetWindows => ("WindowManagement", "getWindowsOnActiveDesktop"),
+        Capability::WindowManagementGetActiveWindow => ("WindowManagement", "getActiveWindow"),
+        Capability::WindowManagementSetWindowBounds => ("WindowManagement", "setWindowBounds"),
+        Capability::WindowManagementGetDesktops => ("WindowManagement", "getDesktops"),
     };
     CapabilityError::InvalidArguments {
         api: api.to_string(),
@@ -191,6 +226,36 @@ fn validate_key(
         return Err(invalid(capability, "key must not be empty"));
     }
     Ok(key)
+}
+
+/// Reads an integer field and rejects values outside the given range.
+fn integer_field(
+    capability: Capability,
+    map: &serde_json::Map<String, Value>,
+    key: &str,
+    min: i64,
+    max: i64,
+    required: bool,
+) -> Result<Option<i64>, CapabilityError> {
+    match map.get(key) {
+        None | Some(Value::Null) => {
+            if required {
+                Err(invalid(capability, &format!("missing {key}")))
+            } else {
+                Ok(None)
+            }
+        }
+        Some(value) => {
+            let number = value
+                .as_i64()
+                .ok_or_else(|| invalid(capability, &format!("{key} must be an integer")))?;
+            if number < min || number > max {
+                Err(invalid(capability, &format!("{key} is out of range")))
+            } else {
+                Ok(Some(number))
+            }
+        }
+    }
 }
 
 /// Only web and mail links are accepted. The rules live in
@@ -272,7 +337,63 @@ pub fn validate_args(capability: Capability, args: &[Value]) -> Result<(), Capab
         | Capability::OAuthGetTokens
         | Capability::OAuthRemoveTokens
         | Capability::BrowserExtensionGetTabs
-        | Capability::BrowserExtensionGetFrontmostTab => Ok(()),
+        | Capability::BrowserExtensionGetFrontmostTab
+        | Capability::GetSelectedText
+        | Capability::GetSelectedFinderItems
+        | Capability::WindowManagementGetWindows
+        | Capability::WindowManagementGetActiveWindow
+        | Capability::WindowManagementGetDesktops => Ok(()),
+        Capability::WindowManagementSetWindowBounds => {
+            let map = object_arg(capability, args)?;
+            let window_id =
+                integer_field(capability, map, "windowId", 1, MAX_WINDOW_ID as i64, true)?
+                    .ok_or_else(|| invalid(capability, "missing windowId"))?;
+            if window_id == 0 {
+                return Err(invalid(capability, "windowId must not be zero"));
+            }
+            let bounds = map
+                .get("bounds")
+                .and_then(|value| value.as_object())
+                .ok_or_else(|| invalid(capability, "missing bounds"))?;
+            integer_field(
+                capability,
+                bounds,
+                "x",
+                -MAX_WINDOW_COORDINATE,
+                MAX_WINDOW_COORDINATE,
+                true,
+            )?;
+            integer_field(
+                capability,
+                bounds,
+                "y",
+                -MAX_WINDOW_COORDINATE,
+                MAX_WINDOW_COORDINATE,
+                true,
+            )?;
+            let width = integer_field(
+                capability,
+                bounds,
+                "width",
+                1,
+                MAX_WINDOW_EXTENT as i64,
+                true,
+            )?
+            .ok_or_else(|| invalid(capability, "missing width"))?;
+            let height = integer_field(
+                capability,
+                bounds,
+                "height",
+                1,
+                MAX_WINDOW_EXTENT as i64,
+                true,
+            )?
+            .ok_or_else(|| invalid(capability, "missing height"))?;
+            if width == 0 || height == 0 {
+                return Err(invalid(capability, "bounds must have a positive size"));
+            }
+            Ok(())
+        }
         Capability::LaunchCommand => {
             let map = object_arg(capability, args)?;
             string_field(capability, map, "name", MAX_MESSAGE, false)?;
@@ -306,6 +427,12 @@ pub fn validate_args(capability: Capability, args: &[Value]) -> Result<(), Capab
             string_field(capability, tokens, "accessToken", MAX_TOKEN, true)?;
             string_field(capability, tokens, "refreshToken", MAX_TOKEN, false)?;
             string_field(capability, tokens, "scope", MAX_SCOPE, false)?;
+            Ok(())
+        }
+        Capability::ClipboardReadContents => Ok(()),
+        Capability::ClipboardPaste => {
+            let map = object_arg(capability, args)?;
+            string_field(capability, map, "text", MAX_CLIPBOARD, false)?;
             Ok(())
         }
     }
@@ -515,6 +642,80 @@ mod tests {
         assert!(validate_args(
             Capability::OAuthSetTokens,
             &[json!({"providerId": "example"})]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn resolves_selection_and_window_management_capabilities() {
+        assert_eq!(
+            resolve("System", "getSelectedText").expect("capability"),
+            Capability::GetSelectedText
+        );
+        assert_eq!(
+            resolve("System", "getSelectedFinderItems").expect("capability"),
+            Capability::GetSelectedFinderItems
+        );
+        assert_eq!(
+            resolve("WindowManagement", "getWindowsOnActiveDesktop").expect("capability"),
+            Capability::WindowManagementGetWindows
+        );
+        assert_eq!(
+            resolve("WindowManagement", "getActiveWindow").expect("capability"),
+            Capability::WindowManagementGetActiveWindow
+        );
+        assert_eq!(
+            resolve("WindowManagement", "setWindowBounds").expect("capability"),
+            Capability::WindowManagementSetWindowBounds
+        );
+        assert_eq!(
+            resolve("WindowManagement", "getDesktops").expect("capability"),
+            Capability::WindowManagementGetDesktops
+        );
+    }
+
+    #[test]
+    fn validates_selection_capability_arguments() {
+        assert!(validate_args(Capability::GetSelectedText, &[]).is_ok());
+        assert!(validate_args(Capability::GetSelectedFinderItems, &[]).is_ok());
+        assert!(validate_args(Capability::GetSelectedText, &[json!({"unexpected": true})]).is_ok());
+    }
+
+    #[test]
+    fn validates_window_bounds_arguments() {
+        assert!(validate_args(
+            Capability::WindowManagementSetWindowBounds,
+            &[json!({"windowId": 12, "bounds": {"x": 0, "y": 0, "width": 800, "height": 600}})]
+        )
+        .is_ok());
+        assert!(validate_args(
+            Capability::WindowManagementSetWindowBounds,
+            &[json!({"bounds": {"x": 0, "y": 0, "width": 800, "height": 600}})]
+        )
+        .is_err());
+        assert!(validate_args(
+            Capability::WindowManagementSetWindowBounds,
+            &[json!({"windowId": 0, "bounds": {"x": 0, "y": 0, "width": 800, "height": 600}})]
+        )
+        .is_err());
+        assert!(validate_args(
+            Capability::WindowManagementSetWindowBounds,
+            &[json!({"windowId": 12, "bounds": {"x": 0, "y": 0, "width": 0, "height": 600}})]
+        )
+        .is_err());
+        assert!(validate_args(
+            Capability::WindowManagementSetWindowBounds,
+            &[json!({"windowId": 12, "bounds": {"x": 0, "y": 0, "width": 800}})]
+        )
+        .is_err());
+        assert!(validate_args(
+            Capability::WindowManagementSetWindowBounds,
+            &[json!({"windowId": 12, "bounds": {"x": "0", "y": 0, "width": 800, "height": 600}})]
+        )
+        .is_err());
+        assert!(validate_args(
+            Capability::WindowManagementSetWindowBounds,
+            &[json!({"windowId": 12, "bounds": {"x": 0, "y": 0, "width": 800, "height": 999_999}})]
         )
         .is_err());
     }

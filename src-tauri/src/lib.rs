@@ -1,3 +1,4 @@
+mod autostart;
 mod bookmarks;
 mod browser_tabs;
 mod command_hotkey;
@@ -626,6 +627,7 @@ pub fn run() {
             store_cmd::store_get_config,
             store_cmd::store_search_extensions,
             store_cmd::store_verify_and_install_local,
+            store_cmd::store_install_remote,
             store_cmd::store_uninstall_extension,
             command_hotkey::command_hotkeys_list,
             command_hotkey::command_hotkey_save,
@@ -636,6 +638,7 @@ pub fn run() {
             plugin::set_plugin_enabled,
             plugin::uninstall_plugin,
             preferences::plugin_preferences,
+            plugin::plugin_preferences_manifest,
             tools::tools_status,
             tools::clip_history,
             tools::snippet_list,
@@ -660,6 +663,8 @@ pub fn run() {
             import::raycast_import_pick_file,
             import::raycast_import_commit,
             import::raycast_import_report,
+            autostart::autostart_status,
+            autostart::autostart_set,
             commands::activate,
             commands::hide,
             commands::rescan,

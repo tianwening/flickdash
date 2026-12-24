@@ -140,6 +140,7 @@ pub fn resolve_for_runtime(
     secret_store: &dyn SecretStore,
     id: &str,
     root: &Path,
+    command: Option<&str>,
 ) -> Result<Value, String> {
     let path = root.join("package.json");
     let metadata = path.symlink_metadata().map_err(|_| "error.prefs.manifest_unreadable")?;
@@ -175,9 +176,16 @@ pub fn resolve_for_runtime(
             Err(err) => return Err(err.to_string()),
         }
     }
-    let resolved = manifest
-        .resolve_preferences(&values)
-        .map_err(|err| err.to_string())?;
+    // A command may declare fields of its own. The plugin reads them with the
+    // same call as the fields of the extension, so they are resolved here.
+    let resolved = match command {
+        Some(name) => manifest
+            .resolve_command_preferences(&values, name)
+            .map_err(|err| err.to_string())?,
+        None => manifest
+            .resolve_preferences(&values)
+            .map_err(|err| err.to_string())?,
+    };
     Ok(Value::Object(resolved))
 }
 

@@ -359,7 +359,11 @@ export function partitionRows(rows: FileRow[]): {
 /** The characters the fuzzy matcher of the core treats as separators. */
 const SEPARATORS = " \t\n\r-_.\\/()[],";
 
-const SEPARATOR_CODES = new Set<number>(Array.from(SEPARATORS, (value) => value.codePointAt(0)!));
+const SEPARATOR_TABLE = new Uint8Array(128);
+for (let index = 0; index < SEPARATORS.length; index += 1) {
+  const code = SEPARATORS.charCodeAt(index);
+  if (code < 128) SEPARATOR_TABLE[code] = 1;
+}
 
 /** The text in lowercase, without allocating when it already is. On a long
  * list the fold is the dominant cost, and most paths are already lowercase. */
@@ -375,20 +379,64 @@ function fold(text: string): string {
  * separators ignored — as a subsequence. A text shorter than the needle can
  * hold no subsequence of it, which is the common case on a long list and is
  * decided without walking the characters. */
-function matches(text: string, needle: string): boolean {
+function matches(
+  text: string,
+  needle: string,
+  needleIsAscii: boolean,
+  needleHasSep: boolean,
+): boolean {
   if (needle === "") return true;
-  const folded = fold(text);
-  const length = folded.length;
+  const length = text.length;
   if (length < needle.length) return false;
+  if (needleIsAscii && !needleHasSep && isAscii(text)) {
+    return matchesAscii(text, needle);
+  }
+  const folded = fold(text);
   if (folded.includes(needle)) return true;
+  if (needleHasSep) return false;
   let next = 0;
   const last = needle.length - 1;
+  let wanted = needle.charCodeAt(0);
   for (let index = 0; index < length; index += 1) {
     const code = folded.charCodeAt(index);
-    if (SEPARATOR_CODES.has(code)) continue;
-    if (folded[index] === needle[next]) {
+    if (code < 128 && SEPARATOR_TABLE[code] === 1) continue;
+    if (code === wanted) {
       if (next === last) return true;
       next += 1;
+      wanted = needle.charCodeAt(next);
+    }
+  }
+  return false;
+}
+
+function isAscii(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    if (text.charCodeAt(index) > 127) return false;
+  }
+  return true;
+}
+
+function hasSeparator(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 128 && SEPARATOR_TABLE[code] === 1) return true;
+  }
+  return false;
+}
+
+function matchesAscii(text: string, needle: string): boolean {
+  const length = text.length;
+  const last = needle.length - 1;
+  let next = 0;
+  let wanted = needle.charCodeAt(0);
+  for (let index = 0; index < length; index += 1) {
+    let code = text.charCodeAt(index);
+    if (code >= 65 && code <= 90) code |= 32;
+    if (SEPARATOR_TABLE[code] === 1) continue;
+    if (code === wanted) {
+      if (next === last) return true;
+      next += 1;
+      wanted = needle.charCodeAt(next);
     }
   }
   return false;
@@ -402,20 +450,60 @@ function matches(text: string, needle: string): boolean {
 //! different order than the one that was searched. An empty query keeps
 //! everything that may be shown.
 export function fileRows(rows: FileRow[], query: string): FileRow[] {
-  return visibleRows(rows, query).visible;
+  return visibleRows(rows, query, false).visible;
 }
 
 /** The rows to draw plus how many were refused, in one pass over the list. */
-function visibleRows(rows: FileRow[], query: string): { visible: FileRow[]; refused: number } {
+function visibleRows(
+  rows: FileRow[],
+  query: string,
+  needRefused: boolean = true,
+): { visible: FileRow[]; refused: number } {
   const needle = (typeof query === "string" ? query : "").trim().toLowerCase();
-  const { displayable, refused } = partitionRows(rows);
-  if (needle === "") return { visible: displayable, refused };
-  return {
-    visible: displayable.filter(
-      (row) => matches(nameOf(row), needle) || matches(row.path, needle),
-    ),
-    refused,
-  };
+  if (needle === "") {
+    const { displayable, refused } = partitionRows(rows);
+    return { visible: displayable, refused };
+  }
+  const needleIsAscii = isAscii(needle);
+  const needleHasSep = hasSeparator(needle);
+  const list = Array.isArray(rows) ? rows : [];
+  const visible: FileRow[] = [];
+  const seen = new Set<string>();
+  let refused = 0;
+  for (let index = 0; index < list.length; index += 1) {
+    const row = list[index];
+    if (!row) {
+      if (needRefused) refused += 1;
+      continue;
+    }
+    const name = nameOf(row);
+    if (!needRefused) {
+      if (
+        !matches(name, needle, needleIsAscii, needleHasSep) &&
+        !matches(row.path, needle, needleIsAscii, needleHasSep)
+      ) {
+        continue;
+      }
+      if (!isSafePath(row.path) || !isSafeName(name)) continue;
+      if (seen.has(row.path)) continue;
+      seen.add(row.path);
+      visible.push(row);
+      continue;
+    }
+    if (!isSafePath(row.path) || !isSafeName(name)) {
+      refused += 1;
+      continue;
+    }
+    if (seen.has(row.path)) continue;
+    seen.add(row.path);
+    if (
+      matches(name, needle, needleIsAscii, needleHasSep) ||
+      matches(row.path, needle, needleIsAscii, needleHasSep)
+    ) {
+      visible.push(row);
+    }
+  }
+  return { visible, refused };
 }
 
 /** Keeps the selection inside the list. An empty list has nothing to select. */

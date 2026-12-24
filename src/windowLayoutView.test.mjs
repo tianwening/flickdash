@@ -1,31 +1,18 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import ts from "typescript";
+
+import { loadTsx } from "./tsxHarness.mjs";
 
 const source = readFileSync(
   new URL("./components/WindowLayoutView.tsx", import.meta.url),
   "utf8",
 );
-const { outputText } = ts.transpileModule(source, {
-  fileName: "WindowLayoutView.tsx",
-  compilerOptions: {
-    jsx: ts.JsxEmit.ReactJSX,
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2022,
-  },
-});
-const exported = {};
 const i18nMock = await import("./i18n.ts");
 i18nMock.setLocale("zh-CN");
-const baseRequire = createRequire(import.meta.url);
-new Function("require", "exports", outputText)(
-  (id) => (id === "../i18n" ? i18nMock : baseRequire(id)),
-  exported,
-);
+const exported = loadTsx("./components/WindowLayoutView.tsx", { "../i18n": i18nMock });
 
 const {
   WindowLayoutView,

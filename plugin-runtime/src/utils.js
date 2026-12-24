@@ -209,6 +209,110 @@ export function useCachedState(key, initialValue = undefined) {
   return [value === undefined ? initialValue : value, setValue];
 }
 
+//! Runs a promise and reports how it is going.
+//!
+//! The hook the real package offers under the same name, with the same
+//! calling convention: the work is described as `fn(...args)`, the arguments
+//! are the ones the view holds, and the result is an *object* — `data`,
+//! `isLoading`, `error`, `revalidate` and `mutate` — and not a tuple.
+//!
+//! Nothing is cached, so a later render with new arguments asks again. That
+//! is the difference to `useCachedPromise`.
+//!
+//! A request that is cancelled rejects with an `AbortError` and leaves the
+//! view as it was: a screen that goes away must not keep working.
+export function usePromise(fn, args = [], options = {}) {
+  const argList = Array.isArray(args) ? args : [];
+  // The arguments are the dependency of the hook. They are compared by their
+  // content, because a view builds a new array on every render.
+  const argsKey = useMemo(() => {
+    try {
+      return JSON.stringify(argList);
+    } catch {
+      return String(argList.length);
+    }
+  }, [argList]);
+  const [state, setState] = useState({ data: undefined, error: null, isLoading: true });
+  const controller = useRef(null);
+  const mounted = useRef(true);
+  const fnRef = useRef(fn);
+  const argsRef = useRef(args);
+  const abortable = options.abortable ?? false;
+  fnRef.current = fn;
+  argsRef.current = args;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const local = new AbortController();
+    controller.current = local;
+    let cancelled = false;
+    // The data of the last run stays visible while the new one is on its way,
+    // the way the real hook keeps it.
+    setState((previous) => ({ ...previous, isLoading: true, error: null }));
+    Promise.resolve()
+      .then(() => fnRef.current(...(argsRef.current ?? []), { signal: local.signal }))
+      .then((value) => {
+        if (cancelled || local.signal.aborted) return;
+        if (mounted.current) setState({ data: value, error: null, isLoading: false });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        const aborted = error instanceof AbortError || local.signal.aborted === true;
+        if (mounted.current) {
+          setState((previous) => ({
+            data: previous.data,
+            error: aborted ? null : error,
+            isLoading: false,
+          }));
+        }
+      });
+    return () => {
+      cancelled = true;
+      if (abortable) local.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [argsKey]);
+
+  const cancel = useCallback(() => {
+    controller.current?.abort();
+  }, []);
+
+  const revalidate = useCallback(async () => {
+    controller.current?.abort();
+    const local = new AbortController();
+    controller.current = local;
+    setState((previous) => ({ ...previous, isLoading: true, error: null }));
+    try {
+      const value = await fnRef.current(...(argsRef.current ?? []), { signal: local.signal });
+      if (mounted.current) setState({ data: value, error: null, isLoading: false });
+      return value;
+    } catch (error) {
+      const aborted = error instanceof AbortError || local.signal.aborted === true;
+      if (mounted.current) {
+        setState((previous) => ({
+          data: previous.data,
+          error: aborted ? null : error,
+          isLoading: false,
+        }));
+      }
+      if (!aborted) throw error;
+      return undefined;
+    }
+  }, []);
+
+  const mutate = useCallback((value) => {
+    setState({ data: value, error: null, isLoading: false });
+  }, []);
+
+  return { ...state, cancel, revalidate, mutate };
+}
+
 //! Runs a promise once and remembers its result.
 //!
 //! The promise is not run again while it is on its way, and the result is

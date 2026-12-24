@@ -643,11 +643,21 @@ export function ImportView(props: ImportViewProps) {
           {/* An encrypted archive is recognized and refused, so there is no
               commit step to offer — only the way out. */}
           {encrypted || preview.encrypted ? (
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="ghost" size="sm" onClick={() => onCancel()} disabled={busy}>
-                {t("common.cancel")}
-              </Button>
-            </div>
+            <>
+              {/* The archive is refused, so the user is told why: a refusal
+                  without a reason looks like a broken page. */}
+              <p
+                className="text-[12px] text-destructive"
+                role="alert"
+              >
+                {t("import.encryptedNotice")}
+              </p>
+              <div className="flex items-center gap-2">
+                <Button type="button" variant="ghost" size="sm" onClick={() => onCancel()} disabled={busy}>
+                  {t("common.cancel")}
+                </Button>
+              </div>
+            </>
           ) : (
             <div className="flex items-center gap-2">
               <Button

@@ -1,34 +1,39 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import ts from "typescript";
+
+import { loadTsx } from "./tsxHarness.mjs";
 
 const source = readFileSync(
   new URL("./components/PluginPreferences.tsx", import.meta.url),
   "utf8",
 );
-const { outputText } = ts.transpileModule(source, {
-  fileName: "PluginPreferences.tsx",
-  compilerOptions: {
-    jsx: ts.JsxEmit.ReactJSX,
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2022,
-  },
-});
-const moduleExports = {};
 const i18nMock = await import("./i18n.ts");
 i18nMock.setLocale("zh-CN");
-const baseRequire = createRequire(import.meta.url);
-new Function("require", "exports", outputText)(
-  (id) => (id === "../i18n" ? i18nMock : baseRequire(id)),
-  moduleExports,
-);
+
+// The manifest is read over the IPC, so the bridge is replaced by a fake
+// that records what the panel asked for.
+const ipcCalls = [];
+const ipcMock = {
+  pluginPreferencesManifest: (id) => {
+    ipcCalls.push(id);
+    return Promise.resolve({
+      name: id,
+      preferences: [],
+      commands: [],
+    });
+  },
+};
+const moduleExports = loadTsx("./components/PluginPreferences.tsx", {
+  "../i18n": i18nMock,
+  "../ipc": ipcMock,
+});
 
 const {
   PluginPreferences,
+  PluginPreferencesForm,
   PASSWORD_PREFERENCE_NOTICE,
   buildPreferenceFields,
   initialPreferenceValues,
@@ -40,6 +45,8 @@ const {
   resetPreferenceDraft,
   applySaveFailure,
   preparePreferencePayload,
+  loadPluginPreferencesManifest,
+  describePreferenceManifestError,
 } = moduleExports;
 
 const PASSWORD_TYPE = "password";
@@ -100,7 +107,7 @@ const sampleManifest = {
 
 function renderForm(props) {
   return renderToStaticMarkup(
-    createElement(PluginPreferences, {
+    createElement(PluginPreferencesForm, {
       extensionId: "sample-ext",
       manifest: sampleManifest,
       onSave: () => {},
@@ -279,4 +286,45 @@ test("renders empty state when manifest has no preferences", () => {
   });
   assert.ok(html.includes("此扩展未声明偏好项"));
   assert.ok(html.includes('data-extension-id="empty-ext"'));
+});
+
+test("the manifest is read over the IPC instead of being handed in", async () => {
+  ipcCalls.length = 0;
+  const manifest = await loadPluginPreferencesManifest("sample-ext");
+  assert.deepEqual(ipcCalls, ["sample-ext"]);
+  assert.equal(manifest.name, "sample-ext");
+  assert.deepEqual(manifest.preferences, []);
+  assert.deepEqual(manifest.commands, []);
+
+  const asked = [];
+  const loaded = await loadPluginPreferencesManifest("other-ext", (id) => {
+    asked.push(id);
+    return Promise.resolve(sampleManifest);
+  });
+  assert.deepEqual(asked, ["other-ext"]);
+  assert.equal(loaded.preferences.length, 5);
+});
+
+test("a manifest that cannot be read is reported through the dictionary", () => {
+  assert.equal(
+    describePreferenceManifestError("error.plugin.manifest_invalid"),
+    i18nMock.errorMessage("error.plugin.manifest_invalid"),
+  );
+  assert.equal(
+    describePreferenceManifestError("error.plugin.not_found"),
+    i18nMock.errorMessage("error.plugin.not_found"),
+  );
+});
+
+test("the panel asks the backend for the manifest of an extension", () => {
+  const html = renderToStaticMarkup(
+    createElement(PluginPreferences, {
+      extensionId: "sample-ext",
+      onSave: () => {},
+    }),
+  );
+  assert.ok(html.includes('data-extension-id="sample-ext"'));
+  // No manifest has arrived yet, so no field is drawn.
+  assert.ok(!html.includes("服务地址"));
+  assert.ok(!html.includes("此扩展未声明偏好项"));
 });

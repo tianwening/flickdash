@@ -18,26 +18,34 @@ jobs:
         run: |
           set -euo pipefail
           node --version
+          node -e "if (Number(process.versions.node.split('.')[0]) < 22) process.exit(1)"
           npm --version
+          npm.cmd --version
           cargo --version
           rustc --version
+          cargo clippy --version
           rustup target list --installed | grep -Fx x86_64-pc-windows-msvc
+          rustup component list --installed | grep -E '^clippy( |$)'
+          rustup component list --installed | grep -E '^rustfmt( |$)'
+          if command -v python >/dev/null 2>&1; then python --version;
+          elif command -v python3 >/dev/null 2>&1; then python3 --version;
+          else echo "python was not found; it is only needed for native node modules"; fi
       - name: Install dependencies
         shell: pwsh
         run: |
-          npm install
-          npm --prefix plugin-runtime install
+          npm.cmd install
+          npm.cmd --prefix plugin-runtime install
       - name: Build plugin runtime and example plugin
         shell: pwsh
         run: |
-          npm run runtime:build
+          npm.cmd run runtime:build
           node scripts/build-example-plugin.mjs
       - name: Frontend checks
         shell: pwsh
         run: |
-          npm run typecheck
-          npm run build
-          npm test
+          npm.cmd run typecheck
+          npm.cmd run build
+          npm.cmd test
       - name: Check IPC, contrast, and i18n
         shell: pwsh
         run: |
@@ -50,6 +58,15 @@ jobs:
         run: |
           cargo test --workspace
           cargo clippy --workspace --all-targets -- -D warnings
+      - name: Lint the Windows platform layer
+        working-directory: src-tauri
+        shell: pwsh
+        run: |
+          cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+          cargo test -p flickdash-platform
+      - name: Windows platform parity check
+        shell: pwsh
+        run: node scripts/verify-windows-parity.mjs
       - name: Release performance budget
         working-directory: src-tauri
         shell: pwsh
@@ -60,9 +77,12 @@ jobs:
       - name: Plugin runtime smoke test
         shell: pwsh
         run: node plugin-runtime/test/smoke.mjs
+      - name: Plugin compatibility check
+        shell: pwsh
+        run: node scripts/plugin-compat.mjs
       - name: Build Tauri bundles (Windows)
         shell: pwsh
-        run: npm run app:build
+        run: npm.cmd run app:build
       - name: Record Windows bundle size
         shell: pwsh
         run: |

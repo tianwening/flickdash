@@ -26,7 +26,8 @@
  *   node scripts/contrast-check.mjs --print-known    KNOWN_SUB_AA snippet
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,6 +48,34 @@ function parseHex(value) {
   const full = digits.length === 3 ? [...digits].map((char) => char + char).join("") : digits;
   if (!/^[0-9a-fA-F]{6}$/.test(full)) return null;
   return [0, 2, 4].map((offset) => Number.parseInt(full.slice(offset, offset + 2), 16));
+}
+
+/** Converts CSS `oklch(L C H [/ A])` to clamped sRGB `[r, g, b]` + `alpha`. */
+function parseOklch(value) {
+  const match = String(value)
+    .trim()
+    .match(/^oklch\(\s*(\d+(?:\.\d+)?)(%?)\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)(?:deg)?(?:\s*\/\s*(\d+(?:\.\d+)?)(%?))?\s*\)$/i);
+  if (!match) return null;
+  const L = match[2] === "%" ? Number(match[1]) / 100 : Number(match[1]);
+  const C = Number(match[3]);
+  const h = (Number(match[4]) * Math.PI) / 180;
+  const alpha = match[5] == null ? 1 : match[6] === "%" ? Number(match[5]) / 100 : Number(match[5]);
+  const a = C * Math.cos(h);
+  const b = C * Math.sin(h);
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = L - 0.0894841775 * a - 1.291485548 * b;
+  const l = l_ ** 3;
+  const m = m_ ** 3;
+  const s = s_ ** 3;
+  const rl = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+  const gl = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+  const bl = -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s;
+  const enc = (channel) => {
+    const encoded = channel <= 0.0031308 ? 12.92 * channel : 1.055 * channel ** (1 / 2.4) - 0.055;
+    return Math.max(0, Math.min(255, Math.round(encoded * 255)));
+  };
+  return { rgb: [enc(rl), enc(gl), enc(bl)], alpha: Math.max(0, Math.min(1, alpha)) };
 }
 
 /** sRGB channel to linear light, per the WCAG 2.1 definition. */
@@ -105,6 +134,12 @@ function parseDeclarations(body) {
   const head = nested === -1 ? body : body.slice(0, nested);
   const declarations = new Map();
   for (const raw of head.split(";")) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("@apply ")) {
+      const prev = declarations.get("@apply") ?? "";
+      declarations.set("@apply", `${prev} ${trimmed.slice(7).trim()}`.trim());
+      continue;
+    }
     const colon = raw.indexOf(":");
     if (colon === -1) continue;
     const name = raw.slice(0, colon).trim();
@@ -168,6 +203,9 @@ function resolveColor(value, lookup, seen = new Set()) {
     const rgb = parseHex(text);
     return rgb ? { rgb, alpha: 1 } : null;
   }
+  if (/^oklch\(/i.test(text)) {
+    return parseOklch(text);
+  }
   const variable = text.match(VAR_ONLY);
   if (variable) {
     if (seen.has(variable[1])) return null;
@@ -221,6 +259,9 @@ const MATERIAL_TOKENS = [
  */
 function createContext({ label, theme, material, override = new Map(), backdrop, informational = false }) {
   const raw = new Map(theme);
+  for (const [name, value] of tailwindTokens) {
+    if (!raw.has(name)) raw.set(name, value);
+  }
   for (const [name, value] of material) raw.set(name, value);
   for (const [name, value] of override) raw.set(name, value);
 
@@ -230,10 +271,14 @@ function createContext({ label, theme, material, override = new Map(), backdrop,
   const surface = (layers) => {
     let below = backdrop;
     for (let index = layers.length - 1; index >= 0; index -= 1) {
-      const name = layers[index];
+      const layer = layers[index];
+      const name = typeof layer === "string" ? layer : layer.token;
       const value = lookup(name);
       const color = resolveColor(value ?? name, lookup);
       if (!color) throw new Error(`${label}: cannot resolve surface layer ${name}`);
+      if (typeof layer !== "string") {
+        color.alpha *= layer.alpha;
+      }
       below = color.alpha >= 1 ? color.rgb : composite(color.rgb, color.alpha, below);
     }
     return below;
@@ -245,6 +290,66 @@ function createContext({ label, theme, material, override = new Map(), backdrop,
 const css = readFileSync(cssPath, "utf8");
 const rules = parseRules(stripComments(css));
 
+const tailwindThemePath = resolve(repoRoot, "node_modules/tailwindcss/theme.css");
+const tailwindTokens = new Map();
+if (existsSync(tailwindThemePath)) {
+  const twText = stripComments(readFileSync(tailwindThemePath, "utf8"));
+  for (const match of twText.matchAll(/(--color-[\w-]+)\s*:\s*([^;]+);/g)) {
+    tailwindTokens.set(match[1], match[2].trim());
+  }
+}
+
+function resolveTailwindTextUtility(utility) {
+  const name = utility.replace(/^text-/, "");
+  const token = `--color-${name}`;
+  return tailwindTokens.has(token) ? token : null;
+}
+
+function findTailwindKindChecks(allRules, selectors) {
+  const found = [];
+  for (const selector of selectors) {
+    const matches = allRules.filter((rule) => normalize(rule.path[rule.path.length - 1]) === selector);
+    let lightToken = null;
+    let darkToken = null;
+    let lightUtility = null;
+    let darkUtility = null;
+    for (const rule of matches) {
+      const apply = rule.declarations.get("@apply");
+      if (!apply) continue;
+      for (const part of apply.split(/\s+/)) {
+        if (part.startsWith("dark:text-")) {
+          const token = resolveTailwindTextUtility(part.slice(5));
+          if (token) {
+            darkToken = token;
+            darkUtility = part;
+          }
+        } else if (part.startsWith("text-")) {
+          const token = resolveTailwindTextUtility(part);
+          if (token) {
+            lightToken = token;
+            lightUtility = part;
+          }
+        }
+      }
+    }
+    if (!lightToken && !darkToken) continue;
+    found.push({
+      selector,
+      lightToken,
+      darkToken: darkToken ?? lightToken,
+      lightUtility,
+      darkUtility: darkUtility ?? lightUtility,
+    });
+  }
+  return found;
+}
+
+const TAILWIND_KIND_CHECKS = findTailwindKindChecks(rules, [
+  ".kind-link",
+  ".kind-plugin",
+  ".kind-calculator",
+]);
+
 const lightTheme = blockFor(rules, [":root"]);
 const darkTheme = blockFor(rules, [':root[data-theme="dark"]']);
 const darkThemeMedia = blockFor(rules, [
@@ -255,7 +360,6 @@ const glassMaterial = blockFor(rules, [':root[data-material="glass"]']);
 const solidMaterial = blockFor(rules, [
   ':root[data-material="solid"], :root:not([data-material])',
 ]);
-const primaryLabel = blockFor(rules, [".button.primary"]).get("color");
 const contrastMore = blockFor(rules, ["@media (prefers-contrast: more)", ":root[data-material], :root:not([data-material])"]);
 const reducedTransparency = blockFor(rules, [
   "@media (prefers-reduced-transparency: reduce), (prefers-contrast: more)",
@@ -294,6 +398,57 @@ const NON_TEXT = 3;
  * `fg` is a token name or a literal hex. `bg` is a layer stack, top layer
  * first; `["--selected", "--bg"]` means the selected row painted on the panel.
  */
+/**
+ * The surfaces the panel actually paints. Every entry is a layer stack, top
+ * layer first; the backdrop is appended by `grade` unless `stack` says the
+ * stack is already complete.
+ *
+ * `alpha` scales the alpha of a layer, which is how the Tailwind opacity
+ * modifiers (`bg-elevated/60`, `bg-accent/70`, …) render.
+ */
+const SURFACES = {
+  panel: { id: "panel", layers: ["--bg"], usage: "the panel body" },
+  elevated: { id: "elevated", layers: ["--bg-elevated"], usage: "a raised surface" },
+  sunken: { id: "sunken", layers: ["--bg-sunken"], usage: "an inset surface" },
+  selected: { id: "selected", layers: ["--selected", "--bg"], usage: "the selected row" },
+  "accent-soft": {
+    id: "accent-soft",
+    layers: ["--accent-soft", "--bg-sunken"],
+    usage: "the active settings nav item",
+  },
+  "hover-elevated": {
+    id: "hover-elevated",
+    layers: [{ token: "--c-elevated", alpha: 0.6 }, "--bg"],
+    usage: "a hovered row (bg-elevated/60)",
+  },
+  "hover-selected": {
+    id: "hover-selected",
+    layers: [{ token: "--c-selected", alpha: 0.7 }, "--bg"],
+    usage: "a hovered primary button (bg-accent/70)",
+  },
+  "soft-sunken": {
+    id: "soft-sunken",
+    layers: [{ token: "--c-sunken", alpha: 0.7 }, "--bg"],
+    usage: "a soft inset chip (bg-sunken/70)",
+  },
+  overlay: {
+    id: "overlay",
+    layers: [{ token: "--c-bg", alpha: 0.95 }],
+    stack: true,
+    usage: "the action panel floating over the desktop (bg-background/95)",
+  },
+};
+
+/** Foregrounds that are painted on every surface. */
+const SURFACE_FOREGROUNDS = [
+  { id: "body-text", fg: "--text", usage: "row title, input value, section value" },
+  { id: "secondary-text", fg: "--text-dim", usage: "row subtitle, chip label, footer" },
+  { id: "faint-text", fg: "--text-faint", usage: "placeholder, hint, badge" },
+  { id: "accent-text", fg: "--accent", usage: "link, kind badge, focus ring" },
+  { id: "danger-text", fg: "--danger", usage: "error label" },
+  { id: "success-text", fg: "--success", usage: "success badge" },
+];
+
 const CHECKS = [
   { id: "body-text/panel", fg: "--text", bg: ["--bg"], min: TEXT, usage: "row title, search input, settings value" },
   { id: "body-text/elevated", fg: "--text", bg: ["--bg-elevated"], min: TEXT, usage: "footer kbd, toast title, crumb hover" },
@@ -314,7 +469,7 @@ const CHECKS = [
   { id: "accent-text/elevated", fg: "--accent", bg: ["--bg-elevated"], min: TEXT, usage: "accent label on a raised surface" },
   { id: "accent-text/selected", fg: "--accent", bg: ["--selected", "--bg"], min: TEXT, usage: "accent kind badge on the selected row" },
   { id: "accent-text/accent-soft", fg: "--accent", bg: ["--accent-soft", "--bg-sunken"], min: TEXT, usage: "active settings nav item" },
-  { id: "primary-button-label/accent", fg: primaryLabel, bg: ["--accent"], min: TEXT, usage: ".button.primary label" },
+  { id: "primary-button-label/accent", fg: "--c-on-accent", bg: ["--accent"], min: TEXT, usage: "primary button label (--color-primary-foreground)" },
   { id: "success-text/selected", fg: "--success", bg: ["--selected", "--bg"], min: TEXT, usage: "selected calculator badge" },
 
   { id: "danger-text/panel", fg: "--danger", bg: ["--bg"], min: TEXT, usage: ".list-sub.missing" },
@@ -333,7 +488,31 @@ const CHECKS = [
   { id: "border-warning/elevated", fg: "--warning", bg: ["--bg-elevated"], min: NON_TEXT, usage: ".toast-warning border (non-text boundary)" },
 ];
 
+/*
+ * Every surface of the panel carries the same set of foregrounds. The
+ * hand-written list above keeps the historical check ids, and this loop
+ * adds the surfaces that only exist as Tailwind colour modifiers
+ * (`bg-elevated/60`, `bg-accent/70`, `bg-sunken/70`) plus the floating
+ * action panel (`bg-background/95`).
+ */
+const EXTRA_SURFACE_CHECKS = [];
+for (const surface of Object.values(SURFACES)) {
+  if (["panel", "elevated", "sunken", "selected", "accent-soft"].includes(surface.id)) continue;
+  for (const foreground of SURFACE_FOREGROUNDS) {
+    EXTRA_SURFACE_CHECKS.push({
+      id: `${foreground.id}/${surface.id}`,
+      fg: foreground.fg,
+      bg: surface.layers,
+      stack: surface.stack === true,
+      min: TEXT,
+      usage: `${foreground.usage} on ${surface.usage}`,
+    });
+  }
+}
+CHECKS.push(...EXTRA_SURFACE_CHECKS);
+
 const knownBlock = (context, ratios) => ({ context, ratios });
+
 
 /**
  * Historical D4 measurements for reporting regressions. All pairs must pass.
@@ -512,7 +691,12 @@ for (const entry of KNOWN_SUB_AA) {
 }
 
 function grade(context, check) {
-  const layers = check.bg.includes("--bg") ? check.bg : [...check.bg, "--bg"];
+  const layers =
+    check.stack === true
+      ? check.bg
+      : check.bg.includes("--bg")
+        ? check.bg
+        : [...check.bg, "--bg"];
   const foreground = context.surface([check.fg, ...layers]);
   const background = context.surface(layers);
   const ratio = contrastRatio(foreground, background);
@@ -543,15 +727,50 @@ const results = contexts.flatMap((context) => CHECKS.map((check) => grade(contex
 const graded = results.filter((entry) => !entry.informational);
 const informational = results.filter((entry) => entry.informational);
 
+const tailwindResults = [];
+for (const context of contexts.filter((entry) => !entry.informational)) {
+  const isDark = context.label.startsWith("dark ");
+  for (const item of TAILWIND_KIND_CHECKS) {
+    const fg = isDark ? item.darkToken : item.lightToken;
+    const utility = isDark ? item.darkUtility : item.lightUtility;
+    if (!fg) continue;
+    for (const surface of Object.values(SURFACES)) {
+      tailwindResults.push(
+        grade(context, {
+          id: `tailwind:${item.selector}/${surface.id}`,
+          fg,
+          bg: surface.layers,
+          stack: surface.stack === true,
+          min: TEXT,
+          usage: `${item.selector} (${utility}) on ${surface.usage}`,
+        }),
+      );
+    }
+  }
+}
+const tailwindBelow = tailwindResults.filter((entry) => entry.status === "fail");
+
 const failures = graded.filter((entry) => entry.status === "fail" || entry.status === "regressed");
 const resolved = graded.filter((entry) => entry.status === "resolved");
 const infoBelow = informational.filter((entry) => entry.status === "fail");
 
 if (flag("--json")) {
-  process.stdout.write(
-    `${JSON.stringify({ graded, informational, failures, known: [] }, null, 2)}\n`,
+  writeSync(
+    1,
+    `${JSON.stringify(
+      {
+        graded,
+        informational,
+        tailwind: tailwindResults,
+        failures,
+        tailwindFailures: tailwindBelow,
+        known: [],
+      },
+      null,
+      2,
+    )}\n`,
   );
-  process.exit(failures.length === 0 ? 0 : 1);
+  process.exit(failures.length === 0 && tailwindBelow.length === 0 ? 0 : 1);
 }
 
 const label = (entry) =>
@@ -575,6 +794,9 @@ for (const entry of visible) {
 if (visible.length === 0) console.log("every graded pair passes");
 
 console.log(`Neutral desktop · ${infoBelow.length} informational pairs below AA`);
+console.log(
+  `Tailwind utilities · ${tailwindResults.length} pairs audited · ${tailwindBelow.length} below AA (graded)`,
+);
 
 if (resolved.length > 0) {
   console.log(`D4 · ${resolved.length}/${knownIndex.size} historical pairs resolved`);
@@ -587,6 +809,13 @@ if (infoBelow.length > 0 && (flag("--all") || flag("--informational"))) {
   }
 }
 
+if (tailwindBelow.length > 0) {
+  console.log(`\ntailwind utilities below AA (graded, src/styles.css @apply):`);
+  for (const entry of tailwindBelow) {
+    console.log(`  ${entry.ratio.toFixed(2)} / ${entry.min}  ${entry.context} | ${entry.id}  ${entry.usage}`);
+  }
+}
+
 if (flag("--print-known")) {
   console.log(`\nconst KNOWN_SUB_AA = [`);
   for (const entry of failures) {
@@ -596,12 +825,20 @@ if (flag("--print-known")) {
 }
 
 console.log("");
-if (failures.length > 0) {
-  console.log(`FAIL · ${failures.length} pair(s) below AA:`);
+if (failures.length > 0 || tailwindBelow.length > 0) {
+  if (failures.length > 0) {
+    console.log(`FAIL · ${failures.length} pair(s) below AA:`);
+  }
   for (const entry of failures) {
     console.log(
       `  ${entry.status === "regressed" ? "regressed" : "new"}  ${entry.context} | ${entry.id} = ${entry.ratio} (min ${entry.min})`,
     );
+  }
+  if (tailwindBelow.length > 0) {
+    console.log(`FAIL · ${tailwindBelow.length} tailwind utility pair(s) below AA:`);
+    for (const entry of tailwindBelow) {
+      console.log(`  ${entry.context} | ${entry.id} = ${entry.ratio} (min ${entry.min})  ${entry.usage}`);
+    }
   }
   process.exit(1);
 }

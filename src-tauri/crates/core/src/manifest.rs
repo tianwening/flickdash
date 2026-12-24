@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::model::PluginMode;
 use serde_json::{Map, Value};
@@ -18,6 +18,33 @@ pub enum PreferenceType {
     AppPicker,
 }
 
+impl PreferenceType {
+    /// The name a manifest uses for this kind of field.
+    ///
+    /// The spelling is the one `serde` accepts, so a manifest that is read
+    /// can be handed back without a translation step.
+    pub fn as_str(&self) -> String {
+        match self {
+            PreferenceType::Textfield => "textfield".to_string(),
+            PreferenceType::Password => "Password".to_lowercase(),
+            PreferenceType::Checkbox => "checkbox".to_string(),
+            PreferenceType::Dropdown => "dropdown".to_string(),
+            PreferenceType::File => "file".to_string(),
+            PreferenceType::Directory => "directory".to_string(),
+            PreferenceType::AppPicker => "appPicker".to_string(),
+        }
+    }
+}
+
+/// One option of a choice field.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PreferenceOption {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub value: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Preference {
     pub name: String,
@@ -28,6 +55,10 @@ pub struct Preference {
     pub default: Option<Value>,
     pub label: Option<String>,
     pub placeholder: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    #[serde(default)]
+    pub data: Option<Vec<PreferenceOption>>,
 }
 
 impl Preference {
@@ -36,6 +67,31 @@ impl Preference {
             PreferenceType::Checkbox => value.is_boolean(),
             PreferenceType::AppPicker => value.is_string() || value.is_object(),
             _ => value.is_string(),
+        }
+    }
+
+    /// The value a field has when the user set nothing.
+    ///
+    /// A plugin reads its preferences as plain values, and it expects every
+    /// declared field to be there. A text field that was never filled in is
+    /// an empty text, a box that was never ticked is unchecked and a choice
+    /// that was never made is its first option — the same values Raycast
+    /// hands out. A field without a neutral value (a password, a choice
+    /// without options) stays absent, so the plugin can tell that it has
+    /// nothing.
+    fn neutral_value(&self) -> Option<Value> {
+        match self.kind {
+            PreferenceType::Textfield | PreferenceType::File | PreferenceType::Directory => {
+                Some(Value::String(String::new()))
+            }
+            PreferenceType::AppPicker => Some(Value::String(String::new())),
+            PreferenceType::Checkbox => Some(Value::Bool(false)),
+            PreferenceType::Dropdown => self
+                .data
+                .as_ref()
+                .and_then(|options| options.first())
+                .map(|option| Value::String(option.value.clone())),
+            PreferenceType::Password => None,
         }
     }
 }
@@ -79,6 +135,9 @@ pub struct ManifestCommand {
     pub keywords: Vec<String>,
     #[serde(default)]
     pub disabled_by_default: bool,
+    /// The fields this command declares on its own.
+    #[serde(default)]
+    pub preferences: Vec<Preference>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -167,12 +226,85 @@ impl ExtensionManifest {
             if field.required {
                 return Err(ManifestError::MissingPreference(field.name.clone()));
             }
+            if let Some(neutral) = field.neutral_value() {
+                result.insert(field.name.clone(), neutral);
+            }
         }
         Ok(result)
     }
 
+    /// The preferences of one command.
+    ///
+    /// A command may declare fields of its own, next to the fields the
+    /// extension declares. A plugin reads them all with the same call, so
+    /// both sets are resolved together: the fields of the command come last
+    /// and win over a field of the same name.
+    pub fn resolve_command_preferences(
+        &self,
+        supplied: &Map<String, Value>,
+        command: &str,
+    ) -> Result<Map<String, Value>, ManifestError> {
+        let mut merged = self.clone();
+        if let Some(found) = self.commands.iter().find(|entry| entry.name == command) {
+            for field in &found.preferences {
+                merged.preferences.retain(|existing| existing.name != field.name);
+                merged.preferences.push(field.clone());
+            }
+        }
+        merged.resolve_preferences(supplied)
+    }
+
     pub fn display_title(&self) -> &str {
         self.title.as_deref().unwrap_or(&self.name)
+    }
+
+    /// The preference definitions of the extension and of its commands.
+    ///
+    /// The result is the shape the panel draws: the fields of the extension
+    /// itself, and the fields every command declares. Only the definition of
+    /// a field is handed out, never a value the user typed.
+    pub fn preferences_payload(&self) -> Value {
+        let mut root = Map::new();
+        root.insert("name".into(), Value::String(self.name.clone()));
+        if let Some(title) = &self.title {
+            root.insert("title".into(), Value::String(title.clone()));
+        }
+        root.insert(
+            "preferences".into(),
+            Value::Array(
+                self.preferences
+                    .iter()
+                    .map(preference_payload)
+                    .collect::<Vec<_>>(),
+            ),
+        );
+        root.insert(
+            "commands".into(),
+            Value::Array(
+                self.commands
+                    .iter()
+                    .map(|command| {
+                        let mut entry = Map::new();
+                        entry.insert("name".into(), Value::String(command.name.clone()));
+                        if let Some(title) = &command.title {
+                            entry.insert("title".into(), Value::String(title.clone()));
+                        }
+                        entry.insert(
+                            "preferences".into(),
+                            Value::Array(
+                                command
+                                    .preferences
+                                    .iter()
+                                    .map(preference_payload)
+                                    .collect::<Vec<_>>(),
+                            ),
+                        );
+                        Value::Object(entry)
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+        );
+        Value::Object(root)
     }
 
     pub fn command_mode(&self, command: &ManifestCommand) -> Result<PluginMode, ManifestError> {
@@ -215,6 +347,36 @@ impl ExtensionManifest {
         validate_command_name(&command.name)?;
         Ok(root.join(format!("{}.js", command.name)))
     }
+}
+
+/// One field of the payload, without the keys the manifest left out.
+fn preference_payload(preference: &Preference) -> Value {
+    let mut map = Map::new();
+    map.insert("name".into(), Value::String(preference.name.clone()));
+    map.insert("type".into(), Value::String(preference.kind.as_str()));
+    map.insert("required".into(), Value::Bool(preference.required));
+    if let Some(default) = &preference.default {
+        map.insert("default".into(), default.clone());
+    }
+    if let Some(label) = &preference.label {
+        map.insert("label".into(), Value::String(label.clone()));
+    }
+    if let Some(title) = &preference.title {
+        map.insert("title".into(), Value::String(title.clone()));
+    }
+    if let Some(placeholder) = &preference.placeholder {
+        map.insert("placeholder".into(), Value::String(placeholder.clone()));
+    }
+    if let Some(description) = &preference.description {
+        map.insert("description".into(), Value::String(description.clone()));
+    }
+    if let Some(data) = &preference.data {
+        map.insert(
+            "data".into(),
+            serde_json::to_value(data).unwrap_or(Value::Null),
+        );
+    }
+    Value::Object(map)
 }
 
 #[cfg(test)]
@@ -340,5 +502,52 @@ mod tests {
             .entry_path(Path::new("/plugins/hello-world"), &manifest.commands[0])
             .expect("path");
         assert_eq!(path, PathBuf::from("/plugins/hello-world/greet.js"));
+    }
+
+    #[test]
+    fn the_preference_payload_holds_the_definitions_of_the_extension() {
+        let manifest = ExtensionManifest::parse(
+            r#"{
+                "name": "demo",
+                "title": "Demo",
+                "preferences": [
+                    {"name": "host", "type": "textfield", "required": true,
+                     "label": "Host", "placeholder": "https://example.invalid"},
+                    {"name": "mode", "type": "dropdown", "default": "fast",
+                     "data": [{"title": "Fast", "value": "fast"}]}
+                ],
+                "commands": [
+                    {"name": "sync", "title": "Sync",
+                     "preferences": [{"name": "every", "type": "checkbox", "default": true}]}
+                ]
+            }"#,
+        )
+        .expect("manifest");
+        let payload = manifest.preferences_payload();
+        assert_eq!(payload["name"], "demo");
+        assert_eq!(payload["title"], "Demo");
+        assert_eq!(payload["preferences"][0]["type"], "textfield");
+        assert_eq!(payload["preferences"][0]["required"], true);
+        assert_eq!(payload["preferences"][0]["label"], "Host");
+        assert_eq!(
+            payload["preferences"][0]["placeholder"],
+            "https://example.invalid"
+        );
+        assert_eq!(payload["preferences"][1]["default"], "fast");
+        assert_eq!(payload["preferences"][1]["data"][0]["value"], "fast");
+        assert_eq!(payload["commands"][0]["name"], "sync");
+        assert_eq!(payload["commands"][0]["preferences"][0]["type"], "checkbox");
+        assert_eq!(payload["commands"][0]["preferences"][0]["default"], true);
+    }
+
+    #[test]
+    fn a_field_without_a_default_has_none_in_the_payload() {
+        let manifest = ExtensionManifest::parse(
+            r#"{"name":"demo","preferences":[{"name":"host","type":"textfield"}]}"#,
+        )
+        .expect("manifest");
+        let payload = manifest.preferences_payload();
+        assert!(payload["preferences"][0].get("default").is_none());
+        assert!(payload["preferences"][0].get("label").is_none());
     }
 }

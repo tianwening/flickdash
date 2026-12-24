@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useI18n } from "../i18n";
+import { errorMessage, useI18n } from "../i18n";
 import {
   storeGetConfig,
+  storeInstallRemote,
   storeSearchExtensions,
   storeUninstallExtension,
   type StoreConfig,
@@ -153,21 +154,43 @@ export function ExtensionStoreView({
     [notify, onChanged, refresh],
   );
 
+  const handleInstall = useCallback(
+    async (entry: StoreExtensionView) => {
+      setBusy(true);
+      setError(null);
+      try {
+        const id = await storeInstallRemote(
+          entry.extension.archiveUrl,
+          entry.extension.sha256,
+          entry.extension.sizeBytes,
+        );
+        notify?.(
+          t("store.toast.installed", {
+            id,
+            version: entry.extension.version,
+          }),
+          "info",
+        );
+        onChanged?.();
+        await refresh();
+      } catch (err) {
+        setError(errorMessage(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [notify, onChanged, refresh, t],
+  );
+
   const handlePrimaryAction = useCallback(
     (entry: StoreExtensionView) => {
       if (entry.status === "installed") {
         void handleUninstall(entry.extension.id);
       } else {
-        notify?.(
-          t("store.toast.installLocal", {
-            name: entry.extension.name,
-            version: entry.extension.version,
-          }),
-          "info",
-        );
+        void handleInstall(entry);
       }
     },
-    [handleUninstall, notify],
+    [handleInstall, handleUninstall],
   );
 
   const handleKeyDown = useCallback(

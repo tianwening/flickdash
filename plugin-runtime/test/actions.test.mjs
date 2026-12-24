@@ -889,7 +889,10 @@ describe("regressions", () => {
 
     host.dispatch("A", itemActionHandler(host.lastRender("A"), "Pending", "Await host"));
     const pending = await host.waitFor(
-      (message) => message.type === "hostCall" && message.sessionId === "A",
+      (message) =>
+        message.type === "hostCall" &&
+        message.sessionId === "A" &&
+        message.method === "showHud",
       "pending call of A",
     );
     assert.equal(pending.method, "showHud");

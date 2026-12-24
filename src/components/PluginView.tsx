@@ -25,7 +25,7 @@ import {
   actionsOf, actionSourcesOf, fieldOptions, fieldValue, formArguments, formProblems,
   handlerOf, iconOf, itemSubtitle, itemTitle, markdownBlocks, nodeProp, primaryAction,
   textProp, formKeyDecision, formScope, iconGlyph, submitPlan, translatePluginText,
-  type FormDraft,
+  type FormDraft, type SubmitPlan,
   type MarkdownNode, type PluginActionRow, type PluginIcon,
 } from "../pluginTree";
 import type { RenderNode, RenderValue } from "../types";
@@ -71,6 +71,35 @@ const REJECTION_MESSAGE: Record<ActionRejection, string> = {
   "not-runnable": t("plugin.action.notRunnable"),
   empty: t("plugin.action.empty"),
 };
+
+/**
+ * The screens the panel knows how to draw.
+ *
+ * A tree of another shape is not drawn as if it were one of these: the
+ * panel says that the view is not supported instead of showing a list of
+ * rows that belong to something else.
+ */
+const SUPPORTED_ROOTS = new Set(["Form", "Detail", "List", "Grid"]);
+
+/**
+ * The submission of a form.
+ *
+ * The handler is the one the plugin declared: the action of the panel that
+ * submits, or the form itself. The plan says which values travel with the
+ * call, or why the submission is refused. Both are computed here, away from
+ * the markup, so the rule can be tested without a window.
+ */
+export function formSubmission(
+  root: RenderNode | null,
+  draft: FormDraft,
+  inFlight = false,
+): { handler: string | null; plan: SubmitPlan } {
+  const submit = root
+    ? actionsOf(root).find((action) => action.props.submitForm === true)
+    : undefined;
+  const handler = (submit && handlerOf(submit, "onAction")) ?? (root ? handlerOf(root, "onSubmit") : null);
+  return { handler, plan: submitPlan(root, handler, draft, inFlight) };
+}
 
 const overlayStyle: CSSProperties = {
   position: "absolute",
@@ -382,14 +411,27 @@ function detailBody(
     <div className="detail" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
       <div className="detail-title">{textProp(node, "title")}</div>
       <Markdown blocks={markdownBlocks(node)} onOpen={openDocument} />
-      {nodeProp(node, "metadata")?.children.map((entry) =>
-        entry.type.endsWith(".Separator") ? <hr key={entry.id} /> :
-          <p key={entry.id}>
-            <strong>{textProp(entry, "title")}</strong>{" "}
-            {entry.type.endsWith(".Link") ? renderLink(entry) :
-              textProp(entry, "text") || textProp(entry, "value")}
-            {entry.children.map((tag) => <span key={tag.id}> {textProp(tag, "text")} </span>)}
-          </p>)}
+      <div className="detail-metadata">
+        {nodeProp(node, "metadata")?.children.map((entry) =>
+          entry.type.endsWith(".Separator") ? <hr key={entry.id} /> :
+            entry.type.endsWith(".TagList") ? (
+              // A tag list is a list of tags, not a sentence: every tag is
+              // its own entry, so a document with two tags shows two.
+              <p key={entry.id} className="detail-tags">
+                {textProp(entry, "title") === "" ? null : <strong>{textProp(entry, "title")}</strong>}
+                {entry.children.map((tag) => (
+                  <span key={tag.id} className="detail-tag">{textProp(tag, "text")}</span>
+                ))}
+              </p>
+            ) : (
+              <p key={entry.id}>
+                {textProp(entry, "title") === "" ? null : <strong>{textProp(entry, "title")}</strong>}
+                {textProp(entry, "title") === "" ? null : " "}
+                {entry.type.endsWith(".Link") ? renderLink(entry) :
+                  textProp(entry, "text") || textProp(entry, "value")}
+              </p>
+            ))}
+      </div>
     </div>
   );
 }
@@ -420,7 +462,8 @@ function fieldControl(
   switch (field.type) {
     case "Form.Checkbox":
       return <span><input {...common} type="checkbox" checked={value === true}
-        onChange={(event) => change(event.target.checked)} />{textProp(field, "label")}</span>;
+        onChange={(event) => change(event.target.checked)} />
+        {textProp(field, "title") === "" ? textProp(field, "label") : null}</span>;
     case "Form.TextArea":
       return <textarea {...common} aria-invalid={field.props.error ? true : undefined}
         value={text} onChange={(event) => change(event.target.value)} />;
@@ -456,7 +499,14 @@ function fieldControl(
         value={text} onChange={(event) => change(event.target.value)} />;
     }
     default:
-      return <span>{textProp(field, "text")} {textProp(field, "target")}</span>;
+      // A field the panel does not know is not drawn as a text field: the
+      // user is told that the field is not supported instead of getting a
+      // control that would never report a value.
+      return (
+        <span className="form-unsupported" title={field.type}>
+          {t("plugin.form.unsupported")} · {field.type}
+        </span>
+      );
   }
 }
 
@@ -509,8 +559,21 @@ function PluginScreen({
       {textProp(field, "text") || textProp(field, "target")}
     </button>
   );
+  /**
+   * The value a control shows.
+   *
+   * A password is only ever the one the user typed: a value that
+   * came with the tree is never drawn, so a secret cannot end up in the
+   * markup of the panel.
+   */
+  const controlValue = (field: RenderNode): RenderValue => {
+    if (field.type === "Form.PasswordField") {
+      return Object.hasOwn(draft, field.id) ? draft[field.id] : "";
+    }
+    return fieldValue(field, draft);
+  };
   const control = (field: RenderNode) => field.type === "Form.LinkAccessory" ?
-    renderLink(field) : fieldControl(field, fieldValue(field, draft), (next) => {
+    renderLink(field) : fieldControl(field, controlValue(field), (next) => {
     setDraft((previous) => ({ ...previous, [field.id]: next }));
     // A value the plugin declared as a secret is reported as "changed" only:
     // the handler belongs to the session, which already has the value.
@@ -876,7 +939,7 @@ function PluginScreen({
     body = <div className="empty">{emptyText}</div>;
   } else if (root.type === "Form") {
     const submit = actionsOf(root).find((action) => action.props.submitForm === true);
-    const handler = (submit && handlerOf(submit, "onAction")) ?? handlerOf(root, "onSubmit");
+    const { handler } = formSubmission(root, draft, submitting.current);
     // The rules the plugin declared, read from the tree. A submission that
     // breaks one is refused here and the reason is shown on the field, so the
     // plugin is never called with a value it said it needs.
@@ -896,7 +959,7 @@ function PluginScreen({
         }}
         onSubmit={(event) => {
           event.preventDefault();
-          const plan = submitPlan(root, handler, draft, submitting.current);
+          const plan = formSubmission(root, draft, submitting.current).plan;
           if (plan.refusal === "invalid") {
             const first = plan.problems[0];
             notice.current?.(`${first.label}：${first.message}`);
@@ -949,6 +1012,16 @@ function PluginScreen({
     );
   } else if (root.type === "Detail") {
     body = detailBody(root, renderLink, openDocument);
+  } else if (!SUPPORTED_ROOTS.has(root.type)) {
+    // A screen of a shape the panel does not draw is not drawn as a list:
+    // the plugin is told that its view is not supported, so nothing of it
+    // can be run by accident.
+    body = (
+      <div className="empty">
+        <div className="empty-title">{t("plugin.view.unsupported")}</div>
+        <div className="empty-hint">{root.type}</div>
+      </div>
+    );
   } else if (items.length === 0) {
     body = <div className="empty">{empty ? <div>{itemTitle(empty)} {itemSubtitle(empty)}</div> : emptyText}</div>;
   } else {

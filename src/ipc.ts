@@ -17,6 +17,7 @@ import type {
   ImportReport,
   ClipboardPolicy,
   ClipboardPrivacySnapshot,
+  PluginPreferencesManifest,
 } from "./types";
 import type { BookmarkMatchItem } from "./bookmarks";
 import type { CommandHotkeyBinding } from "./commandHotkeys";
@@ -39,6 +40,15 @@ export const setPluginEnabled = (id: string, enabled: boolean) =>
 export const uninstallPlugin = (id: string) => invoke<void>("uninstall_plugin", { id });
 export const pluginPreferences = (id: string, values: Record<string, unknown> | null = null) =>
   invoke<Record<string, unknown>>("plugin_preferences", { id, values });
+
+/**
+ * Reads the preference definitions of one extension.
+ *
+ * The manifest of the installed extension is the only source, so the panel
+ * never has to guess what a field looks like.
+ */
+export const pluginPreferencesManifest = (id: string) =>
+  invoke<PluginPreferencesManifest>("plugin_preferences_manifest", { id });
 
 export const toolsStatus = () => invoke<ToolStatus>("tools_status");
 
@@ -403,6 +413,17 @@ export const storeVerifyAndInstallLocal = (
 export const storeUninstallExtension = (id: string): Promise<void> =>
   invoke<void>("store_uninstall_extension", { id });
 
+export const storeInstallRemote = (
+  archiveUrl: string,
+  expectedSha256: string,
+  expectedSizeBytes: number,
+): Promise<string> =>
+  invoke<string>("store_install_remote", {
+    archiveUrl,
+    expectedSha256,
+    expectedSizeBytes,
+  });
+
 /** Lists registered window layout commands and their i18n keys. */
 export const windowLayoutCommands = (): Promise<
   Array<{ id: string; titleKey: string; descriptionKey: string }>
@@ -427,6 +448,14 @@ export const windowLayoutApply = (params: {
   rect: { x: number; y: number; width: number; height: number };
   previousRect?: { x: number; y: number; width: number; height: number } | null;
 }> => invoke("window_layout_apply", params);
+
+/** Reads whether Flickdash is configured to start when the user logs in. */
+export const autostartStatus = (): Promise<{ enabled: boolean }> =>
+  invoke("autostart_status");
+
+/** Enables or disables starting Flickdash when the user logs in. */
+export const autostartSet = (enabled: boolean): Promise<{ enabled: boolean }> =>
+  invoke("autostart_set", { enabled });
 
 export const onEvent = <T>(
   name: string,

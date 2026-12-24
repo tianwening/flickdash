@@ -447,3 +447,56 @@ fn concurrent_multi_session_host_result_isolation_and_cancellation() {
         assert_eq!(unique.len(), CALLS_PER_SESSION as usize);
     }
 }
+
+#[test]
+fn window_management_rejects_malformed_and_out_of_bounds_payloads() {
+    for method in ["closeWindow", "minimize", "moveWindow", "setWindowBounds "] {
+        assert!(
+            capabilities::resolve("WindowManagement", method).is_err(),
+            "unexpectedly allowed WindowManagement.{method}"
+        );
+    }
+
+    let malformed_bounds_args = [
+        vec![],
+        vec![Value::Null],
+        vec![json!("not-an-object")],
+        vec![json!([])],
+        vec![json!({})],
+        vec![json!({"windowId": 0, "bounds": {"x": 0, "y": 0, "width": 100, "height": 100}})],
+        vec![json!({"windowId": -5, "bounds": {"x": 0, "y": 0, "width": 100, "height": 100}})],
+        vec![json!({"windowId": 1.5, "bounds": {"x": 0, "y": 0, "width": 100, "height": 100}})],
+        vec![json!({"windowId": "12", "bounds": {"x": 0, "y": 0, "width": 100, "height": 100}})],
+        vec![json!({"windowId": true, "bounds": {"x": 0, "y": 0, "width": 100, "height": 100}})],
+        vec![json!({"windowId": u64::MAX, "bounds": {"x": 0, "y": 0, "width": 100, "height": 100}})],
+        vec![json!({"windowId": 1})],
+        vec![json!({"windowId": 1, "bounds": null})],
+        vec![json!({"windowId": 1, "bounds": [0, 0, 100, 100]})],
+        vec![json!({"windowId": 1, "bounds": "0,0,100,100"})],
+        vec![json!({"windowId": 1, "bounds": {"x": 0, "y": 0, "width": 100}})],
+        vec![json!({"windowId": 1, "bounds": {"x": "0", "y": 0, "width": 100, "height": 100}})],
+        vec![json!({"windowId": 1, "bounds": {"x": 0, "y": null, "width": 100, "height": 100}})],
+        vec![json!({"windowId": 1, "bounds": {"x": 0, "y": 0, "width": 0, "height": 100}})],
+        vec![json!({"windowId": 1, "bounds": {"x": 0, "y": 0, "width": -10, "height": 100}})],
+        vec![json!({"windowId": 1, "bounds": {"x": 0, "y": 0, "width": 100, "height": 0}})],
+        vec![json!({"windowId": 1, "bounds": {"x": 0, "y": 0, "width": 100, "height": -1}})],
+        vec![json!({"windowId": 1, "bounds": {"x": 1_000_000, "y": 0, "width": 100, "height": 100}})],
+        vec![json!({"windowId": 1, "bounds": {"x": 0, "y": -1_000_000, "width": 100, "height": 100}})],
+        vec![json!({"windowId": 1, "bounds": {"x": 0, "y": 0, "width": 1_000_000, "height": 100}})],
+        vec![json!({"windowId": 1, "bounds": {"x": 0, "y": 0, "width": 100, "height": 1_000_000}})],
+    ];
+
+    for payload in malformed_bounds_args {
+        assert!(
+            capabilities::validate_args(Capability::WindowManagementSetWindowBounds, &payload)
+                .is_err(),
+            "WindowManagementSetWindowBounds unexpectedly accepted payload: {payload:?}"
+        );
+    }
+
+    assert!(capabilities::validate_args(
+        Capability::WindowManagementSetWindowBounds,
+        &[json!({"windowId": 42, "bounds": {"x": -100, "y": -200, "width": 1280, "height": 720}})]
+    )
+    .is_ok());
+}

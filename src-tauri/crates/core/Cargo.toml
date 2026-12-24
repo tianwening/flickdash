@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 aes-gcm = "0.10"
 flate2 = "1.1"
+flickdash-geom = { path = "../geom" }
 rusqlite = { version = "0.44", features = ["bundled"] }
 scrypt = { version = "0.11", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }

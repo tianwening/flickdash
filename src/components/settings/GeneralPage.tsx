@@ -1,10 +1,13 @@
-import { useI18n, type LocalePreference } from "../../i18n";
+import { useEffect, useState } from "react";
+import { errorMessage, useI18n, type LocalePreference } from "../../i18n";
+import { autostartSet, autostartStatus } from "../../ipc";
 import { SUPPORTED_LOCALES } from "../../locales";
 import { type Theme, type Material } from "../../settings";
 import type { MaterialStatus, Sensitivity } from "../../types";
 import { LocalTools } from '../LocalTools';
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
+import { Switch } from "../ui/switch";
 import { HistorySwitch } from "./Controls";
 import { SettingsPageHeader } from "./SettingsPageHeader";
 
@@ -22,6 +25,8 @@ interface Props {
   changeSensitivity: (value: Sensitivity) => void;
   changeHistoryEnabled: (enabled: boolean) => void;
   changeLocale: (value: LocalePreference) => void;
+  initialAutostartEnabled?: boolean;
+  initialAutostartError?: string | null;
 }
 
 export function GeneralPage({
@@ -36,8 +41,46 @@ export function GeneralPage({
   changeSensitivity,
   changeHistoryEnabled,
   changeLocale,
+  initialAutostartEnabled = false,
+  initialAutostartError = null,
 }: Props) {
   const { t } = useI18n();
+  const [autostartEnabled, setAutostartEnabled] = useState(initialAutostartEnabled);
+  const [autostartBusy, setAutostartBusy] = useState(false);
+  const [autostartError, setAutostartError] = useState<string | null>(initialAutostartError);
+
+  useEffect(() => {
+    let cancelled = false;
+    void autostartStatus()
+      .then((res) => {
+        if (!cancelled) {
+          setAutostartEnabled(res.enabled);
+          setAutostartError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) setAutostartError(errorMessage(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const toggleAutostart = (checked: boolean) => {
+    if (autostartBusy) return;
+    setAutostartBusy(true);
+    setAutostartError(null);
+    void autostartSet(checked)
+      .then((res) => {
+        setAutostartEnabled(res.enabled);
+      })
+      .catch((err) => {
+        setAutostartError(errorMessage(err));
+      })
+      .finally(() => {
+        setAutostartBusy(false);
+      });
+  };
   const themes: { id: Theme; label: string }[] = [
     { id: "auto", label: t("settings.theme.auto") },
     { id: "light", label: t("settings.theme.light") },
@@ -149,6 +192,20 @@ export function GeneralPage({
           <HistorySwitch enabled={historyEnabled} onChange={changeHistoryEnabled} />
         </div>
         <p className="text-[12px] text-muted-foreground">{t("settings.history.note")}</p>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[13px] text-foreground">{t("settings.autostart.label")}</span>
+          <Switch
+            checked={autostartEnabled}
+            disabled={autostartBusy}
+            onCheckedChange={(checked) => toggleAutostart(checked)}
+          />
+        </div>
+        <p className="text-[12px] text-muted-foreground">{t("settings.autostart.note")}</p>
+        {autostartError ? (
+          <p className="text-[12px] text-destructive" role="alert">
+            {autostartError}
+          </p>
+        ) : null}
       </Card>
       <LocalTools />
     </div>

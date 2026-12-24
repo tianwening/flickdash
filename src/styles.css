@@ -267,13 +267,13 @@ input {
     @apply shrink-0 text-[11px] text-faint-foreground;
   }
   .kind-link {
-    @apply text-blue-600;
+    @apply text-blue-700 dark:text-blue-300;
   }
   .kind-plugin {
-    @apply text-violet-600;
+    @apply text-violet-700 dark:text-violet-300;
   }
   .kind-calculator {
-    @apply text-emerald-600;
+    @apply text-emerald-800 dark:text-emerald-400;
   }
   .empty {
     @apply flex flex-col items-center justify-center gap-1.5 px-5 py-14 text-center;

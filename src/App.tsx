@@ -193,7 +193,9 @@ export default function App() {
   } else if (selectedRootResult) {
     rootPanelActions.push({
       id: "open",
-      title: t("footer.open"),
+      // A snippet is not opened, it is expanded: the panel says what the row
+      // does, so the action is not called the wrong thing.
+      title: selectedRootResult.kind === "snippet" ? t("snippets.expand") : t("footer.open"),
       icon: "↩",
       shortcut: ["↩"],
       section: "primary",

@@ -30,18 +30,13 @@ use crate::focus::{
 };
 use crate::icon::{self, icon_bitmaps_to_release, icon_destination, DibLayout};
 use crate::lnk::{parse_shortcut, read_shortcut_bytes, scan_shortcuts, LocalFileSystem};
-use crate::paths::{is_shortcut_file_name, normalize_windows_path, start_menu_scopes};
+use crate::paths::{normalize_windows_path, start_menu_scopes};
 use crate::png::{dib_to_rgba, encode_rgba};
+use crate::windows_logic::{
+    image_name_from_buffer, is_shortcut_path, shortcuts_to_app_entries, IMAGE_NAME_BUFFER,
+};
+pub(crate) use crate::windows_logic::REQUESTED_ICON_SIZE;
 use crate::{AppEntry, FrontmostApp, PlatformError};
-
-/// Edge length, in pixels, requested from the shell for an application icon.
-/// Must stay equal to [`crate::ICON_SIZE`], which the front end relies on.
-pub(crate) const REQUESTED_ICON_SIZE: u32 = 64;
-/// Width of the buffer `QueryFullProcessImageNameW` fills in. Windows paths
-/// can be up to 32767 characters, but the name shown to users only needs the
-/// file name, so a much smaller buffer is enough and a longer path is simply
-/// truncated by the API rather than overflowing.
-const IMAGE_NAME_BUFFER: usize = 1024;
 
 pub fn default_search_scopes() -> Vec<PathBuf> {
     start_menu_scopes(|key| std::env::var_os(key).map(PathBuf::from))
@@ -55,22 +50,12 @@ pub fn default_search_scopes() -> Vec<PathBuf> {
 /// the shortcut's working directory, arguments and elevation requirement.
 pub fn scan_applications() -> Vec<AppEntry> {
     let scopes = default_search_scopes();
-    scan_shortcuts(&LocalFileSystem, &scopes)
-        .into_iter()
-        .map(|shortcut| AppEntry {
-            path: shortcut.path.to_string_lossy().to_string(),
-            bundle_id: None,
-            title: shortcut.title,
-            version: None,
-            keywords: shortcut.keywords,
-        })
-        .collect()
+    shortcuts_to_app_entries(scan_shortcuts(&LocalFileSystem, &scopes))
 }
 
 /// Reads a shortcut file if `path` names one, otherwise nothing to read.
 fn shortcut_info(path: &str) -> Option<crate::lnk::ShortcutInfo> {
-    let name = path.rsplit(['\\', '/']).next()?;
-    if !is_shortcut_file_name(name) {
+    if !is_shortcut_path(path) {
         return None;
     }
     let bytes = read_shortcut_bytes(std::path::Path::new(path), |target| {
@@ -203,8 +188,7 @@ unsafe fn query_image_name(handle: HANDLE) -> Option<String> {
     if written.is_err() {
         return None;
     }
-    let length = (length as usize).min(buffer.len());
-    Some(String::from_utf16_lossy(&buffer[..length]))
+    Some(image_name_from_buffer(&buffer, length as usize))
 }
 
 pub fn activate_application(id: &str) -> Result<(), PlatformError> {
@@ -536,5 +520,245 @@ pub fn should_dismiss_on_blur(_own_id: &str) -> bool {
         }
         let ex_style = GetWindowLongW(foreground, GWL_EXSTYLE) as u32;
         (ex_style & WS_EX_TOOLWINDOW.0) == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn icon_size_matches_the_front_end_expectation() {
+        assert_eq!(REQUESTED_ICON_SIZE, crate::ICON_SIZE);
+    }
+
+    #[test]
+    fn rejects_paths_that_are_not_shortcuts() {
+        assert!(shortcut_info("C:\\Program Files\\App\\App.exe").is_none());
+        assert!(shortcut_info("").is_none());
+    }
+
+    // The layout of a Shell Link file, as far as the parser needs it.
+    //
+    // The constants and the byte layout live in `crate::lnk`, but they are
+    // private to that module, so the pieces a fixture needs are repeated
+    // here. Only the parts the parser reads are written: the header, a local
+    // link information block, the name string and a terminator.
+    const FIXTURE_HEADER_SIZE: usize = 76;
+    const FIXTURE_LINK_CLSID: [u8; 16] = [
+        0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x46,
+    ];
+    const FIXTURE_HAS_LINK_INFO: u32 = 0x0000_0002;
+    const FIXTURE_HAS_NAME: u32 = 0x0000_0004;
+    const FIXTURE_IS_UNICODE: u32 = 0x0000_0080;
+    const FIXTURE_VOLUME_ID_AND_LOCAL_BASE_PATH: u32 = 0x0000_0001;
+    const FIXTURE_LINK_INFO_MIN_SIZE: u32 = 28;
+
+    /// Header of a synthetic Shell Link file.
+    fn fixture_header(flags: u32, icon_index: i32) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(FIXTURE_HEADER_SIZE);
+        bytes.extend_from_slice(&(FIXTURE_HEADER_SIZE as u32).to_le_bytes());
+        bytes.extend_from_slice(&FIXTURE_LINK_CLSID);
+        bytes.extend_from_slice(&flags.to_le_bytes());
+        // File attributes, the three timestamps and the file size.
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&[0u8; 24]);
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&(icon_index as u32).to_le_bytes());
+        // Show command, hot key and the reserved bytes.
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&[0u8; 12]);
+        assert_eq!(bytes.len(), FIXTURE_HEADER_SIZE, "header layout changed");
+        bytes
+    }
+
+    /// Link information block with a local base path, in the classic layout.
+    fn fixture_local_link_info(base: &str, suffix: &str) -> Vec<u8> {
+        let header_size = FIXTURE_LINK_INFO_MIN_SIZE;
+        let base_offset = header_size as usize;
+        let suffix_offset = base_offset + base.len() + 1;
+        let mut strings = Vec::new();
+        strings.extend_from_slice(base.as_bytes());
+        strings.push(0);
+        strings.extend_from_slice(suffix.as_bytes());
+        strings.push(0);
+
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&header_size.to_le_bytes());
+        bytes.extend_from_slice(&FIXTURE_VOLUME_ID_AND_LOCAL_BASE_PATH.to_le_bytes());
+        bytes.extend_from_slice(&header_size.to_le_bytes());
+        bytes.extend_from_slice(&(base_offset as u32).to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&(suffix_offset as u32).to_le_bytes());
+        bytes.extend_from_slice(&strings);
+        let size = bytes.len() as u32;
+        bytes[0..4].copy_from_slice(&size.to_le_bytes());
+        bytes
+    }
+
+    /// A `StringData` section: a 16 bit character count followed by the text.
+    fn fixture_string_data(text: &str) -> Vec<u8> {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&(units.len() as u16).to_le_bytes());
+        for unit in units {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// Terminator of the extra data section: a size below the minimum.
+    fn fixture_terminator() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes
+    }
+
+    /// A synthetic shortcut file pointing at a file in the system directory.
+    fn fixture_shortcut_bytes(label: &str) -> Vec<u8> {
+        let mut bytes = fixture_header(
+            FIXTURE_HAS_LINK_INFO | FIXTURE_HAS_NAME | FIXTURE_IS_UNICODE,
+            0,
+        );
+        bytes.extend_from_slice(&fixture_local_link_info(
+            "C:\\Windows\\System32",
+            "notepad.exe",
+        ));
+        bytes.extend_from_slice(&fixture_string_data(label));
+        bytes.extend_from_slice(&fixture_terminator());
+        bytes
+    }
+
+    /// Writes a synthetic shortcut into a temporary directory.
+    ///
+    /// The directory is created by `tempfile`, so it lives below the
+    /// system's temporary directory and is removed when the value is
+    /// dropped.
+    fn write_fixture_shortcut(directory: &Path, name: &str, label: &str) -> std::path::PathBuf {
+        let path = directory.join(name);
+        std::fs::write(&path, fixture_shortcut_bytes(label)).expect("writes the fixture");
+        path
+    }
+
+    #[test]
+    fn default_search_scopes_point_at_real_start_menu_locations() {
+        let scopes = default_search_scopes();
+        assert!(!scopes.is_empty(), "no Start Menu scope was found");
+
+        let mut seen: Vec<String> = Vec::new();
+        for scope in &scopes {
+            let text = scope.to_string_lossy().replace('/', "\\");
+            assert!(
+                text.to_lowercase().contains("start menu"),
+                "scope is not a Start Menu directory: {text}"
+            );
+            assert!(
+                text.len() > 3
+                    && text.as_bytes()[1] == b':'
+                    && text.as_bytes()[0].is_ascii_alphabetic(),
+                "scope is not an absolute drive path: {text}"
+            );
+            assert!(!seen.contains(&text), "scope listed twice: {text}");
+            seen.push(text);
+        }
+    }
+
+    #[test]
+    fn shortcut_info_parses_a_synthetic_shortcut_file() {
+        let directory = tempfile::tempdir().expect("creates a temporary directory");
+        let path = write_fixture_shortcut(directory.path(), "Flickdash Fixture.lnk", "Flickdash");
+        let text = path.to_string_lossy().to_string();
+
+        let info = shortcut_info(&text).expect("the fixture is a shortcut");
+        assert_eq!(info.label.as_deref(), Some("Flickdash"));
+        assert_eq!(
+            info.target.as_deref(),
+            Some("C:\\Windows\\System32\\notepad.exe")
+        );
+    }
+
+    #[test]
+    fn shortcut_info_rejects_files_that_are_not_shortcuts() {
+        let directory = tempfile::tempdir().expect("creates a temporary directory");
+        let plain = directory.path().join("plain.txt");
+        std::fs::write(&plain, b"not a shortcut").expect("writes the file");
+
+        assert!(shortcut_info(&plain.to_string_lossy()).is_none());
+        assert!(shortcut_info(&directory.path().to_string_lossy()).is_none());
+
+        let missing = directory.path().join("Missing.lnk");
+        assert!(shortcut_info(&missing.to_string_lossy()).is_none());
+    }
+
+    #[test]
+    fn scan_shortcuts_finds_a_fixture_in_a_synthetic_directory() {
+        let directory = tempfile::tempdir().expect("creates a temporary directory");
+        write_fixture_shortcut(directory.path(), "Flickdash Fixture.lnk", "Flickdash");
+
+        let found = scan_shortcuts(&LocalFileSystem, &[directory.path().to_path_buf()]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "Flickdash Fixture");
+        assert_eq!(
+            found[0].target.as_deref(),
+            Some("C:\\Windows\\System32\\notepad.exe")
+        );
+    }
+
+    #[test]
+    fn scan_applications_only_reports_shortcut_entries() {
+        // The real Start Menu is read here, so only the shape of the result
+        // is checked: every entry names a shortcut file.
+        for entry in scan_applications() {
+            assert!(
+                entry.path.to_lowercase().ends_with(".lnk"),
+                "entry is not a shortcut: {path}",
+                path = entry.path
+            );
+            assert!(!entry.title.is_empty(), "entry has no title");
+        }
+    }
+
+    #[test]
+    fn window_ids_that_are_not_handles_are_rejected() {
+        // Only the parsing is exercised; no window is shown or activated.
+        assert_eq!(window_handle_from_id("1441792"), Some(1441792));
+        assert_eq!(window_handle_from_id("0"), None);
+        assert_eq!(window_handle_from_id(""), None);
+        assert_eq!(window_handle_from_id("-1"), None);
+        assert_eq!(window_handle_from_id("not-a-window"), None);
+        assert_eq!(window_handle_from_id("0x1000"), None);
+    }
+
+    #[test]
+    fn a_null_window_handle_is_reported_as_missing() {
+        let window = HWND(core::ptr::null_mut());
+        let info = unsafe { window_info(window) };
+        assert_eq!(info, WindowInfo::MISSING);
+    }
+
+    #[test]
+    fn the_current_process_image_name_is_an_executable() {
+        // The process is this one, opened for reading only.
+        let handle = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION,
+                false,
+                GetCurrentProcessId(),
+            )
+        };
+        assert!(handle.is_ok(), "the current process can be opened");
+        let handle = handle.expect("the current process can be opened");
+        let name = unsafe { query_image_name(handle) };
+        let _ = unsafe { CloseHandle(handle) };
+
+        let name = name.expect("the image name is readable");
+        assert!(!name.is_empty());
+        assert!(
+            name.to_lowercase().ends_with(".exe"),
+            "the image name is not an executable: {name}"
+        );
     }
 }

@@ -1,31 +1,18 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import ts from "typescript";
+
+import { loadTsx } from "./tsxHarness.mjs";
 
 const source = readFileSync(
   new URL("./components/ImportView.tsx", import.meta.url),
   "utf8",
 );
-const { outputText } = ts.transpileModule(source, {
-  fileName: "ImportView.tsx",
-  compilerOptions: {
-    jsx: ts.JsxEmit.ReactJSX,
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2022,
-  },
-});
-const components = {};
 const i18nMock = await import("./i18n.ts");
 i18nMock.setLocale("zh-CN");
-const baseRequire = createRequire(import.meta.url);
-new Function("require", "exports", outputText)(
-  (id) => (id === "../i18n" ? i18nMock : baseRequire(id)),
-  components,
-);
+const components = loadTsx("./components/ImportView.tsx", { "../i18n": i18nMock });
 
 const {
   CATEGORIES,

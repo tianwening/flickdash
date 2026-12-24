@@ -29,6 +29,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.23"
 rfd = "0.17"
+# The store of extensions downloads its index and the archives of the
+# extensions. The client is blocking and small, so the panel stays light.
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
 
 # The tray icon stays out of the default build. With the feature compiled in,
 # the runtime still needs the stored setting `tray.enabled` to be "true".
@@ -41,7 +44,7 @@ objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
 
 [workspace]
-members = ["crates/core", "crates/platform"]
+members = ["crates/geom", "crates/core", "crates/platform"]
 
 [profile.release]
 opt-level = "z"

@@ -2,44 +2,25 @@ import { t } from "../i18n";
 import { useEffect, useState } from "react";
 
 import { errorMessage as localizeError } from "../i18n";
-export type PreferenceKind =
-  | "textfield"
-  | "password"
-  | "checkbox"
-  | "dropdown"
-  | "file"
-  | "directory"
-  | "appPicker";
+import { pluginPreferencesManifest } from "../ipc";
+import type {
+  PluginPreferenceCommandDefinition,
+  PluginPreferenceDefinition,
+  PluginPreferenceKind,
+  PluginPreferencesManifest,
+} from "../types";
+export type PreferenceKind = PluginPreferenceKind;
 
 export interface PreferenceOption {
   title: string;
   value: string;
 }
 
-export interface ManifestPreference {
-  name: string;
-  type: PreferenceKind;
-  required?: boolean;
-  default?: unknown;
-  label?: string;
-  title?: string;
-  placeholder?: string;
-  description?: string;
-  data?: PreferenceOption[];
-}
+export type ManifestPreference = PluginPreferenceDefinition;
 
-export interface ManifestCommandWithPreferences {
-  name: string;
-  title?: string;
-  preferences?: ManifestPreference[];
-}
+export type ManifestCommandWithPreferences = PluginPreferenceCommandDefinition;
 
-export interface PluginPreferenceManifest {
-  name: string;
-  title?: string;
-  preferences?: ManifestPreference[];
-  commands?: ManifestCommandWithPreferences[];
-}
+export type PluginPreferenceManifest = PluginPreferencesManifest;
 
 export interface PreferenceField {
   key: string;
@@ -77,16 +58,31 @@ export type PreparePayloadResult =
   | { ok: true; payload: Record<string, unknown> }
   | { ok: false; errors: Record<string, string>; message: string };
 
-export interface PluginPreferencesProps {
+/** How the manifest of an extension is read. */
+export type PreferenceManifestLoader = (
+  extensionId: string,
+) => Promise<PluginPreferenceManifest>;
+
+export interface PluginPreferencesFormProps {
   extensionId: string;
   title?: string;
-  manifest: PluginPreferenceManifest;
+  manifest: PluginPreferenceManifest | null;
+  /** Why the manifest could not be read, if it could not be read. */
+  manifestError?: string | null;
+  /** Whether the manifest is still on its way. */
+  loading?: boolean;
   initialValues?: Record<string, unknown> | null;
   busy?: boolean;
   error?: string | null;
   onSave: (extensionId: string, values: Record<string, unknown>) => Promise<void> | void;
   onReset?: (extensionId: string) => void;
   onClose?: () => void;
+}
+
+export interface PluginPreferencesProps
+  extends Omit<PluginPreferencesFormProps, "manifest" | "manifestError" | "loading"> {
+  /** The reader of the manifest; the IPC call by default. */
+  loadManifest?: PreferenceManifestLoader;
 }
 
 const PASSWORD_TYPE: PreferenceKind = "password";
@@ -129,7 +125,7 @@ function normalizeField(
     scope,
     commandName,
     commandTitle,
-    type: raw.type,
+    type: raw.type as PreferenceKind,
     label: displayLabel,
     placeholder: typeof raw.placeholder === "string" ? raw.placeholder : "",
     description: typeof raw.description === "string" ? raw.description : "",
@@ -293,7 +289,7 @@ export function validatePreferenceValues(
 
 export function createPreferenceDraftState(
   extensionId: string,
-  manifest: PluginPreferenceManifest,
+  manifest: PluginPreferenceManifest | null,
   saved?: Record<string, unknown> | null,
 ): PreferenceDraftState {
   const fields = buildPreferenceFields(manifest);
@@ -310,7 +306,7 @@ export function createPreferenceDraftState(
 export function switchPreferenceExtension(
   current: PreferenceDraftState,
   nextExtensionId: string,
-  nextManifest: PluginPreferenceManifest,
+  nextManifest: PluginPreferenceManifest | null,
   nextSaved?: Record<string, unknown> | null,
 ): PreferenceDraftState {
   if (current.extensionId === nextExtensionId) return current;
@@ -391,11 +387,91 @@ function formatAppPickerValue(value: unknown): string {
   return "";
 }
 
+/**
+ * Reads the manifest of one extension.
+ *
+ * The manifest comes from the backend over the IPC, so the panel never
+ * has to be handed a manifest it cannot check.
+ */
+export async function loadPluginPreferencesManifest(
+  extensionId: string,
+  loader: PreferenceManifestLoader = pluginPreferencesManifest,
+): Promise<PluginPreferenceManifest> {
+  const loaded = await loader(extensionId);
+  return loaded ?? { name: extensionId, preferences: [], commands: [] };
+}
+
+/**
+ * The wording of a manifest that could not be read.
+ *
+ * The backend hands out a stable code, so the dictionary decides what the
+ * user sees.
+ */
+export function describePreferenceManifestError(reason: unknown): string {
+  return reason instanceof Error ? reason.message : localizeError(reason);
+}
+
 export function PluginPreferences(props: PluginPreferencesProps) {
   const {
     extensionId,
     title,
+    initialValues = null,
+    busy = false,
+    error = null,
+    loadManifest,
+    onSave,
+    onReset,
+    onClose,
+  } = props;
+
+  const [manifest, setManifest] = useState<PluginPreferenceManifest | null>(null);
+  const [manifestError, setManifestError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setManifestError(null);
+    loadPluginPreferencesManifest(extensionId, loadManifest)
+      .then((loaded) => {
+        if (!active) return;
+        setManifest(loaded);
+        setLoading(false);
+      })
+      .catch((reason) => {
+        if (!active) return;
+        setManifestError(describePreferenceManifestError(reason));
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [extensionId, loadManifest]);
+
+  return (
+    <PluginPreferencesForm
+      extensionId={extensionId}
+      title={title}
+      manifest={manifest}
+      manifestError={manifestError}
+      loading={loading}
+      initialValues={initialValues}
+      busy={busy}
+      error={error}
+      onSave={onSave}
+      onReset={onReset}
+      onClose={onClose}
+    />
+  );
+}
+
+export function PluginPreferencesForm(props: PluginPreferencesFormProps) {
+  const {
+    extensionId,
+    title,
     manifest,
+    manifestError = null,
+    loading = false,
     initialValues = null,
     busy = false,
     error = null,
@@ -410,14 +486,29 @@ export function PluginPreferences(props: PluginPreferencesProps) {
   );
 
   useEffect(() => {
-    setDraft((current) => switchPreferenceExtension(current, extensionId, manifest, initialValues));
+    setDraft((current) => {
+      if (current.extensionId !== extensionId) {
+        return createPreferenceDraftState(extensionId, manifest, initialValues);
+      }
+      // The manifest of the same extension may arrive after the first
+      // render: the fields it declares are added, the values the user
+      // already typed stay.
+      return {
+        ...current,
+        values: {
+          ...initialPreferenceValues(fields, current.values),
+          ...current.values,
+        },
+        errors: {},
+      };
+    });
   }, [extensionId, manifest, initialValues]);
 
   const activeDraft = draft.extensionId === extensionId
     ? draft
     : createPreferenceDraftState(extensionId, manifest, initialValues);
   const running = busy === true || activeDraft.saving;
-  const displayedError = error ?? activeDraft.saveError;
+  const displayedError = error ?? manifestError ?? activeDraft.saveError;
   const extensionFields = fields.filter((field) => field.scope === "extension");
   const commandGroups = new Map<string, { title: string; fields: PreferenceField[] }>();
   for (const field of fields) {
@@ -573,14 +664,14 @@ export function PluginPreferences(props: PluginPreferencesProps) {
       className="space-y-3 rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm"
       data-extension-id={extensionId}
       aria-busy={running}
-      aria-label={t("prefs.heading", { title: title ?? manifest.title ?? extensionId })}
+      aria-label={t("prefs.heading", { title: title ?? manifest?.title ?? extensionId })}
     >
-      <h2>{t("prefs.heading", { title: title ?? manifest.title ?? extensionId })}</h2>
+      <h2>{t("prefs.heading", { title: title ?? manifest?.title ?? extensionId })}</h2>
       <p className="text-[12px] text-muted-foreground">
         {t("prefs.hint")}
       </p>
 
-      {fields.length === 0 ? (
+      {fields.length === 0 && loading ? null : fields.length === 0 ? (
         <div className="empty">
           <div className="empty-title">{t("prefs.emptyTitle")}</div>
           <div className="empty-hint">{t("prefs.emptyHint")}</div>

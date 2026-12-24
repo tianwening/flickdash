@@ -2,6 +2,29 @@
 
 **第二批全部 P0 + P1（[开发交接第 4 节](HANDOFF_2026-12-21.md)）已于 2026-12-22 完成并通过统一验收。** 下一轮可推进 P2（E4 正式图标与隔离打包检查）或进入第 5 节需要人工/实机权限的 macOS 回归与 Windows 真机验收。Tinycast 只读对照见 [TINYCAST_COMPATIBILITY.md](TINYCAST_COMPATIBILITY.md)，导入范围见 [RAYCAST_IMPORT.md](RAYCAST_IMPORT.md)。本文保留原始任务定义与历史批次记录。
 
+### 第十七至二十三批完成情况（2026-12-24，性能 / 对比度 / Windows 自检 / 几何与偏好收口）
+
+| 能力 | 状态 | 主要交付 | 真机待验 |
+| --- | --- | --- | --- |
+| 10k 文件搜索性能 | 代码完成 / 自动测试通过 | `src/components/FileSearch.tsx` 单遍过滤 + `Uint8Array` 分隔符表 + 零分配 ASCII 快路径；median `8.95 ms` → `1.07 ms`，p95 `9.45 ms` → `2.33 ms` | 无（合成数据） |
+| Tailwind 对比度审计 | 代码完成 / 自动测试通过 | `scripts/contrast-check.mjs` 解析 Tailwind v4 `oklch()` 与 `@apply`；graded 310 → 550，Tailwind 审计 60 → 270，覆盖 `hover-elevated` / `hover-selected` / `soft-sunken` / `overlay` | Acrylic 材质目视对照 |
+| 共享几何 crate | 代码完成 / 自动测试通过 | 新增 `src-tauri/crates/geom`（零第三方依赖、零 C 依赖）；`window_ops` 与 `window_layout` 改用统一原语 | 真实多屏 DPI |
+| 偏好 manifest 独立 IPC | 代码完成 / 自动测试通过 | `plugin_preferences_manifest` 命令 + `src/ipc.ts` / `src/types.ts` / `PluginPreferences.tsx` 接线；错误码已收口到双语词典 | 两端 GUI 真实读写 |
+| Windows 平台层自检 | 代码完成 / 自动测试通过 | `scripts/verify-windows-parity.mjs`（76 passed / 0 failed）、三个 Windows-only 适配器用例共 26 项、平台无关逻辑模块 27 项 | Windows 原生探针（`workflow_dispatch`） |
+| 运行时压测与回归 | 代码完成 / 自动测试通过 | `plugin-runtime/test/stress-compat.test.mjs`、`launch-command.test.mjs`；runtime 100/100，`plugin-compat` 11 entries / 0 残留子进程 | 真实商店插件 |
+| OAuth 离线夹具 | 代码完成 / 自动测试通过 | `src-tauri/crates/core/tests/oauth_offline_fixture.rs` 纯内存伪授权服务器（5/5） | 真实授权服务器 |
+
+### 第十五批完成情况（2026-12-24，Windows 平台层、插件宿主能力、片段触发与开机自启）
+
+| 能力 | 状态 | 主要交付 | 真机待验 |
+| --- | --- | --- | --- |
+| Windows 平台层补齐 | 代码完成 / 自动测试通过 | `crates/platform/src/locale.rs`、`windows_clipboard.rs`、`windows_keyring.rs`（macOS 单测 10 项，`flickdash-platform` 118/118，Windows 目标 Clippy 零警告） | Windows 剪贴板、Credential Manager、`.lnk` |
+| 选区读取 | 代码完成 / 自动测试通过 | `crates/platform/src/selection.rs`（macOS 辅助功能，其他平台返回 `error.selection.unsupported`） | macOS 辅助功能实机读取 |
+| 浏览器标签通信 | 代码完成 / 自动测试通过 | `browser-extension/background.js`、`src-tauri/src/browser_tabs.rs`、`src-tauri/src/plugin.rs`、`plugin-runtime/src/api.js` | 真实浏览器扩展加载与通信 |
+| `WindowManagement` 最小实现 | 代码完成 / 自动测试通过 | `getWindowsOnActiveDesktop`、`getActiveWindow`、`setWindowBounds`，已更新 `docs/TINYCAST_COMPATIBILITY.md` | macOS AX / Windows 实机窗口移动 |
+| 主搜索框片段触发与表单防护 | 代码完成 / 自动测试通过 | `src/snippetSearch.ts`（13/13）、`src/pluginViewForm.test.mjs`（9/9）、`src/tsxHarness.mjs` | 两端 GUI 实机交互 |
+| 开机自启 | 代码完成 / 自动测试通过 | `crates/platform/src/autostart.rs`、`src-tauri/src/autostart.rs`、`autostart_status` / `autostart_set`、`GeneralPage.tsx` | macOS LaunchAgent / Windows `Run` 实机加载 |
+
 ### 第五批完成情况（2026-12-23，五项核心能力离线适配收口）
 
 | 能力 | 状态 | 主要交付 | 待人工真机验收 |

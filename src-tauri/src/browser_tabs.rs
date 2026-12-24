@@ -15,9 +15,19 @@ pub struct BrowserTab {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "camelCase")]
 pub enum TabRequest {
-    ListTabs { id: String },
-    ActivateTab { id: String, #[serde(rename = "tabId")] tab_id: i64 },
-    CloseTab { id: String, #[serde(rename = "tabId")] tab_id: i64 },
+    ListTabs {
+        id: String,
+    },
+    ActivateTab {
+        id: String,
+        #[serde(rename = "tabId")]
+        tab_id: i64,
+    },
+    CloseTab {
+        id: String,
+        #[serde(rename = "tabId")]
+        tab_id: i64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +55,9 @@ pub struct BrowserTabSession {
     connected: Arc<Mutex<bool>>,
 }
 
+/// Stable error code for a call that needs a connected browser extension.
+pub const ERR_NOT_CONNECTED: &str = "error.browser_extension.not_connected";
+
 #[allow(dead_code)]
 impl BrowserTabSession {
     pub fn new() -> Self {
@@ -64,6 +77,19 @@ impl BrowserTabSession {
 
     pub fn is_connected(&self) -> bool {
         self.connected.lock().map(|g| *g).unwrap_or(false)
+    }
+
+    /// Fails when no browser extension is connected.
+    ///
+    /// The host answers a call about the browser tabs with this code instead
+    /// of an empty list, so a plugin can tell "no browser is connected" from
+    /// "the browser has no tabs".
+    pub fn require_connected(&self) -> Result<(), String> {
+        if self.is_connected() {
+            Ok(())
+        } else {
+            Err(ERR_NOT_CONNECTED.to_string())
+        }
     }
 
     /// Updates the in-memory tab snapshot from a Native Messaging response.
@@ -135,6 +161,10 @@ mod tests {
         assert!(!session.is_connected());
         assert!(session.get_tabs().is_empty());
         assert!(session.get_frontmost_tab().is_none());
+        assert_eq!(
+            session.require_connected().unwrap_err(),
+            ERR_NOT_CONNECTED.to_string()
+        );
     }
 
     #[test]

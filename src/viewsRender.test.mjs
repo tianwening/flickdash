@@ -1,32 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import ts from "typescript";
 
-function loadTsx(relativePath, localMocks = {}) {
-  const url = new URL(relativePath, import.meta.url);
-  const source = readFileSync(url, "utf8");
-  const { outputText } = ts.transpileModule(source, {
-    fileName: relativePath,
-    compilerOptions: {
-      jsx: ts.JsxEmit.ReactJSX,
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      esModuleInterop: true,
-    },
-  });
-  const baseRequire = createRequire(url);
-  const req = (id) => {
-    if (Object.prototype.hasOwnProperty.call(localMocks, id)) return localMocks[id];
-    return baseRequire(id);
-  };
-  const exports = {};
-  new Function("require", "exports", outputText)(req, exports);
-  return exports;
-}
+import { loadTsx } from "./tsxHarness.mjs";
 
 const noop = () => {};
 const i18nMock = await import("./i18n.ts");
@@ -238,8 +216,10 @@ test("ConfirmDialog renders null when request is absent and toggles destructive 
   );
   assert.match(normalHtml, /role="dialog"/);
   assert.match(normalHtml, /Continue\?/);
-  assert.match(normalHtml, /confirm-btn-primary/);
-  assert.doesNotMatch(normalHtml, /confirm-btn-destructive/);
+  // The primary button is the one of the shared button component, so it is
+  // recognised by the class of its variant and not by a name of its own.
+  assert.match(normalHtml, /bg-primary/);
+  assert.doesNotMatch(normalHtml, /text-destructive/);
 
   const destructiveHtml = renderToStaticMarkup(
     createElement(ConfirmDialog, {
@@ -255,5 +235,5 @@ test("ConfirmDialog renders null when request is absent and toggles destructive 
     }),
   );
   assert.match(destructiveHtml, /Delete item\?/);
-  assert.match(destructiveHtml, /confirm-btn-destructive/);
+  assert.match(destructiveHtml, /text-destructive/);
 });

@@ -92,11 +92,12 @@ npm run app:build                # 产出可运行的 app 包（不要用 cargo 
 | 功能 | 设置键或新增 Tauri 命令 |
 | --- | --- |
 | 通用设置 | `search.sensitivity`、`history.enabled`、`appearance`、`tray.enabled`（默认关闭，还需 `tray` feature），`hotkey` 和 `appearance.material` 通过专用接口修改 |
+| 开机自启 | `autostart_status`、`autostart_set`（macOS LaunchAgents plist / Windows `Run` 注册表；自动测试通过，真机待验） |
 | 本地工具 | `tools_status`、`clip_history`、`snippet_list`、`snippet_save`、`snippet_remove`、`snippet_expand`、`file_search`、`layout_preview` |
 | 隐私与文件 | `clip_privacy_get`、`clip_privacy_set`、`clip_privacy_pause`、`clip_admit_simulated`、`clip_apply_retention`、`file_roots_add_canonical`、`file_roots_list`、`file_roots_remove`、`file_apply_changes_simulated` |
-| 插件管理 | `list_plugins`、`install_plugin`、`set_plugin_enabled`、`uninstall_plugin`、`plugin_preferences` |
+| 插件管理 | `list_plugins`、`install_plugin`、`set_plugin_enabled`、`uninstall_plugin`、`plugin_preferences`、`plugin_preferences_manifest`（按扩展读取偏好字段定义，扩展缺失返回 `error.plugin.not_found`，清单损坏返回 `error.plugin.manifest_invalid`） |
 
-2026-12-21 本地自动验证通过。Windows 仅平台层交叉编译检查通过，原生构建、安装包、系统 `tar` 与两端 GUI 均待验。
+2026-12-24 第十七至二十三批已完成 10k 文件搜索性能优化（median `8.95 ms` → `1.07 ms`）、Tailwind 对比度审计（graded 310 → 550 色对、0 below AA）、共享几何 crate `flickdash-geom` 与 `window_ops` / `window_layout` 收口、偏好 manifest 独立 IPC、插件运行时压测套件、OAuth 离线伪授权夹具，以及 Windows 平台层跨平台单测与 parity 自检（76 passed / 0 failed）；上述能力均为「代码完成 / 自动测试通过」，双端真机与安装包均待验。
 
 ## 检查
 

@@ -66,6 +66,7 @@ pub fn plugin_confirm_reply(
 
 use flickdash_core::capabilities::{self, Capability};
 use flickdash_core::host::MessageSink;
+use flickdash_core::manifest::ExtensionManifest;
 use flickdash_core::model::{CommandKind, CommandPayload};
 use flickdash_core::oauth::{AuthorizationCallback, TokenSet};
 use flickdash_core::open_target;
@@ -74,6 +75,7 @@ use flickdash_core::registry::{Plugin, Registry};
 use flickdash_core::secrets::SecretValue;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
+use std::path::Path;
 
 use crate::oauth_host::OAuthHost;
 use crate::state::AppState;
@@ -132,7 +134,56 @@ pub fn uninstall_plugin(app: AppHandle, id: String) -> Result<(), String> {
     refresh_plugin(&app, &id, None)
 }
 
-fn refresh_plugin(app: &AppHandle, id: &str, enabled: Option<bool>) -> Result<(), String> {
+/// The preference definitions of one installed extension.
+///
+/// The manifest of the extension is the only source: the panel asks for the
+/// fields of an extension instead of guessing them. An extension that is
+/// not installed is reported as `error.plugin.not_found`, a manifest that
+/// cannot be read as `error.plugin.manifest_invalid`.
+#[tauri::command]
+pub fn plugin_preferences_manifest(app: AppHandle, id: String) -> Result<Value, String> {
+    if id.trim().is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
+        return Err("error.plugin.not_found".into());
+    }
+    let state = app.state::<AppState>();
+    {
+        let store = state.store.lock().map_err(|_| "error.database.unavailable")?;
+        let installed = store
+            .plugins()
+            .map_err(|_| "error.plugin.unavailable")?
+            .iter()
+            .any(|item| item.id == id);
+        if !installed {
+            return Err("error.plugin.not_found".into());
+        }
+    }
+    let root = state.data_dir.join("plugins").join(&id);
+    preferences_manifest(&root, &id)
+}
+
+/// Reads the manifest of an extension and hands out its fields.
+fn preferences_manifest(root: &Path, id: &str) -> Result<Value, String> {
+    let path = root.join("package.json");
+    let metadata = path
+        .symlink_metadata()
+        .map_err(|_| "error.plugin.not_found")?;
+    if !metadata.is_file() || metadata.len() > 1_048_576 {
+        return Err("error.plugin.manifest_invalid".into());
+    }
+    let raw = std::fs::read_to_string(&path).map_err(|_| "error.plugin.manifest_invalid")?;
+    let manifest =
+        ExtensionManifest::parse(&raw).map_err(|_| "error.plugin.manifest_invalid")?;
+    if manifest.name != id {
+        return Err("error.plugin.manifest_invalid".into());
+    }
+    Ok(manifest.preferences_payload())
+}
+
+pub(crate) fn refresh_plugin(
+    app: &AppHandle,
+    id: &str,
+    enabled: Option<bool>,
+) -> Result<(), String> {
     let state = app.state::<AppState>();
     let store = state.store.lock().map_err(|_| "store is poisoned")?;
     let registry = Registry {
@@ -401,6 +452,20 @@ fn execute(
             let text = crate::commands::read_clipboard(app, state)?;
             Ok(Value::String(text))
         }
+        Capability::ClipboardReadContents => {
+            let text = crate::commands::read_clipboard(app, state)?;
+            // The whole clipboard as one object. Only the text is filled in:
+            // an image or a rich flavour would need the platform layer to hand
+            // over bytes, which it does not do for a plugin yet.
+            Ok(serde_json::json!({ "text": text }))
+        }
+        Capability::ClipboardPaste => {
+            let text = string_argument(args, "text")?;
+            crate::commands::write_clipboard(app, state, text)?;
+            flickdash_platform::paste::paste_into_frontmost_app()
+                .map_err(|error| error.to_string())?;
+            Ok(Value::Null)
+        }
         Capability::ClipboardClear => {
             crate::commands::write_clipboard(app, state, String::new())?;
             Ok(Value::Null)
@@ -543,14 +608,137 @@ fn execute(
         Capability::OAuthSetTokens => oauth_set_tokens(state, session_id, args),
         Capability::OAuthRemoveTokens => oauth_remove_tokens(state, session_id),
         Capability::BrowserExtensionGetTabs => {
+            state.browser_tabs.require_connected()?;
             Ok(serde_json::to_value(state.browser_tabs.get_tabs())
                 .unwrap_or_else(|_| serde_json::json!([])))
         }
         Capability::BrowserExtensionGetFrontmostTab => {
+            state.browser_tabs.require_connected()?;
             Ok(serde_json::to_value(state.browser_tabs.get_frontmost_tab())
                 .unwrap_or(serde_json::Value::Null))
         }
+        Capability::GetSelectedText => match flickdash_platform::selection::selected_text() {
+            Ok(text) => Ok(text.map(Value::String).unwrap_or(Value::Null)),
+            Err(error) => Err(map_selection_error(error)),
+        },
+        Capability::GetSelectedFinderItems => {
+            match flickdash_platform::selection::selected_finder_items() {
+                Ok(items) => {
+                    let rows: Vec<Value> = items
+                        .into_iter()
+                        .map(|item| json!({ "path": item.path, "name": item.name }))
+                        .collect();
+                    Ok(Value::Array(rows))
+                }
+                Err(error) => Err(map_selection_error(error)),
+            }
+        }
+        Capability::WindowManagementGetWindows => window_list(),
+        Capability::WindowManagementGetActiveWindow => active_window(),
+        Capability::WindowManagementSetWindowBounds => set_window_bounds(args),
+        Capability::WindowManagementGetDesktops => Err(ERR_WINDOW_UNSUPPORTED.to_string()),
     }
+}
+
+/// Stable error code for a selection the platform could not read.
+fn map_selection_error(error: flickdash_platform::selection::SelectionError) -> String {
+    use flickdash_platform::selection::SelectionError;
+    match error {
+        SelectionError::Unsupported => "error.selection.unsupported".to_string(),
+        SelectionError::PermissionDenied => "error.selection.permission_denied".to_string(),
+        SelectionError::NotFound => "error.selection.not_found".to_string(),
+        SelectionError::Backend => "error.selection.failed".to_string(),
+    }
+}
+
+/// Stable error code for a window operation the platform could not perform.
+const ERR_WINDOW_UNSUPPORTED: &str = "error.window.unsupported";
+
+/// Whether the host may move real windows.
+fn window_operations_enabled() -> bool {
+    flickdash_platform::window_ops::window_ops_enabled(None)
+}
+
+/// Lists the windows of the active desktop.
+fn window_list() -> Result<Value, String> {
+    let windows = flickdash_platform::window_ops::list_windows(window_operations_enabled())
+        .map_err(crate::window_bridge::map_window_op_error)?;
+    let rows: Vec<Value> = windows.into_iter().map(window_value).collect();
+    Ok(Value::Array(rows))
+}
+
+/// Returns the window that currently has the focus.
+fn active_window() -> Result<Value, String> {
+    let window = flickdash_platform::window_ops::active_window(window_operations_enabled())
+        .map_err(crate::window_bridge::map_window_op_error)?;
+    Ok(window.map(window_value).unwrap_or(Value::Null))
+}
+
+/// Converts a native window into the shape the plugin runtime expects.
+fn window_value(window: flickdash_platform::window_ops::NativeWindowInfo) -> Value {
+    json!({
+        "id": window.id,
+        "title": window.title,
+        "minimized": window.minimized,
+        "bounds": {
+            "x": window.bounds.x,
+            "y": window.bounds.y,
+            "width": window.bounds.width,
+            "height": window.bounds.height,
+        }
+    })
+}
+
+/// Moves or resizes a window.
+fn set_window_bounds(args: &[Value]) -> Result<Value, String> {
+    let window_id = args
+        .first()
+        .and_then(|value| value.get("windowId"))
+        .and_then(|value| value.as_u64())
+        .ok_or_else(|| "error.window.invalid_rect".to_string())?;
+    let bounds = args
+        .first()
+        .and_then(|value| value.get("bounds"))
+        .ok_or_else(|| "error.window.invalid_rect".to_string())?;
+    let coordinate = |key: &str| -> Result<i32, String> {
+        bounds
+            .get(key)
+            .and_then(|value| value.as_i64())
+            .and_then(|value| i32::try_from(value).ok())
+            .ok_or_else(|| "error.window.invalid_rect".to_string())
+    };
+    let extent = |key: &str| -> Result<u32, String> {
+        bounds
+            .get(key)
+            .and_then(|value| value.as_u64())
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| *value > 0)
+            .ok_or_else(|| "error.window.invalid_rect".to_string())
+    };
+    let target = flickdash_platform::window_ops::WindowRect::new(
+        coordinate("x")?,
+        coordinate("y")?,
+        extent("width")?,
+        extent("height")?,
+    );
+    let display = flickdash_platform::window_ops::DisplayGeometry::new("active", target, 1.0);
+    let result = flickdash_platform::window_ops::set_window_bounds(
+        window_operations_enabled(),
+        window_id,
+        &target,
+        &display,
+    )
+    .map_err(crate::window_bridge::map_window_op_error)?;
+    Ok(json!({
+        "applied": result.applied,
+        "dryRun": result.dry_run,
+        "bounds": {
+            "x": result.target.x,
+            "y": result.target.y,
+            "width": result.target.width,
+            "height": result.target.height,
+        }
+    }))
 }
 
 /// Runs another command on behalf of a plugin.
@@ -901,5 +1089,87 @@ mod tests {
         assert!(launch_depth_allows(Some("alpha"), "beta", 0).is_ok());
         assert!(launch_depth_allows(Some("alpha"), "beta", MAX_LAUNCH_DEPTH - 1).is_ok());
         assert!(launch_depth_allows(Some("alpha"), "beta", MAX_LAUNCH_DEPTH).is_err());
+    }
+
+    /// A folder of its own for one test, so the cases never share a file.
+    fn manifest_folder(name: &str) -> std::path::PathBuf {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!(
+                "prefs-manifest-{name}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn the_manifest_reports_the_fields_of_an_installed_extension() {
+        let root = manifest_folder("present");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{
+                "name": "present",
+                "title": "Present",
+                "preferences": [
+                    {"name": "host", "type": "textfield", "required": true,
+                     "label": "Host", "placeholder": "https://example.invalid"},
+                    {"name": "every", "type": "checkbox", "default": true}
+                ],
+                "commands": [
+                    {"name": "sync", "title": "Sync",
+                     "preferences": [{"name": "mode", "type": "dropdown",
+                                       "data": [{"title": "Fast", "value": "fast"}]}]}
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let payload = preferences_manifest(&root, "present").unwrap();
+        assert_eq!(payload["name"], "present");
+        assert_eq!(payload["title"], "Present");
+        assert_eq!(payload["preferences"][0]["type"], "textfield");
+        assert_eq!(payload["preferences"][0]["required"], true);
+        assert_eq!(payload["preferences"][0]["label"], "Host");
+        assert_eq!(payload["preferences"][1]["default"], true);
+        assert_eq!(payload["commands"][0]["preferences"][0]["type"], "dropdown");
+        assert_eq!(
+            payload["commands"][0]["preferences"][0]["data"][0]["value"],
+            "fast"
+        );
+    }
+
+    #[test]
+    fn an_extension_without_a_manifest_is_not_found() {
+        let root = manifest_folder("absent");
+        assert_eq!(
+            preferences_manifest(&root, "absent").unwrap_err(),
+            "error.plugin.not_found"
+        );
+    }
+
+    #[test]
+    fn a_broken_manifest_is_refused() {
+        let root = manifest_folder("broken");
+        std::fs::write(root.join("package.json"), "{ not json").unwrap();
+        assert_eq!(
+            preferences_manifest(&root, "broken").unwrap_err(),
+            "error.plugin.manifest_invalid"
+        );
+
+        let other = manifest_folder("other-name");
+        std::fs::write(
+            other.join("package.json"),
+            r#"{"name":"somebody-else","preferences":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            preferences_manifest(&other, "other-name").unwrap_err(),
+            "error.plugin.manifest_invalid"
+        );
     }
 }

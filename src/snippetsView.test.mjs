@@ -1,31 +1,18 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import ts from "typescript";
+
+import { loadTsx } from "./tsxHarness.mjs";
 
 const source = readFileSync(
   new URL("./components/SnippetsView.tsx", import.meta.url),
   "utf8",
 );
-const { outputText } = ts.transpileModule(source, {
-  fileName: "SnippetsView.tsx",
-  compilerOptions: {
-    jsx: ts.JsxEmit.ReactJSX,
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2022,
-  },
-});
-const loaded = {};
 const i18nMock = await import("./i18n.ts");
 i18nMock.setLocale("zh-CN");
-const baseRequire = createRequire(import.meta.url);
-new Function("require", "exports", outputText)(
-  (id) => (id === "../i18n" ? i18nMock : baseRequire(id)),
-  loaded,
-);
+const loaded = loadTsx("./components/SnippetsView.tsx", { "../i18n": i18nMock });
 
 const {
   SnippetsView,
@@ -231,7 +218,9 @@ test("disabled clipboard does not invoke copy callback and renders clear notice"
 
   const copyButtons = findElements(
     tree,
-    (node) => node.type === "button" && node.props?.children === "复制",
+    // The copy control is a shared button component, so the element is
+    // found by what it says and not by the name of its type.
+    (node) => node.props?.children === "复制" && typeof node.props?.onClick === "function",
   );
   assert.equal(copyButtons.length, 1);
   assert.equal(copyButtons[0].props.disabled, true);

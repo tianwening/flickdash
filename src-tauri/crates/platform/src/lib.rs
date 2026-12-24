@@ -1,3 +1,4 @@
+pub mod autostart;
 pub mod bookmarks;
 pub mod browser_host;
 pub mod clipboard;
@@ -5,10 +6,15 @@ mod focus;
 mod icon;
 pub mod keyring;
 pub mod locale;
+pub mod paste;
 mod lnk;
 mod paths;
 mod png;
+pub mod selection;
 pub mod system;
+mod windows_clipboard_logic;
+mod windows_keyring_logic;
+mod windows_logic;
 pub mod window_ops;
 
 #[cfg(target_os = "macos")]
@@ -17,6 +23,10 @@ mod macos;
 pub use macos::{place_on_builtin, preview_builtin};
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "windows")]
+mod windows_clipboard;
+#[cfg(target_os = "windows")]
+mod windows_keyring;
 
 pub use paths::{
     clean_display_name, depth_allowed, is_shortcut_file_name, is_within_max_depth, is_within_scope,

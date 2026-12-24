@@ -14,26 +14,36 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install dependencies
         run: |
-          npm install
-          npm --prefix plugin-runtime install
+          npm.cmd install
+          npm.cmd --prefix plugin-runtime install
       - name: Build plugin runtime and example plugin
         run: |
-          npm run runtime:build
+          npm.cmd run runtime:build
           node scripts/build-example-plugin.mjs
       - name: Frontend checks
         run: |
-          npm run typecheck
-          npm run build
-          npm test
+          npm.cmd run typecheck
+          npm.cmd run build
+          npm.cmd test
       - name: Check IPC consistency
         run: node scripts/check-ipc.mjs
       - name: Check color contrast
         run: node scripts/contrast-check.mjs
+      - name: Check i18n
+        run: node scripts/check-i18n.mjs
       - name: Rust checks
         working-directory: src-tauri
         run: |
           cargo test --workspace
           cargo clippy --workspace --all-targets -- -D warnings
+      - name: Lint the Windows platform layer
+        working-directory: src-tauri
+        shell: pwsh
+        run: |
+          cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+          cargo test -p flickdash-platform
+      - name: Windows platform parity check
+        run: node scripts/verify-windows-parity.mjs
       - name: Release performance budget
         working-directory: src-tauri
         run: cargo test --release -p flickdash-core -- --nocapture --test-threads=1
@@ -41,8 +51,10 @@ jobs:
         run: node --test plugin-runtime/test/*.test.mjs
       - name: Plugin runtime smoke test
         run: node plugin-runtime/test/smoke.mjs
+      - name: Plugin compatibility check
+        run: node scripts/plugin-compat.mjs
       - name: Build Tauri bundles (Windows)
-        run: npm run app:build
+        run: npm.cmd run app:build
       - name: Record Windows bundle size
         shell: pwsh
         run: |

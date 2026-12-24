@@ -6,6 +6,8 @@
 
 use thiserror::Error;
 
+use flickdash_geom as geom;
+
 /// Environment variable that enables native window management operations.
 pub const ENV_WINDOW_OPS_ENABLED: &str = "FLICKDASH_ENABLE_WINDOW_OPS";
 
@@ -101,7 +103,7 @@ pub struct NativeWindowInfo {
 
 /// Rejects non-finite, non-positive, or unreasonably large scale factors.
 pub fn validate_scale(scale: f64) -> Result<f64, WindowOpError> {
-    if !scale.is_finite() || scale <= 0.0 || scale > 16.0 {
+    if !geom::is_valid_scale(scale) {
         return Err(WindowOpError::InvalidScale);
     }
     Ok(scale)
@@ -116,25 +118,11 @@ pub fn validate_rect(rect: &WindowRect) -> Result<(), WindowOpError> {
 }
 
 fn checked_round_i32(value: f64) -> Result<i32, WindowOpError> {
-    if !value.is_finite() {
-        return Err(WindowOpError::Overflow);
-    }
-    let rounded = value.round();
-    if rounded < f64::from(i32::MIN) || rounded > f64::from(i32::MAX) {
-        return Err(WindowOpError::Overflow);
-    }
-    Ok(rounded as i32)
+    geom::round_i32(value).ok_or(WindowOpError::Overflow)
 }
 
 fn checked_round_u32(value: f64) -> Result<u32, WindowOpError> {
-    if !value.is_finite() {
-        return Err(WindowOpError::Overflow);
-    }
-    let rounded = value.round();
-    if rounded < 1.0 || rounded > f64::from(u32::MAX) {
-        return Err(WindowOpError::Overflow);
-    }
-    Ok(rounded as u32)
+    geom::round_u32(value).ok_or(WindowOpError::Overflow)
 }
 
 /// Converts a rectangle from logical points to physical pixels.
@@ -172,22 +160,18 @@ pub fn clamp_to_display(
 
     let width = rect.width.min(display.bounds.width);
     let height = rect.height.min(display.bounds.height);
-    let max_x = display.bounds.x.saturating_add(
-        display
-            .bounds
-            .width
-            .saturating_sub(width)
-            .min(i32::MAX as u32) as i32,
+    let x = geom::clamp_origin_i32(
+        rect.x,
+        i64::from(width),
+        display.bounds.x,
+        i64::from(display.bounds.width),
     );
-    let max_y = display.bounds.y.saturating_add(
-        display
-            .bounds
-            .height
-            .saturating_sub(height)
-            .min(i32::MAX as u32) as i32,
+    let y = geom::clamp_origin_i32(
+        rect.y,
+        i64::from(height),
+        display.bounds.y,
+        i64::from(display.bounds.height),
     );
-    let x = rect.x.clamp(display.bounds.x, max_x);
-    let y = rect.y.clamp(display.bounds.y, max_y);
     Ok(WindowRect::new(x, y, width, height))
 }
 
@@ -255,6 +239,44 @@ pub fn list_windows(enabled: bool) -> Result<Vec<NativeWindowInfo>, WindowOpErro
     native::list_windows()
 }
 
+/// Returns the window that currently has the keyboard focus.
+///
+/// Always returns [`WindowOpError::Disabled`] when `enabled` is `false`.
+pub fn active_window(enabled: bool) -> Result<Option<NativeWindowInfo>, WindowOpError> {
+    if !enabled {
+        return Err(WindowOpError::Disabled);
+    }
+    native::active_window()
+}
+
+/// Clamps a rectangle that a caller supplied for a window.
+///
+/// The host validates the shape of the request, the platform layer keeps the
+/// numbers inside a range a window manager can work with.
+pub fn sanitize_window_bounds(
+    target: &WindowRect,
+    display: &DisplayGeometry,
+) -> Result<WindowRect, WindowOpError> {
+    validate_rect(target)?;
+    validate_rect(&display.bounds)?;
+    let scale = validate_scale(display.scale_factor)?;
+    let max_extent = f64::from(u16::MAX);
+    let max_x = f64::from(display.bounds.x) + max_extent * scale;
+    let min_x = f64::from(display.bounds.x) - max_extent * scale;
+    let max_y = f64::from(display.bounds.y) + max_extent * scale;
+    let min_y = f64::from(display.bounds.y) - max_extent * scale;
+    let x = f64::from(target.x).clamp(min_x, max_x);
+    let y = f64::from(target.y).clamp(min_y, max_y);
+    let width = f64::from(target.width).clamp(1.0, max_extent);
+    let height = f64::from(target.height).clamp(1.0, max_extent);
+    Ok(WindowRect::new(
+        checked_round_i32(x)?,
+        checked_round_i32(y)?,
+        checked_round_u32(width)?,
+        checked_round_u32(height)?,
+    ))
+}
+
 /// Applies bounds to a specific native window when explicitly enabled.
 ///
 /// Always validates and clamps `target` against `display` before delegating
@@ -274,11 +296,236 @@ pub fn set_window_bounds(
 
 #[cfg(target_os = "macos")]
 mod native {
+    use std::ffi::{c_void, CString};
+
     use super::{NativeWindowInfo, WindowOpError, WindowOpResult, WindowRect};
 
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
         fn AXIsProcessTrusted() -> bool;
+    }
+
+    type CfTypeRef = *mut c_void;
+    type CfStringRef = *mut c_void;
+    type CfIndex = isize;
+
+    const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const CF_NUMBER_SINT64_TYPE: i32 = 3;
+    const CF_NUMBER_DOUBLE_TYPE: i32 = 13;
+    /// `kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements`
+    const CG_WINDOW_LIST_OPTIONS: u32 = 1 | 16;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFStringCreateWithCString(
+            alloc: CfTypeRef,
+            c_string: *const i8,
+            encoding: u32,
+        ) -> CfStringRef;
+        fn CFStringGetCString(
+            the_string: CfStringRef,
+            buffer: *mut u8,
+            buffer_size: CfIndex,
+            encoding: u32,
+        ) -> bool;
+        fn CFStringGetLength(the_string: CfStringRef) -> CfIndex;
+        fn CFArrayGetCount(the_array: CfTypeRef) -> CfIndex;
+        fn CFArrayGetValueAtIndex(the_array: CfTypeRef, index: CfIndex) -> *const c_void;
+        fn CFDictionaryGetValue(the_dict: CfTypeRef, key: CfTypeRef) -> *const c_void;
+        fn CFNumberGetValue(number: CfTypeRef, the_type: i32, value_ptr: *mut c_void) -> bool;
+        fn CFRelease(cf: *const c_void);
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGWindowListCopyWindowInfo(options: u32, relative_to_window: u32) -> CfTypeRef;
+    }
+
+    /// A CoreFoundation key that is released when it goes out of scope.
+    struct Key(CfStringRef);
+
+    impl Key {
+        fn new(name: &str) -> Option<Self> {
+            let text = CString::new(name).ok()?;
+            let cf = unsafe {
+                CFStringCreateWithCString(
+                    std::ptr::null_mut(),
+                    text.as_ptr(),
+                    CF_STRING_ENCODING_UTF8,
+                )
+            };
+            if cf.is_null() {
+                None
+            } else {
+                Some(Key(cf))
+            }
+        }
+    }
+
+    impl Drop for Key {
+        fn drop(&mut self) {
+            unsafe { CFRelease(self.0) };
+        }
+    }
+
+    /// Reads a string value of a CoreFoundation dictionary.
+    fn dictionary_string(dictionary: CfTypeRef, key: &Key) -> Option<String> {
+        let value = unsafe { CFDictionaryGetValue(dictionary, key.0) } as CfTypeRef;
+        if value.is_null() {
+            return None;
+        }
+        let length = unsafe { CFStringGetLength(value) };
+        if length <= 0 {
+            return None;
+        }
+        let capacity = (length as usize) * 4 + 1;
+        let mut buffer = vec![0u8; capacity];
+        let ok = unsafe {
+            CFStringGetCString(
+                value,
+                buffer.as_mut_ptr(),
+                capacity as CfIndex,
+                CF_STRING_ENCODING_UTF8,
+            )
+        };
+        if !ok {
+            return None;
+        }
+        let end = buffer.iter().position(|byte| *byte == 0)?;
+        Some(String::from_utf8_lossy(&buffer[..end]).into_owned())
+    }
+
+    /// Reads an integer value of a CoreFoundation dictionary.
+    fn dictionary_i64(dictionary: CfTypeRef, key: &Key) -> Option<i64> {
+        let value = unsafe { CFDictionaryGetValue(dictionary, key.0) } as CfTypeRef;
+        if value.is_null() {
+            return None;
+        }
+        let mut number: i64 = 0;
+        let ok = unsafe {
+            CFNumberGetValue(
+                value,
+                CF_NUMBER_SINT64_TYPE,
+                &mut number as *mut i64 as *mut c_void,
+            )
+        };
+        if ok {
+            Some(number)
+        } else {
+            None
+        }
+    }
+
+    /// Reads a floating point value of a CoreFoundation dictionary.
+    fn dictionary_f64(dictionary: CfTypeRef, key: &Key) -> Option<f64> {
+        let value = unsafe { CFDictionaryGetValue(dictionary, key.0) } as CfTypeRef;
+        if value.is_null() {
+            return None;
+        }
+        let mut number: f64 = 0.0;
+        let ok = unsafe {
+            CFNumberGetValue(
+                value,
+                CF_NUMBER_DOUBLE_TYPE,
+                &mut number as *mut f64 as *mut c_void,
+            )
+        };
+        if ok {
+            Some(number)
+        } else {
+            None
+        }
+    }
+
+    /// Collects the ordinary on-screen windows of the current session.
+    ///
+    /// The owning application is kept next to the window, because only the
+    /// owner tells which of the windows is the one the user is working in.
+    fn collect_windows() -> Vec<(String, NativeWindowInfo)> {
+        let number_key = match Key::new("kCGWindowNumber") {
+            Some(key) => key,
+            None => return Vec::new(),
+        };
+        let owner_key = match Key::new("kCGWindowOwnerName") {
+            Some(key) => key,
+            None => return Vec::new(),
+        };
+        let title_key = match Key::new("kCGWindowName") {
+            Some(key) => key,
+            None => return Vec::new(),
+        };
+        let layer_key = match Key::new("kCGWindowLayer") {
+            Some(key) => key,
+            None => return Vec::new(),
+        };
+        let bounds_key = match Key::new("kCGWindowBounds") {
+            Some(key) => key,
+            None => return Vec::new(),
+        };
+        let x_key = match Key::new("X") {
+            Some(key) => key,
+            None => return Vec::new(),
+        };
+        let y_key = match Key::new("Y") {
+            Some(key) => key,
+            None => return Vec::new(),
+        };
+        let width_key = match Key::new("Width") {
+            Some(key) => key,
+            None => return Vec::new(),
+        };
+        let height_key = match Key::new("Height") {
+            Some(key) => key,
+            None => return Vec::new(),
+        };
+
+        let list = unsafe { CGWindowListCopyWindowInfo(CG_WINDOW_LIST_OPTIONS, 0) };
+        if list.is_null() {
+            return Vec::new();
+        }
+        let count = unsafe { CFArrayGetCount(list) };
+        let mut windows = Vec::new();
+        for index in 0..count {
+            let entry = unsafe { CFArrayGetValueAtIndex(list, index) } as CfTypeRef;
+            if entry.is_null() {
+                continue;
+            }
+            if dictionary_i64(entry, &layer_key) != Some(0) {
+                continue;
+            }
+            let id = match dictionary_i64(entry, &number_key) {
+                Some(id) if id > 0 => id as u64,
+                _ => continue,
+            };
+            let bounds = unsafe { CFDictionaryGetValue(entry, bounds_key.0) } as CfTypeRef;
+            if bounds.is_null() {
+                continue;
+            }
+            let x = dictionary_f64(bounds, &x_key).unwrap_or(0.0);
+            let y = dictionary_f64(bounds, &y_key).unwrap_or(0.0);
+            let width = dictionary_f64(bounds, &width_key).unwrap_or(0.0);
+            let height = dictionary_f64(bounds, &height_key).unwrap_or(0.0);
+            if width <= 0.0 || height <= 0.0 {
+                continue;
+            }
+            windows.push((
+                dictionary_string(entry, &owner_key).unwrap_or_default(),
+                NativeWindowInfo {
+                    id,
+                    pid: 0,
+                    title: dictionary_string(entry, &title_key).unwrap_or_default(),
+                    bounds: WindowRect::new(
+                        x.round() as i32,
+                        y.round() as i32,
+                        width.round().max(1.0) as u32,
+                        height.round().max(1.0) as u32,
+                    ),
+                    minimized: false,
+                },
+            ));
+        }
+        unsafe { CFRelease(list) };
+        windows
     }
 
     fn ensure_accessibility_trusted() -> Result<(), WindowOpError> {
@@ -292,8 +539,24 @@ mod native {
     /// Thin adapter for macOS Accessibility API (`AXUIElement`).
     /// Returns `PermissionDenied` when Accessibility permission is not granted.
     pub fn list_windows() -> Result<Vec<NativeWindowInfo>, WindowOpError> {
-        ensure_accessibility_trusted()?;
-        Ok(Vec::new())
+        Ok(collect_windows()
+            .into_iter()
+            .map(|(_, window)| window)
+            .collect())
+    }
+
+    /// Returns the frontmost ordinary window of the current session.
+    pub fn active_window() -> Result<Option<NativeWindowInfo>, WindowOpError> {
+        let windows = collect_windows();
+        let owner = crate::frontmost_application().map(|app| app.name);
+        let active = match owner {
+            Some(owner) if !owner.is_empty() => windows
+                .iter()
+                .find(|(window_owner, _)| window_owner == &owner)
+                .map(|(_, window)| window.clone()),
+            _ => None,
+        };
+        Ok(active.or_else(|| windows.first().map(|(_, window)| window.clone())))
     }
 
     pub fn set_window_bounds(
@@ -315,13 +578,105 @@ mod native {
 #[cfg(target_os = "windows")]
 mod native {
     use super::{NativeWindowInfo, WindowOpError, WindowOpResult, WindowRect};
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+        EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+        IsWindowVisible, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
     };
 
+    /// A window the enumeration callback found.
+    struct Found {
+        id: u64,
+        pid: u32,
+        title: String,
+        bounds: WindowRect,
+    }
+
+    /// The callback of `EnumWindows`.
+    ///
+    /// The callback cannot capture anything, so the found windows travel
+    /// through the parameter the call carries.
+    unsafe extern "system" fn enum_callback(handle: HWND, lparam: LPARAM) -> windows::core::BOOL {
+        if !bool::from(IsWindowVisible(handle)) {
+            return windows::core::BOOL(0);
+        }
+        let collected = &mut *(lparam.0 as *mut Vec<Found>);
+        let mut title = [0u16; 512];
+        let length = GetWindowTextW(handle, &mut title);
+        let title = if length > 0 {
+            String::from_utf16_lossy(&title[..length as usize])
+        } else {
+            String::new()
+        };
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(handle, Some(&mut pid));
+        collected.push(Found {
+            id: handle.0 as u64,
+            pid,
+            title,
+            bounds: window_rect(handle),
+        });
+        windows::core::BOOL(1)
+    }
+
+    /// Collects the visible top-level windows of the current session.
+    fn collect_windows() -> Vec<Found> {
+        let mut found: Vec<Found> = Vec::new();
+        let pointer = &mut found as *mut Vec<Found> as isize;
+        unsafe {
+            let _ = EnumWindows(Some(enum_callback), LPARAM(pointer));
+        }
+        found
+    }
+
+    /// Reads the bounds of a window.
+    fn window_rect(handle: HWND) -> WindowRect {
+        let mut rect = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(handle, &mut rect);
+        }
+        let width = (rect.right - rect.left).max(0) as u32;
+        let height = (rect.bottom - rect.top).max(0) as u32;
+        WindowRect::new(rect.left, rect.top, width, height)
+    }
+
     pub fn list_windows() -> Result<Vec<NativeWindowInfo>, WindowOpError> {
-        Ok(Vec::new())
+        Ok(collect_windows()
+            .into_iter()
+            .filter(|window| window.bounds.width > 0 && window.bounds.height > 0)
+            .map(|window| NativeWindowInfo {
+                id: window.id,
+                pid: window.pid,
+                title: window.title,
+                bounds: window.bounds,
+                minimized: false,
+            })
+            .collect())
+    }
+
+    pub fn active_window() -> Result<Option<NativeWindowInfo>, WindowOpError> {
+        let handle = unsafe { GetForegroundWindow() };
+        if handle.0.is_null() {
+            return Ok(None);
+        }
+        let mut pid = 0u32;
+        unsafe {
+            let _ = GetWindowThreadProcessId(handle, Some(&mut pid));
+        }
+        let mut title = [0u16; 512];
+        let length = unsafe { GetWindowTextW(handle, &mut title) };
+        let title = if length > 0 {
+            String::from_utf16_lossy(&title[..length as usize])
+        } else {
+            String::new()
+        };
+        Ok(Some(NativeWindowInfo {
+            id: handle.0 as u64,
+            pid,
+            title,
+            bounds: window_rect(handle),
+            minimized: false,
+        }))
     }
 
     pub fn set_window_bounds(
@@ -364,6 +719,10 @@ mod native {
         Err(WindowOpError::Unsupported)
     }
 
+    pub fn active_window() -> Result<Option<NativeWindowInfo>, WindowOpError> {
+        Err(WindowOpError::Unsupported)
+    }
+
     pub fn set_window_bounds(
         _window_id: u64,
         _clamped: &WindowRect,
@@ -388,6 +747,21 @@ mod tests {
         assert!(planned.dry_run);
         assert!(!planned.applied);
         assert_eq!(planned.target, rect);
+    }
+
+    #[test]
+    fn sanitizes_window_bounds_to_a_usable_range() {
+        let display = DisplayGeometry::new("main", WindowRect::new(0, 0, 1440, 900), 2.0);
+        let target = WindowRect::new(100, 100, 800, 600);
+        assert_eq!(sanitize_window_bounds(&target, &display).unwrap(), target);
+        assert_eq!(
+            sanitize_window_bounds(&WindowRect::new(0, 0, 0, 0), &display).unwrap_err(),
+            WindowOpError::EmptyRect
+        );
+        let huge = WindowRect::new(i32::MAX, i32::MIN, u32::MAX, u32::MAX);
+        let sanitized = sanitize_window_bounds(&huge, &display).expect("sanitized");
+        assert!(sanitized.width > 0 && sanitized.height > 0);
+        assert!(sanitized.x < i32::MAX && sanitized.y > i32::MIN);
     }
 
     #[test]

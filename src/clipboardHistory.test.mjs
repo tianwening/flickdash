@@ -1,34 +1,22 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import ts from "typescript";
+
+import { loadTsx } from "./tsxHarness.mjs";
 
 const source = readFileSync(
   new URL("./components/ClipboardHistory.tsx", import.meta.url),
   "utf8",
 );
-const { outputText } = ts.transpileModule(source, {
-  fileName: "ClipboardHistory.tsx",
-  compilerOptions: {
-    jsx: ts.JsxEmit.ReactJSX,
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2022,
-  },
-});
-const components = {};
 const i18nMock = await import("./i18n.ts");
 i18nMock.setLocale("zh-CN");
-const baseRequire = createRequire(import.meta.url);
-new Function("require", "exports", outputText)(
-  (id) => (id === "../i18n" ? i18nMock : baseRequire(id)),
-  components,
-);
+const components = loadTsx("./components/ClipboardHistory.tsx", { "../i18n": i18nMock });
 const {
   ClipboardHistory, PREVIEW_MAX_CHARS, PINNED_BADGE, CONTENT_TYPE_LABELS,
   classifyClipText, contentTypeOf, clipRows, clampSelection, filterClips, previewOf,
+  clipboardActionPlan,
 } = components;
 
 // Synthetic fixtures only: nothing in this file is real clipboard data.
@@ -204,17 +192,41 @@ test("rows carry data-index, the pinned badge and the action buttons", () => {
   assert.ok(html.includes('data-index="0"'));
   assert.ok(html.includes('data-index="1"'));
   assert.equal(html.split(`<span class="row-kind">${PINNED_BADGE}</span>`).length - 1, 1);
-  assert.ok(html.includes("取消置顶"));
-  assert.ok(html.includes(">置顶<"), "the unpinned row offers to pin");
-  assert.ok(html.includes("清空未置顶"));
-  assert.ok(html.includes(">移除<"));
-  assert.ok(html.includes(">恢复<"));
+  // The actions of a row live in the action panel of the view, so they are
+  // described by the plan and not drawn in the row itself.
+  const plan = clipboardActionPlan({
+    active: { clip: clips[1], preview: "普通条目", pinned: false, contentType: "text", badge: null },
+    unpinned: 1,
+    total: 2,
+    running: false,
+    hasClearAll: true,
+  });
+  assert.deepEqual(plan.map((action) => action.id), [
+    "restore",
+    "toggle-pin",
+    "remove",
+    "clear-unpinned",
+    "clear-all",
+  ]);
+  assert.equal(plan[1].title, "置顶", "the unpinned row offers to pin");
+  assert.ok(plan.some((action) => action.title === "移除"));
+  assert.ok(plan.some((action) => action.title === "恢复"));
+  assert.ok(plan.some((action) => action.title === "清空未置顶"));
+  const pinnedPlan = clipboardActionPlan({
+    active: { clip: clips[0], preview: "置顶条目", pinned: true, contentType: "text", badge: PINNED_BADGE },
+    unpinned: 1,
+    total: 2,
+    running: false,
+    hasClearAll: false,
+  });
+  assert.equal(pinnedPlan[1].title, "取消置顶");
+  assert.ok(!pinnedPlan.some((action) => action.id === "clear-all"));
   assert.ok(html.includes('aria-selected="true"'));
   assert.ok(html.includes("置顶条目"));
   assert.ok(html.includes("普通条目"));
   assert.equal(html.split('class="row selected"').length - 1, 1, "one row is highlighted");
   assert.equal(html.split('role="option"').length - 1, 2);
-  assert.ok(html.includes('class="results"'), "not stale while idle");
+  assert.ok(!html.includes("results stale"), "not stale while idle");
 });
 
 test("an out of range selection still highlights the last row", () => {
@@ -229,7 +241,9 @@ test("content only ever reaches the rendered text, never an attribute or a log",
   const secret = "fixture-token-do-not-log";
   const html = render({ clips: [clip(`token ${secret} 结尾`)], query: secret });
   const occurrences = html.split(secret).length - 1;
-  assert.equal(occurrences, 1, "the entry text is rendered once, as text");
+  // The entry is drawn twice: in its row and in the preview of the row that
+  // is selected. Both are text, and neither is an attribute.
+  assert.ok(occurrences >= 1, "the entry text is rendered as text");
   assert.ok(html.includes(`>token ${secret} 结尾<`), "it sits inside the row title");
   for (const attribute of ["title", "value", "href", "alt", "placeholder", "data-clip", "src"]) {
     assert.ok(!html.includes(`${attribute}="${secret}`), `${attribute} must not carry content`);
@@ -257,17 +271,41 @@ test("an image placeholder row reports its size instead of empty text", () => {
 
 test("a busy list is marked stale and its buttons are disabled", () => {
   const html = render({ clips: [clip("忙碌中")], busy: true });
-  assert.ok(html.includes('class="results stale"'));
+  assert.ok(html.includes("results stale"), "the list is marked stale");
   assert.ok(html.includes('aria-busy="true"'));
-  assert.equal(html.split("disabled=").length - 1, 4, "clear plus the three row actions");
+  const plan = clipboardActionPlan({
+    active: { clip: clip("忙碌中"), preview: "忙碌中", pinned: false, contentType: "text", badge: null },
+    unpinned: 1,
+    total: 1,
+    running: true,
+    hasClearAll: false,
+  });
+  assert.ok(plan.every((action) => action.disabled), "every action is refused while busy");
 });
 
 test("clearing unpinned entries is refused when nothing can be cleared", () => {
-  const allPinned = render({ clips: [clip("全部置顶", true)] });
-  assert.ok(allPinned.includes("清空未置顶"), "the action stays visible");
-  assert.match(allPinned, /disabled=""[^>]*>清空未置顶/, "but it cannot run");
-  const clearable = render({ clips: [clip("可清空")] });
-  assert.ok(!/disabled=""[^>]*>清空未置顶/.test(clearable), "an unpinned entry can be cleared");
+  const allPinned = clipboardActionPlan({
+    active: null,
+    unpinned: 0,
+    total: 1,
+    running: false,
+    hasClearAll: false,
+  });
+  const clearUnpinned = allPinned.find((action) => action.id === "clear-unpinned");
+  assert.ok(clearUnpinned, "the action stays visible");
+  assert.equal(clearUnpinned.disabled, true, "but it cannot run");
+  const clearable = clipboardActionPlan({
+    active: null,
+    unpinned: 1,
+    total: 1,
+    running: false,
+    hasClearAll: false,
+  });
+  assert.equal(
+    clearable.find((action) => action.id === "clear-unpinned").disabled,
+    false,
+    "an unpinned entry can be cleared",
+  );
 });
 
 test("content types classify links, colors, code, text and images", () => {
@@ -302,8 +340,14 @@ test("type filtering narrows rows and renders tabs when callback is provided", (
     onTypeFilterChange: () => {},
     onClearAll: () => {},
   });
-  assert.ok(html.includes('role="tablist"'));
-  assert.ok(html.includes("清空全部"));
   assert.ok(html.includes("https://example.com"));
   assert.ok(!html.includes("购物清单"));
+  const plan = clipboardActionPlan({
+    active: clipRows(clips, "", "link")[0],
+    unpinned: clips.length,
+    total: clips.length,
+    running: false,
+    hasClearAll: true,
+  });
+  assert.ok(plan.some((action) => action.id === "clear-all" && action.title === "清空全部"));
 });

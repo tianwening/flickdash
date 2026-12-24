@@ -109,6 +109,12 @@ function startSession(message) {
   if (typeof entry !== "string" || entry === "") return;
   setCurrentSession(sessionId);
   const session = new Session(sessionId, entry, mode);
+  // The environment of a plugin knows where the extension lives, so the
+  // plugin can read the files it ships with.
+  raycastApi.setEnvironmentPaths({
+    assetsPath: session.assets.assetsPath ?? "",
+    extensionPath: session.assets.packageDir ?? "",
+  });
   sessions.set(sessionId, session);
   runInSession(sessionId, () => {
     try {

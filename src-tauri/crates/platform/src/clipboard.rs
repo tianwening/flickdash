@@ -9,6 +9,161 @@ use thiserror::Error;
 /// Maximum text size accepted by the clipboard adapter (4 MiB).
 pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
+/// Decodes a UTF-16 buffer as the Windows clipboard stores it.
+///
+/// The buffer is null terminated, so the terminator is dropped and an empty
+/// buffer means "no text". The decoding is pure, which keeps the Windows
+/// specific code testable on every platform.
+pub fn utf16_units_to_text(units: &[u16]) -> Option<String> {
+    let end = units
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(units.len());
+    if end == 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&units[..end]))
+}
+
+/// Encodes text as the UTF-16 code units the Windows clipboard expects.
+///
+/// The trailing null is part of the format, not of the text.
+pub fn text_to_utf16_units(text: &str) -> Vec<u16> {
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    units.push(0);
+    units
+}
+
+/// Parses a Windows device independent bitmap into RGBA pixels.
+///
+/// Both the 24 bit `BI_RGB` and the 32 bit `BI_RGB` / `BI_BITFIELDS` layouts
+/// are understood. The function is pure, so the conversion is covered by the
+/// test suite on every platform instead of only on Windows.
+pub fn dib_to_rgba_image(dib: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    const BITMAPINFOHEADER_SIZE: usize = 40;
+    const BI_RGB: u32 = 0;
+    const BI_BITFIELDS: u32 = 3;
+
+    if dib.len() < BITMAPINFOHEADER_SIZE {
+        return None;
+    }
+    let header_size = u32::from_le_bytes(dib[0..4].try_into().ok()?) as usize;
+    if header_size < BITMAPINFOHEADER_SIZE || dib.len() < header_size {
+        return None;
+    }
+    let width = i32::from_le_bytes(dib[4..8].try_into().ok()?);
+    let height = i32::from_le_bytes(dib[8..12].try_into().ok()?);
+    let bit_count = u16::from_le_bytes(dib[14..16].try_into().ok()?) as u32;
+    let compression = u32::from_le_bytes(dib[16..20].try_into().ok()?);
+    let width = u32::try_from(width).ok()?;
+    let bottom_up = height > 0;
+    let height = height.unsigned_abs();
+    if width == 0 || height == 0 {
+        return None;
+    }
+    // The colour masks of a `BI_BITFIELDS` bitmap follow the classic header,
+    // so the pixels start behind them.
+    let pixel_offset = if compression == BI_BITFIELDS && header_size < 52 {
+        header_size + 12
+    } else {
+        header_size
+    };
+
+    match bit_count {
+        24 => {
+            if compression != BI_RGB {
+                return None;
+            }
+            let stride = (width as usize * 3).div_ceil(4) * 4;
+            let pixels = dib.get(pixel_offset..)?;
+            let mut output = Vec::with_capacity(width as usize * height as usize * 4);
+            for row in 0..height as usize {
+                let source_row = if bottom_up {
+                    height as usize - 1 - row
+                } else {
+                    row
+                };
+                let line =
+                    pixels.get(source_row * stride..source_row * stride + width as usize * 3)?;
+                for pixel in line.as_chunks::<3>().0 {
+                    output.push(pixel[2]);
+                    output.push(pixel[1]);
+                    output.push(pixel[0]);
+                    output.push(255);
+                }
+            }
+            Some((width, height, output))
+        }
+        32 => {
+            let (red_mask, green_mask, blue_mask, alpha_mask) = match compression {
+                BI_RGB => (0x00FF_0000, 0x0000_FF00, 0x0000_00FF, 0),
+                BI_BITFIELDS => {
+                    if dib.len() < 52 {
+                        return None;
+                    }
+                    // The alpha mask only exists in the V5 header; the
+                    // classic header carries the three colour masks alone.
+                    let alpha_mask = if header_size >= 56 && dib.len() >= 56 {
+                        u32::from_le_bytes(dib[52..56].try_into().ok()?)
+                    } else {
+                        0
+                    };
+                    (
+                        u32::from_le_bytes(dib[40..44].try_into().ok()?),
+                        u32::from_le_bytes(dib[44..48].try_into().ok()?),
+                        u32::from_le_bytes(dib[48..52].try_into().ok()?),
+                        alpha_mask,
+                    )
+                }
+                _ => return None,
+            };
+            if red_mask == 0 || green_mask == 0 || blue_mask == 0 {
+                return None;
+            }
+            let stride = width as usize * 4;
+            let pixels = dib.get(pixel_offset..)?;
+            let mut output = Vec::with_capacity(width as usize * height as usize * 4);
+            for row in 0..height as usize {
+                let source_row = if bottom_up {
+                    height as usize - 1 - row
+                } else {
+                    row
+                };
+                let line = pixels.get(source_row * stride..source_row * stride + stride)?;
+                for pixel in line.as_chunks::<4>().0 {
+                    let value = u32::from_le_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]);
+                    output.push(channel(value, red_mask));
+                    output.push(channel(value, green_mask));
+                    output.push(channel(value, blue_mask));
+                    let alpha = if alpha_mask == 0 {
+                        255
+                    } else {
+                        channel(value, alpha_mask)
+                    };
+                    output.push(alpha);
+                }
+            }
+            Some((width, height, output))
+        }
+        _ => None,
+    }
+}
+
+/// Extracts one channel of a packed pixel using a colour mask.
+fn channel(value: u32, mask: u32) -> u8 {
+    let shift = mask.trailing_zeros();
+    let width = (mask >> shift).count_ones();
+    if width == 0 {
+        return 0;
+    }
+    let raw = (value & mask) >> shift;
+    if width >= 8 {
+        (raw >> (width - 8)) as u8
+    } else {
+        (raw * 255 / ((1u32 << width) - 1)) as u8
+    }
+}
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ClipboardError {
     #[error("clipboard access is disabled")]
@@ -129,7 +284,11 @@ impl SystemClipboardBackend {
             }
             Ok(None)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            crate::windows_clipboard::read_image()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             Err(ClipboardError::Unsupported)
         }
@@ -154,7 +313,11 @@ impl ClipboardBackend for SystemClipboardBackend {
             let count = pasteboard.changeCount();
             Ok(count.max(0) as u64)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            crate::windows_clipboard::change_count()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             Err(ClipboardError::Unsupported)
         }
@@ -180,7 +343,11 @@ impl ClipboardBackend for SystemClipboardBackend {
             }
             Ok(value)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            crate::windows_clipboard::read_text()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             Err(ClipboardError::Unsupported)
         }
@@ -210,7 +377,11 @@ impl ClipboardBackend for SystemClipboardBackend {
                 Err(ClipboardError::Backend)
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            crate::windows_clipboard::write_text(text)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             Err(ClipboardError::Unsupported)
         }
@@ -322,5 +493,88 @@ mod tests {
         assert_eq!(backend.change_count(), Err(ClipboardError::Disabled));
         assert_eq!(backend.read_text(), Err(ClipboardError::Disabled));
         assert_eq!(backend.write_text("hi"), Err(ClipboardError::Disabled));
+    }
+
+    #[test]
+    fn utf16_round_trip_keeps_the_clipboard_terminator() {
+        let units = text_to_utf16_units("héllo");
+        assert_eq!(units.last(), Some(&0));
+        assert_eq!(utf16_units_to_text(&units).as_deref(), Some("héllo"));
+    }
+
+    #[test]
+    fn utf16_text_stops_at_the_terminator_and_rejects_empty_input() {
+        assert_eq!(
+            utf16_units_to_text(&[b'a' as u16, b'b' as u16, 0, b'c' as u16]).as_deref(),
+            Some("ab")
+        );
+        assert_eq!(utf16_units_to_text(&[0]), None);
+        assert_eq!(utf16_units_to_text(&[]), None);
+    }
+
+    /// Builds a `BITMAPINFOHEADER` followed by the pixel data.
+    fn dib(header: &[u8], pixels: &[u8]) -> Vec<u8> {
+        let mut buffer = header.to_vec();
+        buffer.extend_from_slice(pixels);
+        buffer
+    }
+
+    fn bitmap_header(width: i32, height: i32, bit_count: u16, compression: u32) -> Vec<u8> {
+        let mut header = vec![0u8; 40];
+        header[0..4].copy_from_slice(&40u32.to_le_bytes());
+        header[4..8].copy_from_slice(&width.to_le_bytes());
+        header[8..12].copy_from_slice(&height.to_le_bytes());
+        header[12..14].copy_from_slice(&1u16.to_le_bytes());
+        header[14..16].copy_from_slice(&bit_count.to_le_bytes());
+        header[16..20].copy_from_slice(&compression.to_le_bytes());
+        header
+    }
+
+    #[test]
+    fn dib_to_rgba_image_reads_a_bottom_up_24_bit_bitmap() {
+        // Two rows of two pixels, stored bottom up, each row padded to four
+        // bytes.
+        let pixels = [
+            1u8, 2, 3, 4, 5, 6, 0, 0, // bottom row
+            7, 8, 9, 10, 11, 12, 0, 0, // top row
+        ];
+        let buffer = dib(&bitmap_header(2, 2, 24, 0), &pixels);
+        let (width, height, rgba) = dib_to_rgba_image(&buffer).expect("bitmap parses");
+        assert_eq!((width, height), (2, 2));
+        // The top row comes first and every pixel is blue, green, red.
+        assert_eq!(&rgba[..8], &[9, 8, 7, 255, 12, 11, 10, 255]);
+        assert_eq!(&rgba[8..], &[3, 2, 1, 255, 6, 5, 4, 255]);
+    }
+
+    #[test]
+    fn dib_to_rgba_image_reads_a_32_bit_bitmap() {
+        let pixels = [0x11u8, 0x22, 0x33, 0x44];
+        let buffer = dib(&bitmap_header(1, 1, 32, 0), &pixels);
+        let (width, height, rgba) = dib_to_rgba_image(&buffer).expect("bitmap parses");
+        assert_eq!((width, height), (1, 1));
+        assert_eq!(rgba, vec![0x33, 0x22, 0x11, 255]);
+    }
+
+    #[test]
+    fn dib_to_rgba_image_uses_the_colour_masks_of_a_bitfields_bitmap() {
+        let mut header = bitmap_header(1, 1, 32, 3);
+        header.extend_from_slice(&0x00FF_0000u32.to_le_bytes());
+        header.extend_from_slice(&0x0000_FF00u32.to_le_bytes());
+        header.extend_from_slice(&0x0000_00FFu32.to_le_bytes());
+        let pixels = [0x11u8, 0x22, 0x33, 0x44];
+        let buffer = dib(&header, &pixels);
+        let (_, _, rgba) = dib_to_rgba_image(&buffer).expect("bitmap parses");
+        assert_eq!(rgba, vec![0x33, 0x22, 0x11, 255]);
+    }
+
+    #[test]
+    fn dib_to_rgba_image_rejects_truncated_and_unsupported_bitmaps() {
+        assert!(dib_to_rgba_image(&[]).is_none());
+        assert!(dib_to_rgba_image(&[0u8; 8]).is_none());
+        assert!(dib_to_rgba_image(&bitmap_header(0, 0, 32, 0)).is_none());
+        assert!(dib_to_rgba_image(&bitmap_header(2, 2, 8, 0)).is_none());
+        let mut header = bitmap_header(1, 1, 32, 0);
+        header[0..4].copy_from_slice(&12u32.to_le_bytes());
+        assert!(dib_to_rgba_image(&header).is_none());
     }
 }

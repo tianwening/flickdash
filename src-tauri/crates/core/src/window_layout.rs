@@ -7,6 +7,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use flickdash_geom as geom;
+use flickdash_geom::RectBounds;
+
 /// One axis-aligned rectangle in *logical* points.
 ///
 /// Logical points are what every modern desktop reports: on a 2x Retina display
@@ -32,38 +35,41 @@ impl Rect {
     }
 
     pub fn right(&self) -> i32 {
-        self.x.saturating_add(self.width)
+        geom::right_i32(self.bounds())
     }
 
     pub fn bottom(&self) -> i32 {
-        self.y.saturating_add(self.height)
+        geom::bottom_i32(self.bounds())
     }
 
     /// Whether this rectangle has any area at all.
     pub fn is_empty(&self) -> bool {
-        self.width <= 0 || self.height <= 0
+        geom::is_empty_rect(self.bounds())
     }
 
     pub fn contains_point(&self, x: i32, y: i32) -> bool {
-        !self.is_empty() && x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+        geom::contains_point(self.bounds(), x, y)
     }
 
     /// The overlap area with another rectangle, in squared points.
     pub fn intersection_area(&self, other: &Rect) -> i64 {
-        let left = self.x.max(other.x) as i64;
-        let top = self.y.max(other.y) as i64;
-        let right = (self.right() as i64).min(other.right() as i64);
-        let bottom = (self.bottom() as i64).min(other.bottom() as i64);
-        (right - left).max(0) * (bottom - top).max(0)
+        geom::intersection_area(self.bounds(), other.bounds())
     }
 
     /// The centre point, rounded. Used when the window has no usable corner
     /// (it is minimised, or off-screen).
     pub fn center(&self) -> (i32, i32) {
-        (
-            self.x.saturating_add(self.width / 2),
-            self.y.saturating_add(self.height / 2),
-        )
+        geom::rect_center(self.bounds())
+    }
+
+    /// The same rectangle, as the shared geometry primitive.
+    fn bounds(&self) -> RectBounds {
+        RectBounds {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+        }
     }
 }
 
@@ -107,11 +113,7 @@ impl Screen {
     /// The scale factor, guarded against a value the platform reported as zero
     /// or negative.
     pub fn effective_scale(&self) -> f64 {
-        if self.scale_factor.is_finite() && self.scale_factor > 0.0 {
-            self.scale_factor
-        } else {
-            1.0
-        }
+        geom::effective_scale(self.scale_factor)
     }
 
     /// The area a window may use. A screen whose work area is empty (a driver
@@ -130,10 +132,10 @@ impl Screen {
     /// edge.
     pub fn snap(&self, rect: Rect) -> Rect {
         let scale = self.effective_scale();
-        let x = snap_coordinate(rect.x, scale);
-        let y = snap_coordinate(rect.y, scale);
-        let right = snap_coordinate(rect.right(), scale).max(x + 1);
-        let bottom = snap_coordinate(rect.bottom(), scale).max(y + 1);
+        let x = geom::snap_to_device_pixel(rect.x, scale);
+        let y = geom::snap_to_device_pixel(rect.y, scale);
+        let right = geom::snap_to_device_pixel(rect.right(), scale).max(x + 1);
+        let bottom = geom::snap_to_device_pixel(rect.bottom(), scale).max(y + 1);
         Rect {
             x,
             y,
@@ -141,32 +143,6 @@ impl Screen {
             height: bottom - y,
         }
     }
-}
-
-/// The nearest point coordinate whose device position is a whole pixel.
-///
-/// At a 1.5x scale only even coordinates land on a pixel boundary, so the
-/// search has to look at the neighbours instead of rounding twice: rounding the
-/// device value and then rounding back loses the alignment again.
-fn snap_coordinate(value: i32, scale: f64) -> i32 {
-    if (scale - 1.0).abs() < f64::EPSILON {
-        return value;
-    }
-    let mut best = value;
-    let mut best_error = f64::INFINITY;
-    // Saturating at the ends of the coordinate range: a screen reported there
-    // must not turn a layout command into a panic.
-    for candidate in value.saturating_sub(1)..=value.saturating_add(1) {
-        let device = (candidate as f64) * scale;
-        let fraction = (device - device.round()).abs();
-        // Alignment wins; the distance to the wanted coordinate breaks ties.
-        let error = fraction * 1000.0 + i64::from(candidate - value).abs() as f64;
-        if error < best_error {
-            best_error = error;
-            best = candidate;
-        }
-    }
-    best
 }
 
 /// Which part of a screen a window is placed on.
@@ -577,13 +553,13 @@ pub fn apply(screens: &[Screen], window: &Rect, command: LayoutCommand, insets: 
 
 /// Keeps a rectangle inside an area. The size is preserved as far as it fits.
 pub fn clamp(rect: Rect, area: &Rect) -> Rect {
-    let width = rect.width.min(area.width).max(1);
-    let height = rect.height.min(area.height).max(1);
-    let max_x = area.right().saturating_sub(width);
-    let max_y = area.bottom().saturating_sub(height);
+    let width = geom::fit_size_i32(rect.width, area.width);
+    let height = geom::fit_size_i32(rect.height, area.height);
+    let x = geom::clamp_origin_in_span(rect.x, i64::from(width), area.x, area.right());
+    let y = geom::clamp_origin_in_span(rect.y, i64::from(height), area.y, area.bottom());
     Rect::new(
-        rect.x.clamp(area.x, max_x.max(area.x)),
-        rect.y.clamp(area.y, max_y.max(area.y)),
+        x,
+        y,
         width,
         height,
     )

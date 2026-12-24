@@ -513,6 +513,23 @@ export const Clipboard = {
   copy: (content, options = {}) =>
     hostCall("Clipboard", "copy", [{ text: clipboardContent(content) }]),
   readText: () => hostCall("Clipboard", "readText", []),
+  //! Reads the clipboard as a whole. Only the text is filled in: an image or
+  //! a rich flavour is not handed to a plugin yet.
+  read: async () => {
+    const contents = await hostCall("Clipboard", "read", []);
+    return contents && typeof contents === "object" ? contents : { text: "" };
+  },
+  //! Writes text to the clipboard. The same as `copy`, under the name the
+  //! real package uses for it.
+  write: (content, options = {}) =>
+    hostCall("Clipboard", "copy", [{ text: clipboardContent(content) }]),
+  //! Puts text into the frontmost application.
+  //!
+  //! The text goes on the clipboard and the host presses the paste key in the
+  //! application in front. The panel does not take the focus, so the text
+  //! lands where the user was working.
+  paste: (content) =>
+    hostCall("Clipboard", "paste", [{ text: clipboardContent(content) }]),
   clear: () => hostCall("Clipboard", "clear", []),
 };
 
@@ -539,34 +556,74 @@ export const LocalStorage = {
 //! `@raycast/api` promises a cache that survives the command, not the app. A
 //! plugin that stores a token here expects it to be gone after a restart, which
 //! is what this gives it — and it never writes anything the host did not allow.
-const cache = new Map();
-export const Cache = {
-  set: (key, value, options = {}) => {
+//!
+//! The real package hands out a *class*: a plugin may build a cache of its
+//! own with `new Cache("name")`, and it may also use the shared one through
+//! `Cache.set(...)`. Both ways are here, so neither breaks.
+class CacheStore {
+  constructor(name = "default") {
+    this.name = String(name);
+    this.entries = new Map();
+  }
+
+  set(key, value, options = {}) {
     const name = String(key);
     const expiry = options.expiration ? cacheExpiry(options.expiration) : undefined;
-    cache.set(name, { value: String(value), expiry });
+    this.entries.set(name, { value: String(value), expiry });
     return Promise.resolve();
-  },
-  get: (key) => {
-    const entry = cache.get(String(key));
+  }
+
+  get(key) {
+    const entry = this.entries.get(String(key));
     if (!entry) return Promise.resolve(undefined);
     if (entry.expiry !== undefined && entry.expiry <= Date.now()) {
-      cache.delete(String(key));
+      this.entries.delete(String(key));
       return Promise.resolve(undefined);
     }
     return Promise.resolve(entry.value);
-  },
-  has: async (key) => (await Cache.get(key)) !== undefined,
-  remove: (key) => {
-    cache.delete(String(key));
+  }
+
+  async has(key) {
+    return (await this.get(key)) !== undefined;
+  }
+
+  remove(key) {
+    this.entries.delete(String(key));
     return Promise.resolve();
-  },
-  clear: () => {
-    cache.clear();
+  }
+
+  clear() {
+    this.entries.clear();
     return Promise.resolve();
+  }
+}
+
+const sharedCache = new CacheStore("shared");
+
+export const Cache = Object.assign(
+  class Cache extends CacheStore {
+    static set(key, value, options = {}) {
+      return sharedCache.set(key, value, options);
+    }
+
+    static get(key) {
+      return sharedCache.get(key);
+    }
+
+    static has(key) {
+      return sharedCache.has(key);
+    }
+
+    static remove(key) {
+      return sharedCache.remove(key);
+    }
+
+    static clear() {
+      return sharedCache.clear();
+    }
   },
-  Subscription: Object.freeze({ MinusFiveMinutes: "-5m" }),
-};
+  { Subscription: Object.freeze({ MinusFiveMinutes: "-5m" }) },
+);
 
 function cacheExpiry(expiration) {
   if (typeof expiration === "object" && expiration !== null) {
@@ -593,7 +650,21 @@ export const environment = {
   locale: "en",
   canAccess: () => false,
   supportsOpening: true,
+  //! The folder with the assets of the extension. A plugin that reads its
+  //! own data files needs it, so the session fills it in when it starts.
+  assetsPath: "",
+  //! The folder the extension lives in.
+  extensionPath: "",
 };
+
+//! Fills the paths of the environment of the running session.
+//!
+//! The environment belongs to a session, and a session is what knows where
+//! the extension lives. The host sets the paths when the session starts.
+export function setEnvironmentPaths({ assetsPath, extensionPath }) {
+  environment.assetsPath = assetsPath ?? "";
+  environment.extensionPath = extensionPath ?? "";
+}
 
 export const LaunchType = Object.freeze({
   UserInitiated: "userInitiated",
@@ -686,11 +757,11 @@ export function getFrontmostApplication() {
 }
 
 export function getSelectedText() {
-  return unsupported("getSelectedText");
+  return hostCall("System", "getSelectedText", []);
 }
 
 export function getSelectedFinderItems() {
-  return unsupported("getSelectedFinderItems");
+  return hostCall("System", "getSelectedFinderItems", []);
 }
 
 const browserBridge = createBrowserExtensionBridge(hostCall, unsupported);
@@ -737,13 +808,46 @@ export const BrowserExtension = browserBridge.BrowserExtension;
 
 export const WindowManagement = Object.freeze({
   DesktopType: Object.freeze({ User: "User", FullScreen: "FullScreen" }),
-  ...rejectingNamespace("WindowManagement", [
-    "getWindowsOnActiveDesktop",
-    "getActiveWindow",
-    "setWindowBounds",
-    "getDesktops",
-  ]),
+  getWindowsOnActiveDesktop: () => hostCall("WindowManagement", "getWindowsOnActiveDesktop", []),
+  getActiveWindow: () => hostCall("WindowManagement", "getActiveWindow", []),
+  getDesktops: () => hostCall("WindowManagement", "getDesktops", []),
+  setWindowBounds: (windowId, bounds) => {
+    const request = normalizeWindowBoundsRequest(windowId, bounds);
+    return hostCall("WindowManagement", "setWindowBounds", [request]);
+  },
 });
+
+//! Builds the request of `WindowManagement.setWindowBounds`.
+//!
+//! The call may arrive as `(windowId, bounds)` or as one object holding both,
+//! because plugins written against different versions of the API use both
+//! shapes. The numbers are checked here, so a broken request never reaches
+//! the host.
+function normalizeWindowBoundsRequest(windowId, bounds) {
+  const source = bounds && typeof bounds === "object" ? bounds : windowId;
+  const id = bounds && typeof bounds === "object" ? windowId : source?.windowId;
+  const rect = bounds && typeof bounds === "object" ? bounds : source?.bounds ?? source;
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new Error("error.window.invalid_window_id");
+  }
+  if (!rect || typeof rect !== "object") {
+    throw new Error("error.window.invalid_rect");
+  }
+  const x = Number(rect.x);
+  const y = Number(rect.y);
+  const width = Number(rect.width);
+  const height = Number(rect.height);
+  if (![x, y, width, height].every((value) => Number.isFinite(value))) {
+    throw new Error("error.window.invalid_rect");
+  }
+  if (width <= 0 || height <= 0) {
+    throw new Error("error.window.invalid_rect");
+  }
+  return {
+    windowId: id,
+    bounds: { x: Math.trunc(x), y: Math.trunc(y), width: Math.trunc(width), height: Math.trunc(height) },
+  };
+}
 
 const OAuthRedirectMethod = Object.freeze({
   Web: "web",

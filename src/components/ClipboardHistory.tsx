@@ -39,6 +39,93 @@ export interface ClipRow {
   contentType: ClipboardContentType;
   badge: string | null;
 }
+
+/**
+ * One row of the action panel of the clipboard view.
+ *
+ * The rows are described without their callbacks, so the rule that says
+ * which actions the view offers — and which of them are refused right now —
+ * can be read and tested without a window.
+ */
+export interface ClipActionDescriptor {
+  id: string;
+  title: string;
+  icon: string;
+  section: string;
+  shortcut?: string[];
+  disabled: boolean;
+  destructive: boolean;
+}
+
+/**
+ * The actions the clipboard view offers.
+ *
+ * The rows of the selected entry come first: restoring it, pinning it and
+ * removing it. The actions that touch every entry come after, and the ones
+ * that would change nothing are refused.
+ */
+export function clipboardActionPlan(input: {
+  /** The entry that is highlighted, if there is one. */
+  active: ClipRow | null;
+  /** How many entries are not pinned. */
+  unpinned: number;
+  /** How many entries there are. */
+  total: number;
+  /** True while the view is busy. */
+  running: boolean;
+  /** True when the view may clear every entry, pinned ones included. */
+  hasClearAll: boolean;
+}): ClipActionDescriptor[] {
+  const { active, unpinned, total, running, hasClearAll } = input;
+  const rows: ClipActionDescriptor[] = [];
+  if (active) {
+    rows.push({
+      id: "restore",
+      title: t("clipboard.restore"),
+      icon: "↩",
+      section: "item",
+      shortcut: ["↩"],
+      disabled: running,
+      destructive: false,
+    });
+    rows.push({
+      id: "toggle-pin",
+      title: active.pinned ? t("clipboard.unpin") : t("clipboard.pin"),
+      icon: "📌",
+      section: "item",
+      disabled: running,
+      destructive: false,
+    });
+    rows.push({
+      id: "remove",
+      title: t("clipboard.remove"),
+      icon: "⌫",
+      section: "danger",
+      shortcut: ["⌘", "⌫"],
+      disabled: running,
+      destructive: true,
+    });
+  }
+  rows.push({
+    id: "clear-unpinned",
+    title: t("clipboard.clearUnpinned"),
+    icon: "🧹",
+    section: "danger",
+    disabled: running || unpinned === 0,
+    destructive: false,
+  });
+  if (hasClearAll) {
+    rows.push({
+      id: "clear-all",
+      title: t("clipboard.clearAll"),
+      icon: "🗑",
+      section: "danger",
+      disabled: running || total === 0,
+      destructive: true,
+    });
+  }
+  return rows;
+}
 export interface ClipboardHistoryProps {
   /** The entries the launcher fetched with `clip_history({ op: "list" })`. */
   clips: Clip[];
@@ -365,55 +452,26 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
   const totalCount = Array.isArray(clips) ? clips.length : 0;
   const activeRow = rows[active] ?? null;
 
-  const panelActions: ActionItem[] = [];
-  if (activeRow) {
-    panelActions.push({
-      id: "restore",
-      title: t("clipboard.restore"),
-      icon: "↩",
-      shortcut: ["↩"],
-      section: "item",
-      disabled: running,
-      onSelect: () => onRun(activeRow.clip, active),
-    });
-    panelActions.push({
-      id: "toggle-pin",
-      title: activeRow.pinned ? t("clipboard.unpin") : t("clipboard.pin"),
-      icon: "📌",
-      section: "item",
-      disabled: running,
-      onSelect: () => onTogglePin(activeRow.clip),
-    });
-    panelActions.push({
-      id: "remove",
-      title: t("clipboard.remove"),
-      icon: "⌫",
-      shortcut: ["⌘", "⌫"],
-      section: "danger",
-      destructive: true,
-      disabled: running,
-      onSelect: () => onRemove(activeRow.clip),
-    });
-  }
-  panelActions.push({
-    id: "clear-unpinned",
-    title: t("clipboard.clearUnpinned"),
-    icon: "🧹",
-    section: "danger",
-    disabled: running || unpinned === 0,
-    onSelect: onClearUnpinned,
-  });
-  if (onClearAll) {
-    panelActions.push({
-      id: "clear-all",
-      title: t("clipboard.clearAll"),
-      icon: "🗑",
-      section: "danger",
-      destructive: true,
-      disabled: running || totalCount === 0,
-      onSelect: onClearAll,
-    });
-  }
+  // The rows of the panel are described by a pure function, so the rule that
+// says which actions are offered can be read without a window; only the
+// callbacks are added here.
+  const panelActions: ActionItem[] = clipboardActionPlan({
+    active: activeRow,
+    unpinned,
+    total: totalCount,
+    running,
+    hasClearAll: typeof onClearAll === "function",
+  }).map((action) => ({
+    ...action,
+    onSelect: () => {
+      if (!activeRow) return;
+      if (action.id === "restore") onRun(activeRow.clip, active);
+      else if (action.id === "toggle-pin") onTogglePin(activeRow.clip);
+      else if (action.id === "remove") onRemove(activeRow.clip);
+      else if (action.id === "clear-unpinned") onClearUnpinned();
+      else if (action.id === "clear-all") onClearAll?.();
+    },
+  }));
 
   return (
     <section className="clip-history" aria-busy={running}>

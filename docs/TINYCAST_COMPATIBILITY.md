@@ -106,16 +106,21 @@ Tinycast 用 JavaScriptCore，需要自行模拟 Node.js 能力。Flickdash 用�
 | `openExtensionPreferences` / `openCommandPreferences` | 已支持 | 走宿主事件 `launcher://plugin-preferences`，前端打开对应扩展的偏好面板 |
 | `OAuth.PKCEClient`（`authorizationRequest` / `authorize` / `getTokens` / `setTokens` / `removeTokens`） | 部分 | 宿主托管 PKCE 状态机与令牌存取：令牌只进凭证库，不进 SQLite、不进日志；宿主不做网络交换，令牌由插件自行换取后交回 |
 | `getPreferenceValues`（密码字段） | 部分 | 密码偏好走 `SecretStore`：设置页只见布尔值，插件运行时才拿到明文 |
-| `popToRoot` / `trash` / `showInFinder` / `getDefaultApplication` / `getSelectedText` / `getSelectedFinderItems` / `getFrontmostBrowserTab` | 拒绝 | 导出占位并以可读原因拒绝，不静默失败 |
-| `AI`（`ask` 等）/ `BrowserExtension` / `WindowManagement` | 拒绝 | 命名空间存在，成员调用即拒绝 |
+| `popToRoot` / `trash` / `showInFinder` / `getDefaultApplication` | 拒绝 | 导出占位并以可读原因拒绝，不静默失败 |
+| `getSelectedText` | 部分 | macOS 走辅助功能 API 读取当前聚焦元素的选中文本；需要「辅助功能」权限，无权限时报 `error.selection.permission_denied`；Windows 暂未实现，报 `error.selection.unsupported` |
+| `getSelectedFinderItems` | 部分 | macOS 走辅助功能 API 读取文件管理器当前选中的文件路径（只接受绝对路径，去重且上限 64 条）；Windows 暂未实现，报 `error.selection.unsupported` |
+| `getFrontmostBrowserTab` | 已支持 | 走宿主 → 浏览器扩展 Native Messaging；扩展未连接时报 `error.browser_extension.not_connected`，不再用空数组冒充成功 |
+| `BrowserExtension.getTabs` | 已支持 | 同上，未连接时报同一错误码 |
+| `WindowManagement` | 部分 | `getWindowsOnActiveDesktop` / `getActiveWindow` / `setWindowBounds` 已接通宿主：Windows 用 `EnumWindows` 与 `SetWindowPos` 真实执行，macOS 用 CoreGraphics 窗口列表读取窗口；移动窗口受 `FLICKDASH_ENABLE_WINDOW_OPS` 门控，未开启时报 `error.window.disabled`；`getDesktops` 报 `error.window.unsupported`（两端都还没有虚拟桌面枚举） |
+| `AI`（`ask` 等） | 拒绝 | 命名空间存在，成员调用即拒绝 |
 | `OAuth`（`authorize` / `refreshAccessToken` / `getAccessToken` 顶层函数） | 拒绝 | 顶层便捷函数拒绝；只有 `OAuth.PKCEClient` 一条路径可用 |
 | `MenuBarExtra` 之外的菜单栏能力 | 拒绝 | 托盘默认双关闭，未接 |
 
 ### 5.5 仍缺少的能力（差距清单）
 
 1. **模态确认**：`confirmAlert` 已在第三批接入宿主双向异步确认弹窗（`ConfirmBroker` + `ConfirmDialog.tsx`），实机 GUI 交互待验。
-2. **系统选区与浏览器标签**：`getSelectedText` / `getSelectedFinderItems` / `getFrontmostBrowserTab` 仍未实现，依赖平台层补能力；`getApplications` 与 `getFrontmostApplication` 已在第四批接入。
-3. **窗口管理**：`WindowManagement` 全族拒绝，跨窗口移动、缩放、跨屏未做。
+2. **系统选区与浏览器标签**：已在第十五批接上宿主链路。`getSelectedText` 与 `getSelectedFinderItems` 的 macOS 实现依赖辅助功能权限，Windows 端仍报 `error.selection.unsupported`；`getFrontmostBrowserTab` 需要浏览器扩展真实加载并连上 Native Messaging，链路已通但实机未验。
+3. **窗口管理**：`WindowManagement` 的窗口枚举、当前窗口与 `setWindowBounds` 已接通。macOS 的窗口列表来自 CoreGraphics（窗口标题在没有录屏权限时为空），macOS 的移动窗口仍是只算不动的演练结果，跨屏与虚拟桌面（`getDesktops`）两端都未做。
 4. **OAuth 与凭证**：宿主托管的 PKCE 状态机、令牌存取与撤销已接通（第四批 R1），但系统凭证库适配仍是内存后端，真实 Keychain 与真实授权服务器往返待做。
 5. **真实剪贴板与真实文件**：隐私策略引擎、授权目录白名单与增量合并已接入宿主与设置页（第四批 R3），真实系统剪贴板与真实目录索引仍属于 M2。
 6. **外部资源加载**：图片、附件、远程字体一律不加载，安全优先，功能受限。

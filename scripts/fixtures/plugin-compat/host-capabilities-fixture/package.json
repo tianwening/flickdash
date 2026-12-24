@@ -1,0 +1,14 @@
+{
+  "name": "compat-host-capabilities-fixture",
+  "title": "Compat Host Capabilities Fixture",
+  "version": "1.0.0",
+  "description": "Self-written no-view fixture verifying selection, browser tab, and window management host calls and boundary checks.",
+  "commands": [
+    {
+      "name": "check-host-capabilities",
+      "title": "Check Host Capabilities",
+      "mode": "no-view",
+      "entry": "index.cjs"
+    }
+  ]
+}

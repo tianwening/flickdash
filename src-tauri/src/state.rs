@@ -259,11 +259,18 @@ impl IndexedHost {
             return Err("plugin command is disabled or unavailable".into());
         }
         let root = Path::new(entry).parent().ok_or("error.plugin.invalid_entry")?;
+        // The entry of a command is `<root>/<command>.js`, so the name of the
+        // command — and with it the fields it declares itself — is known here.
+        let command = Path::new(entry)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty());
         context["preferences"] = crate::preferences::resolve_for_runtime(
             &store,
             state.secret_store.as_ref(),
             extension,
             root,
+            command,
         )?;
         drop(store);
         let mut sessions = self.sessions.lock().map_err(|_| "sessions are poisoned")?;

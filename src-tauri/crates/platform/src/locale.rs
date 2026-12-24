@@ -31,19 +31,33 @@ fn from_posix(value: &str) -> Option<String> {
 
 #[cfg(target_os = "windows")]
 fn detect() -> Option<String> {
-    use windows::Win32::Globalization::{GetUserDefaultUILanguage, LOCALE_SNAME};
-    use windows::Win32::Globalization::GetLocaleInfoExW;
-    use windows::Win32::Globalization::LOCALE_NAME;
+    use windows::Win32::Globalization::{
+        GetLocaleInfoEx, GetUserDefaultLocaleName, GetUserDefaultUILanguage,
+        LOCALE_NAME_SYSTEM_DEFAULT, LOCALE_SNAME,
+    };
 
-    // The language id is the cheap answer; the full name is only read when
-    // the id carries no region.
+    // The locale name is the direct answer: `zh-CN`, `en-US` and so on.
+    let mut buffer = [0u16; 85];
+    let length = unsafe { GetUserDefaultLocaleName(&mut buffer) };
+    if length > 0 {
+        let name = String::from_utf16_lossy(&buffer[..length as usize]);
+        if let Some(tag) = from_posix(&name) {
+            return Some(tag);
+        }
+    }
+
+    // The locale name is not always available, so the language id is the
+    // fallback; the short name of the system locale carries the region.
     let language = unsafe { GetUserDefaultUILanguage() };
     if language == 0 {
         return None;
     }
     let name = unsafe {
-        let buffer = [0u16; 85];
-        let len = GetLocaleInfoExW(language, LOCALE_SNAME, Some(&mut buffer[..]));
+        let len = GetLocaleInfoEx(
+            LOCALE_NAME_SYSTEM_DEFAULT,
+            LOCALE_SNAME,
+            Some(&mut buffer[..]),
+        );
         if len == 0 {
             return None;
         }

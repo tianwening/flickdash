@@ -1,4 +1,4 @@
-export type CommandKind = "app" | "plugin" | "builtin" | "link" | "calculator";
+export type CommandKind = "app" | "plugin" | "builtin" | "link" | "calculator" | "snippet";
 
 export interface SearchResult {
   id: string;
@@ -122,6 +122,57 @@ export type Sensitivity = "low" | "medium" | "high";
 
 export interface ToolStatus { memory: boolean; files: number; layouts: string[] }
 export interface LocalPlugin { id: string; version: string | null; enabled: boolean }
+
+/** The kinds of field a manifest can declare. */
+export type PluginPreferenceKind =
+  | "textfield"
+  | "password"
+  | "checkbox"
+  | "dropdown"
+  | "file"
+  | "directory"
+  | "appPicker";
+
+/** One option of a choice field. */
+export interface PluginPreferenceOption {
+  title?: string | null;
+  value: string;
+}
+
+/**
+ * One field exactly as the manifest declares it.
+ *
+ * Only the definition of a field travels; a value the user typed never
+ * leaves the panel.
+ */
+export interface PluginPreferenceDefinition {
+  name: string;
+  /** The kind of the field. */
+  type: PluginPreferenceKind | string;
+  required?: boolean;
+  default?: unknown;
+  label?: string | null;
+  title?: string | null;
+  placeholder?: string | null;
+  description?: string | null;
+  data?: PluginPreferenceOption[] | null;
+}
+
+/** One command of a manifest, with the fields it declares. */
+export interface PluginPreferenceCommandDefinition {
+  name: string;
+  title?: string | null;
+  preferences?: PluginPreferenceDefinition[] | null;
+}
+
+/** The preference part of the manifest of one extension. */
+export interface PluginPreferencesManifest {
+  name: string;
+  title?: string | null;
+  preferences?: PluginPreferenceDefinition[] | null;
+  commands?: PluginPreferenceCommandDefinition[] | null;
+}
+
 export interface ExpandedSnippet { text: string; cursor: number | null }
 export interface Layout { x: number; y: number; width: number; height: number }
 export interface Snippet { id: string | null; name: string; keyword: string; body: string }

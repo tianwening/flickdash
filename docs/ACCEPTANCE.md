@@ -4,6 +4,34 @@ M0/M1 架构复核见 [阶段审查](ARCHITECTURE_REVIEW.md)。以下功能的�
 
 环境：macOS 27.3（26C62）arm64 / Tauri 2.13.1 / React 19.3 / Rust 1.100.1。Windows 无实机。交叉目标检查使用 rustup 工具链，格式化使用 Homebrew rustfmt。
 
+## 2026-12-24 第二十三批验收 · 几何原语收口、偏好 manifest 独立 IPC、对比度审计面扩展
+
+本节优先于下方历史记录。所有自动化验证均使用合成夹具与隔离目录；未实测项一律标为真机待验。
+
+| 项目 | 代码 | 自动测试 | 真机 |
+| --- | --- | --- | --- |
+| 共享几何 crate `flickdash-geom` | 完成 | 通过。新增零第三方依赖、零 C 依赖的 `src-tauri/crates/geom`，提供 `RectBounds` / `clamp_i32` / `clamp_rect_origin` / `scale_round_i32` 等原语（10/10） | 不适用（纯计算） |
+| `window_ops` / `window_layout` 几何收口 | 完成 | 通过。两 crate 共同依赖 `flickdash-geom`，重复的钳制 / DPI 取整 / 矩形判定改为统一原语；公开类型与序列化契约不变，`flickdash-platform` 149/149、`flickdash-core` 424/424 | 待验（真实多屏 DPI 与窗口移动） |
+| 偏好 manifest 独立 IPC | 完成 | 通过。新增命令 `plugin_preferences_manifest`，稳定错误码 `error.plugin.not_found` / `error.plugin.manifest_invalid`；`PluginPreferences` 改为经 IPC 自取 manifest；`check:ipc` 76/76，`npm test` 321/321 | 待验（两端 GUI 真实扩展偏好读写） |
+| 对比度审计面扩展 | 完成 | 通过。graded 色对 310 → 550，Tailwind utilities 60 → 270，新增 `hover-elevated` / `hover-selected` / `soft-sunken` / `overlay` 表面并支持逐层 alpha；`.kind-calculator` 改 `text-emerald-800`、`.kind-link` 深色改 `dark:text-blue-300` 后 0 below AA，D4 77/77 不退化 | 待验（Acrylic 材质与真实壁纸上的目视对照） |
+| 跨平台回归与 Windows 自检 | 完成 | 通过。`launchCommand` 双夹具 3/3、隐私与文件页直接渲染 3/3、OAuth PKCE 离线伪授权夹具 5/5、Windows 原生用例 26 项（仅 Windows 编译）、`verify-windows-parity` 76 passed / 0 failed | 待验（Windows 原生探针需 `workflow_dispatch`） |
+| 统一自动验收 | 完成 | 通过。`typecheck`、`build`（`index-x98yl2oy.js` 567.82 kB / gzip 169.00 kB）、`check:i18n`（809 keys）、`check:ipc`（76/76）、`check:contrast`（550 graded + 270 Tailwind）、`npm test` 321/321、runtime 100/100、`plugin-compat` 11 entries / 0 unexpected failures / 0 残留子进程、`geom` 10/10、`platform` 149/149、`core` 424 + 7 + 5、app `--lib` 89/89、双目标 Clippy 零警告 | 待验（Windows 真机与全部实机项） |
+
+## 2026-12-24 第十五批验收 · Windows 平台层补齐、插件宿主能力、主搜索片段触发与开机自启
+
+本节优先于下方历史记录。所有自动化验证均使用合成夹具与隔离目录；未实测项一律标为真机待验。
+
+| 项目 | 代码 | 自动测试 | 真机 |
+| --- | --- | --- | --- |
+| Windows 平台层补齐（locale / 剪贴板 / Credential Manager） | 完成 | 通过。`locale.rs` 修复 `windows` 0.101 编译；`windows_clipboard.rs` 与 `windows_keyring.rs` 纯逻辑抽离并在 macOS 侧补齐单测（10 项）；`flickdash-platform` 118/118，Windows 目标 Clippy 零警告 | 待验（Windows 剪贴板、Credential Manager、`.lnk`） |
+| 选区读取（`getSelectedText` / `getSelectedFinderItems`） | 完成 | 通过。`crates/platform/src/selection.rs` macOS 走辅助功能，其他平台返回 `error.selection.unsupported`；`flickdash-platform` 118/118 | 待验（macOS 辅助功能权限下实机读取） |
+| 浏览器标签通信（`getFrontmostBrowserTab` / `BrowserExtension.getTabs`） | 完成 | 通过。打通 `browser-extension/background.js`、`src-tauri/src/browser_tabs.rs`、`src-tauri/src/plugin.rs`、`plugin-runtime/src/api.js`；运行时单测 89/89 | 待验（真实浏览器扩展加载与通信） |
+| `WindowManagement` 最小可用实现 | 完成 | 通过。接通 `getWindowsOnActiveDesktop`、`getActiveWindow`、`setWindowBounds`，已同步 `docs/TINYCAST_COMPATIBILITY.md` | 待验（macOS AX / Windows 实机窗口移动） |
+| 主搜索框直接触发文本片段 | 完成 | 通过。新增 `src/snippetSearch.ts`（按关键词/名称匹配，正文不参与）与 `src/snippetSearch.test.mjs`（13/13），回车走 `snippetExpand` | 待验（两端 GUI 实机交互） |
+| `PluginView` 表单与安全防护 | 完成 | 通过。抽出 `formSubmission()`、补齐未知字段/不支持视图占位与 `PasswordField` 防护；`src/pluginViewForm.test.mjs`（9/9） | 待验（两端 GUI 实机交互） |
+| 开机自启（macOS LaunchAgents / Windows `Run`） | 完成 | 通过。`crates/platform/src/autostart.rs`、`src-tauri/src/autostart.rs`、`autostart_status` / `autostart_set`、`GeneralPage.tsx` 与双语词典已接线；`agent_plist_contents` 等 5/5 通过 | 待验（macOS LaunchAgent 实际加载 / Windows `Run` 键） |
+| 统一自动验收 | 完成 | 通过。`typecheck`、`build`（`index-Cv0PNJce.js` 565.99 kB）、`check:i18n`（807 keys）、`check:ipc`（75/75）、`flickdash-platform` 118/118、`flickdash-core` 422/422、`flickdash --lib` 85 passed / 1 已知沙箱回环限制、双端 Clippy 零警告 | 待验（`check:contrast` 存在 Tailwind 迁移后旧选择器 `.button.primary` 待修） |
+
 ## 2026-12-23 第四批补充验收 · Fake OAuth Server / 跨扩展 `launchCommand` 回归
 
 | 项目 | 代码 | macOS 本地自动验收 | Windows |

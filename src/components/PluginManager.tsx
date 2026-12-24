@@ -93,7 +93,6 @@ export function PluginManager() {
       {editing === id && <>
         <PluginPreferences
           extensionId={id}
-          manifest={{ name: id, preferences: [] }}
           initialValues={savedValues}
           busy={busy}
           error={error}

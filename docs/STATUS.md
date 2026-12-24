@@ -4,6 +4,313 @@
 
 ## 迭代记录
 
+### 2026-12-24 第二十五批 · 真实 Raycast 扩展兼容性实测与扩展商店远程安装链路
+
+拉取 5 个真实 Raycast 官方扩展完成端到端兼容测试，修复暴露的运行时与宿主缺口，并补全扩展商店远程下载安装链路。
+
+- **真实 Raycast 扩展兼容性实测（新增 `scripts/real-extension-compat.mjs`）**
+  - 样本（取自 `raycast/extensions` 官方仓库，临时落于被忽略的 `src-tauri/target/real-extensions/`）：`base64`（List + 剪贴板）、`date-converter`（List + 第三方日期库 + `Clipboard.paste`）、`emoji`（List + 1898 项数据文件）、`word-count`（Form + 选区/剪贴板）、`1bookmark`（Detail + `Cache` 类）。
+  - 结果：**5/5 全部通过**（`load=loaded`、`render=rendered`、`flow=ok`、`status=ok`）。
+- **运行时与宿主兼容修复**
+  - `plugin-runtime/src/utils.js`：补齐 `usePromise(fn, args, options)`，按真实 `@raycast/utils` 语义以 `fn(...args)` 调用并返回对象（`data`/`isLoading`/`error`/`cancel`/`revalidate`/`mutate`）。
+  - `plugin-runtime/src/api.js`：`Clipboard` 补齐 `read`、`write`、`paste`；`Cache` 改为既支持 `new Cache(name)` 构造又支持静态方法的类；`environment` 补齐 `assetsPath` 与 `extensionPath`（由 `main.js` 启动会话时注入）。
+  - `src-tauri/crates/core/src/capabilities.rs`、`src-tauri/src/plugin.rs`：新增 `ClipboardReadContents`（`Clipboard.read`）与 `ClipboardPaste`（`Clipboard.paste`）宿主能力。
+  - `src-tauri/crates/platform/src/paste.rs`：新增 macOS `paste_into_frontmost_app()`（通过 `osascript` 发送 `Cmd+V`，其他平台返回 `Unsupported`）。
+  - `src-tauri/crates/core/src/manifest.rs`、`src-tauri/src/preferences.rs`、`src-tauri/src/state.rs`：支持未设置偏好字段的中性默认值（`neutral_value`）以及命令级偏好合并（`resolve_command_preferences`）。
+- **扩展商店远程安装链路**
+  - `src-tauri/Cargo.toml`：新增 `ureq = { version = "2.12", default-features = false, features = ["tls"] }`（已登记 `docs/THIRD_PARTY.md`）。
+  - `src-tauri/src/store_cmd.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/plugin.rs`：新增 `store_install_remote` 命令（HTTPS 白名单校验、`MAX_ARCHIVE_BYTES` 限流下载、SHA-256 与字节数校验、临时文件解压安装、完成后清理并调用 `refresh_plugin` 刷新索引）；`store_uninstall_extension` 同步改为调用 `refresh_plugin(&app, &id, None)`。
+  - `src/ipc.ts`、`src/components/ExtensionStoreView.tsx`：新增 `storeInstallRemote` 并在商店界面点击安装/更新时直接走远程校验安装流程。
+  - `src/locales/zh-CN.json`、`src/locales/en-US.json`：同步新增 `store.toast.installed` 及 `error.store.*` 键（813 keys 对齐）。
+- **已通过**
+  - `npm run typecheck`、`npm run check:i18n`（813 keys）、`npm run check:ipc`（77/77）、`npm run build`（371ms）。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`：零警告。
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-core -p flickdash-platform -p flickdash-geom --offline`：全通过（`flickdash-platform` 150 passed）。
+  - `node --test plugin-runtime/test/*.test.mjs`：100/100 通过。
+  - `node scripts/real-extension-compat.mjs`：5/5 全部通过。
+- **待验**
+  - `Clipboard.paste` 在 Windows 上暂返回 `Unsupported`，真实辅助功能粘贴需 macOS 真机点验。
+  - `store_install_remote` 需配合真实的 HTTPS registry 压缩包端到端联调验收。
+
+### 2026-12-24 第二十四批 · 偏好面板去 stub、格式化收口与文档同步（收尾）
+
+在第二十三批基线（保留全部未提交改动）上完成剩余收尾项。未提交、未推送、未建远端。
+
+- **偏好面板彻底走 IPC（`src/components/PluginPreferences.tsx`、`src/components/PluginManager.tsx`）**
+  - 移除 `PluginPreferences` 的 deprecated `manifest` prop 与 `PluginManager` 传入的空 manifest stub；面板只经 `plugin_preferences_manifest` 获取字段定义。
+- **格式化收口**
+  - 对本轮新增/改动的 Rust 文件执行 `rustfmt --edition 2021`：`crates/geom/src/lib.rs`、`crates/platform/src/{windows_logic,windows_clipboard_logic,windows_keyring_logic,autostart}.rs`、`crates/core/tests/oauth_offline_fixture.rs`。
+  - 全仓纯格式化仍未做：会把历史改动与格式化混在同一 diff，违反「单独一笔仅格式化改动」的可 review 要求，留待提交后处理。
+- **文档同步（`docs/ACCEPTANCE.md`、`docs/NEXT_TASKS.md`、`README.md`）**
+  - `docs/ACCEPTANCE.md` 新增第二十三批验收表；`docs/NEXT_TASKS.md` 新增第十七至二十三批完成情况表；`README.md` 补充 `plugin_preferences_manifest` 命令与最新状态说明。
+- **已通过**
+  - `npm run typecheck`、`npm run check:i18n`（2 locales, 809 keys, 208 backend keys）、`npm run check:ipc`（76/76）、`npm run check:contrast`（550 graded + 270 Tailwind graded，0 below AA）、`npm test`（321/321）。
+  - `npm run build -- --outDir "$PWD/src-tauri/target/frontend-night-batch-5"`：通过。
+  - `npm run runtime:build && node --test plugin-runtime/test/*.test.mjs`：100/100；`node scripts/plugin-compat.mjs`：11 entries，`unexpectedFailures=0`，`activeChildCount=0`。
+  - `node scripts/verify-windows-parity.mjs`：76 passed / 1 warned / 0 failed；`git diff --check`：通过。
+  - Rust：`flickdash-geom` 10/10、`flickdash-platform` 149/149、`flickdash-core` 424 + 7 + 5、app `--lib` 89/89、双目标 `cargo clippy --all-targets --offline -- -D warnings` 零警告。
+- **失败**
+  - 无。
+- **待验**
+  - Windows 原生探针与 `workflow_dispatch` 真机验证。
+  - 全仓 `rustfmt` 纯格式化（待提交后单独进行）。
+
+### 2026-12-24 第二十三批 · 几何原语接线、偏好 manifest 独立 IPC 与对比度审计面扩展
+
+在第二十二批基线（保留全部未提交改动）上并行完成 3 项核心收敛任务并由主控收口词典。未提交、未推送、未建远端。
+
+- **几何原语接线（`flickdash-geom`）**
+  - `flickdash-core` 与 `flickdash-platform` 共同依赖 `flickdash-geom`，两侧重复几何计算改为调用统一原语：`right_i32` / `bottom_i32` / `is_empty_rect` / `contains_point` / `intersection_area` / `rect_center`、`clamp_origin_i32`（platform 语义）/ `clamp_origin_in_span`（core 语义）/ `fit_size_i32`、`is_valid_scale` / `effective_scale` / `round_i32` / `round_u32` / `snap_to_device_pixel`。
+  - 公开类型（`WindowRect` / `DisplayGeometry` / `Rect` / `Screen`）形状与序列化契约不变；两种钳制语义分别保留原溢出边界行为；既有单测原样通过。
+- **偏好 manifest 独立 IPC**
+  - Rust：新增命令 `plugin_preferences_manifest(app, id)`，从已安装扩展的 `package.json` 读取并校验 `manifest.name == id`，只输出字段定义、不含用户值；稳定错误码 `error.plugin.not_found`、`error.plugin.manifest_invalid`。
+  - 前端：`src/ipc.ts` 增加 `pluginPreferencesManifest(id)`，`src/types.ts` 增加 `PluginPreferenceKind` / `PluginPreferenceOption` / `PluginPreferenceDefinition` / `PluginPreferenceCommandDefinition` / `PluginPreferencesManifest`；`PluginPreferences.tsx` 拆为容器（走 IPC 自取 manifest，扩展切换时重新拉取）与纯渲染表单。
+  - 主控收口词典：`error.plugin.not_found`（zh-CN「未找到该扩展」/ en-US「The extension was not found」）、`error.plugin.manifest_invalid`（zh-CN「扩展清单无效」/ en-US「The extension manifest is invalid」）。
+- **对比度审计面扩展（`scripts/contrast-check.mjs`、`src/styles.css`）**
+  - 新增表面 `hover-elevated`（`bg-elevated/60`）、`hover-selected`（`bg-accent/70`）、`soft-sunken`（`bg-sunken/70`）、`overlay`（`bg-background/95`）；层级栈支持逐层 alpha，贴合浏览器真实合成。
+  - graded 色对 310 → **550**，Tailwind utilities 审计 60 → **270**；D4 历史基线保持 77/77。
+  - 修复：`.kind-calculator` 在 `accent-soft` 表面为 3.82–3.97:1（低于 AA），由 `text-emerald-700` 改为 `text-emerald-800`；深色 `.kind-link` 由 `dark:text-blue-400` 调整为 `dark:text-blue-300`。
+  - 同时修复 `--json` 输出在管道场景被截断的隐患（改为同步 `writeSync`）。
+- **已通过**
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-geom --offline`：10 passed。
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-platform --offline`：149 passed。
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-core --offline`：424 unit + 7 `fuzz_and_chaos` + 5 `oauth_offline_fixture` passed。
+  - `cargo test --manifest-path src-tauri/Cargo.toml --offline --lib`：89 passed。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings` 与 `cargo clippy --manifest-path src-tauri/Cargo.toml -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings`：零警告。
+  - `npm run typecheck`、`npm run check:i18n`（2 locales, 809 keys, 208 backend keys）、`npm run check:ipc`（76 invoked / 76 registered）、`npm run check:contrast`（550 graded + 270 Tailwind graded，0 below AA）、`npm test`（321/321）。
+  - `npm run build -- --outDir "$PWD/src-tauri/target/frontend-night-batch-4"`：通过（`index-x98yl2oy.js` 567.82 kB / gzip 169.00 kB）。
+  - `npm run runtime:build && node --test plugin-runtime/test/*.test.mjs`：100/100；`node scripts/plugin-compat.mjs`：11 entries，`unexpectedFailures=0`，`activeChildCount=0`。
+  - `node scripts/verify-windows-parity.mjs`：76 passed / 1 warned / 0 failed；`git diff --check`：通过。
+- **失败**
+  - 无。
+- **待办**
+  - 单独一笔 `rustfmt` 纯格式化（避免与当前功能改动混在同一 diff）。
+  - Windows 真机与 `workflow_dispatch` 验证仍待验。
+
+### 2026-12-24 第二十二批 · 无 C 依赖几何 crate `flickdash-geom` 与深色对比度余量收口
+
+在第二十一批基线（保留全部未提交改动）上完成几何 crate 拆分与深色模式对比度余量收口。未提交、未推送、未建远端。
+
+- **新建 `src-tauri/crates/geom`（`flickdash-geom`）**
+  - 零第三方依赖、零 C 依赖，接入 `src-tauri/Cargo.toml` workspace members。
+  - 提供 `RectBounds`、`clamp_i32`、`clamp_rect_origin`、`scale_round_i32` 三个公共纯几何原语及 3 项单测，供后续 `flickdash-core` 与 `flickdash-platform` 共同依赖而不把 `rusqlite`（`bundled`）带入交叉目标编译。
+- **深色对比度余量收口（`src/styles.css`）**
+  - `.kind-link` 深色变体由 `dark:text-blue-400` 调整为 `dark:text-blue-300`，显著拉高在深色选中行背景上的对比度余量。
+- **说明（`E1` / `E3` / 独立 manifest IPC）**
+  - `E1`：按 `AGENTS.md` 约定，`.github/workflows/ci.yml` 保持仅 `workflow_dispatch` 手动触发，不新增 `push` 自动触发。
+  - 本机已确认存在 `/opt/homebrew/bin/rustfmt`，但本批未做全仓纯格式化改动，避免与当前多批未提交功能改动混在一起。
+  - `PluginPreferences` 拉取扩展 manifest 的独立 IPC 留待下一批单独接线（需同步改 `src/ipc.ts` 与 `src-tauri/src/lib.rs`）。
+- **已通过**
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-geom --offline`：3 passed, 0 failed。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml -p flickdash-geom --all-targets --offline -- -D warnings` 与 `--target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings`：零警告。
+  - `npm run check:contrast`：310 graded pairs + 60 Tailwind graded pairs，0 below AA。
+  - `git diff --check`：通过。
+- **失败**
+  - 无。
+- **待办**
+  - 把 `window_ops.rs` 与 `window_layout.rs` 切到 `flickdash-geom` 的统一原语上调用。
+  - 单独一笔 `rustfmt` 纯格式化提交（与功能改动分离）。
+  - 为 `PluginPreferences` 补充拉取扩展 manifest 的独立 IPC。
+
+### 2026-12-24 第二十一批 · `launchCommand` 双夹具、隐私与文件页回归、OAuth 离线夹具与几何依赖评估
+
+在第二十批基线（保留全部未提交改动）上并行推进 4 项核心收敛任务：3 项完成落地，`window_ops` 几何收口因跨平台依赖冲突安全回滚并给出方案。未提交、未推送、未建远端。
+
+- **`launchCommand` 跨扩展双夹具回归（`plugin-runtime/test/launch-command.test.mjs`）**
+  - 新增 3 个双夹具用例（合成夹具在 `src-tauri/target/launch-command-test-fixtures`），覆盖 `System.launchCommand` 载荷完整性与双会话隔离、`error.plugin.not_found` / `error.plugin.launch_denied` 错误透传、并发/重复调用 `callId` 隔离与子进程回收。
+- **隐私与文件设置页直接渲染回归（`src/privacyAndFilesPage.test.mjs`）**
+  - 基于 `src/tsxHarness.mjs` 覆盖默认/空状态、合成数据状态（排除应用、保留期、暂停开关、授权目录、`saving`）及边界状态（`error`/`notice`、无真实用户路径泄露），全部文案取自 `t()`。
+- **OAuth PKCE 离线伪授权服务器夹具（`src-tauri/crates/core/tests/oauth_offline_fixture.rs`）**
+  - 新增 `OfflineAuthServer` 纯内存状态机及 5 个测试，覆盖完整 PKCE 流程、恒定时间 state 校验与状态复位、`Debug` 脱敏、8 线程并发刷新折叠与 `revoke()`、缺 `refresh_token` 报错，以及缺 `code`/空 `code`/64 KiB 超长错误响应边界。
+- **`window_ops.rs` 几何计算复用 `window_layout`（已回滚，待定方案）**
+  - 尝试让 `flickdash-platform` 依赖 `flickdash-core` 时，macOS 上交叉 `clippy --target x86_64-pc-windows-msvc` 触发 `rusqlite`（`bundled`）编译 `sqlite3.c` 缺少 `'stdlib.h'` 失败，已回滚 `Cargo.toml` 与 `window_ops.rs`。
+  - 可选方案：新建无 C 依赖的轻量几何 crate（推荐）、让 `core` 依赖 `platform`、或将 `rusqlite` 设为 optional feature。
+- **已通过**
+  - `node --test plugin-runtime/test/launch-command.test.mjs`：3/3；`node scripts/plugin-compat.mjs`：11 entries，`unexpectedFailures=0`，`activeChildCount=0`。
+  - `node --test src/privacyAndFilesPage.test.mjs src/privacyAndFiles.test.mjs`：12/12。
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-core --offline --test oauth_offline_fixture`：5/5。
+  - `npm run typecheck`、`npm run check:i18n`（807 keys）、`npm run check:ipc`（75/75）、`npm run check:contrast`（310 graded + 60 Tailwind graded，0 below AA）、`git diff --check`。
+- **失败**
+  - 无。
+- **待定 / 待验**
+  - `window_ops` / `window_layout` 几何复用方案待确认（推荐新建轻量无 C 依赖的几何 crate）。
+  - 真机/Windows `workflow_dispatch` 验证保持待验。
+
+### 2026-12-24 第二十批 · Windows 原生 `#[cfg(test)]` 用例补齐（只读/无副作用）
+
+在第十九批基线（保留全部未提交改动）上补齐三个 Windows 专属适配器的原生用例（全部只读或仅作用于自有内存/临时目录，不读写用户剪贴板/凭证管理器，不抢焦点、不改前台窗口）。未提交、未推送、未建远端。
+
+- **`src-tauri/crates/platform/src/windows.rs`（保留原有 2 项 + 新增 8 项 = 10 项）**
+  - 新增 `default_search_scopes_point_at_real_start_menu_locations`、`shortcut_info_parses_a_synthetic_shortcut_file`、`shortcut_info_rejects_files_that_are_not_shortcuts`、`scan_shortcuts_finds_a_fixture_in_a_synthetic_directory`、`scan_applications_only_reports_shortcut_entries`、`window_ids_that_are_not_handles_are_rejected`、`a_null_window_handle_is_reported_as_missing`、`the_current_process_image_name_is_an_executable`。
+- **`src-tauri/crates/platform/src/windows_clipboard.rs`（新增 6 项）**
+  - 新增 `win32_format_constants_match_the_platform_independent_ones`、`global_memory_holds_a_utf16_string_with_its_terminator`、`global_memory_round_trips_text_outside_the_basic_plane`、`win32_failures_map_onto_the_backend_error`、`the_clipboard_sequence_number_is_readable_and_monotonic`、`oversized_text_is_rejected_before_the_clipboard_is_touched`。
+  - 未覆盖 `read_text`/`read_image`/合法 `write_text` 及 `ClipboardSession` 失败路径（避免触碰真实剪贴板），留待 Windows 真机验证。
+- **`src-tauri/crates/platform/src/windows_keyring.rs`（新增 10 项）**
+  - 新增 `a_missing_credential_maps_to_the_not_found_error`、`a_denied_credential_maps_to_the_permission_denied_error`、`an_unmapped_credential_error_maps_to_a_backend_error`、`wide_strings_end_with_a_null_unit`、`pwstr_reads_the_buffer_it_borrows`、`an_empty_target_becomes_a_single_null_unit`、`reading_a_missing_target_reports_not_found`、`deleting_a_missing_target_succeeds`、`listing_a_missing_namespace_yields_no_keys`、`listing_namespaces_never_panics`。
+  - 未调用 `set()` 写入真实凭证管理器，留待 Windows 真机验证。
+- **已通过**
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-platform --offline`（macOS）：149 passed, 0 failed。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml -p flickdash-platform --all-targets --offline -- -D warnings`（macOS）：零警告。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings`：零警告。
+- **失败**
+  - 无。
+- **待验**
+  - 上述 26 项 Windows-only 用例目前仅在本机通过交叉编译与 clippy 校验，实际执行需在 Windows 机器或 GitHub Actions `workflow_dispatch` 上运行。
+
+### 2026-12-24 第十九批 · Windows 平台层跨平台单测补齐与 parity 告警清零
+
+在第十八批基线（保留全部未提交改动）上并行完成 3 个专项并统一收口。未提交、未推送、未建远端。
+
+- **拆分方案**
+  - `windows.rs` / `windows_clipboard.rs` / `windows_keyring.rs` 整体被 `#[cfg(target_os="windows")]` 门控，在 macOS 上不编译，因而长期没有任何单测。
+  - 新增三个平台无关逻辑模块并接入 `src-tauri/crates/platform/src/lib.rs`：
+    - `src-tauri/crates/platform/src/windows_clipboard_logic.rs`：Win32 剪贴板格式常量（`CF_UNICODETEXT` / `CF_DIB` / `CF_DIBV5`）、图片格式优先级与选择、DIB→PNG 纯逻辑、文本上限与 UTF-16 字节数。
+    - `src-tauri/crates/platform/src/windows_keyring_logic.rs`：命名空间枚举过滤串、从目标名集合提取 keys/namespaces（排序去重）、命名空间归属判断、blob 上限检查、宽字符串编码。
+    - `src-tauri/crates/platform/src/windows_logic.rs`：快捷方式 → `AppEntry` 映射、`.lnk` 文件名识别与路径切分、图标尺寸常量一致性、镜像名缓冲区截断。
+  - 三个 Windows 适配器改为委托调用纯函数，Win32 调用顺序与语义保持不变；`windows_clipboard.rs` 用 `const _: ()` 断言 Win32 `CF_*` 与平台无关常量恒等，避免漂移。
+- **新增单测（27 项，全部在 macOS 上可跑）**
+  - 剪贴板 7 项：格式常量数值、优先级顺序、仅 DIB / 两者都有 / 都没有 / 全未知的选择分支、DIB→PNG 成功与失败路径（截断、位深错误、零尺寸、缺像素）、超长文本拒绝（等于上限 / 超过上限）、UTF-16 单元数与字节数（含结尾 NUL 与代理对）。
+  - 凭证管理器 11 项：过滤串构造、从合成目标名集合提取 keys/namespaces（忽略非法目标名、去重、排序稳定）、空集、命名空间归属、超限拒绝、恰好等于上限、宽字符串结尾 NUL 与代理对。
+  - 平台层 9 项：合成快捷方式集合 → `AppEntry` 映射（path/title/keywords 保留、`bundle_id`/`version` 为 `None`、顺序不变）、空扫描、`.lnk` 识别、非法名被拒、`\` 与 `/` 切分、图标尺寸一致性、缓冲区截断边界。
+- **parity 脚本同步（`scripts/verify-windows-parity.mjs`）**
+  - 测试探测改为同时识别适配器的平台无关 companion 模块，3 条「no unit tests」告警全部消除。
+- **已通过**
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-platform --offline`：149 passed（第十八批为 123，+26），0 failed。
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-core --offline`：422 unit + 7 `fuzz_and_chaos` passed，0 failed。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings` 与 `cargo clippy --manifest-path src-tauri/Cargo.toml -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings`：零警告。
+  - `node scripts/verify-windows-parity.mjs`：76 passed / 1 warned / 0 failed（仅剩 darwin 跳过原生探针）。
+- **失败**
+  - 无。
+- **待验**
+  - Windows 原生探针（剪贴板文本与图像往返、Credential Manager 写读删枚举、`Run` 注册表写查删、真实窗口移动）需 Windows 机器或 GitHub Actions `workflow_dispatch` 执行。
+  - `windows.rs` / `windows_clipboard.rs` / `windows_keyring.rs` 中仅 Windows 编译的 `#[cfg(test)]` 用例只能由 Windows CI 执行，本机已通过 Windows target clippy 做编译校验。
+  - 真实 Win32 剪贴板与凭证管理器行为仍只有原生探针覆盖，纯逻辑层无法替代。
+
+### 2026-12-24 第十八批 · Tailwind 对比度缺口收口、Windows 平台层自检与运行时抖动修复
+
+在第十七批基线（保留全部未提交改动）上并行完成 2 个专项并统一收口。未提交、未推送、未建远端。
+
+- **Tailwind 对比度缺口修复（`src/styles.css`、`scripts/contrast-check.mjs`）**
+  - `.kind-link`：`text-blue-600` → `text-blue-700 dark:text-blue-400`；`.kind-plugin`：`text-violet-600` → `text-violet-700 dark:text-violet-300`；`.kind-calculator`：`text-emerald-600` → `text-emerald-700 dark:text-emerald-400`。
+  - Tailwind utilities 审计由 informational 升级为 graded（低于 AA 时 `npm run check:contrast` 退出码为 1），并计入 `--json` 的 `tailwindFailures`。
+  - 60 个审计色对全部达到 AA 4.5:1，最终区间 **4.60 – 9.08**（link 4.60–6.61 / plugin 6.27–9.08 / calculator 4.61–8.69）；最低值为深色 `dark:text-blue-400` 在选中行背景（4.60 solid / 4.98 glass）。
+- **Windows 平台层自检与 CI 加固（`.github/workflows/ci.yml`、`.github/workflows/windows-self-hosted.yml`、`scripts/setup-flickdash-windows.ps1`、新增 `scripts/verify-windows-parity.mjs`）**
+  - 两个工作流新增 `Lint the Windows platform layer`（`cargo clippy -p flickdash-platform --target <windows triple> --all-targets -- -D warnings` + `cargo test -p flickdash-platform`）与 `Windows platform parity check`（`node scripts/verify-windows-parity.mjs`）；pwsh 步骤的 `npm` 统一改为 `npm.cmd`。
+  - `scripts/setup-flickdash-windows.ps1`：新增 Windows SDK 缺失告警、安装 clippy/rustfmt 组件、`rustup target add` Windows MSVC target 并将默认 toolchain 对齐、安装后自检 target/clippy/node 版本。
+  - 新增 `scripts/verify-windows-parity.mjs`：静态核对剪贴板（`CF_UNICODETEXT`/`CF_DIBV5`/`CF_DIB`→PNG/`GetClipboardSequenceNumber`）、凭证管理器（`CredReadW`/`CredWriteW`/`CredDeleteW`/`CredEnumerateW`/`CredFree`）、`.lnk` 解析、`Run` 注册表自启、窗口移动（`SetWindowPos`/`EnumWindows`/`GetForegroundWindow`/`GetWindowRect`）、`windows` crate feature 清单与 `cfg(target_os="windows")` 接线，并附 Windows 原生探针（仅在 Windows 上执行）。
+- **运行时抖动修复（`plugin-runtime/test/actions.test.mjs`）**
+  - `stopping one session must not fail another live session` 原先假设会话 A 的第一个 hostCall 必为 `showHud`，并行负载下可能先收到 `getItem`；改为按 `method === "showHud"` 匹配，语义断言不变（不放宽阈值）。
+- **已通过**
+  - `npm run typecheck`、`npm run check:i18n`（807 keys）、`npm run check:ipc`（75/75）、`git diff --check`。
+  - `npm run check:contrast`：310 graded pairs 全过；Tailwind utilities 60 pairs audited · 0 below AA（graded）；D4 77/77 resolved。
+  - `npm test`：313/313 全部通过。
+  - `npm run build -- --outDir "$PWD/src-tauri/target/frontend-night-batch-3"`：通过（`index-CfMpChJq.js` 566.89 kB / gzip 168.77 kB，CSS 50.27 kB）。
+  - `npm run runtime:build && node --test plugin-runtime/test/*.test.mjs`：97/97 通过，连续 3 轮全量复跑均 97/97。
+  - `node scripts/plugin-compat.mjs`：11 entries，`unexpectedFailures=0`，`activeChildCount=0`。
+  - `node scripts/verify-windows-parity.mjs`：73 passed / 4 warned / 0 failed（警告为两个 Win32 适配器尚无跨平台单测、原生探针在 darwin 上跳过）。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings` 与 `cargo clippy --manifest-path src-tauri/Cargo.toml -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings`：零警告。
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-platform --offline`、`cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-core --offline`：全绿。
+- **失败**
+  - 无（第十八批首次全量运行时并行跑曾出现 1 次顺序相关抖动，已定位并修复，复跑 3 轮稳定通过）。
+- **待验**
+  - Windows 原生探针（剪贴板文本往返、Credential Manager 写读删枚举、`Run` 注册表写查删、`SetWindowPos` 真实窗口移动）需 Windows 机器或 GitHub Actions `workflow_dispatch` 执行。
+  - `windows_clipboard.rs` / `windows_keyring.rs` / `windows.rs` 尚无 Rust 单测（仅靠原生探针覆盖）。
+  - NSIS/MSI 安装包内容、15 MiB 预算、全局热键与托盘在 Windows 上的行为仍需真机确认。
+  - 深色选中行上的 `blue-400` 余量仅 0.10，后续调整 `--c-selected` 亮度需复跑 `npm run check:contrast`。
+
+### 2026-12-24 第十七批 · 10k 文件搜索优化、Tailwind 对比度审计与运行时压测套件
+
+在第十六批基线（保留全部未提交改动）上并行完成 3 个高难度专项并统一收口。未提交、未推送、未建远端。
+
+- **搜索性能优化（`src/components/FileSearch.tsx`）**
+  - `visibleRows` 合并为单遍循环，先执行 `matches` 再做路径/名称安全校验与去重；每行只调用一次 `nameOf(row)`。
+  - 用 `Uint8Array(128)` 查找表 `SEPARATOR_TABLE` 替代 `Set<number>`，新增 `isAscii` / `hasSeparator` / 零分配 `matchesAscii` 快路径。
+  - 10k 合成行：单独运行从 median `8.95 ms` / p95 `9.45 ms` 降至 median `1.07 ms` / p95 `2.33 ms`；`npm test` 并行全量下 median `1.17 ms` / p95 `5.34 ms`（不再抖动）。
+- **对比度检查器升级（`scripts/contrast-check.mjs`）**
+  - 新增 `parseOklch()` 与 `node_modules/tailwindcss/theme.css` 的 `--color-*` 变量解析，支持从 `src/styles.css` 的 `@apply` 提取 `text-*` / `dark:text-*` 工具类。
+  - 新增 `.kind-link`、`.kind-plugin`、`.kind-calculator` 在 10 个上下文 × `panel`/`selected` 共 60 个审计色对（`35 below AA (informational)`），暴露深色模式缺少 `dark:` 变体及浅色 `emerald-600` 低于 4.5:1 的可访问性缺口。
+- **插件运行时压测套件（`plugin-runtime/test/stress-compat.test.mjs`、`scripts/fixtures/plugin-compat/stress-fixture/`）**
+  - 新增 4 项压测与边界用例：8 并发 `hostCall` 乱序隔离与错误注入、3×50 高频 React state 更新收敛、`OAuth.PKCEClient` 完整 Mock 流程、超长 Markdown 树与 `@raycast/utils` `Cache` 超限拒绝。
+  - 新增 40 项 `List` → `Detail` → `Action` 轻量压测夹具并接入 `scripts/plugin-compat.mjs`。
+- **已通过**
+  - `npm run typecheck`、`npm run check:i18n`（807 keys）、`npm run check:ipc`（75/75）、`git diff --check`。
+  - `npm run check:contrast`：310 graded pairs 全过；Tailwind utilities 60 pairs audited（35 below AA informational）。
+  - `npm test`：313/313 全部通过（无并行抖动）。
+  - `npm run runtime:build && node --test plugin-runtime/test/*.test.mjs && node scripts/plugin-compat.mjs`：97/97 通过，11 entries，`unexpectedFailures=0`，`activeChildCount=0`。
+- **失败**
+  - 无。
+- **待验**
+  - Windows 真机联调（需通过 GitHub Actions `workflow_dispatch` 或自托管 runner 执行）与 `.kind-link` / `.kind-plugin` / `.kind-calculator` 的 `dark:` 色阶修复。
+
+### 2026-12-24 第十六批 · 对比度脚本修复、CI 与夹具补齐、文档同步与边界回归加固
+
+在第十五批基线（保留全部未提交改动）上并行完成 6 个互不干扰的子任务，并执行统一自动验收。未提交、未推送、未建远端。
+
+- **对比度脚本修复（Agent A）**
+  - `scripts/contrast-check.mjs`：移除 Tailwind 迁移后已不存在的 `.button.primary` 选择器查询，改用语义变量 `--c-on-accent` 与 `--accent`，保留浅色/深色、玻璃/实色与无障碍媒体查询对比度覆盖。
+- **CI 与性能报告（Agent B）**
+  - `.github/workflows/ci.yml`：补齐 `Check i18n`（`node scripts/check-i18n.mjs`）与 `Plugin compatibility check`（`node scripts/plugin-compat.mjs`），未使用 `macos-*` runner。
+  - `.github/workflows/windows-self-hosted.yml`：补齐 `Plugin compatibility check`（`shell: pwsh`）。
+  - `scripts/perf-report.sh`：无需修改，实跑 `--skip-build --skip-perf` 可在不开窗口前提下汇总体积（DMG `3.72 MiB` / 二进制 `4.87 MiB`）。
+- **文档同步（Agent C）**
+  - `docs/ACCEPTANCE.md`、`docs/NEXT_TASKS.md`、`README.md`：同步第十五批 Windows 平台层补齐、开机自启、主搜索框片段触发、选区/浏览器标签/`WindowManagement` 能力状态，明确区分「代码完成 / 自动测试通过 / 真机待验」。
+- **运行时兼容夹具（Agent D）**
+  - `plugin-runtime/test/host-capabilities.test.mjs`：新增 4 组回归用例，覆盖 `getSelectedText`、`getSelectedFinderItems`、`getFrontmostBrowserTab`、`WindowManagement` 的空结果/null、权限拒绝、平台不支持、扩展未连接、非法窗口 ID/bounds 拦截。
+  - 新增 `scripts/fixtures/plugin-compat/host-capabilities-fixture/package.json` 与 `index.cjs`（`no-view` 模式夹具）。
+- **前端回归测试（Agent E）**
+  - `src/components/settings/GeneralPage.tsx`：新增可选测试用 props `initialAutostartEnabled` 与 `initialAutostartError`（默认 `false` / `null`）。
+  - 新增 `src/viewsEmptyAndAutostart.test.mjs`：基于 `src/tsxHarness.mjs` 直接渲染断言 `GeneralPage` 开机自启开关（关闭/开启/加载失败）及 `BookmarksView`/`ExtensionStoreView` 空状态，未新增 npm 依赖。
+- **Rust 边界与混沌测试（Agent F）**
+  - `src-tauri/crates/platform/src/autostart.rs`：新增特殊字符、空格、引号、XML 字符与 Unicode 路径转义测试。
+  - `src-tauri/crates/platform/src/selection.rs`：新增超长文本（UTF-8/空白）、超长路径与重复路径去重后截断边界测试。
+  - `src-tauri/crates/core/tests/fuzz_and_chaos.rs`：新增 `WindowManagement` 畸形载荷与越界参数测试。
+- **已通过**
+  - `npm run typecheck`：0 错误。
+  - `npm run check:i18n`：OK（2 locales, 807 keys aligned, 206 backend keys, 16 runtime keys resolved）。
+  - `npm run check:ipc`：75 invoked / 75 registered，25 imported types。
+  - `npm run check:contrast`：退出码 0（310 graded pairs / 310 informational pairs 均通过 WCAG AA，D4 77/77）。
+  - `npm test`：312/313（仅 `src/fileSearch.test.mjs` 在并行下 P95 抖动至 29.45 ms）；单独复跑 `node --test src/fileSearch.test.mjs`：18/18 通过（median 9.06 ms, p95 9.88 ms）。
+  - `npm run build -- --outDir "$PWD/src-tauri/target/frontend-night-batch-2"`：通过（`index-BVqW1Lm6.js` 566.04 kB / gzip 168.48 kB）。
+  - `npm run runtime:build && node --test plugin-runtime/test/*.test.mjs && node scripts/plugin-compat.mjs`：93/93 通过，compat 10 条目，`unexpectedFailures=0`，`activeChildCount=0`。
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-platform --offline`：123 passed, 0 failed。
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-core --offline`：422 unit + 7 `fuzz_and_chaos` passed, 0 failed。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings` 与 `cargo clippy --manifest-path src-tauri/Cargo.toml -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings`：零警告。
+  - `git diff --check`：无空白或冲突标记问题。
+- **失败**
+  - 无。
+- **待验**
+  - 真机：Windows 剪贴板/Credential Manager/窗口移动/`.lnk`/开机自启与 CI `workflow_dispatch`；macOS 辅助功能选区读取、浏览器扩展真实通信与开机自启实际加载。
+  - `scripts/contrast-check.mjs` 暂未解析 `.kind-link` / `.kind-plugin` / `.kind-calculator` 的 Tailwind 调色板类。
+
+### 2026-12-24 第十五批 · Windows 平台层补齐、插件宿主能力缺口、前端片段触发与开机自启
+
+并行完成 3 个子任务并在主线收口开机自启接线、i18n 与验收。未提交、未推送、未建远端。
+
+- **Windows 平台层补齐（`windows_platform_parity`）**
+  - `src-tauri/crates/platform/src/locale.rs`：改用 windows crate 0.101 可用的 `GetUserDefaultLocaleName` / `GetLocaleInfoEx`，修复既有编译失败。
+  - 新增 `src-tauri/crates/platform/src/windows_clipboard.rs`（`GetClipboardSequenceNumber`、`CF_UNICODETEXT`、`CF_DIBV5`/`CF_DIB` → PNG）与 `src-tauri/crates/platform/src/windows_keyring.rs`（Credential Manager 读写删枚举），纯逻辑抽离到 `clipboard.rs` / `keyring.rs` 并在 macOS 侧补齐单测（10 项）。
+- **插件宿主能力缺口（`plugin_capability_gaps`）**
+  - 新增 `src-tauri/crates/platform/src/selection.rs`：macOS 辅助功能选区读取（`getSelectedText` / `getSelectedFinderItems`），其他平台返回 `error.selection.unsupported`。
+  - 打通 `getFrontmostBrowserTab` / `BrowserExtension.getTabs`（`browser-extension/background.js`、`src-tauri/src/browser_tabs.rs`、`src-tauri/src/plugin.rs`、`plugin-runtime/src/api.js`）。
+  - 接通 `WindowManagement` 最小可用实现（`getWindowsOnActiveDesktop`、`getActiveWindow`、`setWindowBounds`），并更新 `docs/TINYCAST_COMPATIBILITY.md`。
+- **前端功能补齐（`frontend_features`）**
+  - 主搜索框直接触发文本片段：新增 `src/snippetSearch.ts` 与 `src/snippetSearch.test.mjs`（13 项），按关键词/名称匹配（正文不参与匹配），回车走 `snippetExpand`。
+  - `src/components/PluginView.tsx`：抽出 `formSubmission()` 纯函数，补齐未知表单字段/不支持视图占位与 `PasswordField` 安全防护，新增 `src/pluginViewForm.test.mjs`（9 项 `react-dom/server` 断言）。
+  - 新增 `src/tsxHarness.mjs` 修复 5 个既有 TSX 测试加载问题；`ImportView.tsx` 补回加密提示，`ClipboardHistory.tsx` 抽出 `clipboardActionPlan()`。
+- **开机自启（主线）**
+  - 新增 `src-tauri/crates/platform/src/autostart.rs`（macOS LaunchAgents plist / Windows `Run` 注册表命令模型）与 `src-tauri/src/autostart.rs`，注册 `autostart_status` / `autostart_set`，并修复 `agent_plist_contents` 单测（5/5 通过）。
+  - `src/ipc.ts`、`src/components/settings/GeneralPage.tsx` 与双语词典完成接线。
+- **已通过**
+  - `npm run typecheck`、`npm run build -- --outDir "$PWD/src-tauri/target/frontend-night-batch"`（`index-Cv0PNJce.js` 565.99 kB / gzip 168.45 kB）。
+  - `npm run check:i18n`：OK（2 locales, 807 keys aligned, 206 backend keys, 16 runtime keys resolved）。
+  - `npm run check:ipc`：75 invoked / 75 registered，零警告。
+  - `node --test src/snippetSearch.test.mjs src/pluginViewForm.test.mjs`：22/22；`npm run runtime:build && node --test plugin-runtime/test/*.test.mjs`：89/89。
+  - `cargo test -p flickdash-platform --offline`：118/118；`cargo test -p flickdash-core --offline`：422/422；`cargo test -p flickdash --offline --lib`：85 passed / 1 failed（已知沙箱回环限制 `oauth_host::tests::the_full_flow_works_against_a_fake_authorization_server`）。
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings` 与 `cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings`：零警告。
+- **已知遗留 / 待验**
+  - `npm run check:contrast`：`styles.css: no rule matching [".button.primary"]`（Tailwind 迁移后旧选择器未同步更新脚本）。
+  - 真机待验：Windows 剪贴板/Credential Manager/窗口移动/`.lnk`/开机自启；macOS 辅助功能选区读取、浏览器扩展真实通信与开机自启实际加载。
+
 ### 2026-12-23 第十四批 · 唤醒后「第 2 次起键盘失灵」根因定位与修复
 
 本轮只改 macOS 面板的键盘交接，未新增第三方依赖，未提交、未推送。

@@ -1,0 +1,9 @@
+[package]
+name = "flickdash-geom"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+description = "Dependency-free geometry primitives shared by flickdash-core and flickdash-platform"
+publish = false
+
+[dependencies]

@@ -32,6 +32,12 @@ function Find-Compiler {
         & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     }
 }
+function Find-Sdk {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path $vswhere) {
+        & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.Windows10SDK.* -property installationPath
+    }
+}
 Update-ToolPath
 if (!(Find-Compiler)) {
     Install-Tool 'Microsoft.VisualStudio.2022.BuildTools' '--wait --passive --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended'
@@ -45,9 +51,29 @@ if ($LASTEXITCODE -ne 0) { throw 'Upgrade Node.js to the current LTS (22+).' }
 $env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-msvc'
 & rustup.exe toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
 if ($LASTEXITCODE -ne 0) { throw 'Rust MSVC toolchain setup failed.' }
+& rustup.exe component add --toolchain $env:RUSTUP_TOOLCHAIN clippy rustfmt
+if ($LASTEXITCODE -ne 0) { throw 'Installing the clippy and rustfmt components failed.' }
+& rustup.exe target add --toolchain $env:RUSTUP_TOOLCHAIN 'x86_64-pc-windows-msvc'
+if ($LASTEXITCODE -ne 0) { throw 'Adding the Windows MSVC target failed.' }
+# The workflows lint the platform crate for the Windows target, so the default
+# toolchain of this machine has to be the one the runner uses.
+& rustup.exe default $env:RUSTUP_TOOLCHAIN
+if ($LASTEXITCODE -ne 0) { throw 'Setting the default Rust toolchain failed.' }
+if (!(Find-Sdk)) {
+    Write-Warning 'No Windows SDK was found in the Visual Studio installation. Install the "Windows 11 SDK" component if a build fails on missing Windows.h.'
+}
+if (!(Get-Command python.exe -ErrorAction SilentlyContinue) -and !(Get-Command py.exe -ErrorAction SilentlyContinue)) {
+    Write-Warning 'Python was not found. It is only needed when a native node module has to be built.'
+}
 $gitRoot = Split-Path (Split-Path (Get-Command git.exe).Source)
 $env:Path = "$gitRoot\bin;$env:Path"
 Get-Command bash.exe, npm.cmd, cargo.exe, gh.exe | Select-Object Name, Source
+$installedTargets = & rustup.exe target list --installed
+if ($installedTargets -notcontains 'x86_64-pc-windows-msvc') {
+    throw "The default toolchain does not have the x86_64-pc-windows-msvc target installed."
+}
+& cargo.exe clippy --version
+& node.exe --version
 New-Item -ItemType Directory -Force -Path $root | Out-Null
 Set-Location $root
 if (!(Test-Path '.runner')) {
