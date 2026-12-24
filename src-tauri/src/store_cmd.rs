@@ -170,3 +170,43 @@ pub async fn store_install_remote(
 pub fn store_uninstall_extension(app: AppHandle, id: String) -> Result<(), String> {
     crate::plugin::refresh_plugin(&app, &id, None)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_suffix_handles_common_extensions_and_queries() {
+        assert_eq!(
+            archive_suffix("https://github.com/org/repo/releases/download/v1/ext.tar.gz?foo=bar"),
+            ".tar.gz"
+        );
+        assert_eq!(archive_suffix("https://github.com/ext.tgz"), ".tar.gz");
+        assert_eq!(archive_suffix("https://github.com/ext.tar"), ".tar");
+        assert_eq!(archive_suffix("https://github.com/ext.zip?raw=1"), ".zip");
+        assert_eq!(archive_suffix("https://github.com/ext.bin"), ".zip");
+    }
+
+    #[test]
+    fn download_archive_rejects_disallowed_urls_before_connecting() {
+        assert!(download_archive("http://github.com/ext.zip").is_err());
+        assert!(download_archive("https://evil.example.com/ext.zip").is_err());
+    }
+
+    #[test]
+    fn write_staging_archive_writes_expected_bytes_under_plugin_staging() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base = std::env::temp_dir().join(format!("flickdash-store-cmd-test-{stamp}"));
+        let path = write_staging_archive(&base, "https://github.com/demo.tar.gz", b"payload")
+            .expect("staging write should succeed");
+        assert!(path.starts_with(base.join("plugin-staging")));
+        assert!(path.to_string_lossy().ends_with(".tar.gz"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"payload");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(base.join("plugin-staging"));
+        let _ = std::fs::remove_dir(base);
+    }
+}
