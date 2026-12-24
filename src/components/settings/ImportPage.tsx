@@ -1,15 +1,22 @@
 import { useCallback, useRef, useState } from "react";
-import { Braces, Check, Eye, EyeOff, Info, Link2, Type } from "lucide-react";
+import { Braces, Check, Download, Eye, EyeOff, Link2, Type } from "lucide-react";
 import { errorMessage, useI18n } from "../../i18n/i18n";
 import {
   raycastImportCommit,
   raycastImportPickFile,
   raycastImportPreview,
 } from "../../ipc";
-import { Button } from "../ui/button";
-import { Card } from "../ui/card";
 import { Input } from "../ui/input";
 import type { ImportCategory, ImportReport } from "../ImportView";
+import {
+  SettingsButton,
+  SettingsCard,
+  SettingsFootnote,
+  SettingsGroupTitle,
+  SettingsHeroCard,
+  SettingsIconTile,
+  SettingsRowC,
+} from "./Controls";
 import { loadLastImport, saveLastImport, type LastImportRecord } from "./importHistory";
 
 const DEFAULT_CATEGORIES: ImportCategory[] = ["snippets", "quicklinks", "aliases"];
@@ -139,42 +146,48 @@ export function ImportPage({ onImported, notify }: Props) {
   ];
 
   return (
-    <div className="space-y-4">
+    <>
+      <SettingsHeroCard
+        icon={
+          <SettingsIconTile color="sc-c-indigo" size="lg">
+            <Download size={24} aria-hidden="true" />
+          </SettingsIconTile>
+        }
+        title={t("settings.import.rowTitle")}
+        description={t("settings.import.rowSubtitle")}
+        trailing={
+          <SettingsButton onClick={() => void chooseFile()}>
+            {t("settings.import.pickButton")}
+          </SettingsButton>
+        }
+      />
+
       {lastImport && !report ? (
-        <Card className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-[12px]">
-          <span className="font-medium text-foreground">
-            {t("settings.import.lastImportHeading")}
-          </span>
-          <span className="text-muted-foreground">
-            {t("settings.import.lastImportSummary", {
+        <SettingsCard>
+          <SettingsRowC
+            label={t("settings.import.lastImportHeading")}
+            sub={t("settings.import.lastImportSummary", {
               file: lastImport.sourceFile,
               created: lastImport.created,
               updated: lastImport.updated,
               skipped: lastImport.skipped,
             })}
-          </span>
-        </Card>
+          />
+        </SettingsCard>
       ) : null}
 
-      <Card className="divide-y divide-border overflow-hidden">
-        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-          <div className="min-w-0">
-            <div className="text-[13px] font-medium text-foreground">
-              {t("settings.import.rowTitle")}
-            </div>
-            <div className="truncate text-[12px] text-muted-foreground">
-              {filePath ? fileNameOf(filePath) : t("settings.import.rowSubtitle")}
-            </div>
-          </div>
-          <Button type="button" variant="secondary" size="sm" onClick={() => void chooseFile()}>
+      <SettingsGroupTitle>{t("settings.import.rowTitle")}</SettingsGroupTitle>
+      <SettingsCard>
+        <SettingsRowC
+          label={t("settings.import.rowTitle")}
+          sub={filePath ? fileNameOf(filePath) : t("settings.import.rowSubtitle")}
+        >
+          <SettingsButton onClick={() => void chooseFile()}>
             {t("settings.import.pickButton")}
-          </Button>
-        </div>
+          </SettingsButton>
+        </SettingsRowC>
 
-        <div className="flex items-center justify-between gap-4 px-4 py-3">
-          <span className="shrink-0 text-[13px] font-medium text-foreground">
-            {t("import.passphraseLabel")}
-          </span>
+        <SettingsRowC label={t("import.passphraseLabel")}>
           <div className="flex items-center gap-1.5">
             <Input
               type={showPassphrase ? "text" : "password"}
@@ -194,11 +207,9 @@ export function ImportPage({ onImported, notify }: Props) {
                 }
               }}
             />
-            <Button
+            <button
               type="button"
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 text-muted-foreground"
+              className="sc-icon-btn ghost"
               aria-label={
                 showPassphrase
                   ? t("settings.import.hidePassphrase")
@@ -207,9 +218,9 @@ export function ImportPage({ onImported, notify }: Props) {
               onClick={() => setShowPassphrase((v) => !v)}
             >
               {showPassphrase ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </Button>
+            </button>
           </div>
-        </div>
+        </SettingsRowC>
 
         <div className="space-y-3 px-4 py-3.5">
           <div className="grid grid-cols-2 gap-x-6 gap-y-2.5">
@@ -242,15 +253,10 @@ export function ImportPage({ onImported, notify }: Props) {
           <button
             type="button"
             onClick={() => setSelected(allSelected ? [] : DEFAULT_CATEGORIES)}
-            className="text-[12px] font-medium text-primary hover:underline"
+            className="text-[12px] font-medium text-[var(--c-accent)] hover:underline"
           >
             {allSelected ? t("settings.import.deselectAll") : t("settings.import.selectAll")}
           </button>
-        </div>
-
-        <div className="flex items-center gap-2 px-4 py-2.5 text-[12px] text-muted-foreground">
-          <Info className="h-3.5 w-3.5 shrink-0" />
-          <span>{t("settings.import.conflictNote")}</span>
         </div>
 
         {error ? (
@@ -266,7 +272,7 @@ export function ImportPage({ onImported, notify }: Props) {
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-sunken">
               <div
-                className="h-full rounded-full bg-primary transition-all duration-300"
+                className="h-full rounded-full bg-[var(--sc-accent)] transition-all duration-300"
                 style={{ width: `${progress}%` }}
               />
             </div>
@@ -304,21 +310,16 @@ export function ImportPage({ onImported, notify }: Props) {
           </div>
         ) : null}
 
-        <div className="flex items-center justify-between px-4 py-3">
-          <span className="text-[13px] font-medium text-foreground">
-            {t("onboarding.action.importNow")}
-          </span>
-          <Button
-            type="button"
-            variant="default"
-            size="sm"
+        <SettingsRowC label={t("onboarding.action.importNow")}>
+          <SettingsButton
             disabled={!filePath || selected.length === 0 || step === "importing"}
             onClick={submitPassphrase}
           >
             {t("onboarding.action.importNow")}
-          </Button>
-        </div>
-      </Card>
-    </div>
+          </SettingsButton>
+        </SettingsRowC>
+      </SettingsCard>
+      <SettingsFootnote>{t("settings.import.conflictNote")}</SettingsFootnote>
+    </>
   );
 }

@@ -53,8 +53,12 @@ pub fn scan_applications() -> Vec<AppEntry> {
     shortcuts_to_app_entries(scan_shortcuts(&LocalFileSystem, &scopes))
 }
 
-pub fn scan_applications_with_options(_include_system_settings: bool) -> Vec<AppEntry> {
-    scan_applications()
+pub fn scan_applications_with_options(include_system_settings: bool) -> Vec<AppEntry> {
+    let mut entries = scan_applications();
+    if include_system_settings {
+        entries.extend(crate::windows_system_settings_entries());
+    }
+    entries
 }
 
 /// Reads a shortcut file if `path` names one, otherwise nothing to read.

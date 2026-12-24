@@ -1,8 +1,59 @@
 # 开发进度
 
-最后更新于 2026-12-25 第三十一批（设置页 C 遗留问题修复）之后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
+最后更新于 2026-12-25 第三十四批（ClipboardHistory 并轨根级 ActionPanel 与 ImportPage 视觉对齐）之后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
 
 ## 迭代记录
+
+### 2026-12-25 第三十四批 · ClipboardHistory 并轨根级 ActionPanel 与 ImportPage 视觉对齐
+
+**目标**：完成 `ClipboardHistory` `⌘K` 面板与根级 `ActionPanel` 并轨，并将 `ImportPage` 统一到设置页 C 卡片/控件视觉。
+
+- **已完成**
+  - **`ClipboardHistory` 并轨根级 `ActionPanel`**：`src/components/ClipboardHistory.tsx` 新增 `externalActions` / `onActionStateChange`（独立调用与单测默认保持兼容）；`src/App.tsx` 将 `mode === "clipboard"` 纳入根级 `isActionShortcut`、`Footer.onOpenActions` 与单一根级 `<ActionPanel>`，消除重复面板实例。
+  - **`ImportPage` 视觉对齐设置页 C**：`src/components/settings/ImportPage.tsx` 改用 `SettingsHeroCard`、`SettingsGroupTitle`、`SettingsCard`、`SettingsRowC`、`SettingsButton`、`SettingsIconTile`、`SettingsFootnote`，进度条与链接强调色统一走 `--sc-accent` / `--c-accent`。
+- **说明与边界**
+  - 仓库 `docs/design/mockups/` 目前**无**设计稿 D 文件（仅有 `b` / `c` / `directions` / `preview`），因此 `ImportPage` 与 `ExtensionStoreView` 均以设计稿 C 的控件与卡片规范为准对齐。
+  - `PluginView.tsx` 内部 `⌘K` 面板依赖强绑定的 `sessionId` / `treeGeneration` 状态机（`reducePanel`）及大量单测，本轮保留其独立状态机以免回归；后续若需统一渲染壳，可在不改动 `reducePanel` 守卫的前提下抽离展示层。
+- **已通过（自动化）**
+  - `npm run typecheck`、`npm run check:i18n`（`2 locales, 1056 keys aligned, 217 backend keys, 16 runtime keys resolved`）、`npm run check:ipc`（`85 invoked, 85 registered, 26 imported types`）、`npm run check:contrast`（`0 below AA`）、`npm run build`（`301ms`）、`npm test`（`318/318`）。
+- **待验（真机）**
+  - macOS（Ghostty Dev 模式）：剪贴板历史 `⌘K` 与底栏「操作 ⌘K」按钮是否正常弹出根级面板并执行动作；导入页卡片、口令显隐、进度条与脚注样式。
+  - Windows：全部表现待验。
+
+### 2026-12-25 第三十三批 · Windows 系统设置面板、弹窗/筛选器/商店页与扩展详情增强
+
+**目标**：在不依赖真机的前提下继续推进 Windows 系统设置面板支持、`ConfirmDialog`/`FilterDropdown`/`ExtensionStoreView` 视觉与 i18n 收口及扩展详情元数据。
+
+- **已修复 / 已完成**
+  - **Windows 系统设置面板**：`src-tauri/crates/platform/src/lib.rs` 新增 `windows_system_settings_entries()`（16 个常用 `ms-settings:` URI 与中英文关键词）及跨平台单元测试；`src-tauri/crates/platform/src/windows.rs` 在 `scan_applications_with_options(true)` 时追加这些条目。
+  - **筛选下拉（`⌘P` / `Ctrl P`）**：`src/components/FilterDropdown.tsx` 支持 `platform` 属性（Windows 显示 `Ctrl P`、macOS 显示 `⌘P`）并升级下拉容器圆角/阴影；`src/App.tsx` 与 `src/components/SettingsView.tsx` 已传入 `platform`。
+  - **确认弹窗视觉**：`src/components/ConfirmDialog.tsx` 升级为居中圆角卡片（`14px` 圆角、毛玻璃阴影），危险操作显示红色警示图标徽标。
+  - **扩展详情元数据**：`src/components/settings/ExtensionDetailPage.tsx` 在存在商店数据时展示作者信息。
+  - **商店页收口**：`src/components/ExtensionStoreView.tsx` 将 `"All Categories"` 迁入词典（`store.allCategories`，同步 `zh-CN`/`en-US`），并统一独立商店页的输入/按钮/筛选卡片样式。
+- **未完成（本轮暂缓）**
+  - `ClipboardHistory.tsx` 与 `PluginView.tsx` 内部 `⌘K` 面板并轨到根级 `ActionPanel`（涉及 `PluginView` 树绑定动作状态与相关单测，建议单独一轮重构）。
+  - `ImportPage.tsx` 与 `ExtensionStoreView.tsx` 的设计稿 D 完整重构。
+- **已通过（自动化）**
+  - `npm run typecheck`、`npm run check:i18n`（`2 locales, 1056 keys aligned, 217 backend keys, 16 runtime keys resolved`）、`npm run check:ipc`（`85 invoked, 85 registered, 26 imported types`）、`npm run check:contrast`（`0 below AA`）、`npm run build`（`239ms`）、`npm test`（`318/318`）。
+  - `cargo test --manifest-path src-tauri/Cargo.toml --workspace --offline`：`flickdash` 93、`flickdash-core` 425+7+5、`flickdash-geom` 10、`flickdash-platform` 152（含新增 `windows_system_settings_entries_use_unique_ms_settings_uris`）。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`：0 warnings（移至末尾后复跑通过）。
+- **待验（真机）**
+  - Windows：`ms-settings:` 条目检索与打开、窗口装饰、透明标题栏、`Ctrl`/`Alt` 键帽、`Ctrl P` 筛选下拉。
+  - macOS（Ghostty Dev 模式）：第三十一、三十二批及本批确认弹窗/筛选下拉/商店页视觉与报错文案。
+
+### 2026-12-25 第三十二批 · 商店页错误展示与硬编码文案收口
+
+**目标**：在不依赖真机操作的范围内继续收口错误展示与 i18n 一致性。
+
+- **已修复**
+  - `src/components/ExtensionStoreView.tsx`：将 4 处直接渲染的 `String(err)` 替换为 `errorMessage(err)`（未知异常仅记 `console.error`，UI 显示 `error.unknown`）。
+  - `src/components/ExtensionStoreView.tsx`：将底栏硬编码 `"Store"` 与 `"Show Details ↵"` 迁入词典（`store.aria` 与新增 `store.showDetails`），同步 `src/locales/zh-CN.json` 与 `src/locales/en-US.json`。
+  - 核查 `src/` 其他业务代码（排除测试），无其他直接渲染 `String(err)` 的 UI 路径；`OnboardingView.tsx:86` 与 `ImportPage.tsx:103` 仅用于错误码匹配判断。
+- **已通过（自动化）**
+  - `npm run typecheck`、`npm run check:i18n`（`2 locales, 1055 keys aligned, 217 backend keys, 16 runtime keys resolved`）、`npm run check:ipc`（`85 invoked, 85 registered, 26 imported types`）、`npm run check:contrast`（`0 below AA`）、`npm run build`（`272ms`）、`npm test`（`318/318`）。
+- **待验（真机）**
+  - macOS Ghostty Dev 模式：扩展商店拉取/搜索/卸载报错时的提示文案、底栏按钮双语切换；其余第三十一批真机项同下。
+  - Windows：全部表现待验。
 
 ### 2026-12-25 第三十一批 · 设置页 C 遗留问题修复（P0/P1/P2）
 

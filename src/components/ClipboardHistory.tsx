@@ -152,6 +152,10 @@ export interface ClipboardHistoryProps {
   onTypeFilterChange?: (filter: ClipboardTypeFilter) => void;
   /** Optional callback to clear all entries, including pinned ones. */
   onClearAll?: () => void;
+  /** When true, the caller owns the ⌘K panel and renders it at root. */
+  externalActions?: boolean;
+  /** Reports the current action panel title and items to the root host. */
+  onActionStateChange?: (title: string | undefined, actions: ActionItem[]) => void;
 }
 
 /** Entries can arrive without text (an image placeholder in core). */
@@ -442,6 +446,8 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
     onClearUnpinned,
     typeFilter,
     onClearAll,
+    externalActions = false,
+    onActionStateChange,
   } = props;
   const [localFilter] = useState<ClipboardTypeFilter>("all");
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -453,7 +459,7 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
   const running = busy === true;
 
   useEffect(() => {
-    if (memoryOnly !== true) return;
+    if (memoryOnly !== true || externalActions) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return;
       if (!(event.metaKey || event.ctrlKey)) return;
@@ -466,7 +472,7 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [memoryOnly]);
+  }, [externalActions, memoryOnly]);
 
   if (memoryOnly !== true) {
     return (
@@ -558,6 +564,17 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
       else if (action.id === "clear-all") onClearAll?.();
     },
   }));
+
+  const panelTitle = activeRow
+    ? activeRow.preview === ""
+      ? placeholderLabel(activeRow.clip)
+      : activeRow.preview
+    : undefined;
+
+  useEffect(() => {
+    if (!externalActions || !onActionStateChange) return;
+    onActionStateChange(panelTitle, panelActions);
+  });
 
   return (
     <section className="clip-history" aria-busy={running}>
@@ -703,18 +720,14 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
           ) : null}
         </div>
       )}
-      <ActionPanel
-        open={actionsOpen}
-        title={
-          activeRow
-            ? activeRow.preview === ""
-              ? placeholderLabel(activeRow.clip)
-              : activeRow.preview
-            : undefined
-        }
-        actions={panelActions}
-        onClose={() => setActionsOpen(false)}
-      />
+      {!externalActions ? (
+        <ActionPanel
+          open={actionsOpen}
+          title={panelTitle}
+          actions={panelActions}
+          onClose={() => setActionsOpen(false)}
+        />
+      ) : null}
     </section>
   );
 }

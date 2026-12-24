@@ -111,6 +111,42 @@ pub fn scan_applications_with_options(include_system_settings: bool) -> Vec<AppE
     imp::scan_applications_with_options(include_system_settings)
 }
 
+/// Built-in Windows Settings pages launched via `ms-settings:` URIs when the
+/// user enables "Include System Settings panes".
+///
+/// Kept in the crate root so unit tests cover it on every platform.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn windows_system_settings_entries() -> Vec<AppEntry> {
+    const PANES: &[(&str, &str, &[&str])] = &[
+        ("ms-settings:display", "Display Settings", &["显示", "屏幕", "分辨率", "display", "screen"]),
+        ("ms-settings:sound", "Sound Settings", &["声音", "音频", "音量", "sound", "audio"]),
+        ("ms-settings:bluetooth", "Bluetooth & Devices", &["蓝牙", "设备", "bluetooth", "devices"]),
+        ("ms-settings:network", "Network & Internet", &["网络", "wifi", "internet", "network"]),
+        ("ms-settings:personalization", "Personalization", &["个性化", "壁纸", "主题", "theme", "wallpaper"]),
+        ("ms-settings:appsfeatures", "Installed Apps", &["应用", "卸载", "apps", "installed"]),
+        ("ms-settings:privacy", "Privacy & Security", &["隐私", "安全", "privacy", "security"]),
+        ("ms-settings:windowsupdate", "Windows Update", &["更新", "update", "windows update"]),
+        ("ms-settings:dateandtime", "Date & Time", &["时间", "日期", "时区", "date", "time"]),
+        ("ms-settings:regionlanguage", "Language & Region", &["语言", "区域", "language", "region"]),
+        ("ms-settings:powersleep", "Power & Sleep", &["电源", "睡眠", "power", "sleep"]),
+        ("ms-settings:batterysaver", "Battery Saver", &["电池", "省电", "battery"]),
+        ("ms-settings:storagesense", "Storage", &["存储", "磁盘", "storage", "disk"]),
+        ("ms-settings:defaultapps", "Default Apps", &["默认应用", "default apps"]),
+        ("ms-settings:easeofaccess", "Accessibility", &["辅助功能", "无障碍", "accessibility"]),
+        ("ms-settings:accounts", "Accounts", &["账户", "账号", "accounts"]),
+    ];
+    PANES
+        .iter()
+        .map(|(uri, title, keywords)| AppEntry {
+            path: (*uri).to_string(),
+            bundle_id: Some((*uri).to_string()),
+            title: (*title).to_string(),
+            version: None,
+            keywords: keywords.iter().map(|kw| (*kw).to_string()).collect(),
+        })
+        .collect()
+}
+
 pub fn launch_application(path: &str) -> Result<(), PlatformError> {
     imp::launch_application(path)
 }
@@ -154,4 +190,22 @@ pub fn application_icon(path: &str) -> Option<Vec<u8>> {
 pub fn keep_alive_when_idle() {
     #[cfg(target_os = "macos")]
     macos::disable_sudden_termination();
+}
+
+#[cfg(test)]
+mod windows_settings_tests {
+    use super::windows_system_settings_entries;
+    use std::collections::HashSet;
+
+    #[test]
+    fn windows_system_settings_entries_use_unique_ms_settings_uris() {
+        let entries = windows_system_settings_entries();
+        assert!(!entries.is_empty());
+        let mut seen = HashSet::new();
+        for entry in &entries {
+            assert!(entry.path.starts_with("ms-settings:"), "unexpected path: {}", entry.path);
+            assert!(!entry.title.is_empty());
+            assert!(seen.insert(entry.path.clone()), "duplicate uri: {}", entry.path);
+        }
+    }
 }

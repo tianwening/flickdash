@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { BookmarksView } from "./components/BookmarksView";
 import { ExtensionStoreView } from "./components/ExtensionStoreView";
@@ -48,6 +48,16 @@ export default function App() {
   const [clipTypeFilter, setClipTypeFilter] = useState<ClipboardTypeFilter>("all");
   const [clipFilterOpen, setClipFilterOpen] = useState(false);
   const [rootActionsOpen, setRootActionsOpen] = useState(false);
+  const clipboardActionStateRef = useRef<{ title: string | undefined; actions: ActionItem[] }>({
+    title: undefined,
+    actions: [],
+  });
+  const handleClipboardActionState = useCallback(
+    (title: string | undefined, actions: ActionItem[]) => {
+      clipboardActionStateRef.current = { title, actions };
+    },
+    [],
+  );
   const clipFilterOptions = useMemo<FilterOption<ClipboardTypeFilter>[]>(
     () =>
       (["all", "text", "link", "email", "code", "color", "image"] as ClipboardTypeFilter[]).map(
@@ -139,7 +149,6 @@ export default function App() {
         return;
       }
       if (
-        mode !== "clipboard" &&
         mode !== "plugin" &&
         mode !== "settings" &&
         isActionShortcut(event)
@@ -300,6 +309,7 @@ export default function App() {
                   options={clipFilterOptions}
                   disabled={launcher.subviewBusy}
                   ariaLabel={t("clipboard.filterAria")}
+                  platform={platformLabel}
                   onToggle={() => setClipFilterOpen((prev) => !prev)}
                   onClose={() => setClipFilterOpen(false)}
                   onChange={(next) => {
@@ -346,6 +356,8 @@ export default function App() {
                 onTogglePin={launcher.pinClip}
                 onRemove={launcher.removeClip}
                 onClearUnpinned={launcher.clearUnpinnedClips}
+                externalActions
+                onActionStateChange={handleClipboardActionState}
               />
             ) : mode === "files" ? (
               <FileSearch
@@ -451,7 +463,7 @@ export default function App() {
             status={status}
             modifier={platformModifier(platformLabel)}
             onOpenActions={
-              mode !== "clipboard" && mode !== "plugin"
+              mode !== "plugin"
                 ? () => setRootActionsOpen((prev) => !prev)
                 : undefined
             }
@@ -463,13 +475,14 @@ export default function App() {
       <ToastStack toasts={toasts} />
       <ActionPanel
         open={
-          mode !== "clipboard" &&
           mode !== "plugin" &&
           mode !== "settings" &&
           rootActionsOpen
         }
         title={
-          mode === "files"
+          mode === "clipboard"
+            ? clipboardActionStateRef.current.title
+            : mode === "files"
             ? selectedFile?.name
             : mode === "snippets"
               ? selectedSnippet?.name || selectedSnippet?.keyword
@@ -479,7 +492,11 @@ export default function App() {
               ? translateText(selectedRootResult.title)
               : undefined
         }
-        actions={sortedPanelActions}
+        actions={
+          mode === "clipboard"
+            ? clipboardActionStateRef.current.actions
+            : sortedPanelActions
+        }
         onClose={() => setRootActionsOpen(false)}
       />
     </div>

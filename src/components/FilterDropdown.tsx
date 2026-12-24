@@ -14,19 +14,31 @@ export interface FilterDropdownProps<T extends string = string> {
   options: FilterOption<T>[];
   disabled?: boolean;
   ariaLabel?: string;
+  platform?: string;
   onToggle: () => void;
   onClose: () => void;
   onChange: (value: T) => void;
 }
 
 export function FilterDropdown<T extends string = string>(props: FilterDropdownProps<T>) {
-  const { open, value, options, disabled, ariaLabel, onToggle, onClose, onChange } = props;
+  const {
+    open,
+    value,
+    options,
+    disabled,
+    ariaLabel,
+    platform,
+    onToggle,
+    onClose,
+    onChange,
+  } = props;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
 
   const currentOption = options.find((option) => option.value === value) ?? options[0];
+  const shortcutLabel = platform === "windows" ? "Ctrl P" : "⌘P";
 
   useEffect(() => {
     if (open) {
@@ -110,12 +122,17 @@ export function FilterDropdown<T extends string = string>(props: FilterDropdownP
       >
         <ListFilter size={13} className="shrink-0 opacity-75" aria-hidden="true" />
         <span className="truncate">{currentOption?.label ?? ""}</span>
-        <span className="rounded border border-border bg-sunken px-1 text-[10px] text-faint-foreground" aria-hidden="true">⌘P</span>
+        <span
+          className="rounded border border-border bg-sunken px-1 font-mono text-[10px] text-faint-foreground"
+          aria-hidden="true"
+        >
+          {shortcutLabel}
+        </span>
         <ChevronDown size={13} className="shrink-0 opacity-75" aria-hidden="true" />
       </button>
       {open ? (
         <ul
-          className="absolute right-0 top-full z-40 mt-1.5 min-w-[168px] rounded-control border border-border bg-background/95 p-1 shadow-lg backdrop-blur-md"
+          className="absolute right-0 top-full z-40 mt-1.5 min-w-[176px] rounded-[10px] border border-border-strong bg-background/95 p-1 shadow-xl backdrop-blur-md"
           role="listbox"
           aria-label={ariaLabel ?? t("filterDropdown.aria")}
         >

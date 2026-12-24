@@ -56,7 +56,7 @@ export function ExtensionStoreView({
         setConfig(cfg);
         setRegistryUrl(cfg.defaultRegistryUrl);
       })
-      .catch((err) => setError(String(err)));
+      .catch((err) => setError(errorMessage(err)));
   }, []);
 
   const fetchRemote = useCallback(
@@ -77,7 +77,7 @@ export function ExtensionStoreView({
         setRegistryJson(text);
         notify?.(t("store.toast.fetched"), "info");
       } catch (err) {
-        setError(t("store.error.fetchFailed", { error: String(err) }));
+        setError(t("store.error.fetchFailed", { error: errorMessage(err) }));
       } finally {
         setBusy(false);
       }
@@ -111,7 +111,7 @@ export function ExtensionStoreView({
       setSelectedIndex(0);
     } catch (err) {
       setItems([]);
-      setError(String(err));
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -146,7 +146,7 @@ export function ExtensionStoreView({
         onChanged?.();
         await refresh();
       } catch (err) {
-        setError(String(err));
+        setError(errorMessage(err));
       } finally {
         setBusy(false);
       }
@@ -242,24 +242,31 @@ export function ExtensionStoreView({
         >
           {CATEGORIES.map((cat) => (
             <option key={cat || "all"} value={cat}>
-              {cat || "All Categories"}
+              {cat || t("store.allCategories")}
             </option>
           ))}
         </select>
       </header>
 
       {!embedded && (
-        <div className="flex items-center gap-2 py-1.5">
+        <div className="flex items-center gap-2 rounded-[10px] border border-border bg-elevated/60 p-2">
           <input
+            className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-[12px] text-foreground outline-none focus:border-primary/50"
             aria-label={t("store.indexUrlAria")}
             value={registryUrl}
             onChange={(event) => setRegistryUrl(event.target.value)}
             placeholder="https://raw.githubusercontent.com/tianwening/flickdash-extensions/main/registry.json"
           />
-          <button type="button" onClick={() => void fetchRemote(registryUrl)} disabled={busy}>
+          <button
+            type="button"
+            className="sc-btn shrink-0"
+            onClick={() => void fetchRemote(registryUrl)}
+            disabled={busy}
+          >
             {t("store.fetchRemote")}
           </button>
           <select
+            className="rounded-md border border-border bg-background px-2 py-1.5 text-[12px] text-foreground outline-none"
             aria-label={t("store.platformAria")}
             value={platform}
             onChange={(event) => setPlatform(event.target.value)}
@@ -278,8 +285,9 @@ export function ExtensionStoreView({
       )}
 
       {!embedded && (
-        <div className="flex items-center gap-2 py-1.5">
+        <div className="flex items-center gap-2 rounded-[10px] border border-border bg-elevated/60 p-2">
           <textarea
+            className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground outline-none focus:border-primary/50"
             aria-label={t("store.indexJsonAria")}
             rows={2}
             value={registryJson}
@@ -344,7 +352,7 @@ export function ExtensionStoreView({
       </div>
 
       <footer className="store-footer">
-        <span className="store-footer-brand">Store</span>
+        <span className="store-footer-brand">{t("store.aria")}</span>
         <div className="store-footer-actions">
           {selectedItem && (
             <button
@@ -356,7 +364,7 @@ export function ExtensionStoreView({
                 ? t("plugins.uninstall")
                 : selectedItem.status === "update_available"
                   ? t("store.update")
-                  : "Show Details ↵"}
+                  : t("store.showDetails")}
             </button>
           )}
         </div>

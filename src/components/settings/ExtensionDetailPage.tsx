@@ -114,6 +114,7 @@ export function ExtensionDetailPage({
 
   const metaParts = [
     plugin.version ? `v${plugin.version}` : null,
+    availableUpdate?.extension.author ?? null,
     t("settings.page.extension.localBadge"),
   ]
     .filter(Boolean)

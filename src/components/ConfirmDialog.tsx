@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { AlertTriangle } from "lucide-react";
 
 import { useI18n } from "../i18n/i18n";
 import type { ConfirmRequest } from "../types";
@@ -33,19 +34,33 @@ export function ConfirmDialog({ request, onReply }: ConfirmDialogProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label={request.title}
     >
-      <div className="w-[min(360px,calc(100%-32px))] rounded-panel border border-border-strong bg-background p-4 shadow-xl">
-        <div className="text-[14px] font-semibold text-foreground">{request.title}</div>
-        {request.message ? (
-          <div className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
-            {request.message}
+      <div className="w-[min(380px,100%)] rounded-[14px] border border-border-strong bg-background/95 p-5 shadow-2xl backdrop-blur-md">
+        <div className="flex items-start gap-3">
+          {destructive ? (
+            <span
+              className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-destructive/15 text-destructive"
+              aria-hidden="true"
+            >
+              <AlertTriangle size={16} />
+            </span>
+          ) : null}
+          <div className="min-w-0 flex-1">
+            <div className="text-[14px] font-semibold tracking-tight text-foreground">
+              {request.title}
+            </div>
+            {request.message ? (
+              <div className="mt-1.5 text-[12.5px] leading-relaxed text-muted-foreground">
+                {request.message}
+              </div>
+            ) : null}
           </div>
-        ) : null}
-        <div className="mt-4 flex items-center justify-end gap-2">
+        </div>
+        <div className="mt-5 flex items-center justify-end gap-2">
           <Button
             type="button"
             variant="secondary"

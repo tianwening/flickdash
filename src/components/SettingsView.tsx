@@ -1443,6 +1443,7 @@ export default function SettingsView({
                 value={activeFilterValue}
                 options={activeFilterOptions}
                 ariaLabel={t("filterDropdown.aria")}
+                platform={platform}
                 onToggle={() => setFilterOpen((prev) => !prev)}
                 onClose={() => setFilterOpen(false)}
                 onChange={(next) => {
