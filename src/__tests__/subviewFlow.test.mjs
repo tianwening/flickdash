@@ -36,7 +36,8 @@ function loadComponent(path, names, i18nMock) {
   const baseRequire = createRequire(import.meta.url);
   new Function("require", "exports", outputText)(
     (id) => {
-      if (id === "../i18n") return i18nMock;
+      if (id === "../i18n/i18n") return i18nMock;
+      if (id === "../ipc") return {};
       if (id === "./ActionPanel") return { ActionPanel: () => null };
       if (id === "./FilterDropdown") return { FilterDropdown: () => null };
       return baseRequire(id);

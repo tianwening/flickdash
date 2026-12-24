@@ -23,7 +23,7 @@ const i18nMock = await import("../i18n/i18n.ts");
 i18nMock.setLocale("zh-CN");
 const baseRequire = createRequire(import.meta.url);
 new Function("require", "exports", outputText)(
-  (id) => (id === "../i18n" ? i18nMock : baseRequire(id)),
+  (id) => (id === "../i18n/i18n" ? i18nMock : baseRequire(id)),
   components,
 );
 

@@ -36,7 +36,7 @@ function loadTsx(relativePath, localMocks = {}) {
 const noop = () => {};
 const i18nMock = await import("../i18n/i18n.ts");
 i18nMock.setLocale("en-US");
-const { BookmarksView } = loadTsx("./components/BookmarksView.tsx", {
+const { BookmarksView } = loadTsx("../components/BookmarksView.tsx", {
   "../i18n/i18n": i18nMock,
 });
 

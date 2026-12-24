@@ -92,7 +92,7 @@ test("text that is a message key is translated, anything else is kept", () => {
 
 test("the registry is the single source of truth for the languages", async () => {
   const { SUPPORTED_LOCALES, MESSAGES_BY_LOCALE, BASE_LOCALE } = await import(
-    "./locales/index.ts"
+    "../locales/index.ts"
   );
 
   assert.ok(SUPPORTED_LOCALES.length >= 2);

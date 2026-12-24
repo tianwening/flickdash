@@ -42,6 +42,12 @@ function loadFile(file, mocks, cache) {
   const cached = cache.get(file);
   if (cached) return cached;
   const source = readFileSync(file, "utf8");
+  if (file.endsWith(".json")) {
+    const parsed = JSON.parse(source);
+    const wrapped = Object.assign({ default: parsed }, parsed);
+    cache.set(file, wrapped);
+    return wrapped;
+  }
   const { outputText } = ts.transpileModule(source, {
     fileName: file,
     compilerOptions: {
@@ -67,7 +73,8 @@ function loadFile(file, mocks, cache) {
     if (typeof id === "string" && id.endsWith(".css")) return {};
     return nodeRequire(id);
   };
-  new Function("require", "exports", "module", outputText)(
+  const runnable = outputText.replace(/\bimport\.meta\b/g, "({ env: {} })");
+  new Function("require", "exports", "module", runnable)(
     require_,
     exports,
     { exports },
