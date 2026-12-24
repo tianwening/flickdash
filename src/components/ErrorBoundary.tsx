@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
-import { t } from "../i18n";
+import { t } from "../i18n/i18n";
 import { Button } from "./ui/button";
 
 export type ErrorBoundaryScope = "root" | "view" | "settings";

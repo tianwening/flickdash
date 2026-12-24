@@ -13,8 +13,8 @@ import {
   Sparkles,
   Store,
 } from "lucide-react";
-import { faviconUrlFor, markFaviconFailed } from "../favicon";
-import { t, translateText } from "../i18n";
+import { faviconUrlFor, markFaviconFailed } from "../lib/favicon";
+import { t, translateText } from "../i18n/i18n";
 import { Highlighted } from "./Highlighted";
 import type { SearchResult } from "../types";
 
@@ -23,7 +23,7 @@ interface ResultRowProps {
   index: number;
   selected: boolean;
   icon?: string;
-  onSelect: (index: number) => void;
+  onPointerMove: (index: number, clientX: number, clientY: number) => void;
   onRun: (result: SearchResult) => void;
 }
 
@@ -58,7 +58,7 @@ export function ResultRow({
   index,
   selected,
   icon,
-  onSelect,
+  onPointerMove,
   onRun,
 }: ResultRowProps) {
   // The backend marks the positions of the title it sent. A built-in
@@ -70,36 +70,46 @@ export function ResultRow({
     <li
       className={
         selected
-          ? "flex cursor-pointer items-center gap-3 rounded-[10px] bg-accent px-3 py-2 transition-colors"
-          : "flex cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2 transition-colors hover:bg-elevated/60"
+          ? "flex min-h-[46px] cursor-pointer items-center gap-3 rounded-[9px] bg-accent px-2.5 py-[7px] shadow-[inset_0_0_0_1px_var(--border)] transition-colors"
+          : "flex min-h-[46px] cursor-pointer items-center gap-3 rounded-[9px] px-2.5 py-[7px] transition-colors hover:bg-elevated/60"
       }
+      role="option"
+      aria-selected={selected}
       data-index={index}
-      onMouseEnter={() => onSelect(index)}
+      onMouseMove={(event) => onPointerMove(index, event.clientX, event.clientY)}
       onClick={() => onRun(result)}
     >
       <ResultIcon result={result} icon={icon} />
       <div className="flex min-w-0 flex-1 items-baseline gap-2">
-        <span className="truncate text-[14px] font-medium text-foreground [&_mark]:rounded-sm [&_mark]:bg-primary/15 [&_mark]:px-0.5 [&_mark]:text-primary">
+        <span className="truncate text-[13.5px] font-medium tracking-[-0.005em] text-foreground [&_mark]:rounded-sm [&_mark]:bg-primary/15 [&_mark]:px-0.5 [&_mark]:text-primary">
           <Highlighted text={title} positions={positions} />
         </span>
-        {result.subtitle ? (
+        {result.subtitle && result.kind !== "link" ? (
           <span className="min-w-0 truncate text-[12px] text-faint-foreground">
             {translateText(result.subtitle)}
           </span>
         ) : null}
       </div>
-      <span className="shrink-0 text-[11px] text-faint-foreground">{kindLabel(result.kind)}</span>
+      {selected ? (
+        <kbd className="fd-kbd shrink-0" aria-hidden="true">
+          ↵
+        </kbd>
+      ) : (
+        <span className="shrink-0 rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium text-faint-foreground">
+          {kindLabel(result.kind)}
+        </span>
+      )}
     </li>
   );
 }
 
 const iconBox =
-  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-[13px] font-semibold";
+  "inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] text-[12px] font-semibold";
 
 function ResultIcon({ result, icon }: { result: SearchResult; icon?: string }) {
   const [failed, setFailed] = useState(false);
   if (icon) {
-    return <img className="h-7 w-7 shrink-0 rounded-[7px] object-contain" src={icon} alt="" />;
+    return <img className="h-[30px] w-[30px] shrink-0 rounded-[8px] object-contain" src={icon} alt="" />;
   }
   if (result.kind === "builtin") {
     return <BuiltinGlyph titleKey={result.title} />;
@@ -109,7 +119,7 @@ function ResultIcon({ result, icon }: { result: SearchResult; icon?: string }) {
     if (fav) {
       return (
         <img
-          className="h-7 w-7 shrink-0 rounded-[7px] object-contain"
+          className="h-[30px] w-[30px] shrink-0 rounded-[8px] object-contain"
           src={fav.url}
           alt=""
           loading="lazy"

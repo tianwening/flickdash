@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { errorMessage, useI18n } from "../i18n";
+import { errorMessage, useI18n } from "../i18n/i18n";
 import {
   storeGetConfig,
   storeInstallRemote,

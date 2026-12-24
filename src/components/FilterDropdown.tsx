@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ListFilter } from "lucide-react";
-import { t } from "../i18n";
+import { t } from "../i18n/i18n";
 
 export interface FilterOption<T extends string = string> {
   value: T;

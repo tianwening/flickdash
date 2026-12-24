@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useI18n } from "../../i18n";
+import { useI18n } from "../../i18n/i18n";
 import { fileRootsPick } from "../../ipc";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
@@ -11,7 +11,7 @@ import {
   addExcludedApp,
   clampRetention,
   type PrivacyPolicyConfig,
-} from "../../privacyPolicy";
+} from "../../settings/privacyPolicy";
 
 export interface PrivacyAndFilesPageProps {
   value: PrivacyPolicyConfig;

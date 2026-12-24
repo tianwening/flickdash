@@ -1,4 +1,4 @@
-import { t } from "../i18n";
+import { t } from "../i18n/i18n";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Switch } from "./ui/switch";
@@ -462,10 +462,39 @@ export function ImportView(props: ImportViewProps) {
   });
   const totals = reportTotals(report);
   const reportList = reportRows(report);
+  const hasSource = sourceLabel(sourceName) !== t("import.noFile");
+  const activeStep = report ? 3 : preview ? 2 : 1;
+  const steps = [
+    { id: 1, label: t("import.step.select") },
+    { id: 2, label: t("import.step.preview") },
+    { id: 3, label: t("import.step.result") },
+  ];
 
   return (
     <section className="space-y-3 rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm">
       <h2 className="text-[15px] font-semibold tracking-tight text-foreground">{t("import.heading")}</h2>
+
+      <ol className="flex items-center gap-2 text-[11px]" aria-label={t("import.stepsAria")}>
+        {steps.map((step) => {
+          const current = step.id === activeStep;
+          const done = step.id < activeStep;
+          return (
+            <li
+              key={step.id}
+              aria-current={current ? "step" : undefined}
+              className={
+                current
+                  ? "rounded-control border border-primary/40 bg-primary/10 px-2 py-0.5 font-medium text-primary"
+                  : done
+                    ? "rounded-control border border-border bg-sunken px-2 py-0.5 text-foreground"
+                    : "rounded-control border border-transparent px-2 py-0.5 text-faint-foreground"
+              }
+            >
+              {step.label}
+            </li>
+          );
+        })}
+      </ol>
 
       <div className="flex items-center gap-2">
         <span className="shrink-0 text-[13px] font-medium text-foreground">{t("import.exportFile")}</span>
@@ -478,7 +507,7 @@ export function ImportView(props: ImportViewProps) {
           variant="secondary"
           size="sm"
           onClick={() => onPreview()}
-          disabled={busy || sourceLabel(sourceName) === t("import.noFile")}
+          disabled={busy || !hasSource}
         >
           {busy ? t("import.parsing") : t("import.parsePreview")}
         </Button>
@@ -488,32 +517,59 @@ export function ImportView(props: ImportViewProps) {
         {t("import.guideHint")}
       </p>
 
+      {busy ? (
+        <div
+          className="rounded-control border border-primary/30 bg-primary/10 px-3 py-2 text-[12px] text-primary"
+          role="status"
+          aria-live="polite"
+        >
+          {preview ? t("import.progress.committing") : t("import.progress.parsing")}
+        </div>
+      ) : null}
+
       {error ? (
-        <div className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
-          {error}
+        <div className="space-y-1.5 rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
+          <div className="font-medium">{t("import.errorHeading")}</div>
+          <div>{error}</div>
+          {!busy && hasSource ? (
+            <div className="flex items-center gap-2 pt-0.5">
+              <span className="text-[11px] opacity-90">{t("import.errorRetryHint")}</span>
+              <Button type="button" variant="secondary" size="xs" onClick={() => onPreview()}>
+                {t("import.retryPreview")}
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
       {/* The password field is uncontrolled on purpose: the value is never a
           prop, never rendered back, and never logged. */}
-      <div className="flex items-center gap-2">
-        <span className="shrink-0 text-[13px] font-medium text-foreground">{t("import.passphraseLabel")}</span>
-        <Input
-          type="password"
-          name="raycast-import-passphrase"
-          autoComplete="off"
-          aria-label={t("import.passphraseAria")}
-          placeholder={t("import.passphrasePlaceholder")}
-          onChange={(event) => onPassphraseChange(event.target.value)}
-        />
-        <span className="shrink-0 text-[12px] text-muted-foreground">
-          {passphraseState === "entered"
-            ? t("import.passphraseEntered")
-            : passphraseState === "refused"
-              ? t("import.passphraseRefused")
-              : t("import.passphraseHint")}
-        </span>
-      </div>
+      {encrypted || passphraseState === "refused" ? (
+        <div className="flex items-center gap-2">
+          <span className="shrink-0 text-[13px] font-medium text-foreground">{t("import.passphraseLabel")}</span>
+          <Input
+            type="password"
+            name="raycast-import-passphrase"
+            autoComplete="off"
+            aria-label={t("import.passphraseAria")}
+            placeholder={t("import.passphrasePlaceholder")}
+            onChange={(event) => onPassphraseChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !busy && hasSource) {
+                event.preventDefault();
+                onPreview();
+              }
+            }}
+          />
+          <span className="shrink-0 text-[12px] text-muted-foreground">
+            {passphraseState === "entered"
+              ? t("import.passphraseEntered")
+              : passphraseState === "refused"
+                ? t("import.passphraseRefused")
+                : t("import.passphraseHint")}
+          </span>
+        </div>
+      ) : null}
 
       {preview ? (
         <>
@@ -646,12 +702,13 @@ export function ImportView(props: ImportViewProps) {
             <>
               {/* The archive is refused, so the user is told why: a refusal
                   without a reason looks like a broken page. */}
-              <p
-                className="text-[12px] text-destructive"
+              <div
+                className="space-y-1 rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
                 role="alert"
               >
-                {t("import.encryptedNotice")}
-              </p>
+                <div className="font-medium">{t("import.encryptedTitle")}</div>
+                <p>{t("import.encryptedNotice")}</p>
+              </div>
               <div className="flex items-center gap-2">
                 <Button type="button" variant="ghost" size="sm" onClick={() => onCancel()} disabled={busy}>
                   {t("common.cancel")}
@@ -692,7 +749,8 @@ export function ImportView(props: ImportViewProps) {
             <span className="shrink-0 text-[13px] font-medium text-foreground">{t("import.reportResultLabel")}</span>
             <span className="text-[11px] text-faint-foreground">
               {t("import.reportStats", { created: totals.created, updated: totals.updated, skipped: totals.skipped })}
-              {totals.failed}
+              {" · "}
+              {t("import.reportFailed", { count: totals.failed })}
             </span>
           </div>
           {!report.committed ? (

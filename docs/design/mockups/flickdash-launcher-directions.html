@@ -1,0 +1,1029 @@
+<div id="fd-designs" class="viz-carousel viz-dotted-background" aria-label="Flickdash 主面板设计方向">
+  <style>
+    #fd-designs {
+      --fd-radius: 14px;
+      --fd-accent: #ff6363;
+      color-scheme: light dark;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    #fd-designs [hidden] {
+      display: none !important;
+    }
+
+    #fd-designs * {
+      box-sizing: border-box;
+    }
+
+    #fd-designs .fd-variant {
+      min-height: 720px;
+    }
+
+    #fd-designs .fd-stage {
+      display: flex;
+      min-height: 720px;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 26px 14px 96px;
+    }
+
+    #fd-designs .fd-window {
+      --fd-bg: #f6f6f7;
+      --fd-elevated: #ffffff;
+      --fd-sunken: #eceef1;
+      --fd-row: #eceef2;
+      --fd-border: rgba(18, 22, 33, 0.1);
+      --fd-border-strong: rgba(18, 22, 33, 0.16);
+      --fd-text: #17181c;
+      --fd-dim: #5c6370;
+      --fd-faint: #858c98;
+      --fd-selected: #e9ebef;
+      --fd-shadow: 0 30px 80px rgba(20, 24, 36, 0.24), 0 0 0 0.5px rgba(20, 24, 36, 0.12);
+      position: relative;
+      width: 100%;
+      overflow: hidden;
+      border: 1px solid var(--fd-border);
+      border-radius: var(--fd-radius);
+      background: var(--fd-bg);
+      color: var(--fd-text);
+      box-shadow: var(--fd-shadow);
+      font-size: 13px;
+      line-height: 1.35;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #fd-designs .fd-window[data-theme="dark"] {
+      --fd-bg: #15161a;
+      --fd-elevated: #1c1e23;
+      --fd-sunken: #101114;
+      --fd-row: #26292f;
+      --fd-border: rgba(255, 255, 255, 0.075);
+      --fd-border-strong: rgba(255, 255, 255, 0.13);
+      --fd-text: #f1f2f4;
+      --fd-dim: #a4a9b3;
+      --fd-faint: #6f7580;
+      --fd-selected: #2a2d33;
+      --fd-shadow: 0 34px 90px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+      color-scheme: dark;
+    }
+
+    #fd-designs .fd-window[data-theme="light"] {
+      color-scheme: light;
+    }
+
+    #fd-designs button,
+    #fd-designs input {
+      font: inherit;
+    }
+
+    #fd-designs button {
+      color: inherit;
+    }
+
+    #fd-designs .fd-logo {
+      display: inline-flex;
+      width: 26px;
+      height: 26px;
+      flex: none;
+      align-items: center;
+      justify-content: center;
+      border-radius: 7px;
+      background: linear-gradient(145deg, #5b5cf0, #19a7e6);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22), 0 4px 12px rgba(70, 92, 240, 0.28);
+    }
+
+    #fd-designs .fd-logo svg {
+      width: 15px;
+      height: 15px;
+    }
+
+    #fd-designs .fd-search {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      border-bottom: 1px solid var(--fd-border);
+    }
+
+    #fd-designs .fd-search input {
+      min-width: 0;
+      flex: 1;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--fd-text);
+      font-size: 19px;
+      letter-spacing: -0.02em;
+    }
+
+    #fd-designs .fd-search input::placeholder {
+      color: var(--fd-faint);
+    }
+
+    #fd-designs .fd-kbd {
+      display: inline-flex;
+      min-width: 20px;
+      height: 20px;
+      align-items: center;
+      justify-content: center;
+      padding: 0 5px;
+      border: 1px solid var(--fd-border-strong);
+      border-radius: 5px;
+      background: var(--fd-elevated);
+      color: var(--fd-dim);
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1;
+      box-shadow: 0 1px 0 var(--fd-border);
+    }
+
+    #fd-designs .fd-icon {
+      display: inline-flex;
+      width: 30px;
+      height: 30px;
+      flex: none;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--fd-border);
+      border-radius: 8px;
+      background: var(--fd-elevated);
+      color: var(--fd-dim);
+    }
+
+    #fd-designs .fd-icon[data-tone="amber"] {
+      background: linear-gradient(145deg, #ffb340, #f97316);
+      color: #fff;
+      border-color: transparent;
+    }
+
+    #fd-designs .fd-icon[data-tone="blue"] {
+      background: linear-gradient(145deg, #5aa7ff, #3b6df2);
+      color: #fff;
+      border-color: transparent;
+    }
+
+    #fd-designs .fd-icon[data-tone="violet"] {
+      background: linear-gradient(145deg, #a78bfa, #6d5ce7);
+      color: #fff;
+      border-color: transparent;
+    }
+
+    #fd-designs .fd-icon[data-tone="green"] {
+      background: linear-gradient(145deg, #55d69c, #1f9d6b);
+      color: #fff;
+      border-color: transparent;
+    }
+
+    #fd-designs .fd-icon[data-tone="slate"] {
+      background: linear-gradient(145deg, #8b93a3, #555c69);
+      color: #fff;
+      border-color: transparent;
+    }
+
+    #fd-designs .fd-icon i {
+      width: 16px;
+      height: 16px;
+    }
+
+    #fd-designs .fd-row-copy {
+      min-width: 0;
+      flex: 1;
+    }
+
+    #fd-designs .fd-row-title {
+      overflow: hidden;
+      color: var(--fd-text);
+      font-size: 13.5px;
+      font-weight: 560;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #fd-designs .fd-row-subtitle {
+      overflow: hidden;
+      margin-top: 2px;
+      color: var(--fd-faint);
+      font-size: 11.5px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #fd-designs .fd-row-kind {
+      flex: none;
+      color: var(--fd-faint);
+      font-size: 11px;
+    }
+
+    #fd-designs .fd-section-label {
+      padding: 12px 12px 6px;
+      color: var(--fd-faint);
+      font-size: 10.5px;
+      font-weight: 650;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    #fd-designs .fd-empty {
+      padding: 54px 20px;
+      color: var(--fd-faint);
+      text-align: center;
+    }
+
+    #fd-designs .fd-footer {
+      display: flex;
+      min-height: 42px;
+      align-items: center;
+      gap: 16px;
+      padding: 0 14px;
+      border-top: 1px solid var(--fd-border);
+      background: var(--fd-elevated);
+      color: var(--fd-dim);
+      font-size: 11.5px;
+    }
+
+    #fd-designs .fd-footer-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    #fd-designs .fd-footer-spacer {
+      flex: 1;
+    }
+
+    #fd-designs .fd-ghost-button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 7px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--fd-dim);
+      cursor: pointer;
+    }
+
+    #fd-designs .fd-ghost-button:hover,
+    #fd-designs .fd-ghost-button:focus-visible {
+      background: var(--fd-row);
+      color: var(--fd-text);
+      outline: none;
+    }
+
+    #fd-designs .fd-classic {
+      max-width: 720px;
+    }
+
+    #fd-designs .fd-classic .fd-search {
+      height: 62px;
+      padding: 0 18px;
+    }
+
+    #fd-designs .fd-classic .fd-list {
+      min-height: 388px;
+      padding: 6px 8px 10px;
+    }
+
+    #fd-designs .fd-classic .fd-row {
+      display: flex;
+      min-height: 48px;
+      align-items: center;
+      gap: 12px;
+      padding: 7px 10px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+
+    #fd-designs .fd-classic .fd-row:hover {
+      background: color-mix(in srgb, var(--fd-row) 62%, transparent);
+    }
+
+    #fd-designs .fd-classic .fd-row.is-selected {
+      background: var(--fd-selected);
+      box-shadow: inset 0 0 0 1px var(--fd-border);
+    }
+
+    #fd-designs .fd-classic .fd-row.is-selected .fd-row-kind {
+      color: var(--fd-dim);
+    }
+
+    #fd-designs .fd-classic .fd-row-shortcut {
+      display: none;
+      align-items: center;
+      gap: 4px;
+    }
+
+    #fd-designs .fd-classic .fd-row.is-selected .fd-row-shortcut {
+      display: inline-flex;
+    }
+
+    #fd-designs .fd-classic .fd-row.is-selected .fd-row-kind {
+      display: none;
+    }
+
+    #fd-designs .fd-actions {
+      position: absolute;
+      right: 12px;
+      bottom: 52px;
+      z-index: 5;
+      width: min(300px, calc(100% - 24px));
+      overflow: hidden;
+      border: 1px solid var(--fd-border-strong);
+      border-radius: 12px;
+      background: var(--fd-elevated);
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.36);
+    }
+
+    #fd-designs .fd-actions-head {
+      padding: 11px 12px 8px;
+      border-bottom: 1px solid var(--fd-border);
+      color: var(--fd-faint);
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: 0.04em;
+    }
+
+    #fd-designs .fd-action-row {
+      display: flex;
+      min-height: 38px;
+      align-items: center;
+      gap: 10px;
+      padding: 0 12px;
+      color: var(--fd-dim);
+    }
+
+    #fd-designs .fd-action-row:first-of-type {
+      background: var(--fd-selected);
+      color: var(--fd-text);
+    }
+
+    #fd-designs .fd-action-row i {
+      width: 15px;
+      height: 15px;
+    }
+
+    #fd-designs .fd-action-row span:nth-child(2) {
+      flex: 1;
+    }
+
+    #fd-designs .fd-action-divider {
+      height: 1px;
+      margin: 5px 0;
+      background: var(--fd-border);
+    }
+
+    #fd-designs .fd-inspector {
+      max-width: 920px;
+    }
+
+    #fd-designs .fd-inspector .fd-search {
+      height: 62px;
+      padding: 0 18px;
+    }
+
+    #fd-designs .fd-inspector-grid {
+      display: grid;
+      min-height: 474px;
+      grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    }
+
+    #fd-designs .fd-inspector-list {
+      padding: 8px;
+      border-right: 1px solid var(--fd-border);
+      background: var(--fd-bg);
+    }
+
+    #fd-designs .fd-inspector .fd-row {
+      display: flex;
+      min-height: 54px;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+
+    #fd-designs .fd-inspector .fd-row:hover {
+      background: color-mix(in srgb, var(--fd-row) 62%, transparent);
+    }
+
+    #fd-designs .fd-inspector .fd-row.is-selected {
+      background: var(--fd-selected);
+      box-shadow: inset 0 0 0 1px var(--fd-border);
+    }
+
+    #fd-designs .fd-inspector .fd-row .fd-row-kind {
+      display: none;
+    }
+
+    #fd-designs .fd-preview {
+      display: flex;
+      min-width: 0;
+      flex-direction: column;
+      background: var(--fd-elevated);
+    }
+
+    #fd-designs .fd-preview-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      padding: 22px 22px 18px;
+      border-bottom: 1px solid var(--fd-border);
+    }
+
+    #fd-designs .fd-preview-head .fd-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 11px;
+    }
+
+    #fd-designs .fd-preview-head .fd-icon i {
+      width: 21px;
+      height: 21px;
+    }
+
+    #fd-designs .fd-preview-title {
+      font-size: 17px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+
+    #fd-designs .fd-preview-description {
+      margin-top: 5px;
+      color: var(--fd-dim);
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+
+    #fd-designs .fd-preview-meta {
+      margin-top: 9px;
+      color: var(--fd-faint);
+      font-size: 11px;
+    }
+
+    #fd-designs .fd-preview-body {
+      flex: 1;
+      padding: 18px 22px;
+    }
+
+    #fd-designs .fd-preview-label {
+      margin-bottom: 9px;
+      color: var(--fd-faint);
+      font-size: 10.5px;
+      font-weight: 650;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    #fd-designs .fd-preview-list {
+      display: grid;
+      gap: 8px;
+    }
+
+    #fd-designs .fd-preview-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 11px;
+      border: 1px solid var(--fd-border);
+      border-radius: 9px;
+      background: var(--fd-bg);
+    }
+
+    #fd-designs .fd-preview-item i {
+      width: 15px;
+      height: 15px;
+      flex: none;
+      color: var(--fd-faint);
+    }
+
+    #fd-designs .fd-preview-item span {
+      overflow: hidden;
+      color: var(--fd-dim);
+      font-size: 12px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #fd-designs .fd-preview-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      padding: 14px 22px 18px;
+      border-top: 1px solid var(--fd-border);
+    }
+
+    #fd-designs .fd-preview-button {
+      display: flex;
+      min-height: 38px;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      border: 1px solid var(--fd-border);
+      border-radius: 9px;
+      background: var(--fd-bg);
+      color: var(--fd-dim);
+      cursor: pointer;
+    }
+
+    #fd-designs .fd-preview-button.is-primary {
+      border-color: transparent;
+      background: var(--fd-accent);
+      color: #fff;
+    }
+
+    #fd-designs .fd-focus {
+      max-width: 760px;
+      background:
+        radial-gradient(120% 90% at 50% -20%, color-mix(in srgb, var(--fd-accent) 18%, transparent), transparent 58%),
+        var(--fd-bg);
+    }
+
+    #fd-designs .fd-focus .fd-search {
+      height: 78px;
+      padding: 0 22px;
+      border-bottom-color: transparent;
+    }
+
+    #fd-designs .fd-focus .fd-search input {
+      font-size: 23px;
+    }
+
+    #fd-designs .fd-focus .fd-search .fd-logo {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+    }
+
+    #fd-designs .fd-focus-list {
+      display: grid;
+      gap: 4px;
+      padding: 4px 12px 18px;
+    }
+
+    #fd-designs .fd-focus .fd-row {
+      overflow: hidden;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+
+    #fd-designs .fd-focus .fd-row:hover {
+      background: color-mix(in srgb, var(--fd-row) 55%, transparent);
+    }
+
+    #fd-designs .fd-focus .fd-row.is-selected {
+      border-color: var(--fd-border-strong);
+      background: var(--fd-selected);
+    }
+
+    #fd-designs .fd-focus-row-main {
+      display: flex;
+      min-height: 54px;
+      align-items: center;
+      gap: 13px;
+      padding: 9px 12px;
+    }
+
+    #fd-designs .fd-focus .fd-row-kind {
+      display: none;
+    }
+
+    #fd-designs .fd-focus .fd-row-chevron {
+      width: 15px;
+      height: 15px;
+      color: var(--fd-faint);
+      transition: transform 140ms ease;
+    }
+
+    #fd-designs .fd-focus .fd-row.is-selected .fd-row-chevron {
+      transform: rotate(90deg);
+      color: var(--fd-text);
+    }
+
+    #fd-designs .fd-focus-detail {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 14px;
+      align-items: end;
+      padding: 0 14px 14px 55px;
+    }
+
+    #fd-designs .fd-focus-detail p {
+      margin: 0;
+      color: var(--fd-dim);
+      font-size: 12px;
+      line-height: 1.55;
+    }
+
+    #fd-designs .fd-focus-detail-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    #fd-designs .fd-focus-hint {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 0 0 18px;
+      color: var(--fd-faint);
+      font-size: 11px;
+    }
+
+    #fd-designs .fd-focus-hint span {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    @media (max-width: 760px) {
+      #fd-designs .fd-variant,
+      #fd-designs .fd-stage {
+        min-height: 900px;
+      }
+
+      #fd-designs .fd-inspector-grid {
+        grid-template-columns: 1fr;
+      }
+
+      #fd-designs .fd-inspector-list {
+        border-right: 0;
+        border-bottom: 1px solid var(--fd-border);
+      }
+
+      #fd-designs .fd-preview-actions {
+        grid-template-columns: 1fr;
+      }
+
+      #fd-designs .fd-focus-detail {
+        grid-template-columns: 1fr;
+        padding-left: 14px;
+      }
+
+      #fd-designs .fd-focus-detail-actions {
+        justify-content: flex-start;
+      }
+    }
+
+    @media (max-width: 480px) {
+      #fd-designs .fd-stage {
+        padding-inline: 4px;
+      }
+
+      #fd-designs .fd-search {
+        gap: 9px;
+      }
+
+      #fd-designs .fd-classic .fd-search,
+      #fd-designs .fd-inspector .fd-search {
+        padding-inline: 12px;
+      }
+
+      #fd-designs .fd-row-subtitle {
+        display: none;
+      }
+
+      #fd-designs .fd-footer {
+        gap: 8px;
+        padding-inline: 10px;
+      }
+
+      #fd-designs .fd-footer-group:nth-child(2) {
+        display: none;
+      }
+    }
+  </style>
+
+  <section class="fd-variant" data-variant="Classic" aria-label="Classic 紧凑单栏设计">
+    <div class="fd-stage">
+      <div class="fd-window fd-classic" data-theme="dark" aria-label="Classic 主面板">
+        <div class="fd-search">
+          <span class="fd-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M13.6 2.8 5.2 13h5.3l-1.4 8.2L17.5 11h-5.2l1.3-8.2Z" fill="white"/></svg>
+          </span>
+          <input value="clip" aria-label="搜索应用、命令和文件" autocomplete="off" spellcheck="false" />
+          <span class="fd-kbd">⌘</span><span class="fd-kbd">Space</span>
+        </div>
+
+        <div class="fd-list" role="listbox" aria-label="搜索结果">
+          <div class="fd-section-label">最佳匹配</div>
+          <div class="fd-row is-selected" role="option" aria-selected="true" data-search="剪贴板历史 查看并粘贴最近复制的内容 命令 clipboard" data-title="剪贴板历史" data-description="查看、搜索并粘贴最近复制的内容。图片、链接、代码和颜色会自动分类。" data-meta="内置命令 · 快捷键 ⌘ ⇧ V" data-lines="https://design.flickdash.dev|const radius = 14;|#FF6363">
+            <span class="fd-icon" data-tone="amber"><i data-lucide="clipboard-list" aria-hidden="true"></i></span>
+            <span class="fd-row-copy"><span class="fd-row-title">剪贴板历史</span><span class="fd-row-subtitle">查看并粘贴最近复制的内容</span></span>
+            <span class="fd-row-kind">命令</span>
+            <span class="fd-row-shortcut"><span class="fd-kbd">↵</span></span>
+          </div>
+
+          <div class="fd-section-label">命令</div>
+          <div class="fd-row" role="option" aria-selected="false" data-search="复制当前日期 时间 日期 插件命令 clipboard" data-title="复制当前日期" data-description="把当前日期或时间复制到剪贴板，可在扩展偏好中修改格式。" data-meta="扩展命令 · Date Tools" data-lines="2026-12-24|星期五|Asia/Shanghai">
+            <span class="fd-icon" data-tone="blue"><i data-lucide="calendar-plus" aria-hidden="true"></i></span>
+            <span class="fd-row-copy"><span class="fd-row-title">复制当前日期</span><span class="fd-row-subtitle">Date Tools · 复制格式化日期</span></span>
+            <span class="fd-row-kind">扩展</span>
+            <span class="fd-row-shortcut"><span class="fd-kbd">↵</span></span>
+          </div>
+          <div class="fd-row" role="option" aria-selected="false" data-search="清理剪贴板 清空历史 命令 clipboard" data-title="清理剪贴板" data-description="清除未固定的剪贴板记录，固定内容会继续保留。" data-meta="内置命令 · 需要确认" data-lines="将清理 18 条记录|保留 3 条固定记录|此操作不可撤销">
+            <span class="fd-icon" data-tone="slate"><i data-lucide="eraser" aria-hidden="true"></i></span>
+            <span class="fd-row-copy"><span class="fd-row-title">清理剪贴板</span><span class="fd-row-subtitle">清除未固定的记录</span></span>
+            <span class="fd-row-kind">命令</span>
+            <span class="fd-row-shortcut"><span class="fd-kbd">↵</span></span>
+          </div>
+
+          <div class="fd-section-label">应用</div>
+          <div class="fd-row" role="option" aria-selected="false" data-search="clipboard manager 应用 clipboard" data-title="Clipboard Manager" data-description="macOS 应用程序，可从 Flickdash 直接打开。" data-meta="应用程序 · /Applications" data-lines="最近使用：今天|打开次数：12|支持别名与快捷键">
+            <span class="fd-icon" data-tone="violet"><i data-lucide="app-window" aria-hidden="true"></i></span>
+            <span class="fd-row-copy"><span class="fd-row-title">Clipboard Manager</span><span class="fd-row-subtitle">应用程序</span></span>
+            <span class="fd-row-kind">应用</span>
+            <span class="fd-row-shortcut"><span class="fd-kbd">↵</span></span>
+          </div>
+          <div class="fd-row" role="option" aria-selected="false" data-search="paste 应用 clipboard" data-title="Paste" data-description="macOS 应用程序，可从 Flickdash 直接打开。" data-meta="应用程序 · /Applications" data-lines="最近使用：昨天|打开次数：7|支持别名与快捷键">
+            <span class="fd-icon" data-tone="green"><i data-lucide="layers" aria-hidden="true"></i></span>
+            <span class="fd-row-copy"><span class="fd-row-title">Paste</span><span class="fd-row-subtitle">应用程序</span></span>
+            <span class="fd-row-kind">应用</span>
+            <span class="fd-row-shortcut"><span class="fd-kbd">↵</span></span>
+          </div>
+          <div class="fd-empty" hidden>没有匹配结果</div>
+        </div>
+
+        <div class="fd-actions" hidden>
+          <div class="fd-actions-head">剪贴板历史</div>
+          <div class="fd-action-row"><i data-lucide="corner-down-left" aria-hidden="true"></i><span>打开</span><span class="fd-kbd">↵</span></div>
+          <div class="fd-action-row"><i data-lucide="pin" aria-hidden="true"></i><span>固定到顶部</span><span class="fd-kbd">⌘</span><span class="fd-kbd">P</span></div>
+          <div class="fd-action-row"><i data-lucide="copy" aria-hidden="true"></i><span>复制命令名称</span><span class="fd-kbd">⌘</span><span class="fd-kbd">C</span></div>
+          <div class="fd-action-divider"></div>
+          <div class="fd-action-row"><i data-lucide="settings" aria-hidden="true"></i><span>打开设置</span><span class="fd-kbd">⌘</span><span class="fd-kbd">,</span></div>
+        </div>
+
+        <div class="fd-footer">
+          <span class="fd-footer-group"><span class="fd-kbd">↑</span><span class="fd-kbd">↓</span>选择</span>
+          <span class="fd-footer-group"><span class="fd-kbd">esc</span>返回</span>
+          <span class="fd-footer-spacer"></span>
+          <span class="fd-footer-group">打开 <span class="fd-kbd">↵</span></span>
+          <button class="fd-ghost-button fd-action-toggle" type="button" aria-expanded="false">操作 <span class="fd-kbd">⌘</span><span class="fd-kbd">K</span></button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="fd-variant" data-variant="Inspector" aria-label="Inspector 分栏预览设计" hidden>
+    <div class="fd-stage">
+      <div class="fd-window fd-inspector" data-theme="dark" aria-label="Inspector 主面板">
+        <div class="fd-search">
+          <span class="fd-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M13.6 2.8 5.2 13h5.3l-1.4 8.2L17.5 11h-5.2l1.3-8.2Z" fill="white"/></svg>
+          </span>
+          <input value="clip" aria-label="搜索应用、命令和文件" autocomplete="off" spellcheck="false" />
+          <span class="fd-kbd">⌘</span><span class="fd-kbd">Space</span>
+        </div>
+
+        <div class="fd-inspector-grid">
+          <div class="fd-inspector-list" role="listbox" aria-label="搜索结果">
+            <div class="fd-section-label">结果</div>
+            <div class="fd-row is-selected" role="option" aria-selected="true" data-search="剪贴板历史 查看并粘贴最近复制的内容 命令 clipboard" data-title="剪贴板历史" data-description="查看、搜索并粘贴最近复制的内容。图片、链接、代码和颜色会自动分类。" data-meta="内置命令 · 快捷键 ⌘ ⇧ V" data-lines="https://design.flickdash.dev|const radius = 14;|#FF6363">
+              <span class="fd-icon" data-tone="amber"><i data-lucide="clipboard-list" aria-hidden="true"></i></span>
+              <span class="fd-row-copy"><span class="fd-row-title">剪贴板历史</span><span class="fd-row-subtitle">查看并粘贴最近复制的内容</span></span>
+              <span class="fd-row-kind">命令</span>
+            </div>
+            <div class="fd-row" role="option" aria-selected="false" data-search="复制当前日期 时间 日期 插件命令 clipboard" data-title="复制当前日期" data-description="把当前日期或时间复制到剪贴板，可在扩展偏好中修改格式。" data-meta="扩展命令 · Date Tools" data-lines="2026-12-24|星期五|Asia/Shanghai">
+              <span class="fd-icon" data-tone="blue"><i data-lucide="calendar-plus" aria-hidden="true"></i></span>
+              <span class="fd-row-copy"><span class="fd-row-title">复制当前日期</span><span class="fd-row-subtitle">Date Tools · 复制格式化日期</span></span>
+              <span class="fd-row-kind">扩展</span>
+            </div>
+            <div class="fd-row" role="option" aria-selected="false" data-search="清理剪贴板 清空历史 命令 clipboard" data-title="清理剪贴板" data-description="清除未固定的剪贴板记录，固定内容会继续保留。" data-meta="内置命令 · 需要确认" data-lines="将清理 18 条记录|保留 3 条固定记录|此操作不可撤销">
+              <span class="fd-icon" data-tone="slate"><i data-lucide="eraser" aria-hidden="true"></i></span>
+              <span class="fd-row-copy"><span class="fd-row-title">清理剪贴板</span><span class="fd-row-subtitle">清除未固定的记录</span></span>
+              <span class="fd-row-kind">命令</span>
+            </div>
+            <div class="fd-row" role="option" aria-selected="false" data-search="clipboard manager 应用 clipboard" data-title="Clipboard Manager" data-description="macOS 应用程序，可从 Flickdash 直接打开。" data-meta="应用程序 · /Applications" data-lines="最近使用：今天|打开次数：12|支持别名与快捷键">
+              <span class="fd-icon" data-tone="violet"><i data-lucide="app-window" aria-hidden="true"></i></span>
+              <span class="fd-row-copy"><span class="fd-row-title">Clipboard Manager</span><span class="fd-row-subtitle">应用程序</span></span>
+              <span class="fd-row-kind">应用</span>
+            </div>
+            <div class="fd-row" role="option" aria-selected="false" data-search="paste 应用 clipboard" data-title="Paste" data-description="macOS 应用程序，可从 Flickdash 直接打开。" data-meta="应用程序 · /Applications" data-lines="最近使用：昨天|打开次数：7|支持别名与快捷键">
+              <span class="fd-icon" data-tone="green"><i data-lucide="layers" aria-hidden="true"></i></span>
+              <span class="fd-row-copy"><span class="fd-row-title">Paste</span><span class="fd-row-subtitle">应用程序</span></span>
+              <span class="fd-row-kind">应用</span>
+            </div>
+            <div class="fd-empty" hidden>没有匹配结果</div>
+          </div>
+
+          <div class="fd-preview" aria-live="polite">
+            <div class="fd-preview-head">
+              <span class="fd-icon" data-tone="amber"><i data-lucide="clipboard-list" aria-hidden="true"></i></span>
+              <div>
+                <div class="fd-preview-title">剪贴板历史</div>
+                <div class="fd-preview-description">查看、搜索并粘贴最近复制的内容。图片、链接、代码和颜色会自动分类。</div>
+                <div class="fd-preview-meta">内置命令 · 快捷键 ⌘ ⇧ V</div>
+              </div>
+            </div>
+            <div class="fd-preview-body">
+              <div class="fd-preview-label">预览</div>
+              <div class="fd-preview-list">
+                <div class="fd-preview-item"><i data-lucide="link" aria-hidden="true"></i><span>https://design.flickdash.dev</span></div>
+                <div class="fd-preview-item"><i data-lucide="code-2" aria-hidden="true"></i><span>const radius = 14;</span></div>
+                <div class="fd-preview-item"><i data-lucide="palette" aria-hidden="true"></i><span>#FF6363</span></div>
+              </div>
+            </div>
+            <div class="fd-preview-actions">
+              <button class="fd-preview-button is-primary" type="button"><i data-lucide="corner-down-left" aria-hidden="true"></i>打开 <span class="fd-kbd">↵</span></button>
+              <button class="fd-preview-button" type="button"><i data-lucide="ellipsis" aria-hidden="true"></i>更多操作 <span class="fd-kbd">⌘</span><span class="fd-kbd">K</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="fd-footer">
+          <span class="fd-footer-group"><span class="fd-kbd">↑</span><span class="fd-kbd">↓</span>选择</span>
+          <span class="fd-footer-group"><span class="fd-kbd">esc</span>返回</span>
+          <span class="fd-footer-spacer"></span>
+          <span class="fd-footer-group">打开 <span class="fd-kbd">↵</span></span>
+          <span class="fd-footer-group">操作 <span class="fd-kbd">⌘</span><span class="fd-kbd">K</span></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="fd-variant" data-variant="Focus" aria-label="Focus 聚焦展开设计" hidden>
+    <div class="fd-stage">
+      <div class="fd-window fd-focus" data-theme="dark" aria-label="Focus 主面板">
+        <div class="fd-search">
+          <span class="fd-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M13.6 2.8 5.2 13h5.3l-1.4 8.2L17.5 11h-5.2l1.3-8.2Z" fill="white"/></svg>
+          </span>
+          <input value="clip" aria-label="搜索应用、命令和文件" autocomplete="off" spellcheck="false" />
+          <span class="fd-kbd">esc</span>
+        </div>
+
+        <div class="fd-focus-list" role="listbox" aria-label="搜索结果">
+          <div class="fd-row is-selected" role="option" aria-selected="true" data-search="剪贴板历史 查看并粘贴最近复制的内容 命令 clipboard" data-title="剪贴板历史" data-description="查看、搜索并粘贴最近复制的内容。图片、链接、代码和颜色会自动分类。">
+            <div class="fd-focus-row-main">
+              <span class="fd-icon" data-tone="amber"><i data-lucide="clipboard-list" aria-hidden="true"></i></span>
+              <span class="fd-row-copy"><span class="fd-row-title">剪贴板历史</span><span class="fd-row-subtitle">查看并粘贴最近复制的内容</span></span>
+              <span class="fd-row-kind">命令</span>
+              <i class="fd-row-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
+            </div>
+            <div class="fd-focus-detail">
+              <p>查看、搜索并粘贴最近复制的内容。图片、链接、代码和颜色会自动分类。</p>
+              <div class="fd-focus-detail-actions"><span class="fd-kbd">↵</span><span class="fd-kbd">⌘</span><span class="fd-kbd">K</span></div>
+            </div>
+          </div>
+          <div class="fd-row" role="option" aria-selected="false" data-search="复制当前日期 时间 日期 插件命令 clipboard" data-title="复制当前日期" data-description="把当前日期或时间复制到剪贴板，可在扩展偏好中修改格式。">
+            <div class="fd-focus-row-main">
+              <span class="fd-icon" data-tone="blue"><i data-lucide="calendar-plus" aria-hidden="true"></i></span>
+              <span class="fd-row-copy"><span class="fd-row-title">复制当前日期</span><span class="fd-row-subtitle">Date Tools · 复制格式化日期</span></span>
+              <span class="fd-row-kind">扩展</span>
+              <i class="fd-row-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
+            </div>
+            <div class="fd-focus-detail" hidden>
+              <p>把当前日期或时间复制到剪贴板，可在扩展偏好中修改格式。</p>
+              <div class="fd-focus-detail-actions"><span class="fd-kbd">↵</span><span class="fd-kbd">⌘</span><span class="fd-kbd">K</span></div>
+            </div>
+          </div>
+          <div class="fd-row" role="option" aria-selected="false" data-search="清理剪贴板 清空历史 命令 clipboard" data-title="清理剪贴板" data-description="清除未固定的剪贴板记录，固定内容会继续保留。">
+            <div class="fd-focus-row-main">
+              <span class="fd-icon" data-tone="slate"><i data-lucide="eraser" aria-hidden="true"></i></span>
+              <span class="fd-row-copy"><span class="fd-row-title">清理剪贴板</span><span class="fd-row-subtitle">清除未固定的记录</span></span>
+              <span class="fd-row-kind">命令</span>
+              <i class="fd-row-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
+            </div>
+            <div class="fd-focus-detail" hidden>
+              <p>清除未固定的剪贴板记录，固定内容会继续保留。</p>
+              <div class="fd-focus-detail-actions"><span class="fd-kbd">↵</span><span class="fd-kbd">⌘</span><span class="fd-kbd">K</span></div>
+            </div>
+          </div>
+          <div class="fd-row" role="option" aria-selected="false" data-search="clipboard manager 应用 clipboard" data-title="Clipboard Manager" data-description="macOS 应用程序，可从 Flickdash 直接打开。">
+            <div class="fd-focus-row-main">
+              <span class="fd-icon" data-tone="violet"><i data-lucide="app-window" aria-hidden="true"></i></span>
+              <span class="fd-row-copy"><span class="fd-row-title">Clipboard Manager</span><span class="fd-row-subtitle">应用程序</span></span>
+              <span class="fd-row-kind">应用</span>
+              <i class="fd-row-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
+            </div>
+            <div class="fd-focus-detail" hidden>
+              <p>macOS 应用程序，可从 Flickdash 直接打开。</p>
+              <div class="fd-focus-detail-actions"><span class="fd-kbd">↵</span><span class="fd-kbd">⌘</span><span class="fd-kbd">K</span></div>
+            </div>
+          </div>
+          <div class="fd-row" role="option" aria-selected="false" data-search="paste 应用 clipboard" data-title="Paste" data-description="macOS 应用程序，可从 Flickdash 直接打开。">
+            <div class="fd-focus-row-main">
+              <span class="fd-icon" data-tone="green"><i data-lucide="layers" aria-hidden="true"></i></span>
+              <span class="fd-row-copy"><span class="fd-row-title">Paste</span><span class="fd-row-subtitle">应用程序</span></span>
+              <span class="fd-row-kind">应用</span>
+              <i class="fd-row-chevron" data-lucide="chevron-right" aria-hidden="true"></i>
+            </div>
+            <div class="fd-focus-detail" hidden>
+              <p>macOS 应用程序，可从 Flickdash 直接打开。</p>
+              <div class="fd-focus-detail-actions"><span class="fd-kbd">↵</span><span class="fd-kbd">⌘</span><span class="fd-kbd">K</span></div>
+            </div>
+          </div>
+          <div class="fd-empty" hidden>没有匹配结果</div>
+        </div>
+
+        <div class="fd-focus-hint">
+          <span><span class="fd-kbd">↑</span><span class="fd-kbd">↓</span>选择</span>
+          <span><span class="fd-kbd">↵</span>打开</span>
+          <span><span class="fd-kbd">⌘</span><span class="fd-kbd">K</span>操作</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    (() => {
+      const root = document.getElementById("fd-designs");
+      if (!root) return;
+
+      const windows = Array.from(root.querySelectorAll(".fd-window"));
+
+      windows.forEach((windowElement) => {
+        const input = windowElement.querySelector(".fd-search input");
+        const rows = Array.from(windowElement.querySelectorAll(".fd-row"));
+        const empty = windowElement.querySelector(".fd-empty");
+        const actionPanel = windowElement.querySelector(".fd-actions");
+        const actionToggle = windowElement.querySelector(".fd-action-toggle");
+        const previewTitle = windowElement.querySelector(".fd-preview-title");
+        const previewDescription = windowElement.querySelector(".fd-preview-description");
+        const previewMeta = windowElement.querySelector(".fd-preview-meta");
+        const previewItems = Array.from(windowElement.querySelectorAll(".fd-preview-item span"));
+
+        const selectRow = (row) => {
+          rows.forEach((candidate) => {
+            const selected = candidate === row;
+            candidate.classList.toggle("is-selected", selected);
+            candidate.setAttribute("aria-selected", selected ? "true" : "false");
+            const detail = candidate.querySelector(".fd-focus-detail");
+            if (detail) detail.hidden = !selected;
+          });
+
+          if (previewTitle) previewTitle.textContent = row.dataset.title || "";
+          if (previewDescription) previewDescription.textContent = row.dataset.description || "";
+          if (previewMeta) previewMeta.textContent = row.dataset.meta || "";
+          const lines = (row.dataset.lines || "").split("|");
+          previewItems.forEach((item, index) => {
+            item.textContent = lines[index] || "";
+          });
+        };
+
+        const visibleRows = () => rows.filter((row) => !row.hidden);
+
+        rows.forEach((row) => {
+          row.addEventListener("click", () => selectRow(row));
+        });
+
+        if (input) {
+          input.addEventListener("input", () => {
+            const needle = input.value.trim().toLowerCase();
+            rows.forEach((row) => {
+              row.hidden = needle !== "" && !(row.dataset.search || "").toLowerCase().includes(needle);
+            });
+            const visible = visibleRows();
+            if (empty) empty.hidden = visible.length > 0;
+            if (visible.length > 0 && !visible.some((row) => row.classList.contains("is-selected"))) {
+              selectRow(visible[0]);
+            }
+          });
+
+          input.addEventListener("keydown", (event) => {
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+            const visible = visibleRows();
+            if (visible.length === 0) return;
+            event.preventDefault();
+            const current = visible.findIndex((row) => row.classList.contains("is-selected"));
+            const delta = event.key === "ArrowDown" ? 1 : -1;
+            const next = (current + delta + visible.length) % visible.length;
+            selectRow(visible[next]);
+          });
+        }
+
+        if (actionPanel && actionToggle) {
+          actionToggle.addEventListener("click", () => {
+            const nextOpen = actionPanel.hidden;
+            actionPanel.hidden = !nextOpen;
+            actionToggle.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+          });
+        }
+
+        const state = { dark: true, radius: 14, accent: "#ff6363" };
+        const render = () => {
+          windowElement.dataset.theme = state.dark ? "dark" : "light";
+          windowElement.style.setProperty("--fd-radius", `${state.radius}px`);
+          windowElement.style.setProperty("--fd-accent", state.accent);
+        };
+        render();
+
+        if (globalThis.Tweak) {
+          const tweak = new globalThis.Tweak({
+            container: windowElement,
+            onChange: render,
+          });
+          tweak.addToggle(state, "dark", { label: "深色外观" });
+          tweak.addSlider(state, "radius", { label: "窗口圆角", min: 8, max: 24, unit: "px" });
+          tweak.addColorPicker(state, "accent", { label: "强调色", reference: "--fd-accent" });
+        }
+      });
+
+      if (globalThis.lucide?.createIcons) {
+        globalThis.lucide.createIcons({ attrs: { width: 16, height: 16 } });
+      }
+    })();
+  </script>
+</div>

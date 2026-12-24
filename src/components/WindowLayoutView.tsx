@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { t } from "../i18n";
+import { t } from "../i18n/i18n";
 import type { KeyboardEvent } from "react";
 
 export interface LayoutRect {

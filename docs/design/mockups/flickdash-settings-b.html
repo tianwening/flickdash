@@ -1,0 +1,779 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Flickdash 设置页 B 设计稿</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #d9dbe0;
+    color: #17181c;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  .stage { max-width: 1080px; margin: 0 auto; padding: 24px 16px 80px; }
+  .toolbar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    margin-bottom: 14px; color: #4c5360; font-size: 12px;
+  }
+  .toolbar strong { color: #17181c; font-size: 13px; }
+  .toolbar button {
+    font: inherit; padding: 5px 10px; border-radius: 8px; cursor: pointer;
+    border: 1px solid rgba(18,22,33,.14); background: #fff; color: inherit;
+  }
+  .toolbar button:hover { border-color: rgba(18,22,33,.3); }
+
+  .window {
+    --bg: #f6f6f7; --elevated: #ffffff; --sunken: #eceef1; --selected: #e4e7ec;
+    --border: #dfe2e8; --border-strong: #cdd2dc;
+    --text: #17181c; --dim: #4c5360; --faint: #59606e;
+    --accent: #a92323; --danger: #c0392b;
+    position: relative; display: grid; grid-template-columns: 232px 1fr;
+    grid-template-rows: 1fr 42px; min-height: 660px; overflow: hidden;
+    border-radius: 14px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text);
+    box-shadow: 0 30px 80px rgba(20,24,36,.24), 0 0 0 .5px rgba(20,24,36,.12);
+  }
+  .window[data-theme="dark"] {
+    --bg: #15161a; --elevated: #1c1e23; --sunken: #101114; --selected: #2a2d33;
+    --border: #2a2d34; --border-strong: #3b3f49;
+    --text: #f1f2f4; --dim: #b4b9c4; --faint: #989fab;
+    --accent: #ff7a7a; --danger: #ff8a80;
+    color-scheme: dark;
+  }
+
+  /* ---------- sidebar ---------- */
+  .sidebar {
+    grid-row: 1 / 3; display: flex; flex-direction: column; gap: 2px;
+    padding: 12px 10px; background: var(--sunken); border-right: 1px solid var(--border);
+    overflow-y: auto;
+  }
+  .search {
+    display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px;
+    margin-bottom: 8px; border-radius: 9px; background: var(--bg);
+    border: 1px solid var(--border); color: var(--faint); font-size: 12.5px;
+  }
+  .search kbd { margin-left: auto; }
+  .divider { height: 1px; margin: 8px 6px; background: var(--border); }
+  .nav-item {
+    display: flex; align-items: center; gap: 9px; width: 100%;
+    padding: 7px 9px; border: 0; border-radius: 9px; background: transparent;
+    color: var(--dim); font: inherit; text-align: left; cursor: pointer;
+  }
+  .nav-item:hover { background: var(--elevated); color: var(--text); }
+  .nav-item[aria-current="true"] {
+    background: var(--selected); color: var(--text); font-weight: 500;
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+  .tile {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 20px; height: 20px; flex: none; border-radius: 6px;
+    font-size: 11px; font-weight: 700; color: #fff;
+  }
+  .tile.gear { background: #64748b; }
+  .tile.keys { background: #475569; }
+  .tile.sliders { background: #6b7280; }
+  .tile.info { background: #94a3b8; }
+  .tile.apps { background: linear-gradient(135deg,#3b82f6,#2563eb); }
+  .tile.clip { background: linear-gradient(135deg,#f59e0b,#ea580c); }
+  .tile.link { background: linear-gradient(135deg,#8b5cf6,#6d28d9); }
+  .tile.snippet { background: linear-gradient(135deg,#f43f5e,#e11d48); }
+  .tile.files { background: linear-gradient(135deg,#0ea5e9,#0284c7); }
+  .tile.win { background: linear-gradient(135deg,#6366f1,#4f46e5); }
+  .tile.bookmark { background: linear-gradient(135deg,#14b8a6,#0d9488); }
+  .tile.ext { background: linear-gradient(135deg,#a855f7,#7c3aed); }
+  .group-label {
+    padding: 6px 9px 4px; font-size: 10.5px; font-weight: 600;
+    letter-spacing: .06em; text-transform: uppercase; color: var(--faint);
+  }
+
+  /* ---------- content ---------- */
+  .content { overflow-y: auto; padding: 20px 24px 24px; }
+  .page-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
+  .page-head h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
+  .page-head p { margin: 2px 0 0; font-size: 12.5px; color: var(--faint); }
+  .page-head .spacer { flex: 1; }
+  .badge {
+    padding: 3px 8px; border-radius: 7px; border: 1px solid var(--border);
+    background: var(--elevated); color: var(--faint); font-size: 11px; white-space: nowrap;
+  }
+  .page[hidden] { display: none; }
+
+  .group { margin-bottom: 18px; }
+  .group > h2 {
+    margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .06em;
+    text-transform: uppercase; color: var(--faint);
+  }
+  .card {
+    border: 1px solid var(--border); border-radius: 11px; background: var(--elevated);
+    overflow: hidden;
+  }
+  .row {
+    display: flex; align-items: center; gap: 12px; min-height: 50px;
+    padding: 9px 14px; border-bottom: 1px solid var(--border);
+  }
+  .row:last-child { border-bottom: 0; }
+  .row.selected { background: var(--selected); box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .row .name { min-width: 0; flex: 1; }
+  .row .name b { display: block; font-weight: 500; }
+  .row .name span { display: block; font-size: 11.5px; color: var(--faint); }
+  .row .ctrl { display: flex; align-items: center; gap: 8px; flex: none; }
+  .icon {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 30px; height: 30px; flex: none; border-radius: 8px;
+    color: #fff; font-size: 13px; font-weight: 700;
+  }
+
+  .trigger {
+    padding: 3px 6px; border: 0; border-radius: 6px; background: transparent;
+    color: var(--faint); font: inherit; font-size: 12.5px; cursor: pointer;
+  }
+  .trigger:hover { color: var(--text); background: var(--sunken); }
+  .trigger.set { color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .trigger.conflict { color: var(--danger); }
+  .trigger-input {
+    width: 120px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--border-strong);
+    background: var(--sunken); color: var(--text); font: inherit; font-size: 12.5px;
+  }
+  .recording { color: var(--accent); font-size: 12.5px; }
+
+  .seg { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--sunken); border: 1px solid var(--border); }
+  .seg button {
+    padding: 4px 10px; border: 0; border-radius: 7px; background: transparent;
+    color: var(--dim); font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .seg button[aria-pressed="true"] { background: var(--elevated); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  select {
+    height: 30px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--sunken); color: var(--text); font: inherit; font-size: 12.5px;
+  }
+  .switch {
+    width: 34px; height: 20px; border-radius: 999px; border: 0; background: var(--border-strong);
+    position: relative; cursor: pointer; padding: 0;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+    border-radius: 50%; background: #fff; transition: transform .15s ease;
+  }
+  .switch[aria-checked="true"] { background: var(--accent); }
+  .switch[aria-checked="true"]::after { transform: translateX(14px); }
+  .text-btn { border: 0; background: transparent; color: var(--faint); font: inherit; font-size: 12.5px; cursor: pointer; padding: 3px 6px; border-radius: 6px; }
+  .text-btn:hover { color: var(--text); background: var(--sunken); }
+  .text-btn.danger { color: var(--danger); }
+  .empty { padding: 18px; text-align: center; color: var(--faint); font-size: 12px; }
+
+  /* ---------- filter (⌘P) ---------- */
+  .filter { position: relative; }
+  .filter-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px;
+    border-radius: 8px; border: 1px solid var(--border); background: var(--elevated);
+    color: var(--dim); font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .filter-btn:hover { border-color: var(--border-strong); color: var(--text); }
+  .filter-list {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 168px;
+    padding: 4px; border-radius: 9px; border: 1px solid var(--border);
+    background: var(--bg); box-shadow: 0 12px 30px rgba(0,0,0,.22);
+  }
+  .filter-list button {
+    display: flex; width: 100%; padding: 6px 9px; border: 0; border-radius: 6px;
+    background: transparent; color: var(--dim); font: inherit; font-size: 12px;
+    text-align: left; cursor: pointer;
+  }
+  .filter-list button:hover { background: var(--selected); color: var(--text); }
+  .filter-list button[aria-selected="true"] { color: var(--text); font-weight: 500; }
+
+  /* ---------- footer ---------- */
+  .footer {
+    grid-column: 2; display: flex; align-items: center; gap: 14px;
+    padding: 0 16px; border-top: 1px solid var(--border); background: var(--elevated);
+    color: var(--dim); font-size: 11.5px;
+  }
+  .footer .right { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; font-size: 12px; }
+  .footer .bar { width: 1px; height: 12px; background: var(--border); }
+  kbd {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 20px; height: 20px; padding: 0 5px; margin: 0 1px;
+    border-radius: 5px; border: 1px solid var(--border-strong);
+    background: var(--elevated); color: var(--dim);
+    font-family: inherit; font-size: 10.5px; font-weight: 600;
+    box-shadow: 0 1px 0 var(--border);
+  }
+
+  /* ---------- action panel (⌘K) ---------- */
+  .actions {
+    position: absolute; right: 14px; bottom: 54px; z-index: 30; width: 300px;
+    max-height: 340px; display: flex; flex-direction: column; overflow: hidden;
+    border-radius: 12px; border: 1px solid var(--border-strong);
+    background: var(--elevated); box-shadow: 0 22px 60px rgba(0,0,0,.36);
+  }
+  .actions[hidden] { display: none; }
+  .actions .head { padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--faint); }
+  .actions ul { margin: 0; padding: 6px; list-style: none; overflow-y: auto; }
+  .actions li button {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px;
+    border: 0; border-radius: 7px; background: transparent; color: var(--text);
+    font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+  }
+  .actions li button:hover { background: var(--selected); }
+  .actions li button.danger { color: var(--danger); }
+  .actions .sep { height: 1px; margin: 5px 4px; background: var(--border); }
+  .actions .tail { padding: 8px 12px; border-top: 1px solid var(--border); color: var(--faint); font-size: 12.5px; }
+
+  @media (max-width: 760px) {
+    .window { grid-template-columns: 1fr; }
+    .sidebar { grid-row: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+    .footer { grid-column: 1; }
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="toolbar">
+    <strong>Flickdash 设置页 · 方案 B（上下双区 + 无框行内触发）</strong>
+    <span>点击左侧切换页面；点 <kbd>Alias</kbd> / <kbd>Add Hotkey</kbd> 试行内触发；<kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd> 动作面板；<kbd>⌘P</kbd> / <kbd>Ctrl+P</kbd> 筛选</span>
+    <button type="button" id="theme-toggle">切换浅色 / 深色</button>
+  </div>
+
+  <div class="window" id="window" data-theme="dark">
+    <aside class="sidebar">
+      <div class="search"><span>搜索设置</span><kbd>⌘F</kbd></div>
+
+      <button class="nav-item" data-page="general" aria-current="true"><span class="tile gear">⚙</span>通用</button>
+      <button class="nav-item" data-page="shortcuts"><span class="tile keys">⌨</span>快捷键</button>
+      <button class="nav-item" data-page="advanced"><span class="tile sliders">⇄</span>进阶</button>
+      <button class="nav-item" data-page="about"><span class="tile info">i</span>关于</button>
+
+      <div class="divider"></div>
+
+      <button class="nav-item" data-page="apps"><span class="tile apps">A</span>应用</button>
+      <button class="nav-item" data-page="clipboard"><span class="tile clip">▤</span>剪贴板历史</button>
+      <button class="nav-item" data-page="quicklinks"><span class="tile link">↗</span>快捷链接</button>
+      <button class="nav-item" data-page="snippets"><span class="tile snippet">✂</span>文本片段</button>
+      <button class="nav-item" data-page="files"><span class="tile files">⌕</span>文件搜索</button>
+      <button class="nav-item" data-page="window"><span class="tile win">◧</span>窗口布局</button>
+      <button class="nav-item" data-page="bookmarks"><span class="tile bookmark">★</span>书签</button>
+
+      <div class="divider"></div>
+      <div class="group-label">已安装扩展</div>
+      <button class="nav-item" data-page="extension"><span class="tile ext">😀</span>Emoji 表情</button>
+      <button class="nav-item" data-page="extension"><span class="tile ext">📅</span>日期转换</button>
+      <button class="nav-item" data-page="extension"><span class="tile ext">🔢</span>字数统计</button>
+    </aside>
+
+    <main class="content">
+      <header class="page-head">
+        <div>
+          <h1 id="page-title">通用</h1>
+          <p id="page-sub">外观、启动与全局呼出热键</p>
+        </div>
+        <div class="spacer"></div>
+        <div class="filter" id="filter" hidden>
+          <button class="filter-btn" id="filter-btn" type="button">筛选 <kbd>⌘P</kbd></button>
+          <div class="filter-list" id="filter-list" hidden></div>
+        </div>
+        <span class="badge">自动保存</span>
+      </header>
+
+      <!-- 通用 -->
+      <section class="page" data-page="general">
+        <div class="group">
+          <h2>外观</h2>
+          <div class="card">
+            <div class="row" data-actions="copy-value,reset">
+              <div class="name"><b>主题</b><span>跟随系统或强制浅色 / 深色</span></div>
+              <div class="ctrl"><div class="seg"><button aria-pressed="true">自动</button><button>浅色</button><button>深色</button></div></div>
+            </div>
+            <div class="row" data-actions="copy-value">
+              <div class="name"><b>材质</b><span>毛玻璃或实色面板</span></div>
+              <div class="ctrl"><div class="seg"><button aria-pressed="true">毛玻璃</button><button>实色</button></div></div>
+            </div>
+            <div class="row" data-actions="copy-value">
+              <div class="name"><b>语言</b><span>界面文案语言</span></div>
+              <div class="ctrl"><div class="seg"><button aria-pressed="true">跟随系统</button><button>简体中文</button><button>English</button></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="group">
+          <h2>启动与搜索</h2>
+          <div class="card">
+            <div class="row" data-actions="copy-value">
+              <div class="name"><b>全局呼出热键</b><span>点击后直接按下想要的组合键</span></div>
+              <div class="ctrl">
+                <button class="trigger set" data-hotkey="⌥ Space">⌥ Space</button>
+                <button class="text-btn" data-clear>清除</button>
+              </div>
+            </div>
+            <div class="row" data-actions="copy-value">
+              <div class="name"><b>开机自启</b><span>登录后自动在后台运行</span></div>
+              <div class="ctrl"><button class="switch" aria-checked="true" role="switch"></button></div>
+            </div>
+            <div class="row" data-actions="copy-value">
+              <div class="name"><b>匹配灵敏度</b><span>越高越容易命中模糊结果</span></div>
+              <div class="ctrl"><div class="seg"><button>低</button><button aria-pressed="true">中</button><button>高</button></div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 快捷键（只读总览 + ⌘P 筛选） -->
+      <section class="page" data-page="shortcuts" hidden data-filter='["全部","有别名","有快捷键","冲突"]'>
+        <div class="group">
+          <h2>Commands</h2>
+          <div class="card">
+            <div class="row" data-tags="alias hotkey" data-actions="goto,clear">
+              <span class="icon" style="background:linear-gradient(135deg,#3b82f6,#2563eb)">A</span>
+              <div class="name"><b>微信</b><span>应用</span></div>
+              <div class="ctrl"><span class="trigger set">wx</span><span class="trigger set">⌘⇧W</span></div>
+            </div>
+            <div class="row" data-tags="hotkey conflict" data-actions="goto,clear">
+              <span class="icon" style="background:linear-gradient(135deg,#f59e0b,#ea580c)">▤</span>
+              <div class="name"><b>剪贴板历史</b><span>与「粘贴为纯文本」冲突</span></div>
+              <div class="ctrl"><span class="trigger set">jb</span><span class="trigger set conflict">⌘⇧V</span></div>
+            </div>
+            <div class="row" data-tags="alias" data-actions="goto">
+              <span class="icon" style="background:linear-gradient(135deg,#8b5cf6,#6d28d9)">↗</span>
+              <div class="name"><b>百度</b><span>快捷链接</span></div>
+              <div class="ctrl"><span class="trigger set">bd</span><button class="trigger" data-hotkey>Add Hotkey</button></div>
+            </div>
+            <div class="row" data-tags="" data-actions="goto">
+              <span class="icon" style="background:linear-gradient(135deg,#0ea5e9,#0284c7)">⌕</span>
+              <div class="name"><b>文件搜索</b><span>内置功能</span></div>
+              <div class="ctrl"><button class="trigger" data-alias>Alias</button><button class="trigger" data-hotkey>Add Hotkey</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 应用 -->
+      <section class="page" data-page="apps" hidden data-filter='["最近使用","全部","未设别名"]'>
+        <div class="group">
+          <h2>应用</h2>
+          <div class="card">
+            <div class="row" data-actions="copy-value">
+              <div class="name"><b>启用应用搜索</b><span>已索引 1 284 个应用</span></div>
+              <div class="ctrl"><button class="text-btn">重新索引</button><button class="switch" aria-checked="true" role="switch"></button></div>
+            </div>
+          </div>
+        </div>
+        <div class="group">
+          <h2>Commands</h2>
+          <div class="card">
+            <div class="row" data-tags="recent alias" data-actions="copy-path,reveal,alias,hotkey">
+              <span class="icon" style="background:linear-gradient(135deg,#22c55e,#16a34a)">微</span>
+              <div class="name"><b>微信</b><span>/Applications/WeChat.app</span></div>
+              <div class="ctrl"><span class="trigger set">wx</span><button class="trigger" data-hotkey>Add Hotkey</button></div>
+            </div>
+            <div class="row" data-tags="recent" data-actions="copy-path,reveal,alias,hotkey">
+              <span class="icon" style="background:linear-gradient(135deg,#3b82f6,#2563eb)">C</span>
+              <div class="name"><b>Google Chrome</b><span>/Applications/Google Chrome.app</span></div>
+              <div class="ctrl"><button class="trigger" data-alias>Alias</button><button class="trigger" data-hotkey>Add Hotkey</button></div>
+            </div>
+            <div class="row" data-tags="recent alias hotkey" data-actions="copy-path,reveal,alias,hotkey">
+              <span class="icon" style="background:linear-gradient(135deg,#334155,#0f172a)">›_</span>
+              <div class="name"><b>终端</b><span>/System/Applications/Utilities/Terminal.app</span></div>
+              <div class="ctrl"><span class="trigger set">zh</span><span class="trigger set">⌃`</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 剪贴板历史 -->
+      <section class="page" data-page="clipboard" hidden>
+        <div class="group">
+          <h2>历史记录</h2>
+          <div class="card">
+            <div class="row" data-actions="copy-value"><div class="name"><b>启用剪贴板历史</b><span>复制的内容只存在本机</span></div><div class="ctrl"><button class="switch" aria-checked="true" role="switch"></button></div></div>
+            <div class="row" data-actions="copy-value"><div class="name"><b>暂停捕获</b><span>临时停止记录新内容</span></div><div class="ctrl"><button class="switch" aria-checked="false" role="switch"></button></div></div>
+            <div class="row" data-actions="copy-value"><div class="name"><b>保留时间</b></div><div class="ctrl"><select><option>24 小时</option><option selected>7 天</option><option>30 天</option><option>不限制</option></select></div></div>
+            <div class="row" data-actions="copy-value"><div class="name"><b>最大条数</b></div><div class="ctrl"><select><option>100</option><option>200</option><option selected>500</option><option>1000</option></select></div></div>
+          </div>
+        </div>
+        <div class="group">
+          <h2>Commands</h2>
+          <div class="card">
+            <div class="row" data-actions="alias,hotkey">
+              <span class="icon" style="background:linear-gradient(135deg,#f59e0b,#ea580c)">▤</span>
+              <div class="name"><b>剪贴板历史</b><span>打开剪贴板面板</span></div>
+              <div class="ctrl"><span class="trigger set">jb</span><span class="trigger set">⌘⇧V</span></div>
+            </div>
+            <div class="row" data-actions="alias,hotkey">
+              <span class="icon" style="background:linear-gradient(135deg,#fb923c,#ea580c)">T</span>
+              <div class="name"><b>粘贴为纯文本</b><span>去掉格式后粘贴</span></div>
+              <div class="ctrl"><button class="trigger" data-alias>Alias</button><button class="trigger" data-hotkey>Add Hotkey</button></div>
+            </div>
+          </div>
+        </div>
+        <div class="group">
+          <h2>敏感应用</h2>
+          <div class="card">
+            <div class="row" data-actions="copy-value,remove"><div class="name"><b>1Password</b></div><div class="ctrl"><button class="text-btn danger">移除</button></div></div>
+            <div class="row" data-actions="copy-value,remove"><div class="name"><b>钥匙串访问</b></div><div class="ctrl"><button class="text-btn danger">移除</button></div></div>
+            <div class="row"><div class="name"><span>添加应用名称，回车保存</span></div><div class="ctrl"><input class="trigger-input" placeholder="应用名称" /><button class="text-btn">添加</button></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 快捷链接 -->
+      <section class="page" data-page="quicklinks" hidden>
+        <div class="group">
+          <h2>快捷链接</h2>
+          <div class="card">
+            <div class="row" data-actions="copy-value"><div class="name"><b>启用快捷链接</b><span>输入别名直接打开网址</span></div><div class="ctrl"><button class="switch" aria-checked="true" role="switch"></button></div></div>
+          </div>
+        </div>
+        <div class="group">
+          <h2>Commands</h2>
+          <div class="card">
+            <div class="row" data-actions="alias,hotkey">
+              <span class="icon" style="background:linear-gradient(135deg,#8b5cf6,#6d28d9)">百</span>
+              <div class="name"><b>百度</b><span>https://www.baidu.com/s?wd={query}</span></div>
+              <div class="ctrl"><span class="trigger set">bd</span><button class="trigger" data-hotkey>Add Hotkey</button></div>
+            </div>
+            <div class="row" data-actions="alias,hotkey">
+              <span class="icon" style="background:linear-gradient(135deg,#0ea5e9,#0284c7)">掘</span>
+              <div class="name"><b>掘金</b><span>https://juejin.cn/search?query={query}</span></div>
+              <div class="ctrl"><span class="trigger set">jd</span><button class="trigger" data-hotkey>Add Hotkey</button></div>
+            </div>
+          </div>
+        </div>
+        <div class="group">
+          <h2>Create Quicklink</h2>
+          <div class="card">
+            <div class="row"><div class="name"><span>名称与网址，{query} 表示参数</span></div><div class="ctrl"><input class="trigger-input" placeholder="名称" /><input class="trigger-input" placeholder="https://" /><button class="text-btn">添加</button></div></div>
+          </div>
+        </div>
+        <div class="group">
+          <h2>Personal</h2>
+          <div class="card">
+            <div class="row" data-actions="edit,copy-link,remove">
+              <span class="icon" style="background:linear-gradient(135deg,#f43f5e,#e11d48)">G</span>
+              <div class="name"><b>GitHub 搜索</b><span>https://github.com/search?q={query}</span></div>
+              <div class="ctrl"><button class="trigger" data-alias>Alias</button><button class="trigger" data-hotkey>Add Hotkey</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 文本片段 / 文件搜索 / 窗口布局 / 书签：结构同上，此处省略 -->
+      <section class="page" data-page="snippets" hidden><div class="empty">文本片段页：开关区 → Commands → 片段列表（结构同「快捷链接」）</div></section>
+      <section class="page" data-page="files" hidden><div class="empty">文件搜索页：开关区 → Commands → 授权目录列表 + 选择文件夹</div></section>
+      <section class="page" data-page="window" hidden><div class="empty">窗口布局页：开关区 → Commands → 预设列表 + 快捷键录制</div></section>
+      <section class="page" data-page="bookmarks" hidden><div class="empty">书签页：开关区 → Commands → 来源与数量</div></section>
+      <section class="page" data-page="advanced" hidden><div class="empty">进阶：运行时状态 / 索引量 / 插件目录 / 重置界面状态</div></section>
+      <section class="page" data-page="about" hidden><div class="empty">关于：版本 / 平台 / 延迟诊断</div></section>
+
+      <!-- 扩展详情 -->
+      <section class="page" data-page="extension" hidden>
+        <div class="group">
+          <h2>扩展</h2>
+          <div class="card">
+            <div class="row" data-actions="open-store,copy-path,uninstall">
+              <span class="icon" style="background:linear-gradient(135deg,#a855f7,#7c3aed)">😀</span>
+              <div class="name"><b>Emoji 表情</b><span>v1.4.2 · raycast/extensions</span></div>
+              <div class="ctrl"><button class="text-btn danger">卸载</button><button class="switch" aria-checked="true" role="switch"></button></div>
+            </div>
+          </div>
+        </div>
+        <div class="group">
+          <h2>Commands</h2>
+          <div class="card">
+            <div class="row" data-actions="alias,hotkey">
+              <span class="icon" style="background:linear-gradient(135deg,#a855f7,#7c3aed)">😀</span>
+              <div class="name"><b>搜索表情</b><span>按关键词搜索并复制</span></div>
+              <div class="ctrl"><span class="trigger set">bq</span><button class="trigger" data-hotkey>Add Hotkey</button></div>
+            </div>
+            <div class="row" data-actions="alias,hotkey">
+              <span class="icon" style="background:linear-gradient(135deg,#a855f7,#7c3aed)">🕘</span>
+              <div class="name"><b>最近使用</b><span>最近复制过的表情</span></div>
+              <div class="ctrl"><button class="trigger" data-alias>Alias</button><button class="trigger" data-hotkey>Add Hotkey</button></div>
+            </div>
+          </div>
+        </div>
+        <div class="group">
+          <h2>偏好</h2>
+          <div class="card">
+            <div class="row"><div class="name"><b>复制后自动关闭面板</b></div><div class="ctrl"><button class="switch" aria-checked="true" role="switch"></button></div></div>
+            <div class="row"><div class="name"><b>每页数量</b></div><div class="ctrl"><select><option>20</option><option selected>50</option><option>100</option></select></div></div>
+          </div>
+        </div>
+        <div class="group">
+          <h2>权限</h2>
+          <div class="card">
+            <div class="row"><div class="name"><b>读取剪贴板</b><span>用于「复制表情」</span></div><div class="ctrl"><span class="badge">已授权</span></div></div>
+            <div class="row"><div class="name"><b>网络访问</b><span>未声明</span></div><div class="ctrl"><span class="badge">未使用</span></div></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+      <span><kbd>esc</kbd> 返回</span>
+      <span class="right">
+        <span>打开 <kbd>↵</kbd></span>
+        <span class="bar"></span>
+        <span>操作 <kbd>⌘</kbd><kbd>K</kbd></span>
+      </span>
+    </footer>
+
+    <div class="actions" id="actions" hidden>
+      <div class="head" id="actions-title">当前项</div>
+      <ul id="actions-list"></ul>
+      <div class="tail">筛选动作…</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const TITLES = {
+    general: ["通用", "外观、启动与全局呼出热键"],
+    shortcuts: ["快捷键", "全部命令的只读总览，编辑请到对应功能页"],
+    advanced: ["进阶", "运行时、索引与界面状态"],
+    about: ["关于 Flickdash", "版本、平台与延迟诊断"],
+    apps: ["应用", "应用搜索的开关、命令与索引"],
+    clipboard: ["剪贴板历史", "捕获、保留时长与敏感应用"],
+    quicklinks: ["快捷链接", "别名、参数化网址与个人链接"],
+    snippets: ["文本片段", "关键词、展开与复制"],
+    files: ["文件搜索", "授权目录与索引"],
+    window: ["窗口布局", "预设与快捷键"],
+    bookmarks: ["书签", "来源与数量"],
+    extension: ["Emoji 表情", "扩展详情：命令、偏好与权限"],
+  };
+
+  const ACTION_LIBRARY = {
+    "copy-value": ["复制当前值", "⌘C"],
+    reset: ["恢复默认", ""],
+    goto: ["跳到所属功能页", "↵"],
+    clear: ["清除快捷键", "⌫"],
+    "copy-path": ["复制路径", "⌘C"],
+    reveal: ["在访达中显示", "⌘↵"],
+    alias: ["设置别名", ""],
+    hotkey: ["设置快捷键", ""],
+    edit: ["编辑", "↵"],
+    "copy-link": ["复制链接", "⌘C"],
+    remove: ["移除", "⌫"],
+    "open-store": ["在扩展商店中查看", ""],
+    uninstall: ["卸载扩展", ""],
+    "page-reindex": ["重新索引", ""],
+    settings: ["打开设置", "⌘,"],
+  };
+
+  const windowEl = document.getElementById("window");
+  const pages = [...document.querySelectorAll(".page")];
+  const navItems = [...document.querySelectorAll(".nav-item")];
+  const filterWrap = document.getElementById("filter");
+  const filterBtn = document.getElementById("filter-btn");
+  const filterList = document.getElementById("filter-list");
+  const actionsEl = document.getElementById("actions");
+  const actionsList = document.getElementById("actions-list");
+  const actionsTitle = document.getElementById("actions-title");
+  let current = "general";
+  let selectedRow = null;
+  let filterValue = null;
+
+  function showPage(id) {
+    current = id;
+    pages.forEach((page) => (page.hidden = page.dataset.page !== id));
+    navItems.forEach((item) =>
+      item.setAttribute("aria-current", String(item.dataset.page === id)),
+    );
+    const [title, sub] = TITLES[id] ?? [id, ""];
+    document.getElementById("page-title").textContent = title;
+    document.getElementById("page-sub").textContent = sub;
+    selectedRow = null;
+    closeActions();
+    const page = pages.find((entry) => entry.dataset.page === id);
+    const options = page?.dataset.filter ? JSON.parse(page.dataset.filter) : null;
+    filterWrap.hidden = !options;
+    filterValue = options ? options[0] : null;
+    renderFilter(options);
+    applyFilter();
+  }
+
+  function renderFilter(options) {
+    filterList.innerHTML = "";
+    if (!options) return;
+    options.forEach((option) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = option;
+      button.setAttribute("aria-selected", String(option === filterValue));
+      button.onclick = () => {
+        filterValue = option;
+        renderFilter(options);
+        applyFilter();
+        filterList.hidden = true;
+      };
+      filterList.append(button);
+    });
+    filterBtn.firstChild.textContent = `${filterValue} `;
+  }
+
+  function applyFilter() {
+    const page = pages.find((entry) => entry.dataset.page === current);
+    if (!page) return;
+    page.querySelectorAll(".row[data-tags]").forEach((row) => {
+      const tags = row.dataset.tags.split(" ").filter(Boolean);
+      const visible =
+        !filterValue ||
+        filterValue === "全部" ||
+        (filterValue === "有别名" && tags.includes("alias")) ||
+        (filterValue === "有快捷键" && tags.includes("hotkey")) ||
+        (filterValue === "冲突" && tags.includes("conflict")) ||
+        (filterValue === "最近使用" && tags.includes("recent")) ||
+        (filterValue === "未设别名" && !tags.includes("alias"));
+      row.hidden = !visible;
+    });
+  }
+
+  function selectRow(row) {
+    if (selectedRow) selectedRow.classList.remove("selected");
+    selectedRow = row;
+    if (row) row.classList.add("selected");
+  }
+
+  function openActions() {
+    const title = selectedRow?.querySelector(".name b")?.textContent ?? TITLES[current][0];
+    actionsTitle.textContent = title;
+    actionsList.innerHTML = "";
+    const ids = (selectedRow?.dataset.actions ?? "page-reindex").split(",");
+    const groups = [ids, ["settings"]];
+    groups.forEach((group, groupIndex) => {
+      if (groupIndex > 0) {
+        const sep = document.createElement("div");
+        sep.className = "sep";
+        actionsList.append(sep);
+      }
+      group.forEach((id) => {
+        const [label, shortcut] = ACTION_LIBRARY[id] ?? [id, ""];
+        const li = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        if (id === "uninstall" || id === "remove") button.className = "danger";
+        if (shortcut) {
+          const kbd = document.createElement("kbd");
+          kbd.textContent = shortcut;
+          kbd.style.marginLeft = "auto";
+          button.append(kbd);
+        }
+        button.onclick = () => closeActions();
+        li.append(button);
+        actionsList.append(li);
+      });
+    });
+    actionsEl.hidden = false;
+    filterList.hidden = true;
+  }
+
+  function closeActions() {
+    actionsEl.hidden = true;
+  }
+
+  navItems.forEach((item) => (item.onclick = () => showPage(item.dataset.page)));
+
+  document.getElementById("theme-toggle").onclick = () => {
+    windowEl.dataset.theme = windowEl.dataset.theme === "dark" ? "light" : "dark";
+  };
+
+  document.addEventListener("click", (event) => {
+    const row = event.target.closest(".row");
+    if (row && !event.target.closest(".trigger, .trigger-input, .text-btn, .switch, select, .seg")) {
+      selectRow(row);
+    }
+    if (!event.target.closest("#filter")) filterList.hidden = true;
+    if (!event.target.closest("#actions") && !event.target.closest(".row")) closeActions();
+  });
+
+  filterBtn.onclick = () => (filterList.hidden = !filterList.hidden);
+
+  // 行内触发：Alias 变输入框，Add Hotkey 变录制态
+  document.addEventListener("click", (event) => {
+    const trigger = event.target.closest(".trigger");
+    if (!trigger) return;
+    const isAlias = trigger.hasAttribute("data-alias") || trigger.textContent === "Alias";
+    if (isAlias) {
+      const input = document.createElement("input");
+      input.className = "trigger-input";
+      input.value = trigger.classList.contains("set") ? trigger.textContent : "";
+      input.placeholder = "别名";
+      const commit = () => {
+        const value = input.value.trim();
+        const next = document.createElement("button");
+        next.className = value ? "trigger set" : "trigger";
+        next.setAttribute("data-alias", "");
+        next.textContent = value || "Alias";
+        input.replaceWith(next);
+      };
+      input.onkeydown = (keyEvent) => {
+        if (keyEvent.key === "Enter") commit();
+        if (keyEvent.key === "Escape") {
+          const next = document.createElement("button");
+          next.className = trigger.className;
+          next.setAttribute("data-alias", "");
+          next.textContent = trigger.textContent;
+          input.replaceWith(next);
+        }
+      };
+      input.onblur = commit;
+      trigger.replaceWith(input);
+      input.focus();
+      return;
+    }
+    if (trigger.hasAttribute("data-hotkey") || trigger.textContent === "Add Hotkey") {
+      const label = document.createElement("span");
+      label.className = "recording";
+      label.textContent = "按下快捷键…（esc 取消）";
+      const onKey = (keyEvent) => {
+        keyEvent.preventDefault();
+        document.removeEventListener("keydown", onKey, true);
+        const next = document.createElement("button");
+        next.className = "trigger set";
+        next.setAttribute("data-hotkey", "");
+        next.textContent = keyEvent.key === "Escape" ? "Add Hotkey" : `⌘⇧${keyEvent.key.toUpperCase()}`;
+        if (next.textContent === "Add Hotkey") next.className = "trigger";
+        label.replaceWith(next);
+      };
+      document.addEventListener("keydown", onKey, true);
+      trigger.replaceWith(label);
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (!(event.metaKey || event.ctrlKey)) return;
+    const key = event.key.toLowerCase();
+    if (key === "k") {
+      event.preventDefault();
+      if (actionsEl.hidden) openActions();
+      else closeActions();
+    }
+    if (key === "p" && !filterWrap.hidden) {
+      event.preventDefault();
+      filterList.hidden = !filterList.hidden;
+    }
+  });
+
+  // 支持用 #页面,动作面板,筛选 直接打开指定状态，方便截图与评审。
+  const wanted = (location.hash || "").replace(/^#/, "").split(",").filter(Boolean);
+  showPage(wanted[0] || "general");
+  if (wanted.includes("actions")) {
+    const page = pages.find((entry) => entry.dataset.page === current);
+    const preferred = page?.querySelector(
+      '.row[data-actions*="edit"], .row[data-actions*="alias"], .row[data-actions*="copy-path"]',
+    );
+    const row = preferred ?? page?.querySelector(".row");
+    if (row) selectRow(row);
+    openActions();
+  }
+  if (wanted.includes("filter")) filterList.hidden = false;
+</script>
+</body>
+</html>

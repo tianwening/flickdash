@@ -8,6 +8,28 @@ use thiserror::Error;
 
 /// Maximum text size accepted by the clipboard adapter (4 MiB).
 pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum image size accepted by the clipboard adapter (16 MiB).
+pub const MAX_CLIPBOARD_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Normalized multi-format clipboard snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipboardPayload {
+    Text(String),
+    Image { png: Vec<u8>, byte_size: usize },
+    Files(Vec<String>),
+}
+
+/// The application that was in front when a clipboard change was noticed.
+///
+/// Only the display name and the bundle id are kept: they are what a history
+/// panel shows next to an entry, and they never contain user content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardOwner {
+    /// The display name of the application, for example `Safari`.
+    pub process_name: String,
+    /// The bundle identifier, when the platform reports one.
+    pub bundle_id: Option<String>,
+}
 
 /// Decodes a UTF-16 buffer as the Windows clipboard stores it.
 ///
@@ -259,6 +281,63 @@ impl SystemClipboardBackend {
         self.enabled
     }
 
+    /// The application that is in front right now.
+    ///
+    /// A clipboard change is noticed by a polling loop, so the foreground
+    /// application at that moment is the one the user copied from. A platform
+    /// that cannot report it returns `None`, and the history simply has no
+    /// source to show.
+    pub fn frontmost_app(&self) -> Option<ClipboardOwner> {
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_app_kit::NSWorkspace;
+            let workspace = NSWorkspace::sharedWorkspace();
+            let app = workspace.frontmostApplication()?;
+            let process_name = app.localizedName()?.to_string();
+            if process_name.is_empty() {
+                return None;
+            }
+            let bundle_id = app
+                .bundleIdentifier()
+                .map(|value| value.to_string())
+                .filter(|value| !value.is_empty());
+            Some(ClipboardOwner {
+                process_name,
+                bundle_id,
+            })
+        }
+        #[cfg(target_os = "windows")]
+        {
+            crate::windows_clipboard::frontmost_app()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            None
+        }
+    }
+
+    /// The application that owns the current clipboard content.
+    ///
+    /// This is the process that wrote the item, which is the exact answer to
+    /// "where did this come from". A platform that cannot report the owner
+    /// returns `None`.
+    pub fn owner_app(&self) -> Option<ClipboardOwner> {
+        #[cfg(target_os = "macos")]
+        {
+            // AppKit does not expose a public pasteboard-owner PID API;
+            // callers fall back to `frontmost_app()` on macOS.
+            None
+        }
+        #[cfg(target_os = "windows")]
+        {
+            crate::windows_clipboard::owner_app()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            None
+        }
+    }
+
     /// Reads raw PNG or TIFF image bytes from the system pasteboard when present.
     pub fn read_image(&self) -> Result<Option<Vec<u8>>, ClipboardError> {
         if !self.enabled {
@@ -266,19 +345,39 @@ impl SystemClipboardBackend {
         }
         #[cfg(target_os = "macos")]
         {
-            use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeTIFF};
+            use objc2_app_kit::{
+                NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypePNG,
+                NSPasteboardTypeTIFF,
+            };
+            use objc2_foundation::NSDictionary;
             let pasteboard = NSPasteboard::generalPasteboard();
             let png_type = unsafe { NSPasteboardTypePNG };
             if let Some(data) = pasteboard.dataForType(png_type) {
                 let bytes = unsafe { data.as_bytes_unchecked() };
-                if bytes.len() <= 16 * 1024 * 1024 {
+                if !bytes.is_empty() && bytes.len() <= MAX_CLIPBOARD_IMAGE_BYTES {
                     return Ok(Some(bytes.to_vec()));
                 }
             }
             let tiff_type = unsafe { NSPasteboardTypeTIFF };
             if let Some(data) = pasteboard.dataForType(tiff_type) {
                 let bytes = unsafe { data.as_bytes_unchecked() };
-                if bytes.len() <= 16 * 1024 * 1024 {
+                if !bytes.is_empty() && bytes.len() <= MAX_CLIPBOARD_IMAGE_BYTES {
+                    if let Some(rep) = NSBitmapImageRep::imageRepWithData(&data) {
+                        let empty_props = NSDictionary::new();
+                        if let Some(png_data) = unsafe {
+                            rep.representationUsingType_properties(
+                                NSBitmapImageFileType::PNG,
+                                &empty_props,
+                            )
+                        } {
+                            let png_bytes = unsafe { png_data.as_bytes_unchecked() };
+                            if !png_bytes.is_empty()
+                                && png_bytes.len() <= MAX_CLIPBOARD_IMAGE_BYTES
+                            {
+                                return Ok(Some(png_bytes.to_vec()));
+                            }
+                        }
+                    }
                     return Ok(Some(bytes.to_vec()));
                 }
             }
@@ -292,6 +391,103 @@ impl SystemClipboardBackend {
         {
             Err(ClipboardError::Unsupported)
         }
+    }
+
+    /// Replaces the system clipboard with PNG image bytes.
+    pub fn write_image_png(&self, png: &[u8]) -> Result<(), ClipboardError> {
+        if !self.enabled {
+            return Err(ClipboardError::Disabled);
+        }
+        if png.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+            return Err(ClipboardError::TooLarge {
+                size: png.len(),
+                limit: MAX_CLIPBOARD_IMAGE_BYTES,
+            });
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG};
+            use objc2_foundation::NSData;
+            let pasteboard = NSPasteboard::generalPasteboard();
+            pasteboard.clearContents();
+            let png_type = unsafe { NSPasteboardTypePNG };
+            let ns_data = NSData::with_bytes(png);
+            if pasteboard.setData_forType(Some(&ns_data), png_type) {
+                Ok(())
+            } else {
+                Err(ClipboardError::Backend)
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err(ClipboardError::Unsupported)
+        }
+    }
+
+    /// Reads file URL paths from the system pasteboard when present.
+    pub fn read_files(&self) -> Result<Option<Vec<String>>, ClipboardError> {
+        if !self.enabled {
+            return Err(ClipboardError::Disabled);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL};
+            use objc2_foundation::NSURL;
+            let pasteboard = NSPasteboard::generalPasteboard();
+            let Some(items) = pasteboard.pasteboardItems() else {
+                return Ok(None);
+            };
+            let file_url_type = unsafe { NSPasteboardTypeFileURL };
+            let mut paths = Vec::new();
+            for item in items.iter() {
+                if let Some(url_str) = item.stringForType(file_url_type) {
+                    if let Some(url) = NSURL::URLWithString(&url_str) {
+                        if let Some(path) = url.path() {
+                            let value = path.to_string();
+                            if !value.is_empty() {
+                                paths.push(value);
+                            }
+                        }
+                    }
+                }
+            }
+            if paths.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(paths))
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err(ClipboardError::Unsupported)
+        }
+    }
+
+    /// Reads the highest-priority supported payload (files, then image, then text).
+    pub fn read_payload(&self) -> Result<Option<ClipboardPayload>, ClipboardError> {
+        if !self.enabled {
+            return Err(ClipboardError::Disabled);
+        }
+        if let Ok(Some(files)) = self.read_files() {
+            if !files.is_empty() {
+                return Ok(Some(ClipboardPayload::Files(files)));
+            }
+        }
+        if let Ok(Some(bytes)) = self.read_image() {
+            if !bytes.is_empty() {
+                let byte_size = bytes.len();
+                return Ok(Some(ClipboardPayload::Image {
+                    png: bytes,
+                    byte_size,
+                }));
+            }
+        }
+        if let Some(text) = self.read_text()? {
+            if !text.is_empty() {
+                return Ok(Some(ClipboardPayload::Text(text)));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -493,6 +689,10 @@ mod tests {
         assert_eq!(backend.change_count(), Err(ClipboardError::Disabled));
         assert_eq!(backend.read_text(), Err(ClipboardError::Disabled));
         assert_eq!(backend.write_text("hi"), Err(ClipboardError::Disabled));
+        assert_eq!(backend.read_image(), Err(ClipboardError::Disabled));
+        assert_eq!(backend.write_image_png(&[1, 2, 3]), Err(ClipboardError::Disabled));
+        assert_eq!(backend.read_files(), Err(ClipboardError::Disabled));
+        assert_eq!(backend.read_payload(), Err(ClipboardError::Disabled));
     }
 
     #[test]

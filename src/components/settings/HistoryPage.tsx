@@ -1,4 +1,4 @@
-import { useI18n } from "../../i18n";
+import { useI18n } from "../../i18n/i18n";
 import type { HistoryView } from "../../types";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";

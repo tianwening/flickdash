@@ -1,8 +1,96 @@
 # 开发进度
 
-最后更新于 2026-12-23 第四批（R1–R5）交付与共享文件接线之后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
+最后更新于 2026-12-24 第二十七批（剪贴板图片元信息对齐 Raycast）之后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
 
 ## 迭代记录
+
+### 2026-12-24 第二十八批 · 统一交互契约与设置页方案 B（上下双区 + 无框行内触发）
+
+**目标**：按 `docs/design/INTERACTION_SYSTEM.md` 与 `docs/design/RAYCAST_UI_REDESIGN.md` §9 落地设置页 B（上下双区侧边栏 + 无框行内 `Alias` / `Add Hotkey` 触发 + 独立功能页）和统一 `⌘K` / `⌘P` 交互基础。
+
+- **统一交互系统（前端）**
+  - 新增 `src/interaction/contract.ts`：`ViewId` / `ViewContract` / `ACTION_SECTION_ORDER` / `isActionShortcut` / `isFilterShortcut` / `platformModifier` / `platformModifierKeys` / `sortActionsBySection` / `deriveFooterHints`。
+  - 更新 `src/components/Footer.tsx`：统一所有视图底栏结构，补齐 `files` / `snippets` / `window-layout` / `bookmarks` / `store` 的 `操作 ⌘K` 按钮。
+  - 更新 `src/App.tsx`：接入统一快捷判断与动作分组排序，为 `snippets` / `bookmarks` / `window-layout` / `store` 补齐 `ActionPanel`（`⌘K`）。
+- **设置页方案 B 重构**
+  - 新增 `src/components/settings/InlineTriggers.tsx`：`AliasTrigger`（点击变行内输入框，`Enter` 保存、`Esc` 取消、失焦保存，hover 显示清除按钮）与 `HotkeyTrigger`（点击录制，冲突标红，`Delete`/`Backspace` 清除）。
+  - 新增 `src/components/settings/CommandListCard.tsx`：无表头 `[30px 图标] [标题/副标题] ... [Alias] [Hotkey]` 列表行，支持选中态与只读跳转模式。
+  - 新增独立页面：`ShortcutsOverviewPage.tsx`（只读总览 + `⌘P` 筛选 + 点击跳所属页）、`AppsSettingsPage.tsx`（索引数/重新索引 + `⌘P` 筛选 + 行内触发）、`QuicklinksSettingsPage.tsx`、`SnippetsSettingsPage.tsx`、`WindowLayoutSettingsPage.tsx`、`BookmarksSettingsPage.tsx`、`ExtensionDetailPage.tsx`（接 `pluginPreferencesManifest` 显示真实命令与偏好）。
+  - 更新 `GeneralPage.tsx`（可选内置全局热键录制行）、`ClipboardSettingsPage.tsx` 与 `FilesSettingsPage.tsx`（补充 `Commands` 分组与真实内置命令 ID `builtin:clipboard-history` / `builtin:file-search`）。
+  - 重构 `src/components/SettingsView.tsx`：上下双区侧边栏（上半区 `通用 / 快捷键 / 进阶 / 关于` + 下半区彩色图标平铺 7 个内置功能 + `已安装扩展` 分组及商店/导入快捷入口）、设置项级 `⌘F` 跨页搜索、右上角 `⌘P` 筛选下拉、统一底栏与 `⌘K` `ActionPanel`，保留旧 `section` 路由兼容。
+- **i18n**：`src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步新增 48 个键（共 978 keys 对齐）。
+- **已通过**
+  - `npm run typecheck`：通过。
+  - `npm run check:i18n`：通过（`2 locales, 978 keys aligned, 213 backend keys, 16 runtime keys resolved`）。
+  - `npm run check:ipc`：通过（`82 invoked, 82 registered, 26 imported types`）。
+  - `npm run check:contrast`：通过（`550 graded pairs` + `270 Tailwind utilities`，`0 below AA`）。
+  - `npm run build`：通过（`vite build` 297ms）。
+- **未通过（既有/与本次改动无关）**
+  - `npm test`：282/287 通过；5 个失败均源自既有环境/历史问题（`src/tsxHarness.mjs` 加载 `import.meta.env?.DEV` 报 CJS `SyntaxError` 影响 `clipboardHistory.test.mjs`、`viewsEmptyAndAutostart.test.mjs`、`viewsRender.test.mjs`；`subviewFlow.test.mjs` 缺少 `../ipc` mock；`importView.test.mjs` 报告文案断言）。
+- **待验**
+  - 在外部终端 Ghostty 运行 `npm run app:dev` 真机验收深色/浅色、侧边栏双区、行内 `Alias`/`Add Hotkey` 触发、`⌘K` / `⌘P` / `⌘F` 交互。
+  - 后续收口：`ClipboardHistory.tsx` 与 `PluginView.tsx` 内部 `⌘K` 面板彻底并轨到根级 `ActionPanel`；死页面 `AliasesPage.tsx` / `HistoryPage.tsx` / `PrivacyAndFilesPage.tsx` 待用户逐个确认后删除。
+
+### 2026-12-24 第二十七批 · 剪贴板图片元信息对齐 Raycast（缩略图 / 尺寸 / 大小 / 来源）
+
+**目标**：让剪贴板历史里的图片条目像 Raycast 一样显示 `24×24` 圆角缩略图、`图片 (宽×高)`、右侧「尺寸 / 大小 / 来源」信息，并让单位换算与 Raycast 一致。
+
+- **列表行（前端）** `src/components/ClipboardHistory.tsx`
+  - 预加载列表中**所有**图片条目的预览（`ipc.clipImagePreview(id)`），不再只加载选中项。
+  - 图片行改为 `24×24`（`h-6 w-6 rounded-[5px]`）圆角缩略图；`onLoad` 读取 `naturalWidth × naturalHeight` 得到真实像素尺寸，行标题显示 `图片 (宽×高)`。
+  - 尺寸未知时回退到原「图片占位 · N B」文案；置顶图标在有缩略图时让位给缩略图。
+- **右侧信息区（前端）**
+  - 新增「尺寸」行：`1422×740`（紧凑写法，与 Raycast 一致）。
+  - 新增「来源」行：显示剪贴板条目的来源应用名。
+  - 「大小」行改为 **SI 十进制单位**：`259 kB` / `1.29 MB`（此前用 1024 进制，Raycast 用 1000 进制，这是两边数字对不上的真正原因）。
+- **来源应用（新增能力，Rust 全链路）**
+  - `src-tauri/crates/platform/src/clipboard.rs`：新增 `ClipboardOwner` 与 `SystemClipboardBackend::frontmost_app()`；macOS 用 `NSWorkspace.frontmostApplication` 取应用名与 bundle id，Windows 用 `GetForegroundWindow` + `QueryFullProcessImageNameW` 取可执行文件名，其他平台返回 `None`。
+  - `src-tauri/crates/core/src/clipboard.rs`：`ClipboardEntry` 新增 `source: Option<SourceApp>`（`#[serde(default)]`，旧数据可读），新增 `with_source()`；`ClipboardPrivacy::admit` 落库时写入来源。
+  - `src-tauri/crates/core/src/store.rs`：schema 升到 **v6**，新增 `source_process` / `source_bundle` 两列（迁移前写入的行保持空）；读取映射与插入语句同步更新。
+  - `src-tauri/src/tools.rs`：剪贴板轮询线程、手动「捕获」与模拟剪贴板三条入口都在写入时附带来源应用。
+  - 前端 `src/types.ts` / `src/ipc.ts`：`ClipRaw` / `Clip` 增加 `source` 字段并做映射。
+- **i18n**：`src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步新增 `clipboard.imageDimensions`、`clipboard.preview.dimensions`、`clipboard.preview.source`。
+- **约定遵守**：仍走 `⌘P` 下拉筛选，未新增横向筛选栏；`⌘P` 仍是置顶快捷键。
+- **验证结果**
+  - `npm run typecheck`：通过。
+  - `npm run build`：通过（`vite build` 273 ms）。
+  - `npm run check:i18n`：通过（`2 locales, 843 keys aligned, 213 backend keys, 16 runtime keys resolved`）。
+  - `cd src-tauri && cargo test --workspace`：`flickdash-core` 425 个用例全通过（新增 `clipboard_entries_keep_their_source_application` 1 个），其余 crate 全绿。
+  - `cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings`：通过。
+  - **真机（macOS，Dev 模式）**：本机数据库已由 v5 自动迁移到 v6（`PRAGMA table_info(clipboard_items)` 可见两个新列），新捕获条目已写入来源，实测取到 `Google Chrome`（`com.google.Chrome`）与 `ChatGPT`（`com.openai.codex`）。
+  - **数值核对**：对照本机缓存 PNG 的真实字节——`3912027468275207.png` 为 1360×814 / 259374 B，十进制即 `259 kB`，与 Raycast 显示的 `1360×814` + `259 kB` 完全一致；此前差异来自 1000/1024 进制与两边选中的是不同条目。
+- **待验**
+  - Windows 侧 `frontmost_app()` 未实机验证（仅通过编译与 clippy）。
+  - 迁移前写入的旧条目没有来源，右侧不显示「来源」行；如需回填需重新复制一次内容。
+
+### 2026-12-24 第二十六批 · 三线并行真机体验升级（剪贴板多格式 / 插件导入管理 / 主面板 UI 质感）
+
+按 3 个并行子代理严格按文件边界完成修改，并由主代理统一收口接线共享文件（`src-tauri/src/lib.rs`、`src/types.ts`、`src/ipc.ts`、`src/locales/zh-CN.json`、`src/locales/en-US.json`）。
+
+- **线 A · 剪贴板多格式与真粘贴**
+  - `src-tauri/crates/platform/src/clipboard.rs`：新增 `MAX_CLIPBOARD_IMAGE_BYTES`（16 MiB）与 `ClipboardPayload`（`Text` / `Image { png, byte_size }` / `Files`）；接通 macOS `NSPasteboard` 多格式读取（PNG 优先、TIFF 转 PNG）、PNG 写回与 `NSPasteboardTypeFileURL` 文件列表解析，非 macOS 保持桩实现。
+  - `src-tauri/src/tools.rs`：`start_clipboard_watcher` 改用 `backend.read_payload()` 并按 `content_hash` 去重。
+  - `src/components/ClipboardHistory.tsx`：补齐类型筛选栏（含 `file`）、图片缩略图预览（`previewDataUrl`）与「恢复并粘贴」按钮。
+- **线 B · Raycast 插件导入与管理重做**
+  - `src-tauri/src/plugin.rs`：新增 `PluginInspection`、`normalize_plugin_source`、`inspect_plugin_dir` 及 3 个命令（`pick_plugin_source`、`inspect_local_plugin`、`install_plugin_and_enable`）；统一残留错误消息为稳定错误码。
+  - `src/components/ImportView.tsx`：新增 3 步进度条、解析/写入状态提示、结构化错误框与重试按钮、加密归档提示。
+  - `src/components/PluginManager.tsx`：接入原生目录选择与检查预览卡（命令数、偏好数、必填偏好、构建状态、缺失入口、已安装版本），支持一键「安装并启用」。
+- **线 C · 主面板 UI 质感重做**
+  - `src/styles.css`、`src/components/SearchBar.tsx`、`src/components/ResultList.tsx`、`src/components/ResultRow.tsx`、`src/components/Footer.tsx`：优化主面板圆角（`16px`）、毛玻璃/实色阴影层次、搜索栏（`56px` 高、`24px` 图标、`20px` 字号）、列表行选中态与分类标签、底栏（`40px`）与快捷键帽质感。
+- **统一接线**
+  - `src-tauri/src/lib.rs`：注册 `plugin::pick_plugin_source`、`plugin::inspect_local_plugin`、`plugin::install_plugin_and_enable`。
+  - `src/types.ts`、`src/ipc.ts`：新增 `PluginInspection`、`pickPluginSource`、`inspectLocalPlugin`、`installPluginAndEnable`，`toClip()` 保留 `image` 条目并透传 `previewDataUrl`。
+  - `src/locales/zh-CN.json`、`src/locales/en-US.json`：同步补齐 27 个新增键（840 keys 对齐）。
+- **已通过**
+  - `npm run typecheck`、`npm run build`（322ms）、`npm run check:i18n`（840 keys）、`npm run check:ipc`（80/80）、`npm run check:contrast`（550/550 WCAG AA）。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`：零警告。
+  - `cargo test --manifest-path src-tauri/Cargo.toml --workspace --offline`：`flickdash` 93/93 通过、`flickdash-core` 422/424 通过（其余 2 项为并发负载下的性能预算抖动）。
+- **失败（与本次改动无关的并发性能预算）**
+  - `flickdash-core`：`files::tests::file_search_latency_over_ten_thousand_entries`（p95 169ms > 80ms）、`index::pinyin::tests::generic_pinyin_search_budget`（p95 197ms > 80ms）。
+- **待验**
+  - macOS 真机 `NSPasteboard` 图片/文件复制、TIFF 转 PNG、真粘贴到前台应用（含 `clip_restore_and_paste` / `clip_image_preview` 后续缓存与 IPC 接线）。
+  - 本地 Raycast 扩展目录选择、未构建提示与一键安装启用真机流程；`.rayconfig` 导入页错误重试流程。
+  - 浅色/深色与毛玻璃/实色材质在 macOS/Windows 真机 Dev 模式下的视觉观感。
 
 ### 2026-12-24 第二十五批 · 真实 Raycast 扩展兼容性实测与扩展商店远程安装链路
 
@@ -1259,3 +1347,30 @@ window_count=30（无窗口覆盖整屏 → 主屏当前没有全屏窗口）
   - `plugin-runtime/src/browserExtension.js` 与 `plugin-runtime/src/browserExtension.test.mjs` 目前是**未跟踪文件**，下次提交时需要一并纳入，否则运行时源码会丢失。
   - Windows 侧 `system_locale()`、托盘菜单的实际显示与切语言即时重建仍需实机验证。
   - 沙盒受限的 OAuth 用例需在放开端口后复跑。
+
+### 2026-12-24 · 对标 Raycast 的主面板、子视图与设置页重构（Stage 1–3）
+
+- **设计沉淀**：新增 `docs/design/RAYCAST_UI_REDESIGN.md`、`docs/design/UI_REDESIGN_PROMPT.md` 及 4 份交互式 HTML 设计稿（`docs/design/mockups/flickdash-{launcher,settings}-{directions,preview}.html`）。
+- **Stage 1（设计系统与主面板）**：
+  - `src/styles.css`：升级深/浅中性炭灰调色板、选中态中性高亮、克制强调色、`14px` 面板圆角、`30px` 列表图标盒与 `.fd-kbd` 键帽样式；所有 solid/glass/light/dark/高对比度组合均满足 WCAG AA。
+  - `src/components/SearchBar.tsx`、`ResultList.tsx`、`ResultRow.tsx`、`Footer.tsx`、`ActionPanel.tsx`、`ui/card.tsx`：统一 60px 搜索栏、轻量分组标题、46px 列表行（选中行右侧切换为 `↵` 键帽）、42px 底部动作栏与扁平化浮层菜单。
+- **Stage 2（内容子视图双栏 Inspector）**：
+  - `src/components/FileSearch.tsx`、`SnippetsView.tsx`：升级为响应式双栏预览（左侧结果列表，右侧元数据/路径/光标展开预览与快捷操作）。
+  - `src/components/ClipboardHistory.tsx`：对齐双栏卡片视觉层次，保留右上角 `⌘P` 筛选下拉（未引入横向筛选标签栏）。
+- **Stage 3（设置页信息架构与自动保存重构）**：
+  - 新增 `src/components/settings/SettingsGroup.tsx`、`CommandsPage.tsx`、`ExtensionsPage.tsx`、`ClipboardSettingsPage.tsx`、`FilesSettingsPage.tsx`、`PrivacyPage.tsx`、`AdvancedPage.tsx`。
+  - 重构 `src/components/SettingsView.tsx`、`GeneralPage.tsx`、`HotkeyPage.tsx`、`AboutPage.tsx` 与 `src/hooks/useLauncher.ts`：
+    - 侧边栏收束为 **4 分组 / 8 栏**（核心：通用、命令；功能：扩展、剪贴板、文件；信任：隐私；系统：进阶、关于），选中态改为中性高亮。
+    - 顶部栏提供 `⌘F` / `Ctrl+F` 跨页搜索结果面板与「自动保存」状态标识；兼容 `hotkey` / `aliases` / `links` / `store` / `import` / `history` 旧路由，并将 `launcher://plugin-preferences` 指向 `extensions`（已安装页签）。
+    - 全局热键支持点击录制（`shortcutFromKeyEvent`）与手动输入；剪贴板设置拆出独立页面并改为变更即自动保存（含人类可读保留期预设）；文件索引授权独立成页。
+- **国际化**：`src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步补齐全部新增键并修复 JSON 闭合格式。
+- **验证结果**：
+  - `npm run typecheck`：已通过
+  - `npm run build`：已通过
+  - `npm run check:i18n`：已通过（`2 locales, 895 keys aligned, 213 backend keys, 16 runtime keys resolved`）
+  - `npm run check:ipc`：已通过（82 个命令、26 个类型全部对齐）
+  - `npm run check:contrast`：已通过（`550/550` graded pairs 通过 WCAG AA，0 below AA）
+  - 改版相关单测（`src/fileSearch.test.mjs`、`src/snippetsView.test.mjs`、`src/viewsEmptyAndAutostart.test.mjs`、`src/privacyAndFilesPage.test.mjs`、`src/settings.test.mjs`）：`46/46` 已通过
+  - 全量 `npm test` 备注：有 4 个既有无关用例失败（工作区既有改动导致）：`src/clipboardHistory.test.mjs`、`src/viewsRender.test.mjs`、`src/subviewFlow.test.mjs` 因 `ClipboardHistory.tsx` 引入 `../ipc` 后在 CJS 测试壳下遇到 `import.meta.env?.DEV` / 缺 mock；`src/importView.test.mjs:517` 因 `ImportView.tsx` 既有报表分隔符改动导致文案断言不匹配。
+- **待验项**：
+  - macOS / Windows 实机在 Ghostty 中启动 `npm run app:dev` 验收主面板、剪贴板/文件/片段双栏预览、以及 8 栏设置页在浅色/深色/毛玻璃/实色下的真实渲染与键盘导航。

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { t } from "../i18n";
+import { t } from "../i18n/i18n";
 
 export interface ActionItem {
   id: string;
@@ -119,15 +119,15 @@ export function ActionPanel(props: ActionPanelProps) {
     <div className="pointer-events-auto absolute inset-0 z-50 flex items-end justify-end p-3" aria-hidden="false">
       <div
         ref={panelRef}
-        className="mb-9 flex max-h-[340px] w-[300px] flex-col overflow-hidden rounded-panel border border-border bg-background/95 shadow-2xl backdrop-blur-md"
+        className="mb-10 flex max-h-[340px] w-[300px] flex-col overflow-hidden rounded-[12px] border border-border-strong bg-elevated/95 shadow-[0_22px_60px_rgba(0,0,0,0.36)] backdrop-blur-md"
         role="dialog"
         aria-modal="true"
         aria-label={t("actionPanel.aria")}
         onKeyDown={handleKeyDown}
       >
         {title ? (
-          <div className="border-b border-border px-3 py-2">
-            <span className="block truncate text-[12px] font-medium text-muted-foreground">{title}</span>
+          <div className="border-b border-border px-3 py-2.5">
+            <span className="block truncate text-[11px] font-semibold tracking-[0.04em] text-faint-foreground">{title}</span>
           </div>
         ) : null}
         <ul className="flex-1 overflow-y-auto p-1.5" role="listbox" aria-label={t("actionPanel.aria")}>
@@ -167,7 +167,7 @@ export function ActionPanel(props: ActionPanelProps) {
                         {action.shortcut.map((keyLabel, keyIndex) => (
                           <kbd
                             key={`${action.id}-k-${keyIndex}`}
-                            className="inline-flex min-w-[18px] items-center justify-center rounded border border-border bg-sunken px-1 text-[10px] text-muted-foreground"
+                            className="fd-kbd"
                           >
                             {keyLabel}
                           </kbd>

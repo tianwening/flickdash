@@ -1,7 +1,7 @@
 import type { ReactNode, RefObject } from "react";
 import flickdashMark from "../assets/flickdash-mark.svg";
-import { faviconUrlFor } from "../favicon";
-import { useI18n } from "../i18n";
+import { faviconUrlFor } from "../lib/favicon";
+import { useI18n } from "../i18n/i18n";
 
 interface SearchBarProps {
   value: string;
@@ -47,8 +47,13 @@ export function SearchBar({
   const { t } = useI18n();
   const fav = quickLinkParam?.url ? faviconUrlFor(quickLinkParam.url) : null;
   return (
-    <div className="flex items-center gap-3 border-b border-border px-4 py-3.5">
-      <img className="h-[22px] w-[22px] shrink-0 select-none" src={flickdashMark} alt="" aria-hidden="true" />
+    <div className="flex h-[60px] items-center gap-3.5 border-b border-border px-[18px]">
+      <img
+        className="h-[26px] w-[26px] shrink-0 select-none rounded-[7px] shadow-[0_3px_10px_rgba(79,70,229,0.24)]"
+        src={flickdashMark}
+        alt=""
+        aria-hidden="true"
+      />
       <input
         ref={inputRef}
         autoFocus
@@ -58,8 +63,8 @@ export function SearchBar({
         hidden={Boolean(quickLinkParam && value.length === 0)}
         className={
           quickLinkParam
-            ? "min-w-0 shrink-0 bg-transparent text-[19px] text-foreground placeholder:text-faint-foreground focus:outline-none"
-            : "min-w-0 flex-1 bg-transparent text-[19px] text-foreground placeholder:text-faint-foreground focus:outline-none"
+            ? "min-w-0 shrink-0 bg-transparent text-[19px] font-normal tracking-[-0.02em] text-foreground placeholder:text-faint-foreground focus:outline-none"
+            : "min-w-0 flex-1 bg-transparent text-[19px] font-normal tracking-[-0.02em] text-foreground placeholder:text-faint-foreground focus:outline-none"
         }
         onChange={(event) => onChange(event.target.value)}
         onCompositionStart={onCompositionStart}
@@ -73,7 +78,7 @@ export function SearchBar({
           {fav ? (
             <img className="h-4 w-4 shrink-0 rounded-sm" src={fav.url} alt="" />
           ) : (
-            <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-[11px] font-medium text-primary">
+            <span className="shrink-0 rounded-[6px] border border-border bg-elevated px-2 py-0.5 text-[11px] font-medium text-foreground">
               {quickLinkParam.label}
             </span>
           )}
@@ -82,7 +87,7 @@ export function SearchBar({
             autoFocus
             value={quickLinkParam.value}
             placeholder={quickLinkParam.placeholder}
-            className="min-w-0 flex-1 bg-transparent text-[17px] text-foreground placeholder:text-faint-foreground focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[18px] tracking-[-0.015em] text-foreground placeholder:text-faint-foreground focus:outline-none"
             onChange={(event) => quickLinkParam.onChange(event.target.value)}
             onCompositionStart={onCompositionStart}
             onCompositionEnd={onCompositionEnd}
@@ -95,7 +100,7 @@ export function SearchBar({
       {crumb ? (
         <button
           type="button"
-          className="shrink-0 rounded-chip border border-border bg-elevated px-2 py-0.5 text-[12px] text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
+          className="shrink-0 rounded-[7px] border border-border bg-elevated px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
           onClick={onCrumb}
         >
           {crumb}

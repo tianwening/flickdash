@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { initLocale, watchLocale } from "./locale";
+import { initLocale, watchLocale } from "./i18n/locale";
 import "./styles.css";
 
 const container = document.getElementById("root");

@@ -1,0 +1,388 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+
+const source = readFileSync(
+  new URL("../components/FileSearch.tsx", import.meta.url),
+  "utf8",
+);
+const { outputText } = ts.transpileModule(source, {
+  fileName: "FileSearch.tsx",
+  compilerOptions: {
+    jsx: ts.JsxEmit.ReactJSX,
+    module: ts.ModuleKind.CommonJS,
+    target: ts.ScriptTarget.ES2022,
+  },
+});
+const components = {};
+const i18nMock = await import("../i18n/i18n.ts");
+i18nMock.setLocale("zh-CN");
+const baseRequire = createRequire(import.meta.url);
+new Function("require", "exports", outputText)(
+  (id) => (id === "../i18n" ? i18nMock : baseRequire(id)),
+  components,
+);
+
+const {
+  acceptRows,
+  activation,
+  clampSelection,
+  extensionOf,
+  fileRows,
+  isDisplayable,
+  isSafePath,
+  kindLabel,
+  needsDisambiguation,
+  parentPath,
+  partitionRows,
+  previewPath,
+  rowSubtitle,
+  FileSearch,
+  PATH_WIDTH,
+  PREVIEW_WIDTH,
+} = components;
+
+/** Synthetic rows only. No path below is read, listed or opened. */
+function row(name, path, isDir = false, subtitle = "", extra = {}) {
+  return { name, path, isDir, subtitle, size: 12, modified: 1_700_000_000, ...extra };
+}
+
+const LONG_PATH = "/Users/tester/Project/flickdash/src-tauri/crates/core/src/files.rs";
+const WIN_PATH = "C:\\Users\\tester\\Documents\\Reports\\quarterly-summary.md";
+
+function render(overrides = {}) {
+  const calls = { select: [], run: [] };
+  const props = {
+    rows: [row("files.rs", "/demo/files.rs", false, "/demo")],
+    query: "",
+    selected: 0,
+    indexed: 12,
+    loading: false,
+    requestId: 1,
+    error: null,
+    onSelect: (index) => calls.select.push(index),
+    onRun: (rowValue, index) => calls.run.push([rowValue.path, index]),
+    ...overrides,
+  };
+  return { html: renderToStaticMarkup(createElement(FileSearch, props)), calls };
+}
+
+function text(html) {
+  return html.replace(/<[^>]+>/g, "");
+}
+
+test("no injected listing shows the missing-listing notice instead of rows", () => {
+  const { html } = render({ indexed: 0, rows: [row("a.txt", "/demo/a.txt")] });
+  assert.ok(html.includes("未注入文件清单"), html);
+  assert.ok(!html.includes("a.txt"), "no row may be drawn without a listing");
+  assert.ok(!html.includes("data-index"));
+  assert.ok(!html.includes("undefined") && !html.includes("NaN"));
+});
+
+test("an empty result keeps the notice about the query away from any row", () => {
+  const { html } = render({ rows: [] });
+  assert.ok(html.includes("没有匹配的文件"), html);
+  assert.ok(!html.includes("<li"), "no row element");
+  const searching = render({ rows: [], loading: true }).html;
+  assert.ok(searching.includes("搜索中…"), searching);
+});
+
+test("two files with the same name both show a path that tells them apart", () => {
+  const rows = [
+    row("report.md", "/demo/alpha/report.md", false, "…/alpha"),
+    row("report.md", "/demo/beta/report.md", false, "…/beta"),
+    row("only.md", "/demo/only.md", false, "/demo"),
+  ];
+  assert.deepEqual(
+    [...needsDisambiguation(rows)].sort(),
+    ["/demo/alpha/report.md", "/demo/beta/report.md"],
+  );
+  const { html } = render({ rows });
+  const subtitles = [...html.matchAll(/<span class="row-subtitle">([^<]*)<\/span>/g)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(subtitles, ["/demo/alpha", "/demo/beta", "/demo"]);
+  assert.ok(subtitles[0] !== subtitles[1]);
+  // The page shortens the parent itself for an ambiguous name, so a collapsed
+  // subtitle from the backend cannot hide the difference.
+  const collapsed = [
+    row("notes.txt", "/very/deep/one/place/notes.txt", false, "…/place"),
+    row("notes.txt", "/other/deep/two/place/notes.txt", false, "…/place"),
+  ];
+  const drawn = render({ rows: collapsed }).html;
+  const again = [...drawn.matchAll(/<span class="row-subtitle">([^<]*)<\/span>/g)].map(
+    (match) => match[1],
+  );
+  assert.notEqual(again[0], again[1]);
+  assert.equal(again[0], previewPath("/very/deep/one/place", PATH_WIDTH));
+});
+
+test("a long path is shortened in the middle and keeps its head and tail", () => {
+  assert.equal(previewPath(LONG_PATH, 240), LONG_PATH);
+  assert.equal(previewPath(LONG_PATH, LONG_PATH.length), LONG_PATH);
+  const shortened = previewPath(LONG_PATH, 40);
+  assert.equal([...shortened].length, 40);
+  // Head and tail survive, the middle is dropped around one ellipsis.
+  assert.equal(shortened, "/Users/tester/Proje…es/core/src/files.rs");
+  assert.equal(shortened.indexOf("…"), 19);
+  assert.equal(previewPath(LONG_PATH, 41), "/Users/tester/Projec…es/core/src/files.rs");
+  assert.equal(previewPath("abcdefgh", 5), "ab…gh");
+  assert.equal(previewPath("abcdefgh", 2), "…h");
+  for (const width of [0, 1, 2, 3, 5, 17, 40, 120]) {
+    assert.ok(
+      [...previewPath(LONG_PATH, width)].length <= Math.max(width, 0),
+      `width ${width} overflowed`,
+    );
+  }
+  assert.equal(previewPath(LONG_PATH, 1), "…");
+  assert.equal(previewPath(LONG_PATH, 0), "");
+  assert.equal(previewPath(LONG_PATH, -4), "");
+  assert.equal(previewPath("备忘录内容测试", 5), "备忘…测试");
+  // The preview of the selected row uses the full path, head and tail intact.
+  const { html } = render({ rows: [row("files.rs", LONG_PATH, false, "")], selected: 0 });
+  assert.ok(html.includes(previewPath(LONG_PATH, PREVIEW_WIDTH)), html);
+});
+
+test("Windows and UNC paths keep their own separator", () => {
+  assert.equal(previewPath(WIN_PATH, 30), "C:\\Users\\teste…erly-summary.md");
+  assert.equal(parentPath(WIN_PATH), "C:\\Users\\tester\\Documents\\Reports");
+  const unc = "\\\\server\\share\\team\\file.txt";
+  assert.equal(previewPath(unc, 20), "\\\\server\\…m\\file.txt");
+  assert.equal(previewPath(unc, 60), unc);
+  const rows = [
+    row("quarterly-summary.md", WIN_PATH, false, ""),
+    row("file.txt", unc, false, ""),
+  ];
+  const { html } = render({ rows, query: "quarterly" });
+  const subtitles = [...html.matchAll(/<span class="row-subtitle">([^<]*)<\/span>/g)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(subtitles, ["C:\\Users\\tester\\Documents\\Reports"]);
+  assert.ok(!subtitles[0].includes("/"), "no forward slash is mixed into a Windows path");
+});
+
+test("an illegal child never reaches the list and is reported as ignored", () => {
+  const rows = [
+    row("report", "/demo/report", false, "/demo"),
+    row("../escape", "/demo/../escape", false, ""),
+    row("a/b", "/demo/a/b", false, ""),
+    row("   ", "/demo/   ", false, ""),
+    row("nul", "/demo/nul\u0000.txt", false, ""),
+    row("ok.txt", "/demo/ok.txt", false, ""),
+  ];
+  const kept = fileRows(rows, "");
+  assert.deepEqual(kept.map((value) => value.path), ["/demo/report", "/demo/ok.txt"]);
+  assert.equal(partitionRows(rows).refused, 4);
+  const { html } = render({ rows, indexed: 6 });
+  assert.ok(!html.includes("../escape"), html);
+  assert.ok(!html.includes("a/b"));
+  assert.ok(html.includes("已忽略 4 个非法条目"), html);
+  assert.ok(html.includes("report") && html.includes("ok.txt"));
+  assert.equal(html.match(/data-index=/g).length, 2);
+});
+
+test("a UNC path stays legal while traversal and a bare root do not", () => {
+  assert.equal(isSafePath("\\\\server\\share\\team\\file.txt"), true);
+  assert.equal(isSafePath("C:\\Users\\tester\\Documents"), true);
+  assert.equal(isSafePath("/Users/tester/文稿/备忘录.md"), true);
+  assert.equal(isSafePath("/demo/../escape"), false);
+  assert.equal(isSafePath("/demo/..hidden"), true);
+  assert.equal(isSafePath("/demo/a//b"), false);
+  assert.equal(isSafePath("/"), false);
+  assert.equal(isSafePath(".."), false);
+});
+
+test("a hostile row is not displayable and cannot be activated", () => {
+  assert.equal(isDisplayable(row("../escape", "/demo/../escape")), false);
+  assert.equal(isDisplayable(row("fine.txt", "/demo/fine.txt")), true);
+  assert.equal(isDisplayable(row("top", "..", true)), false);
+  assert.equal(isDisplayable(row("", "")), false);
+  assert.equal(isDisplayable(null), false);
+  const visible = fileRows([row("a.txt", "/demo/a.txt"), row("../x", "/demo/../x")], "");
+  assert.equal(activation(visible, 1), null, "the refused row is not selectable");
+  assert.deepEqual(activation(visible, 0), { row: visible[0], index: 0 });
+  assert.equal(activation(visible, 99), null);
+});
+
+test("a late answer is dropped, the current and a newer one land", () => {
+  assert.equal(acceptRows(7, 7), true);
+  assert.equal(acceptRows(7, 8), true);
+  assert.equal(acceptRows(7, 6), false);
+  assert.equal(acceptRows(7, 0), false);
+  assert.equal(acceptRows(0, 0), true);
+  assert.equal(acceptRows(NaN, 3), false);
+  assert.equal(acceptRows(3, NaN), false);
+  // The request the list on screen was drawn for is published, so the
+  // controller can compare an answer against it.
+  const { html } = render({ requestId: 42 });
+  assert.ok(html.includes('data-request-id="42"'), html);
+});
+
+test("kind labels cover the categories and stay conservative", () => {
+  assert.equal(kindLabel(row("src", "/demo/src", true)), "目录");
+  assert.equal(kindLabel(row("notes.app", "/demo/notes.app", true)), "目录");
+  assert.equal(kindLabel(row("a.txt", "/demo/a.txt")), "文本");
+  assert.equal(kindLabel(row("a.png", "/demo/a.png")), "图片");
+  assert.equal(kindLabel(row("a.mp3", "/demo/a.mp3")), "音频");
+  assert.equal(kindLabel(row("a.mp4", "/demo/a.mp4")), "视频");
+  assert.equal(kindLabel(row("a.tar.gz", "/demo/a.tar.gz")), "压缩包");
+  assert.equal(kindLabel(row("main.rs", "/demo/main.rs")), "代码");
+  assert.equal(kindLabel(row("LICENSE", "/demo/LICENSE")), "文件");
+  assert.equal(kindLabel(row("archive.xyz", "/demo/archive.xyz")), "文件");
+  assert.equal(kindLabel(row("data", "/demo/data", false)), "文件");
+  assert.equal(kindLabel(row("trailing.", "/demo/trailing.")), "文件");
+  assert.equal(kindLabel(null), "文件");
+});
+
+test("the extension of a dotfile is not taken from its leading dot", () => {
+  assert.equal(extensionOf(".zshrc"), "");
+  assert.equal(extensionOf(".gitignore"), "");
+  assert.equal(extensionOf(".env.local"), "local");
+  assert.equal(extensionOf("Makefile"), "");
+  assert.equal(extensionOf("Report.PDF"), "pdf");
+  assert.equal(extensionOf("archive.TAR.GZ"), "gz");
+  assert.equal(extensionOf(""), "");
+  assert.equal(kindLabel(row(".zshrc", "/demo/.zshrc")), "文件");
+  assert.equal(kindLabel(row(".env.local", "/demo/.env.local")), "文件");
+  assert.equal(kindLabel(row("Report.PDF", "/demo/Report.PDF")), "文档");
+});
+
+test("the query filters on name and path, and the order of the backend is kept", () => {
+  const rows = [
+    row("main.rs", "/demo/src/main.rs"),
+    row("lib.rs", "/demo/src/lib.rs"),
+    row("README.md", "/demo/README.md"),
+    row("memo.md", "/demo/文稿/memo.md"),
+  ];
+  assert.deepEqual(fileRows(rows, "").map((value) => value.name), [
+    "main.rs",
+    "lib.rs",
+    "README.md",
+    "memo.md",
+  ]);
+  assert.deepEqual(fileRows(rows, "rs").map((value) => value.name), ["main.rs", "lib.rs"]);
+  assert.deepEqual(fileRows(rows, "MAIN").map((value) => value.name), ["main.rs"]);
+  assert.deepEqual(fileRows(rows, "src").map((value) => value.name), ["main.rs", "lib.rs"]);
+  assert.deepEqual(fileRows(rows, "文稿").map((value) => value.name), ["memo.md"]);
+  assert.deepEqual(fileRows(rows, "zzz"), []);
+  assert.deepEqual(fileRows(rows, "   "), fileRows(rows, ""), "a blank query keeps everything");
+});
+
+test("selection is clamped to the list", () => {
+  assert.equal(clampSelection(0, 3), 0);
+  assert.equal(clampSelection(2, 3), 2);
+  assert.equal(clampSelection(9, 3), 2);
+  assert.equal(clampSelection(-4, 3), 0);
+  assert.equal(clampSelection(0, 0), 0);
+  assert.equal(clampSelection(5, 0), 0);
+  assert.equal(clampSelection(1.9, 3), 1);
+  assert.equal(clampSelection(NaN, 3), 0);
+  assert.equal(clampSelection(2, NaN), 0);
+  // A selection past the end of a shrunk list lands on the last row.
+  const { html } = render({
+    rows: [row("a.txt", "/demo/a.txt"), row("b.txt", "/demo/b.txt")],
+    selected: 7,
+  });
+  const selected = [...html.matchAll(/<li class="([^"]*)" data-index="(\d)"/g)].map(
+    (match) => `${match[2]}:${match[1]}`,
+  );
+  assert.deepEqual(selected, ["0:row", "1:row selected"]);
+});
+
+test("rows carry data-index and the selected one previews its path", () => {
+  const rows = [
+    row("main.rs", "/demo/src/main.rs"),
+    row("lib.rs", LONG_PATH, false, ""),
+  ];
+  const { html } = render({ rows, selected: 1 });
+  const indexes = [...html.matchAll(/data-index="(\d)"/g)].map((match) => match[1]);
+  assert.deepEqual(indexes, ["0", "1"]);
+  assert.ok(html.includes('class="row selected" data-index="1"'), html);
+  assert.ok(html.includes(previewPath(LONG_PATH, PREVIEW_WIDTH)));
+  assert.ok(html.includes("lib.rs · 代码"), "the preview names the row and its kind");
+  assert.ok(!html.includes(previewPath("/demo/src/main.rs", PREVIEW_WIDTH)));
+  const none = render({ rows: [], selected: 0 }).html;
+  assert.ok(!none.includes('class="detail"'), none);
+});
+
+test("an error replaces the list and the loading state dims it", () => {
+  const { html } = render({ error: "搜索失败", rows: [row("a.txt", "/demo/a.txt")] });
+  assert.ok(html.includes("文件搜索失败"), html);
+  assert.ok(html.includes("搜索失败"));
+  assert.ok(!html.includes("a.txt"));
+  const loading = render({ loading: true, rows: [row("a.txt", "/demo/a.txt")] }).html;
+  assert.ok(loading.includes('class="results stale"'), loading);
+  assert.ok(loading.includes("a.txt"));
+  const idle = render({ rows: [row("a.txt", "/demo/a.txt")] }).html;
+  assert.ok(idle.includes('class="results"'), idle);
+});
+
+test("a subtitle from the backend is used when the name is unique", () => {
+  assert.equal(rowSubtitle(row("a.txt", "/demo/a.txt", false, "…/demo"), false), "…/demo");
+  assert.equal(rowSubtitle(row("a.txt", "/demo/a.txt", false, ""), false), "/demo");
+  assert.equal(rowSubtitle(row("a.txt", "a.txt", false, ""), false), "");
+  const longParent = "/very/long/tree/that/does/not/fit/in/one/row/at/all";
+  assert.equal(
+    rowSubtitle(row("a.txt", `${longParent}/a.txt`, false, ""), true, 20),
+    previewPath(longParent, 20),
+  );
+});
+
+test("a repeated path is dropped once and the name may fall back to the path", () => {
+  const rows = [
+    row("a.txt", "/demo/a.txt"),
+    row("a.txt", "/demo/a.txt"),
+    row("a.txt", "/demo/sub/a.txt"),
+  ];
+  assert.deepEqual(fileRows(rows, "").map((value) => value.path), [
+    "/demo/a.txt",
+    "/demo/sub/a.txt",
+  ]);
+  assert.equal(partitionRows(rows).refused, 0);
+  const nameless = { name: "", path: "/demo/fallback.txt", isDir: false, subtitle: "" };
+  assert.equal(isDisplayable(nameless), true);
+  assert.deepEqual(fileRows([nameless], "fallback").map((value) => value.path), [
+    "/demo/fallback.txt",
+  ]);
+});
+
+test("10k synthetic rows stay inside the 20 ms front-end budget", () => {
+  const rows = [];
+  for (let index = 0; index < 10_000; index += 1) {
+    const folder = index % 50;
+    const isDir = index % 20 === 0;
+    const name = isDir ? `folder-${folder}` : `document-${index}.md`;
+    rows.push(
+      row(name, `/Users/tester/Project/folder-${folder}/${name}`, isDir, `…/folder-${folder}`),
+    );
+  }
+  // Warm up the shapes the run touches.
+  for (const query of ["document-1", "folder-2"]) fileRows(rows, query);
+
+  const durations = [];
+  for (let round = 0; round < 40; round += 1) {
+    const query = `document-${((round * 137) % 900) + 1}`;
+    const started = performance.now();
+    const visible = fileRows(rows, query);
+    const ambiguous = needsDisambiguation(visible);
+    let kinds = 0;
+    let subtitles = 0;
+    for (const entry of visible) {
+      if (kindLabel(entry).length > 0) kinds += 1;
+      if (rowSubtitle(entry, ambiguous.has(entry.path)).length > 0) subtitles += 1;
+    }
+    assert.ok(visible.length > 0 && kinds === visible.length && subtitles >= 0);
+    durations.push(performance.now() - started);
+  }
+  durations.sort((left, right) => left - right);
+  const median = durations[Math.floor(durations.length / 2)];
+  const p95 = durations[Math.floor(durations.length * 0.95)];
+  process.stdout.write(
+    `\nfile search front end, 10k rows: median ${median.toFixed(2)} ms, p95 ${p95.toFixed(2)} ms\n`,
+  );
+  assert.ok(p95 <= 20, `p95 too slow: ${p95.toFixed(2)} ms (budget 20 ms)`);
+});

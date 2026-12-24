@@ -1,25 +1,28 @@
 import { useEffect, useState } from "react";
-import { errorMessage, useI18n, type LocalePreference } from "../../i18n";
+import { errorMessage, useI18n, type LocalePreference } from "../../i18n/i18n";
 import { autostartSet, autostartStatus } from "../../ipc";
 import { SUPPORTED_LOCALES } from "../../locales";
-import { type Theme, type Material } from "../../settings";
+import { type Theme, type Material } from "../../settings/settings";
 import type { MaterialStatus, Sensitivity } from "../../types";
-import { LocalTools } from '../LocalTools';
 import { Button } from "../ui/button";
-import { Card } from "../ui/card";
 import { Switch } from "../ui/switch";
 import { HistorySwitch } from "./Controls";
-import { SettingsPageHeader } from "./SettingsPageHeader";
+import { HotkeyTrigger } from "./InlineTriggers";
+import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 
 const SENSITIVITIES: Sensitivity[] = ["low", "medium", "high"];
 
 interface Props {
+  platform?: string;
   theme: Theme;
   material: Material;
   materialStatus: MaterialStatus | null;
   sensitivity: Sensitivity;
   historyEnabled: boolean;
   localePreference: LocalePreference;
+  appliedHotkey?: string;
+  onSaveHotkey?: (shortcut: string) => void;
+  onRestoreDefaultHotkey?: () => void;
   changeTheme: (value: Theme) => void;
   onMaterialChange: (value: Material) => void;
   changeSensitivity: (value: Sensitivity) => void;
@@ -30,12 +33,16 @@ interface Props {
 }
 
 export function GeneralPage({
+  platform = "macos",
   theme,
   material,
   materialStatus,
   sensitivity,
   historyEnabled,
   localePreference,
+  appliedHotkey,
+  onSaveHotkey,
+  onRestoreDefaultHotkey,
   changeTheme,
   onMaterialChange,
   changeSensitivity,
@@ -108,11 +115,12 @@ export function GeneralPage({
     }
   };
   return (
-    <div className="space-y-4">
-      <Card className="space-y-3 p-3.5">
-        <SettingsPageHeader title={t("settings.appearance.heading")} />
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-[13px] text-foreground">{t("settings.theme.label")}</span>
+    <div className="space-y-5">
+      <SettingsGroup title={t("settings.appearance.heading")}>
+        <SettingsRow
+          title={t("settings.theme.label")}
+          description={t("settings.theme.desc")}
+        >
           <div className="inline-flex items-center gap-0.5 rounded-control border border-border bg-sunken p-0.5">
             {themes.map((entry) => (
               <Button
@@ -126,9 +134,12 @@ export function GeneralPage({
               </Button>
             ))}
           </div>
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-[13px] text-foreground">{t("settings.material.label")}</span>
+        </SettingsRow>
+
+        <SettingsRow
+          title={t("settings.material.label")}
+          description={t("settings.material.desc")}
+        >
           <div className="inline-flex items-center gap-0.5 rounded-control border border-border bg-sunken p-0.5">
             {materials.map((entry) => (
               <Button
@@ -142,9 +153,12 @@ export function GeneralPage({
               </Button>
             ))}
           </div>
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-[13px] text-foreground">{t("settings.language.label")}</span>
+        </SettingsRow>
+
+        <SettingsRow
+          title={t("settings.language.label")}
+          description={t("settings.language.desc")}
+        >
           <div className="inline-flex items-center gap-0.5 rounded-control border border-border bg-sunken p-0.5">
             {languages.map((entry) => (
               <Button
@@ -158,21 +172,42 @@ export function GeneralPage({
               </Button>
             ))}
           </div>
-        </div>
-        {materialStatus && !materialStatus.supported ? (
-          <p className="text-[12px] text-muted-foreground">{t("settings.material.unsupported")}</p>
+        </SettingsRow>
+
+        {(materialStatus && !materialStatus.supported) ||
+        materialStatus?.reason ||
+        (materialStatus && materialStatus.effective !== material) ? (
+          <div className="space-y-1 px-3.5 py-2.5 text-[12px] text-muted-foreground">
+            {materialStatus && !materialStatus.supported ? (
+              <p>{t("settings.material.unsupported")}</p>
+            ) : null}
+            {materialStatus?.reason ? <p>{materialStatus.reason}</p> : null}
+            {materialStatus && materialStatus.effective !== material ? (
+              <p>{t("settings.material.fallback")}</p>
+            ) : null}
+          </div>
         ) : null}
-        {materialStatus?.reason ? (
-          <p className="text-[12px] text-muted-foreground">{materialStatus.reason}</p>
+      </SettingsGroup>
+
+      <SettingsGroup title={t("settings.search.heading")}>
+        {onSaveHotkey ? (
+          <SettingsRow
+            title={t("settings.hotkey.toggleLabel")}
+            description={t("settings.page.general.hotkeyDesc")}
+          >
+            <HotkeyTrigger
+              value={appliedHotkey || null}
+              platform={platform}
+              onSave={(shortcut) => onSaveHotkey(shortcut)}
+              onClear={() => onRestoreDefaultHotkey?.()}
+            />
+          </SettingsRow>
         ) : null}
-        {materialStatus && materialStatus.effective !== material ? (
-          <p className="text-[12px] text-muted-foreground">{t("settings.material.fallback")}</p>
-        ) : null}
-      </Card>
-      <Card className="space-y-3 p-3.5">
-        <SettingsPageHeader title={t("settings.search.heading")} />
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-[13px] text-foreground">{t("settings.sensitivity.label")}</span>
+
+        <SettingsRow
+          title={t("settings.sensitivity.label")}
+          description={t("settings.sensitivity.desc")}
+        >
           <div className="inline-flex items-center gap-0.5 rounded-control border border-border bg-sunken p-0.5">
             {SENSITIVITIES.map((value) => (
               <Button
@@ -186,28 +221,32 @@ export function GeneralPage({
               </Button>
             ))}
           </div>
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-[13px] text-foreground">{t("settings.history.label")}</span>
+        </SettingsRow>
+
+        <SettingsRow
+          title={t("settings.history.label")}
+          description={t("settings.history.note")}
+        >
           <HistorySwitch enabled={historyEnabled} onChange={changeHistoryEnabled} />
-        </div>
-        <p className="text-[12px] text-muted-foreground">{t("settings.history.note")}</p>
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-[13px] text-foreground">{t("settings.autostart.label")}</span>
+        </SettingsRow>
+
+        <SettingsRow
+          title={t("settings.autostart.label")}
+          description={t("settings.autostart.note")}
+        >
           <Switch
             checked={autostartEnabled}
             disabled={autostartBusy}
             onCheckedChange={(checked) => toggleAutostart(checked)}
           />
-        </div>
-        <p className="text-[12px] text-muted-foreground">{t("settings.autostart.note")}</p>
+        </SettingsRow>
+
         {autostartError ? (
-          <p className="text-[12px] text-destructive" role="alert">
+          <p className="px-3.5 py-2.5 text-[12px] text-destructive" role="alert">
             {autostartError}
           </p>
         ) : null}
-      </Card>
-      <LocalTools />
+      </SettingsGroup>
     </div>
   );
 }

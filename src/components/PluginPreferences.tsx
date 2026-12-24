@@ -1,7 +1,7 @@
-import { t } from "../i18n";
+import { t } from "../i18n/i18n";
 import { useEffect, useState } from "react";
 
-import { errorMessage as localizeError } from "../i18n";
+import { errorMessage as localizeError } from "../i18n/i18n";
 import { pluginPreferencesManifest } from "../ipc";
 import type {
   PluginPreferenceCommandDefinition,

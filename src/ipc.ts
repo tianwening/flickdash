@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import { getLocale } from "./i18n";
+import { getLocale } from "./i18n/i18n";
 import type {
   ToolStatus,
   ClipAction,
@@ -19,8 +19,8 @@ import type {
   ClipboardPrivacySnapshot,
   PluginPreferencesManifest,
 } from "./types";
-import type { BookmarkMatchItem } from "./bookmarks";
-import type { CommandHotkeyBinding } from "./commandHotkeys";
+import type { BookmarkMatchItem } from "./lib/bookmarks";
+import type { CommandHotkeyBinding } from "./settings/commandHotkeys";
 
 export const bookmarksSearch = (query: string, limit = 50) =>
   invoke<BookmarkMatchItem[]>("bookmarks_search", { query, limit });
@@ -50,23 +50,51 @@ export const pluginPreferences = (id: string, values: Record<string, unknown> | 
 export const pluginPreferencesManifest = (id: string) =>
   invoke<PluginPreferencesManifest>("plugin_preferences_manifest", { id });
 
+export interface PluginInspection {
+  rootPath: string;
+  id: string;
+  title: string;
+  version: string;
+  commandCount: number;
+  preferenceCount: number;
+  hasRequiredPreference: boolean;
+  built: boolean;
+  missingEntries: string[];
+  alreadyInstalled: boolean;
+  installedVersion?: string | null;
+}
+
+export const pickPluginSource = () => invoke<string | null>("pick_plugin_source");
+export const inspectLocalPlugin = (source: string) =>
+  invoke<PluginInspection>("inspect_local_plugin", { source });
+export const installPluginAndEnable = (source: string, enable: boolean) =>
+  invoke<LocalPlugin>("install_plugin_and_enable", { source, enable });
+
 export const toolsStatus = () => invoke<ToolStatus>("tools_status");
 
 /**
- * Maps one backend entry onto what the views use. An entry that carries no
- * text (an image placeholder) is dropped here rather than in each view, so a
- * view can never be handed a row it would have to guess at.
+ * Maps one backend entry onto what the views use. Image placeholders are kept
+ * so the history view can filter and preview them when a data URL is available.
  */
 export function toClip(raw: ClipRaw): Clip | null {
-  if (typeof raw.text !== "string") return null;
+  const isImage = raw.kind === "image";
+  if (!isImage && typeof raw.text !== "string") return null;
+  const maybePreview = (raw as { preview_data_url?: unknown }).preview_data_url;
+  const previewDataUrl = typeof maybePreview === "string" ? maybePreview : undefined;
+  const source =
+    raw.source && typeof raw.source.process_name === "string" && raw.source.process_name !== ""
+      ? raw.source
+      : null;
   return {
     id: raw.id,
-    text: raw.text,
+    text: typeof raw.text === "string" ? raw.text : "",
     pinned: raw.pinned === true,
     kind: raw.kind,
     byteSize: raw.byte_size,
     createdAt: raw.created_at,
     lastUsed: raw.last_used,
+    previewDataUrl,
+    source,
   };
 }
 
@@ -74,6 +102,10 @@ export const clipHistory = async (action: ClipAction): Promise<Clip[]> => {
   const rows = await invoke<ClipRaw[]>("clip_history", { action });
   return rows.map(toClip).filter((row): row is Clip => row !== null);
 };
+export const clipImagePreview = (id: string) =>
+  invoke<string | null>("clip_image_preview", { id });
+export const clipRestoreAndPaste = (id: string) =>
+  invoke<void>("clip_restore_and_paste", { id });
 export const snippetList = () => invoke<Snippet[]>("snippet_list");
 export const snippetSave = (draft: Snippet) => invoke<void>("snippet_save", { ...draft });
 export const snippetRemove = (id: string) => invoke<boolean>("snippet_remove", { id });

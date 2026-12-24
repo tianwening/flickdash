@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test \"src/**/*.test.mjs\"",
+    "test": "node --test \"src/__tests__/**/*.test.mjs\"",
     "check:ipc": "node scripts/check-ipc.mjs",
     "check:contrast": "node scripts/contrast-check.mjs",
     "check:i18n": "node scripts/check-i18n.mjs",

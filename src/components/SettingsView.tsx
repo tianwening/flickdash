@@ -1,32 +1,49 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AppWindow,
+  ArrowUpRight,
+  Blocks,
+  Bookmark,
+  ClipboardList,
+  Download,
+  FileSearch,
+  Info,
+  Keyboard,
+  LayoutGrid,
+  Scissors,
+  Settings as SettingsIcon,
+  SlidersHorizontal,
+  Store,
+} from "lucide-react";
 import {
   aliasApply,
   aliasList,
   aliasRemove,
-  aliasResolve,
-  clipApplyRetention,
-  clipAdmitSimulated,
   clipPrivacyGet,
   clipPrivacyPause,
   clipPrivacySet,
+  commandHotkeyClear,
+  commandHotkeySave,
+  commandHotkeysList,
   diagnostics,
   fileRootsAdd,
   fileRootsList,
   fileRootsRemove,
-  historyClear,
-  historyList,
-  historyRemove,
   hotkeyGet,
+  hotkeySet,
   linkAdd,
   linkList,
   linkRemove,
   linkUpdate,
+  listPlugins,
+  rescan,
+  search,
+  setPluginEnabled,
   settingsGet,
   settingsSet,
-  hotkeySet,
+  snippetList,
+  uninstallPlugin,
+  windowLayoutCommands,
 } from "../ipc";
 import {
   AUTHORIZED_ROOTS_SETTING,
@@ -36,51 +53,67 @@ import {
   SENSITIVITY_SETTING,
   THEME_SETTING,
   formatShortcut,
-  hotkeyDraftState,
-  validateAlias,
   validateHotkey,
   validateLink,
   type Material,
   type Theme,
-} from "../settings";
-import { useI18n, type LocalePreference } from "../i18n";
-import { changeLocale as persistLocale } from "../locale";
-import type { MessageKey } from "../locales";
+} from "../settings/settings";
 import {
-  configFromSnapshot,
-  isStoredOutcome,
-  policyFromConfig,
-  type PrivacyPolicyConfig,
-} from "../privacyPolicy";
+  detectHotkeyConflict,
+  normalizeShortcut,
+  type CommandHotkeyBinding,
+} from "../settings/commandHotkeys";
+import {
+  isActionShortcut,
+  isFilterShortcut,
+  platformModifier,
+  sortActionsBySection,
+} from "../interaction/contract";
+import { errorMessage, translateText, useI18n, type LocalePreference } from "../i18n/i18n";
+import { changeLocale as persistLocale } from "../i18n/locale";
+import type { MessageKey } from "../locales";
+import { configFromSnapshot, policyFromConfig, type PrivacyPolicyConfig } from "../settings/privacyPolicy";
 import type {
   AliasView,
   ClipboardPolicy,
   Diagnostics,
-  HistoryView,
   LinkView,
+  LocalPlugin,
   MaterialStatus,
+  SearchResult,
   Sensitivity,
-  TargetView,
+  Snippet,
 } from "../types";
-import { GeneralPage } from "./settings/GeneralPage";
-import { HotkeyPage } from "./settings/HotkeyPage";
-import { AliasesPage } from "./settings/AliasesPage";
-import { LinksPage } from "./settings/LinksPage";
-import { HistoryPage } from "./settings/HistoryPage";
-import { AboutPage } from "./settings/AboutPage";
-import { ImportPage } from "./settings/ImportPage";
-import { PrivacyAndFilesPage } from "./settings/PrivacyAndFilesPage";
+import { onPluginPreferencesRequest } from "../plugin/pluginPreferencesTarget";
+import { ActionPanel, type ActionItem } from "./ActionPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { ExtensionStoreView } from "./ExtensionStoreView";
+import { FilterDropdown, type FilterOption } from "./FilterDropdown";
+import { Input } from "./ui/input";
+import { GeneralPage } from "./settings/GeneralPage";
+import {
+  ShortcutsOverviewPage,
+  type OverviewCommandEntry,
+  type ShortcutsFilter,
+} from "./settings/ShortcutsOverviewPage";
+import { AppsSettingsPage, type AppCommandEntry, type AppsFilter } from "./settings/AppsSettingsPage";
+import { clearCommandIconCache } from "./settings/CommandIcon";
+import { ClipboardSettingsPage } from "./settings/ClipboardSettingsPage";
+import { QuicklinksSettingsPage } from "./settings/QuicklinksSettingsPage";
+import { SnippetsSettingsPage } from "./settings/SnippetsSettingsPage";
+import { FilesSettingsPage } from "./settings/FilesSettingsPage";
+import {
+  WindowLayoutSettingsPage,
+  type LayoutCommandSummary,
+} from "./settings/WindowLayoutSettingsPage";
+import { BookmarksSettingsPage } from "./settings/BookmarksSettingsPage";
+import { ExtensionDetailPage } from "./settings/ExtensionDetailPage";
+import { ImportPage } from "./settings/ImportPage";
+import { AdvancedPage } from "./settings/AdvancedPage";
+import { AboutPage } from "./settings/AboutPage";
 
-import { errorMessage } from "../i18n";
 interface SettingsViewProps {
   platform: string;
-  /**
-   * The page to open. The `builtin:import` command asks for the import one.
-   * A change is applied even while the page is open, so a second activation
-   * from the root list still lands on the right page.
-   */
   section?: Section;
   theme: Theme;
   material: Material;
@@ -92,122 +125,218 @@ interface SettingsViewProps {
   notify: (message: string, style?: "info" | "error" | "warning") => void;
 }
 
-export type Section =
+export type CanonicalSection =
   | "general"
+  | "shortcuts"
+  | "advanced"
+  | "about"
+  | "apps"
+  | "clipboard"
+  | "quicklinks"
+  | "snippets"
+  | "files"
+  | "window"
+  | "bookmarks"
+  | "extension"
+  | "store"
+  | "import";
+
+export type Section =
+  | CanonicalSection
+  | "commands"
+  | "extensions"
+  | "privacy"
   | "hotkey"
   | "aliases"
   | "links"
-  | "history"
-  | "privacy"
-  | "store"
-  | "import"
-  | "about";
+  | "history";
 
 interface SectionMeta {
-  id: Section;
+  id: CanonicalSection;
   labelKey: MessageKey;
-  hintKey: MessageKey;
-  groupKey: MessageKey;
+  subtitleKey: MessageKey;
+  keywords: string;
+  tileClass: string;
+  area: "system" | "feature";
+}
+
+const SYSTEM_SECTIONS: SectionMeta[] = [
+  {
+    id: "general",
+    labelKey: "settings.section.general.label",
+    subtitleKey: "settings.general.subtitle",
+    keywords: "general theme appearance material language autostart sensitivity hotkey 通用 主题 材质 语言 开机 启动 灵敏度 热键",
+    tileClass: "bg-slate-500",
+    area: "system",
+  },
+  {
+    id: "shortcuts",
+    labelKey: "settings.section.hotkey.label",
+    subtitleKey: "settings.page.shortcuts.subtitle",
+    keywords: "hotkey shortcut alias conflict 快捷键 热键 别名 冲突 总览",
+    tileClass: "bg-slate-600",
+    area: "system",
+  },
+  {
+    id: "advanced",
+    labelKey: "settings.section.advanced.label",
+    subtitleKey: "settings.advanced.subtitle",
+    keywords: "advanced runtime index plugin directory diagnostics 进阶 高级 运行时 索引 插件目录 诊断",
+    tileClass: "bg-zinc-500",
+    area: "system",
+  },
+  {
+    id: "about",
+    labelKey: "settings.section.about.label",
+    subtitleKey: "settings.about.subtitle",
+    keywords: "about version platform latency 关于 版本 平台 延迟",
+    tileClass: "bg-slate-400",
+    area: "system",
+  },
+];
+
+const FEATURE_SECTIONS: SectionMeta[] = [
+  {
+    id: "apps",
+    labelKey: "settings.nav.apps",
+    subtitleKey: "settings.page.apps.subtitle",
+    keywords: "applications apps index alias hotkey 应用 索引 别名 快捷键",
+    tileClass: "bg-gradient-to-br from-blue-500 to-blue-600",
+    area: "feature",
+  },
+  {
+    id: "clipboard",
+    labelKey: "settings.nav.clipboard",
+    subtitleKey: "settings.clipboard.subtitle",
+    keywords: "clipboard history retention excluded pause 剪贴板 历史 保留 敏感 应用 排除 暂停",
+    tileClass: "bg-gradient-to-br from-amber-500 to-orange-600",
+    area: "feature",
+  },
+  {
+    id: "quicklinks",
+    labelKey: "settings.nav.quicklinks",
+    subtitleKey: "settings.page.quicklinks.subtitle",
+    keywords: "quicklinks links url alias 快捷链接 链接 网址 别名",
+    tileClass: "bg-gradient-to-br from-violet-500 to-purple-600",
+    area: "feature",
+  },
+  {
+    id: "snippets",
+    labelKey: "settings.nav.snippets",
+    subtitleKey: "settings.page.snippets.subtitle",
+    keywords: "snippets expand keyword 文本片段 片段 关键词 展开",
+    tileClass: "bg-gradient-to-br from-rose-500 to-rose-600",
+    area: "feature",
+  },
+  {
+    id: "files",
+    labelKey: "settings.nav.files",
+    subtitleKey: "settings.files.subtitle",
+    keywords: "file folder directory root authorize index 文件 目录 文件夹 授权 索引",
+    tileClass: "bg-gradient-to-br from-sky-500 to-sky-600",
+    area: "feature",
+  },
+  {
+    id: "window",
+    labelKey: "settings.nav.window",
+    subtitleKey: "settings.page.window.subtitle",
+    keywords: "window layout management 窗口 布局 管理",
+    tileClass: "bg-gradient-to-br from-indigo-500 to-indigo-600",
+    area: "feature",
+  },
+  {
+    id: "bookmarks",
+    labelKey: "settings.nav.bookmarks",
+    subtitleKey: "settings.page.bookmarks.subtitle",
+    keywords: "bookmarks browser 书签 浏览器",
+    tileClass: "bg-gradient-to-br from-teal-500 to-teal-600",
+    area: "feature",
+  },
+];
+
+const ALL_NAV_SECTIONS: SectionMeta[] = [...SYSTEM_SECTIONS, ...FEATURE_SECTIONS];
+
+interface SearchIndexEntry {
+  section: CanonicalSection;
+  labelKey: MessageKey;
+  sectionLabelKey: MessageKey;
   keywords: string;
 }
 
-const SECTIONS: SectionMeta[] = [
-  { id: "general", labelKey: "settings.section.general.label", hintKey: "settings.section.general.hint", groupKey: "settings.group.basic", keywords: "general theme appearance language 主题 材质 灵敏度 搜索 语言" },
-  { id: "hotkey", labelKey: "settings.section.hotkey.label", hintKey: "settings.section.hotkey.hint", groupKey: "settings.group.basic", keywords: "hotkey shortcut 热键 按键" },
-  { id: "aliases", labelKey: "settings.section.aliases.label", hintKey: "settings.section.aliases.hint", groupKey: "settings.group.efficiency", keywords: "alias 别名 简称" },
-  { id: "links", labelKey: "settings.section.links.label", hintKey: "settings.section.links.hint", groupKey: "settings.group.efficiency", keywords: "link quicklink 网址 链接" },
-  { id: "history", labelKey: "settings.section.history.label", hintKey: "settings.section.history.hint", groupKey: "settings.group.efficiency", keywords: "history 记录 最近" },
-  { id: "privacy", labelKey: "settings.section.privacy.label", hintKey: "settings.section.privacy.hint", groupKey: "settings.group.privacy", keywords: "privacy clipboard file 剪贴板 授权 目录 敏感" },
-  { id: "import", labelKey: "settings.section.import.label", hintKey: "settings.section.import.hint", groupKey: "settings.group.privacy", keywords: "import raycast rayconfig 导入 迁移" },
-  { id: "store", labelKey: "settings.section.store.label", hintKey: "settings.section.store.hint", groupKey: "settings.group.extensions", keywords: "store extension plugin 扩展 插件 商店" },
-  { id: "about", labelKey: "settings.section.about.label", hintKey: "settings.section.about.hint", groupKey: "settings.group.other", keywords: "about version diagnostics 版本 诊断" },
+const SETTING_SEARCH_ITEMS: SearchIndexEntry[] = [
+  { section: "general", labelKey: "settings.theme.label", sectionLabelKey: "settings.section.general.label", keywords: "theme dark light auto 主题 深色 浅色 自动" },
+  { section: "general", labelKey: "settings.material.label", sectionLabelKey: "settings.section.general.label", keywords: "material glass solid 材质 毛玻璃 实色" },
+  { section: "general", labelKey: "settings.language.label", sectionLabelKey: "settings.section.general.label", keywords: "language locale zh en 语言 中文 英文" },
+  { section: "general", labelKey: "settings.hotkey.toggleLabel", sectionLabelKey: "settings.section.general.label", keywords: "global hotkey toggle 热键 快捷键 呼出" },
+  { section: "general", labelKey: "settings.autostart.label", sectionLabelKey: "settings.section.general.label", keywords: "autostart login 开机 自启 登录" },
+  { section: "general", labelKey: "settings.sensitivity.label", sectionLabelKey: "settings.section.general.label", keywords: "sensitivity fuzzy 灵敏度 模糊" },
+  { section: "general", labelKey: "settings.history.label", sectionLabelKey: "settings.section.general.label", keywords: "search history 搜索 历史 记录" },
+  { section: "clipboard", labelKey: "settings.privacy.enableTitle", sectionLabelKey: "settings.nav.clipboard", keywords: "clipboard enable 剪贴板 启用" },
+  { section: "clipboard", labelKey: "settings.privacy.pauseTitle", sectionLabelKey: "settings.nav.clipboard", keywords: "clipboard pause 剪贴板 暂停" },
+  { section: "clipboard", labelKey: "settings.clipboard.retentionLabel", sectionLabelKey: "settings.nav.clipboard", keywords: "retention days 保留 时间 天" },
+  { section: "clipboard", labelKey: "settings.privacy.maxItemsLabel", sectionLabelKey: "settings.nav.clipboard", keywords: "max items count 最大 条数" },
+  { section: "clipboard", labelKey: "settings.privacy.excludedHeading", sectionLabelKey: "settings.nav.clipboard", keywords: "excluded sensitive app 排除 敏感 应用" },
+  { section: "files", labelKey: "settings.privacy.rootsHeading", sectionLabelKey: "settings.nav.files", keywords: "folder root directory authorize 目录 文件夹 授权" },
+  { section: "apps", labelKey: "settings.page.apps.indexedTitle", sectionLabelKey: "settings.nav.apps", keywords: "apps rescan index 应用 索引 重新扫描" },
+  { section: "quicklinks", labelKey: "settings.links.addHeading", sectionLabelKey: "settings.nav.quicklinks", keywords: "quicklink add create 快捷链接 新增 创建" },
+  { section: "snippets", labelKey: "settings.page.snippets.listHeading", sectionLabelKey: "settings.nav.snippets", keywords: "snippet keyword 片段 关键词" },
+  { section: "advanced", labelKey: "settings.about.runtime", sectionLabelKey: "settings.section.advanced.label", keywords: "runtime node 运行时" },
+  { section: "advanced", labelKey: "settings.about.pluginDir", sectionLabelKey: "settings.section.advanced.label", keywords: "plugin dir 插件 目录" },
+  { section: "about", labelKey: "settings.about.version", sectionLabelKey: "settings.section.about.label", keywords: "version platform 关于 版本 平台" },
 ];
 
-const SECTION_GROUPS: MessageKey[] = [
-  "settings.group.basic",
-  "settings.group.efficiency",
-  "settings.group.privacy",
-  "settings.group.extensions",
-  "settings.group.other",
-];
+function resolveRoute(requested: Section): CanonicalSection {
+  switch (requested) {
+    case "hotkey":
+    case "aliases":
+    case "commands":
+      return "shortcuts";
+    case "links":
+      return "quicklinks";
+    case "extensions":
+    case "store":
+      return "store";
+    case "import":
+      return "import";
+    case "history":
+    case "privacy":
+      return "general";
+    default:
+      return requested;
+  }
+}
 
-function SectionIcon({ id }: { id: Section }) {
-  const common = {
-    width: 14,
-    height: 14,
-    viewBox: "0 0 16 16",
-    fill: "none",
-    stroke: "currentColor",
-    strokeWidth: 1.5,
-    strokeLinecap: "round" as const,
-    strokeLinejoin: "round" as const,
-    className: "nav-icon",
-    "aria-hidden": true,
-  };
+function SectionIcon({ id }: { id: CanonicalSection }) {
+  const size = 12;
   switch (id) {
     case "general":
-      return (
-        <svg {...common}>
-          <circle cx="8" cy="8" r="2.2" />
-          <path d="M8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1" />
-        </svg>
-      );
-    case "hotkey":
-      return (
-        <svg {...common}>
-          <rect x="2" y="4" width="12" height="8" rx="1.5" />
-          <path d="M5 7h1M7.5 7h1M10 7h1M5.5 9.5h5" />
-        </svg>
-      );
-    case "aliases":
-      return (
-        <svg {...common}>
-          <path d="M2.5 8.5l5.5 5.5 5.5-5.5V3h-5.5L2.5 8.5z" />
-          <circle cx="10.5" cy="5.5" r="0.8" fill="currentColor" stroke="none" />
-        </svg>
-      );
-    case "links":
-      return (
-        <svg {...common}>
-          <path d="M6.8 9.2l2.4-2.4M5.8 6.4l-1.6 1.6a2.3 2.3 0 003.2 3.2l1.6-1.6M10.2 9.6l1.6-1.6a2.3 2.3 0 00-3.2-3.2L7 6.4" />
-        </svg>
-      );
-    case "history":
-      return (
-        <svg {...common}>
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M8 5v3.2l2.2 1.3" />
-        </svg>
-      );
-    case "privacy":
-      return (
-        <svg {...common}>
-          <path d="M8 2.2L3.5 4v3.8c0 3 1.9 5.3 4.5 6 2.6-.7 4.5-3 4.5-6V4L8 2.2z" />
-        </svg>
-      );
-    case "import":
-      return (
-        <svg {...common}>
-          <path d="M8 2.5v7.5M5.2 7.2L8 10l2.8-2.8M3 12.5h10" />
-        </svg>
-      );
-    case "store":
-      return (
-        <svg {...common}>
-          <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
-          <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
-          <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
-          <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
-        </svg>
-      );
+      return <SettingsIcon size={size} aria-hidden="true" />;
+    case "shortcuts":
+      return <Keyboard size={size} aria-hidden="true" />;
+    case "advanced":
+      return <SlidersHorizontal size={size} aria-hidden="true" />;
     case "about":
-      return (
-        <svg {...common}>
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M8 7.5v3.2" />
-          <circle cx="8" cy="5.2" r="0.7" fill="currentColor" stroke="none" />
-        </svg>
-      );
+      return <Info size={size} aria-hidden="true" />;
+    case "apps":
+      return <AppWindow size={size} aria-hidden="true" />;
+    case "clipboard":
+      return <ClipboardList size={size} aria-hidden="true" />;
+    case "quicklinks":
+      return <ArrowUpRight size={size} aria-hidden="true" />;
+    case "snippets":
+      return <Scissors size={size} aria-hidden="true" />;
+    case "files":
+      return <FileSearch size={size} aria-hidden="true" />;
+    case "window":
+      return <LayoutGrid size={size} aria-hidden="true" />;
+    case "bookmarks":
+      return <Bookmark size={size} aria-hidden="true" />;
+    case "store":
+      return <Store size={size} aria-hidden="true" />;
+    case "import":
+      return <Download size={size} aria-hidden="true" />;
+    default:
+      return <Blocks size={size} aria-hidden="true" />;
   }
 }
 
@@ -226,86 +355,56 @@ export default function SettingsView({
   notify,
 }: SettingsViewProps) {
   const { preference: localePreference, setLocale: applyLocale, t } = useI18n();
-  const [section, setSection] = useState<Section>(requestedSection);
+  const [section, setSection] = useState<CanonicalSection>(() => resolveRoute(requestedSection));
+  const [activeExtensionId, setActiveExtensionId] = useState<string | null>(null);
   const [navQuery, setNavQuery] = useState("");
   const navSearchRef = useRef<HTMLInputElement>(null);
-  // The controller can ask for a page while this view is already open.
-  useEffect(() => {
-    setSection(requestedSection);
-  }, [requestedSection]);
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
-        event.preventDefault();
-        navSearchRef.current?.focus();
-        navSearchRef.current?.select();
-        return;
-      }
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        const target = event.target as HTMLElement | null;
-        const inOtherField =
-          target &&
-          target !== navSearchRef.current &&
-          (target.tagName === "INPUT" ||
-            target.tagName === "TEXTAREA" ||
-            target.tagName === "SELECT" ||
-            target.isContentEditable);
-        if (inOtherField) return;
-        const list = navQuery.trim()
-          ? SECTIONS.filter((entry) => {
-              const q = navQuery.trim().toLowerCase();
-              return (
-                t(entry.labelKey).toLowerCase().includes(q) ||
-                t(entry.hintKey).toLowerCase().includes(q) ||
-                entry.keywords.toLowerCase().includes(q)
-              );
-            })
-          : SECTIONS;
-        if (list.length === 0) return;
-        event.preventDefault();
-        setSection((current) => {
-          const idx = list.findIndex((entry) => entry.id === current);
-          const step = event.key === "ArrowDown" ? 1 : -1;
-          const next = idx === -1 ? 0 : (idx + step + list.length) % list.length;
-          return list[next].id;
-        });
-        setError("");
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navQuery, t]);
-  const [aliases, setAliases] = useState<AliasView[]>([]);
+
+  const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [shortcutsFilter, setShortcutsFilter] = useState<ShortcutsFilter>("all");
+  const [appsFilter, setAppsFilter] = useState<AppsFilter>("all");
+
   const [links, setLinks] = useState<LinkView[]>([]);
-  const [history, setHistory] = useState<HistoryView[]>([]);
+  const [aliases, setAliases] = useState<AliasView[]>([]);
+  const [bindings, setBindings] = useState<CommandHotkeyBinding[]>([]);
+  const [allCommands, setAllCommands] = useState<SearchResult[]>([]);
+  const [plugins, setPlugins] = useState<LocalPlugin[]>([]);
+  const [snippets, setSnippets] = useState<Snippet[]>([]);
+  const [layoutCommands, setLayoutCommands] = useState<LayoutCommandSummary[]>([]);
   const [sensitivity, setSensitivity] = useState<Sensitivity>("medium");
   const [historyEnabled, setHistoryEnabled] = useState(true);
   const [diagnosticsInfo, setDiagnosticsInfo] = useState<Diagnostics | null>(null);
-  const [hotkeyDraft, setHotkeyDraft] = useState("");
   const [appliedHotkey, setAppliedHotkey] = useState("");
-  const [applying, setApplying] = useState(false);
-  const [alias, setAlias] = useState("");
-  const [aliasTarget, setAliasTarget] = useState("");
-  const [editingAlias, setEditingAlias] = useState<AliasView | null>(null);
+  const [rescanning, setRescanning] = useState(false);
   const [linkTitle, setLinkTitle] = useState("");
   const [linkTarget, setLinkTarget] = useState("");
   const [editingLink, setEditingLink] = useState<LinkView | null>(null);
-  const [savingAlias, setSavingAlias] = useState(false);
   const [savingLink, setSavingLink] = useState(false);
   const [error, setError] = useState("");
-  const [aliasPreview, setAliasPreview] = useState<TargetView | null>(null);
-  // The text the preview was resolved for. A preview of an older text must
-  // not be written.
-  const [aliasPreviewFor, setAliasPreviewFor] = useState("");
   const [privacy, setPrivacy] = useState<PrivacyPolicyConfig | null>(null);
   const [privacyBase, setPrivacyBase] = useState<ClipboardPolicy | null>(null);
   const [privacyPaused, setPrivacyPaused] = useState(false);
-  const [savingPrivacy, setSavingPrivacy] = useState(false);
   const [privacyError, setPrivacyError] = useState("");
-  const [privacyNotice, setPrivacyNotice] = useState("");
 
-  // The privacy page reads the state the backend holds and the directories
-  // that were authorized in an earlier session.
+  useEffect(() => {
+    setSection(resolveRoute(requestedSection));
+    setSelectedRowId(null);
+    setActionsOpen(false);
+    setFilterOpen(false);
+  }, [requestedSection]);
+
+  useEffect(() => {
+    return onPluginPreferencesRequest((extensionId) => {
+      setActiveExtensionId(extensionId);
+      setSection("extension");
+      setSelectedRowId(null);
+    });
+  }, []);
+
+  const modifier = platformModifier(platform);
+
   const loadPrivacy = useCallback(async () => {
     try {
       const [snapshot, stored, live] = await Promise.all([
@@ -327,7 +426,7 @@ export default function SettingsView({
             roots = await fileRootsList();
           }
         } catch {
-          // A damaged setting must not keep the page from opening.
+          // ignore damaged setting
         }
       }
       setPrivacyBase(snapshot.policy);
@@ -340,102 +439,52 @@ export default function SettingsView({
   }, []);
 
   useEffect(() => {
-    if (section !== "privacy") return;
+    if (section !== "clipboard" && section !== "files") return;
     void loadPrivacy();
   }, [loadPrivacy, section]);
 
-  const savePrivacy = useCallback(async () => {
-    if (!privacy) return;
-    setSavingPrivacy(true);
-    setPrivacyError("");
-    try {
-      const snapshot = await clipPrivacySet(policyFromConfig(privacy, privacyBase));
-      if (privacy.paused !== privacyPaused) {
-        await clipPrivacyPause(privacy.paused);
-      }
-      await settingsSet(AUTHORIZED_ROOTS_SETTING, JSON.stringify(privacy.authorizedRoots));
-      setPrivacyBase(snapshot.policy);
-      setPrivacyPaused(snapshot.paused === true);
-      setPrivacy(configFromSnapshot(snapshot, privacy.authorizedRoots));
-      notify(t("settings.toast.privacySaved"));
-    } catch (failure) {
-      setPrivacyError(errorMessage(failure));
-    } finally {
-      setSavingPrivacy(false);
-    }
-  }, [notify, privacy, privacyBase, privacyPaused]);
-
-  const authorizeRoot = useCallback(
-    async (root: string) => {
-      try {
-        const roots = await fileRootsAdd(root);
-        setPrivacy((current) =>
-          current ? { ...current, authorizedRoots: roots } : current,
-        );
-        await settingsSet(AUTHORIZED_ROOTS_SETTING, JSON.stringify(roots));
-        notify(t("settings.toast.rootAuthorized"));
-      } catch (failure) {
-        setPrivacyError(errorMessage(failure));
-      }
-    },
-    [notify],
-  );
-
-  const revokeRoot = useCallback(async (root: string) => {
-    try {
-      const roots = await fileRootsRemove(root);
-      setPrivacy((current) => (current ? { ...current, authorizedRoots: roots } : current));
-      await settingsSet(AUTHORIZED_ROOTS_SETTING, JSON.stringify(roots));
-    } catch (failure) {
-      setPrivacyError(errorMessage(failure));
-    }
-  }, []);
-
-  const simulateCapture = useCallback(
-    async (processName: string) => {
-      const name = processName.trim();
-      if (!name) {
-        setPrivacyError(t("settings.privacy.errorMissingApp"));
-        return;
-      }
-      try {
-        const outcome = await clipAdmitSimulated(name);
-        const stored = isStoredOutcome(outcome);
-        setPrivacyNotice(
-          stored
-            ? t("settings.privacy.simStored", { name })
-            : t("settings.privacy.simDropped", { name }),
-        );
-      } catch (failure) {
-        setPrivacyError(errorMessage(failure));
-      }
-    },
-    [],
-  );
-
-  // `refresh` may run while the user is editing the shortcut. The ref holds
-  // the live draft so a refresh never clobbers an unapplied value.
-  const hotkeyDraftRef = useRef(hotkeyDraft);
-  const appliedHotkeyRef = useRef(appliedHotkey);
-  hotkeyDraftRef.current = hotkeyDraft;
-  appliedHotkeyRef.current = appliedHotkey;
-
   const refresh = useCallback(async () => {
     try {
-      const [aliasEntries, linkEntries, historyEntries, storedSensitivity, storedTheme, storedHistory, storedLocale, info] =
-        await Promise.all([
-          aliasList(),
-          linkList(),
-          historyList(20),
-          settingsGet(SENSITIVITY_SETTING),
-          settingsGet(THEME_SETTING),
-          settingsGet(HISTORY_SETTING),
-          settingsGet(LOCALE_SETTING),
-          diagnostics(),
-        ]);
-      setAliases(aliasEntries);
+      const [
+        linkEntries,
+        aliasEntries,
+        hotkeyEntries,
+        searchEntries,
+        pluginEntries,
+        snippetEntries,
+        layoutEntries,
+        storedSensitivity,
+        storedTheme,
+        storedHistory,
+        storedLocale,
+        info,
+      ] = await Promise.all([
+        linkList(),
+        aliasList().catch(() => [] as AliasView[]),
+        commandHotkeysList().catch(() => [] as CommandHotkeyBinding[]),
+        search("").catch(() => [] as SearchResult[]),
+        listPlugins().catch(() => [] as LocalPlugin[]),
+        snippetList().catch(() => [] as Snippet[]),
+        windowLayoutCommands().catch(() => []),
+        settingsGet(SENSITIVITY_SETTING),
+        settingsGet(THEME_SETTING),
+        settingsGet(HISTORY_SETTING),
+        settingsGet(LOCALE_SETTING),
+        diagnostics(),
+      ]);
       setLinks(linkEntries);
-      setHistory(historyEntries);
+      setAliases(aliasEntries);
+      setBindings(hotkeyEntries);
+      setAllCommands(searchEntries);
+      setPlugins(pluginEntries);
+      setSnippets(snippetEntries);
+      setLayoutCommands(
+        layoutEntries.map((entry) => ({
+          id: `layout:${entry.id}`,
+          title: translateText(entry.titleKey),
+          subtitle: translateText(entry.descriptionKey),
+        })),
+      );
       setDiagnosticsInfo(info);
       setHistoryEnabled(storedHistory !== "false");
       if (storedSensitivity === "low" || storedSensitivity === "high") {
@@ -449,10 +498,6 @@ export default function SettingsView({
       }
       const effective = (await settingsGet(HOTKEY_SETTING)) ?? (await hotkeyGet());
       setAppliedHotkey(effective);
-      const draft = hotkeyDraftRef.current;
-      if (!hotkeyDraftState(draft, appliedHotkeyRef.current).dirty || !draft) {
-        setHotkeyDraft(effective);
-      }
     } catch (failure) {
       setError(errorMessage(failure));
     }
@@ -462,32 +507,176 @@ export default function SettingsView({
     void refresh();
   }, [refresh]);
 
-  useEffect(() => {
-    const target = aliasTarget.trim();
-    if (!target) {
-      setAliasPreview(null);
-      setAliasPreviewFor("");
-      return;
+  const aliasMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entry of aliases) {
+      if (!entry.missing && !map.has(entry.commandId)) {
+        map.set(entry.commandId, entry.alias);
+      }
     }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      aliasResolve(target)
-        .then((resolved) => {
-          if (cancelled) return;
-          setAliasPreview(resolved);
-          setAliasPreviewFor(target);
-        })
-        .catch(() => {
-          if (cancelled) return;
-          setAliasPreview(null);
-          setAliasPreviewFor("");
-        });
-    }, 180);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [aliasTarget]);
+    return map;
+  }, [aliases]);
+
+  const hotkeyMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const binding of bindings) {
+      if (binding.enabled) {
+        map.set(binding.command_id, binding.shortcut);
+      }
+    }
+    return map;
+  }, [bindings]);
+
+  const conflictMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const binding of bindings) {
+      if (!binding.enabled) continue;
+      const conflict = detectHotkeyConflict(
+        binding.command_id,
+        binding.shortcut,
+        appliedHotkey,
+        bindings,
+      );
+      if (conflict) map.set(binding.command_id, conflict);
+    }
+    return map;
+  }, [appliedHotkey, bindings]);
+
+  const saveAlias = useCallback(
+    async (commandId: string, alias: string) => {
+      try {
+        await aliasApply(commandId, alias.trim());
+        setError("");
+        await refresh();
+        notify(t("settings.autoSaved"));
+      } catch (failure) {
+        setError(errorMessage(failure));
+      }
+    },
+    [notify, refresh, t],
+  );
+
+  const clearAlias = useCallback(
+    async (commandId: string) => {
+      const current = aliasMap.get(commandId);
+      if (!current) return;
+      try {
+        await aliasRemove(commandId, current);
+        setError("");
+        await refresh();
+      } catch (failure) {
+        setError(errorMessage(failure));
+      }
+    },
+    [aliasMap, refresh],
+  );
+
+  const saveCommandHotkey = useCallback(
+    async (commandId: string, shortcut: string) => {
+      const conflict = detectHotkeyConflict(commandId, shortcut, appliedHotkey, bindings);
+      if (conflict) {
+        setError(conflict);
+        return;
+      }
+      const normalized = normalizeShortcut(shortcut);
+      if (!normalized) return;
+      try {
+        await commandHotkeySave(commandId, normalized);
+        setError("");
+        await refresh();
+        notify(t("settings.autoSaved"));
+      } catch (failure) {
+        setError(errorMessage(failure));
+      }
+    },
+    [appliedHotkey, bindings, notify, refresh, t],
+  );
+
+  const clearCommandHotkey = useCallback(
+    async (commandId: string) => {
+      try {
+        await commandHotkeyClear(commandId);
+        setError("");
+        await refresh();
+      } catch (failure) {
+        setError(errorMessage(failure));
+      }
+    },
+    [refresh],
+  );
+
+  const saveGlobalHotkey = useCallback(
+    async (shortcut: string) => {
+      const validation = validateHotkey(shortcut);
+      if (!validation.ok) {
+        setError(validation.message);
+        return;
+      }
+      try {
+        const applied = await hotkeySet(shortcut);
+        setAppliedHotkey(applied);
+        setError("");
+        notify(t("settings.toast.hotkeySet", { shortcut: formatShortcut(applied, platform) }));
+      } catch (failure) {
+        setError(t("settings.error.hotkeyUnavailable", { error: errorMessage(failure) }));
+      }
+    },
+    [notify, platform, t],
+  );
+
+  const restoreDefaultHotkey = useCallback(async () => {
+    try {
+      const applied = await hotkeySet(DEFAULT_HOTKEY);
+      setAppliedHotkey(applied);
+      setError("");
+      notify(t("settings.toast.hotkeyRestored", { shortcut: formatShortcut(applied, platform) }));
+    } catch (failure) {
+      setError(t("settings.error.hotkeyRestoreFailed", { error: errorMessage(failure) }));
+    }
+  }, [notify, platform, t]);
+
+  const updateClipboardPrivacy = useCallback(
+    async (next: PrivacyPolicyConfig) => {
+      setPrivacy(next);
+      setPrivacyError("");
+      try {
+        const snapshot = await clipPrivacySet(policyFromConfig(next, privacyBase));
+        if (next.paused !== privacyPaused) {
+          await clipPrivacyPause(next.paused);
+        }
+        setPrivacyBase(snapshot.policy);
+        setPrivacyPaused(next.paused);
+        setPrivacy(configFromSnapshot(snapshot, next.authorizedRoots));
+      } catch (failure) {
+        setPrivacyError(errorMessage(failure));
+      }
+    },
+    [privacyBase, privacyPaused],
+  );
+
+  const authorizeRoot = useCallback(
+    async (root: string) => {
+      try {
+        const roots = await fileRootsAdd(root);
+        setPrivacy((current) => (current ? { ...current, authorizedRoots: roots } : current));
+        await settingsSet(AUTHORIZED_ROOTS_SETTING, JSON.stringify(roots));
+        notify(t("settings.toast.rootAuthorized"));
+      } catch (failure) {
+        setPrivacyError(errorMessage(failure));
+      }
+    },
+    [notify, t],
+  );
+
+  const revokeRoot = useCallback(async (root: string) => {
+    try {
+      const roots = await fileRootsRemove(root);
+      setPrivacy((current) => (current ? { ...current, authorizedRoots: roots } : current));
+      await settingsSet(AUTHORIZED_ROOTS_SETTING, JSON.stringify(roots));
+    } catch (failure) {
+      setPrivacyError(errorMessage(failure));
+    }
+  }, []);
 
   const changeTheme = useCallback(
     async (value: Theme) => {
@@ -507,15 +696,12 @@ export default function SettingsView({
       onHistoryChange(enabled);
       try {
         await settingsSet(HISTORY_SETTING, enabled ? "true" : "false");
-        if (!enabled) {
-          setHistory([]);
-          notify(t("settings.toast.historyDisabled"));
-        }
+        if (!enabled) notify(t("settings.toast.historyDisabled"));
       } catch (failure) {
         setError(errorMessage(failure));
       }
     },
-    [notify, onHistoryChange],
+    [notify, onHistoryChange, t],
   );
 
   const changeSensitivity = useCallback(async (value: Sensitivity) => {
@@ -537,114 +723,6 @@ export default function SettingsView({
       }
     },
     [applyLocale],
-  );
-
-  const applyHotkey = useCallback(async () => {
-    if (applying) return;
-    const validation = validateHotkey(hotkeyDraft);
-    if (!validation.ok) {
-      setError(validation.message);
-      return;
-    }
-    setApplying(true);
-    try {
-      const applied = await hotkeySet(hotkeyDraft);
-      setHotkeyDraft(applied);
-      setAppliedHotkey(applied);
-      setError("");
-      notify(
-        t("settings.toast.hotkeySet", { shortcut: formatShortcut(applied, platform) }),
-      );
-    } catch (failure) {
-      // The old shortcut is still registered; keep both the applied value and
-      // the draft so the user can fix it without retyping.
-      setError(t("settings.error.hotkeyUnavailable", { error: errorMessage(failure) }));
-    } finally {
-      setApplying(false);
-    }
-  }, [applying, hotkeyDraft, notify, platform]);
-
-  const restoreDefaultHotkey = useCallback(async () => {
-    setHotkeyDraft(DEFAULT_HOTKEY);
-    if (applying) return;
-    setApplying(true);
-    try {
-      const applied = await hotkeySet(DEFAULT_HOTKEY);
-      setHotkeyDraft(applied);
-      setAppliedHotkey(applied);
-      setError("");
-      notify(
-        t("settings.toast.hotkeyRestored", { shortcut: formatShortcut(applied, platform) }),
-      );
-    } catch (failure) {
-      setError(t("settings.error.hotkeyRestoreFailed", { error: errorMessage(failure) }));
-    } finally {
-      setApplying(false);
-    }
-  }, [applying, notify, platform]);
-
-  const saveAlias = useCallback(async () => {
-    if (savingAlias) return;
-    const validation = validateAlias(alias, aliasTarget);
-    if (!validation.ok) {
-      setError(validation.message);
-      return;
-    }
-    // The target has to be resolved to a command id before it is written.
-    // The backend then changes the alias in one transaction, so a failure
-    // keeps the previous alias.
-    const target = aliasPreview;
-    if (!target || aliasPreviewFor !== aliasTarget.trim()) {
-      setError(t("settings.error.aliasTargetMissing"));
-      return;
-    }
-    setSavingAlias(true);
-    const previous = editingAlias;
-    try {
-      const saved = await aliasApply(
-        alias.trim(),
-        target.commandId,
-        previous?.commandId,
-        previous?.alias,
-      );
-      notify(
-        previous
-          ? t("settings.toast.aliasUpdated", { alias: saved.alias })
-          : t("settings.toast.aliasAdded", { alias: saved.alias }),
-      );
-      setAlias("");
-      setAliasTarget("");
-      setEditingAlias(null);
-      setAliasPreview(null);
-      setError("");
-      await refresh();
-    } catch (failure) {
-      setError(errorMessage(failure));
-    } finally {
-      setSavingAlias(false);
-    }
-  }, [
-    alias,
-    aliasPreview,
-    aliasPreviewFor,
-    aliasTarget,
-    editingAlias,
-    notify,
-    refresh,
-    savingAlias,
-  ]);
-
-  const dropAlias = useCallback(
-    async (entry: AliasView) => {
-      try {
-        await aliasRemove(entry.commandId, entry.alias);
-        notify(t("settings.toast.aliasRemoved", { alias: entry.alias }));
-        await refresh();
-      } catch (failure) {
-        setError(errorMessage(failure));
-      }
-    },
-    [notify, refresh],
   );
 
   const saveLink = useCallback(async () => {
@@ -673,7 +751,7 @@ export default function SettingsView({
     } finally {
       setSavingLink(false);
     }
-  }, [editingLink, linkTitle, linkTarget, notify, refresh, savingLink]);
+  }, [editingLink, linkTitle, linkTarget, notify, refresh, savingLink, t]);
 
   const dropLink = useCallback(
     async (entry: LinkView) => {
@@ -685,74 +763,338 @@ export default function SettingsView({
         setError(errorMessage(failure));
       }
     },
-    [notify, refresh],
+    [notify, refresh, t],
   );
 
-  const clearHistory = useCallback(async () => {
+  const handleRescan = useCallback(async () => {
+    if (rescanning) return;
+    setRescanning(true);
     try {
-      await historyClear();
-      setHistory([]);
-      notify(t("settings.toast.historyCleared"));
+      await rescan();
+      clearCommandIconCache();
+      await refresh();
+      notify(t("settings.autoSaved"));
     } catch (failure) {
       setError(errorMessage(failure));
+    } finally {
+      setRescanning(false);
     }
-  }, [notify]);
+  }, [notify, refresh, rescanning, t]);
 
-  const removeHistoryEntry = useCallback(
-    async (entry: HistoryView) => {
-      try {
-        await historyRemove(entry.query);
-        setHistory((current) => current.filter((item) => item.query !== entry.query));
-      } catch (failure) {
-        setError(errorMessage(failure));
-      }
-    },
-    [],
+  const appEntries = useMemo<AppCommandEntry[]>(() => {
+    return allCommands
+      .filter((item) => item.kind === "app" || item.id.startsWith("app:"))
+      .map((item) => ({
+        id: item.id,
+        title: item.title,
+        subtitle: item.subtitle,
+        alias: aliasMap.get(item.id) ?? null,
+        shortcut: hotkeyMap.get(item.id) ?? null,
+        conflict: conflictMap.get(item.id) ?? null,
+        recent: true,
+      }));
+  }, [aliasMap, allCommands, conflictMap, hotkeyMap]);
+
+  const overviewEntries = useMemo<OverviewCommandEntry[]>(() => {
+    const list: OverviewCommandEntry[] = [];
+    const seen = new Set<string>();
+    const classify = (id: string, kind?: string): OverviewCommandEntry["group"] => {
+      if (kind === "app" || id.startsWith("app:")) return "app";
+      if (id === "builtin:clipboard-history" || id === "builtin:clipboard") return "clipboard";
+      if (kind === "link" || id.startsWith("link:")) return "quicklinks";
+      if (id === "builtin:snippets") return "snippets";
+      if (id === "builtin:file-search" || id === "builtin:files") return "files";
+      if (id === "builtin:window-layout" || id.startsWith("layout:")) return "window";
+      if (id === "builtin:bookmarks") return "bookmarks";
+      if (kind === "plugin" || id.startsWith("plugin:")) return "extension";
+      return "builtin";
+    };
+    for (const item of allCommands) {
+      if (item.kind === "calculator" || seen.has(item.id)) continue;
+      seen.add(item.id);
+      list.push({
+        id: item.id,
+        title: item.title,
+        group: classify(item.id, item.kind),
+        alias: aliasMap.get(item.id) ?? null,
+        shortcut: hotkeyMap.get(item.id) ?? null,
+        conflict: conflictMap.get(item.id) ?? null,
+      });
+    }
+    for (const link of links) {
+      const commandId = link.id.startsWith("link:") ? link.id : `link:${link.id}`;
+      if (seen.has(commandId)) continue;
+      seen.add(commandId);
+      list.push({
+        id: commandId,
+        title: link.title,
+        group: "quicklinks",
+        alias: aliasMap.get(commandId) ?? null,
+        shortcut: hotkeyMap.get(commandId) ?? null,
+        conflict: conflictMap.get(commandId) ?? null,
+      });
+    }
+    return list;
+  }, [aliasMap, allCommands, conflictMap, hotkeyMap, links]);
+
+  const activePlugin = useMemo(
+    () => plugins.find((entry) => entry.id === activeExtensionId) ?? plugins[0] ?? null,
+    [activeExtensionId, plugins],
   );
 
-  function editAlias(entry: AliasView | null) {
-    setEditingAlias(entry);
-    setAlias(entry?.alias ?? "");
-    setAliasTarget(entry?.title ?? "");
-    setError("");
-  }
-
-  function editLink(entry: LinkView | null) {
-    setEditingLink(entry);
-    setLinkTitle(entry?.title ?? "");
-    setLinkTarget(entry?.target ?? "");
-    setError("");
-  }
-
   const trimmedNavQuery = navQuery.trim().toLowerCase();
-  const visibleSections = trimmedNavQuery
-    ? SECTIONS.filter(
-        (entry) =>
-          t(entry.labelKey).toLowerCase().includes(trimmedNavQuery) ||
-          t(entry.hintKey).toLowerCase().includes(trimmedNavQuery) ||
-          entry.keywords.toLowerCase().includes(trimmedNavQuery),
-      )
-    : SECTIONS;
-  const activeSection = SECTIONS.find((entry) => entry.id === section);
+  const searchMatches = useMemo(() => {
+    if (!trimmedNavQuery) return [];
+    return SETTING_SEARCH_ITEMS.filter((entry) => {
+      const label = t(entry.labelKey).toLowerCase();
+      const sectionLabel = t(entry.sectionLabelKey).toLowerCase();
+      return (
+        label.includes(trimmedNavQuery) ||
+        sectionLabel.includes(trimmedNavQuery) ||
+        entry.keywords.toLowerCase().includes(trimmedNavQuery)
+      );
+    });
+  }, [t, trimmedNavQuery]);
 
-  // Keep the selected entry visible: the keyboard can walk past the fold of
-  // a long sidebar, and a selection that cannot be seen looks like nothing
-  // happened.
+  const activeFilterOptions = useMemo<FilterOption<string>[] | null>(() => {
+    if (section === "shortcuts") {
+      return [
+        { value: "all", label: t("settings.filter.all") },
+        { value: "alias", label: t("settings.filter.withAlias") },
+        { value: "hotkey", label: t("settings.filter.withHotkey") },
+        { value: "conflict", label: t("settings.filter.conflict") },
+      ];
+    }
+    if (section === "apps") {
+      return [
+        { value: "all", label: t("settings.filter.all") },
+        { value: "recent", label: t("settings.filter.recent") },
+        { value: "no-alias", label: t("settings.filter.noAlias") },
+      ];
+    }
+    return null;
+  }, [section, t]);
+
+  const activeFilterValue = section === "shortcuts" ? shortcutsFilter : appsFilter;
+
   useEffect(() => {
-    const nav = document.querySelector<HTMLElement>(
-      `[data-section="${section}"]`,
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        navSearchRef.current?.focus();
+        navSearchRef.current?.select();
+        return;
+      }
+      if (isActionShortcut(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        setFilterOpen(false);
+        setActionsOpen((prev) => !prev);
+        return;
+      }
+      if (activeFilterOptions && isFilterShortcut(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        setActionsOpen(false);
+        setFilterOpen((prev) => !prev);
+        return;
+      }
+      if (actionsOpen || filterOpen) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const target = event.target as HTMLElement | null;
+        const inOtherField =
+          target &&
+          target !== navSearchRef.current &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable);
+        if (inOtherField) return;
+        const navEntries: Array<{ section: CanonicalSection; extensionId?: string }> = [
+          ...ALL_NAV_SECTIONS.map((entry) => ({ section: entry.id })),
+          ...plugins.map((plugin) => ({ section: "extension" as const, extensionId: plugin.id })),
+        ];
+        if (navEntries.length === 0) return;
+        event.preventDefault();
+        const currentIndex = navEntries.findIndex((entry) =>
+          entry.section === "extension"
+            ? section === "extension" && activePlugin?.id === entry.extensionId
+            : entry.section === section,
+        );
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        const nextIndex =
+          currentIndex === -1
+            ? 0
+            : (currentIndex + step + navEntries.length) % navEntries.length;
+        const next = navEntries[nextIndex];
+        setSection(next.section);
+        if (next.extensionId) setActiveExtensionId(next.extensionId);
+        setSelectedRowId(null);
+        setError("");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [actionsOpen, activeFilterOptions, activePlugin?.id, filterOpen, plugins, section]);
+
+  useEffect(() => {
+    const selector =
+      section === "extension" && activePlugin
+        ? `[data-section="ext:${activePlugin.id}"]`
+        : `[data-section="${section}"]`;
+    document.querySelector<HTMLElement>(selector)?.scrollIntoView({ block: "nearest" });
+  }, [activePlugin, section]);
+
+  const jumpToEntry = useCallback((entry: OverviewCommandEntry) => {
+    setError("");
+    setSelectedRowId(entry.id);
+    if (entry.group === "app") setSection("apps");
+    else if (entry.group === "clipboard") setSection("clipboard");
+    else if (entry.group === "quicklinks") setSection("quicklinks");
+    else if (entry.group === "snippets") setSection("snippets");
+    else if (entry.group === "files") setSection("files");
+    else if (entry.group === "window") setSection("window");
+    else if (entry.group === "bookmarks") setSection("bookmarks");
+    else if (entry.group === "extension") {
+      const parts = entry.id.split(":");
+      if (parts.length >= 2) {
+        setActiveExtensionId(parts[1]);
+        setSection("extension");
+      }
+    }
+  }, []);
+
+  const panelActions = useMemo<ActionItem[]>(() => {
+    const actions: ActionItem[] = [];
+    if (section === "shortcuts" && selectedRowId) {
+      const match = overviewEntries.find((entry) => entry.id === selectedRowId);
+      if (match) {
+        actions.push({
+          id: "jump",
+          title: t("settings.action.goToPage"),
+          shortcut: ["↵"],
+          section: "primary",
+          onSelect: () => jumpToEntry(match),
+        });
+        if (match.shortcut) {
+          actions.push({
+            id: "clear-hotkey",
+            title: t("settings.action.clearHotkey"),
+            destructive: true,
+            section: "item",
+            onSelect: () => void clearCommandHotkey(match.id),
+          });
+        }
+      }
+    }
+    if (section === "apps") {
+      actions.push({
+        id: "rescan",
+        title: t("settings.page.apps.rescan"),
+        section: "page",
+        onSelect: () => void handleRescan(),
+      });
+    }
+    if (section === "general") {
+      actions.push({
+        id: "restore-hotkey",
+        title: t("settings.action.restoreDefaultHotkey"),
+        section: "page",
+        onSelect: () => void restoreDefaultHotkey(),
+      });
+    }
+    actions.push(
+      {
+        id: "open-store",
+        title: t("settings.extensions.tabStore"),
+        section: "page",
+        onSelect: () => setSection("store"),
+      },
+      {
+        id: "open-import",
+        title: t("settings.extensions.tabImport"),
+        section: "page",
+        onSelect: () => setSection("import"),
+      },
+      {
+        id: "close-settings",
+        title: t("settings.close"),
+        shortcut: ["esc"],
+        section: "app",
+        onSelect: onClose,
+      },
     );
-    nav?.scrollIntoView({ block: "nearest" });
-  }, [section]);
+    return sortActionsBySection(actions);
+  }, [
+    clearCommandHotkey,
+    handleRescan,
+    jumpToEntry,
+    onClose,
+    overviewEntries,
+    restoreDefaultHotkey,
+    section,
+    selectedRowId,
+    t,
+  ]);
+
+  const activeMeta = ALL_NAV_SECTIONS.find((entry) => entry.id === section);
+  const headerTitle =
+    section === "extension"
+      ? activePlugin?.id ?? t("settings.nav.extensionsHeading")
+      : section === "store"
+        ? t("settings.extensions.tabStore")
+        : section === "import"
+          ? t("settings.extensions.tabImport")
+          : activeMeta
+            ? t(activeMeta.labelKey)
+            : "";
+  const headerSubtitle =
+    section === "extension"
+      ? t("settings.page.extension.subtitle")
+      : section === "store"
+        ? t("settings.section.store.hint")
+        : section === "import"
+          ? t("settings.section.import.hint")
+          : activeMeta
+            ? t(activeMeta.subtitleKey)
+            : "";
+
+  const renderNavButton = (entry: SectionMeta) => {
+    const active = section === entry.id;
+    return (
+      <button
+        key={entry.id}
+        type="button"
+        data-section={entry.id}
+        aria-current={active ? "true" : undefined}
+        className={
+          active
+            ? "flex w-full items-center gap-2.5 rounded-control bg-accent px-2.5 py-1.5 text-left text-[13px] font-medium text-foreground shadow-[inset_0_0_0_1px_var(--border-strong)]"
+            : "flex w-full items-center gap-2.5 rounded-control bg-transparent px-2.5 py-1.5 text-left text-[13px] text-muted-foreground transition-colors hover:bg-elevated hover:text-foreground"
+        }
+        onClick={() => {
+          setSection(entry.id);
+          setSelectedRowId(null);
+          setError("");
+        }}
+      >
+        <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-white ${entry.tileClass}`}>
+          <SectionIcon id={entry.id} />
+        </span>
+        <span className="truncate">{t(entry.labelKey)}</span>
+      </button>
+    );
+  };
 
   return (
-    <div className="grid h-full min-h-0 flex-1 grid-cols-[204px_1fr]">
-      <aside className="flex min-h-0 flex-col gap-2 border-r border-border bg-sunken px-2 pt-3 pb-2">
-        <div className="px-0.5">
+    <div className="relative grid h-full min-h-0 flex-1 grid-cols-[224px_1fr] grid-rows-[1fr_42px]">
+      <aside className="row-span-2 flex min-h-0 flex-col gap-1 border-r border-border bg-sunken px-2.5 pt-3 pb-2.5">
+        <div className="mb-1.5 px-0.5">
           <Input
             ref={navSearchRef}
             type="search"
-            className="h-7 bg-background text-[12px]"
+            className="h-8 rounded-control bg-background text-[12.5px]"
             value={navQuery}
             onChange={(event) => setNavQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -762,17 +1104,10 @@ export default function SettingsView({
                 setNavQuery("");
                 return;
               }
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                if (visibleSections.length === 0) return;
+              if (event.key === "Enter" && searchMatches.length > 0) {
                 event.preventDefault();
-                const index = visibleSections.findIndex((entry) => entry.id === section);
-                const step = event.key === "ArrowDown" ? 1 : -1;
-                const next =
-                  index === -1
-                    ? 0
-                    : (index + step + visibleSections.length) % visibleSections.length;
-                setSection(visibleSections[next].id);
-                setError("");
+                setSection(searchMatches[0].section);
+                setNavQuery("");
               }
             }}
             placeholder={t("settings.search.placeholder", {
@@ -781,180 +1116,394 @@ export default function SettingsView({
             aria-label={t("settings.search.ariaLabel")}
           />
         </div>
-        <nav className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pt-0.5" aria-label={t("settings.nav.ariaLabel")}>
-          {visibleSections.length === 0 ? (
-            <div className="px-2 py-3 text-center text-[12px] text-faint-foreground">
-              {t("settings.nav.empty")}
-            </div>
+
+        <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto" aria-label={t("settings.nav.ariaLabel")}>
+          {SYSTEM_SECTIONS.map(renderNavButton)}
+          <div className="mx-1.5 my-2 h-px bg-border" aria-hidden="true" />
+          {FEATURE_SECTIONS.map(renderNavButton)}
+          <div className="mx-1.5 my-2 h-px bg-border" aria-hidden="true" />
+          <div className="flex items-center justify-between px-2 pt-0.5 pb-1">
+            <span className="text-[10.5px] font-semibold tracking-[0.06em] uppercase text-faint-foreground">
+              {t("settings.nav.extensionsHeading")}
+            </span>
+            <span className="inline-flex items-center gap-0.5">
+              <button
+                type="button"
+                className="rounded px-1 py-0.5 text-[10.5px] text-faint-foreground hover:bg-elevated hover:text-foreground"
+                onClick={() => setSection("store")}
+                title={t("settings.extensions.tabStore")}
+              >
+                <Store size={12} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="rounded px-1 py-0.5 text-[10.5px] text-faint-foreground hover:bg-elevated hover:text-foreground"
+                onClick={() => setSection("import")}
+                title={t("settings.extensions.tabImport")}
+              >
+                <Download size={12} aria-hidden="true" />
+              </button>
+            </span>
+          </div>
+          {plugins.length === 0 ? (
+            <button
+              type="button"
+              className={
+                section === "store"
+                  ? "flex w-full items-center gap-2.5 rounded-control bg-accent px-2.5 py-1.5 text-left text-[12.5px] font-medium text-foreground shadow-[inset_0_0_0_1px_var(--border-strong)]"
+                  : "flex w-full items-center gap-2.5 rounded-control px-2.5 py-1.5 text-left text-[12.5px] text-faint-foreground hover:bg-elevated hover:text-foreground"
+              }
+              onClick={() => setSection("store")}
+            >
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] bg-gradient-to-br from-purple-500 to-violet-700 text-white">
+                <Store size={12} aria-hidden="true" />
+              </span>
+              <span className="truncate">{t("settings.extensions.tabStore")}</span>
+            </button>
           ) : (
-            SECTION_GROUPS.map((group) => {
-              const items = visibleSections.filter((entry) => entry.groupKey === group);
-              if (items.length === 0) return null;
+            plugins.map((plugin) => {
+              const active = section === "extension" && activePlugin?.id === plugin.id;
               return (
-                <div key={group} className="flex flex-col gap-px">
-                  <div className="px-2 pt-0.5 pb-1 text-[11px] font-semibold tracking-wider text-faint-foreground">
-                    {t(group)}
-                  </div>
-                  {items.map((entry) => (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      data-section={entry.id}
-                      className={
-                        section === entry.id
-                          ? "flex flex-row items-center gap-2 rounded-control bg-primary px-2 py-1.5 text-left font-medium text-primary-foreground"
-                          : "flex flex-row items-center gap-2 rounded-control bg-transparent px-2 py-1.5 text-left text-foreground hover:bg-elevated"
-                      }
-                      onClick={() => {
-                        setSection(entry.id);
-                        setError("");
-                      }}
-                    >
-                      <SectionIcon id={entry.id} />
-                      <span className="truncate text-[13px]">{t(entry.labelKey)}</span>
-                    </button>
-                  ))}
-                </div>
+                <button
+                  key={plugin.id}
+                  type="button"
+                  data-section={`ext:${plugin.id}`}
+                  aria-current={active ? "true" : undefined}
+                  className={
+                    active
+                      ? "flex w-full items-center gap-2.5 rounded-control bg-accent px-2.5 py-1.5 text-left text-[13px] font-medium text-foreground shadow-[inset_0_0_0_1px_var(--border-strong)]"
+                      : "flex w-full items-center gap-2.5 rounded-control bg-transparent px-2.5 py-1.5 text-left text-[13px] text-muted-foreground transition-colors hover:bg-elevated hover:text-foreground"
+                  }
+                  onClick={() => {
+                    setActiveExtensionId(plugin.id);
+                    setSection("extension");
+                    setSelectedRowId(null);
+                    setError("");
+                  }}
+                >
+                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] bg-gradient-to-br from-purple-500 to-violet-700 text-white">
+                    <Blocks size={12} aria-hidden="true" />
+                  </span>
+                  <span className="truncate">{plugin.id}</span>
+                </button>
               );
             })
           )}
         </nav>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="mt-auto w-full bg-background text-muted-foreground hover:text-foreground"
-          onClick={onClose}
-        >
-          {t("settings.close")}
-        </Button>
       </aside>
 
-      <div className="settings-content flex min-h-0 flex-col overflow-y-auto px-5 pt-4 pb-5">
-        <header className="mb-3 flex items-center justify-between border-b border-border pb-3">
-          <div className="flex min-w-0 items-baseline gap-2.5">
-            <h1 className="text-[16px] font-semibold text-foreground">
-              {activeSection ? t(activeSection.labelKey) : ""}
+      <div className="settings-content flex min-h-0 flex-col overflow-y-auto px-6 pt-5 pb-6">
+        <header className="mb-4 flex items-start justify-between gap-3 border-b border-border pb-3.5">
+          <div className="min-w-0">
+            <h1 className="text-[18px] font-semibold tracking-[-0.01em] text-foreground">
+              {headerTitle}
             </h1>
-            {activeSection ? (
-              <span className="truncate text-[12px] text-faint-foreground">
-                {t(activeSection.hintKey)}
-              </span>
+            {headerSubtitle ? (
+              <p className="mt-0.5 text-[12.5px] text-faint-foreground">
+                {headerSubtitle}
+              </p>
             ) : null}
           </div>
-          <span className="text-[11px] text-faint-foreground">
-            {platform === "windows" ? "Windows" : "macOS"}
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            {activeFilterOptions ? (
+              <FilterDropdown
+                open={filterOpen}
+                value={activeFilterValue}
+                options={activeFilterOptions}
+                ariaLabel={t("filterDropdown.aria")}
+                onToggle={() => setFilterOpen((prev) => !prev)}
+                onClose={() => setFilterOpen(false)}
+                onChange={(next) => {
+                  if (section === "shortcuts") setShortcutsFilter(next as ShortcutsFilter);
+                  else if (section === "apps") setAppsFilter(next as AppsFilter);
+                }}
+              />
+            ) : null}
+            <span className="rounded-control border border-border bg-elevated px-2 py-0.5 text-[11px] text-faint-foreground">
+              {t("settings.autoSaved")}
+            </span>
+          </div>
         </header>
 
+        {trimmedNavQuery ? (
+          <div className="mb-4 rounded-[11px] border border-border bg-elevated p-2">
+            <div className="px-2 pb-1 text-[10.5px] font-semibold tracking-[0.06em] uppercase text-faint-foreground">
+              {t("settings.searchResults.heading")}
+            </div>
+            {searchMatches.length === 0 ? (
+              <div className="px-2 py-3 text-center text-[12px] text-faint-foreground">
+                {t("settings.nav.empty")}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-0.5">
+                {searchMatches.map((item) => (
+                  <button
+                    key={`${item.section}:${item.labelKey}`}
+                    type="button"
+                    className="flex items-center justify-between gap-3 rounded-control px-2 py-1.5 text-left hover:bg-accent"
+                    onClick={() => {
+                      setSection(item.section);
+                      setNavQuery("");
+                      setError("");
+                    }}
+                  >
+                    <span className="truncate text-[13px] font-medium text-foreground">
+                      {t(item.labelKey)}
+                    </span>
+                    <span className="shrink-0 text-[11.5px] text-faint-foreground">
+                      {t(item.sectionLabelKey)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : null}
+
         {error ? (
-          <div className="mb-3 rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
+          <div className="mb-4 rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
             {error}
           </div>
         ) : null}
 
-        <ErrorBoundary scope="settings" resetKey={section}>
-        {section === "general" ? (
-          <GeneralPage
-            theme={theme}
-            material={material}
-            materialStatus={materialStatus}
-            sensitivity={sensitivity}
-            historyEnabled={historyEnabled}
-            localePreference={localePreference}
-            changeTheme={changeTheme}
-            onMaterialChange={onMaterialChange}
-            changeSensitivity={changeSensitivity}
-            changeHistoryEnabled={changeHistoryEnabled}
-            changeLocale={(value) => void changeLocale(value)}
-          />
-        ) : null}
+        <ErrorBoundary scope="settings" resetKey={`${section}:${activePlugin?.id ?? ""}`}>
+          {section === "general" ? (
+            <GeneralPage
+              platform={platform}
+              theme={theme}
+              material={material}
+              materialStatus={materialStatus}
+              sensitivity={sensitivity}
+              historyEnabled={historyEnabled}
+              localePreference={localePreference}
+              appliedHotkey={appliedHotkey}
+              onSaveHotkey={(shortcut) => void saveGlobalHotkey(shortcut)}
+              onRestoreDefaultHotkey={() => void restoreDefaultHotkey()}
+              changeTheme={changeTheme}
+              onMaterialChange={onMaterialChange}
+              changeSensitivity={changeSensitivity}
+              changeHistoryEnabled={changeHistoryEnabled}
+              changeLocale={(value) => void changeLocale(value)}
+            />
+          ) : null}
 
-        {section === "hotkey" ? (
-          <HotkeyPage
-            platform={platform}
-            hotkeyDraft={hotkeyDraft}
-            appliedHotkey={appliedHotkey}
-            applying={applying}
-            setHotkeyDraft={setHotkeyDraft}
-            applyHotkey={applyHotkey}
-            restoreDefaultHotkey={restoreDefaultHotkey}
-          />
-        ) : null}
+          {section === "shortcuts" ? (
+            <ShortcutsOverviewPage
+              items={overviewEntries}
+              filter={shortcutsFilter}
+              platform={platform}
+              selectedId={selectedRowId}
+              onSelect={setSelectedRowId}
+              onJump={jumpToEntry}
+            />
+          ) : null}
 
-        {section === "aliases" ? (
-          <AliasesPage
-            aliases={aliases}
-            alias={alias}
-            aliasTarget={aliasTarget}
-            aliasPreview={aliasPreview}
-            editingAlias={editingAlias}
-            savingAlias={savingAlias}
-            setAlias={setAlias}
-            setAliasTarget={setAliasTarget}
-            saveAlias={saveAlias}
-            editAlias={editAlias}
-            dropAlias={dropAlias}
-          />
-        ) : null}
+          {section === "apps" ? (
+            <AppsSettingsPage
+              apps={appEntries}
+              indexedCount={diagnosticsInfo?.indexSize ?? appEntries.length}
+              filter={appsFilter}
+              platform={platform}
+              selectedId={selectedRowId}
+              rescanning={rescanning}
+              onSelect={setSelectedRowId}
+              onRescan={() => void handleRescan()}
+              onSaveAlias={(id, alias) => void saveAlias(id, alias)}
+              onClearAlias={(id) => void clearAlias(id)}
+              onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
+              onClearHotkey={(id) => void clearCommandHotkey(id)}
+            />
+          ) : null}
 
-        {section === "links" ? (
-          <LinksPage
-            links={links}
-            linkTitle={linkTitle}
-            linkTarget={linkTarget}
-            editingLink={editingLink}
-            savingLink={savingLink}
-            setLinkTitle={setLinkTitle}
-            setLinkTarget={setLinkTarget}
-            saveLink={saveLink}
-            editLink={editLink}
-            dropLink={dropLink}
-          />
-        ) : null}
+          {section === "clipboard" ? (
+            <ClipboardSettingsPage
+              value={privacy ?? configFromSnapshot(null)}
+              onUpdate={(next) => void updateClipboardPrivacy(next)}
+              error={privacyError}
+              platform={platform}
+              selectedId={selectedRowId}
+              aliasMap={aliasMap}
+              hotkeyMap={hotkeyMap}
+              conflictMap={conflictMap}
+              onSelect={setSelectedRowId}
+              onSaveAlias={(id, alias) => void saveAlias(id, alias)}
+              onClearAlias={(id) => void clearAlias(id)}
+              onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
+              onClearHotkey={(id) => void clearCommandHotkey(id)}
+            />
+          ) : null}
 
-        {section === "history" ? (
-          <HistoryPage
-            history={history}
-            historyEnabled={historyEnabled}
-            changeHistoryEnabled={changeHistoryEnabled}
-            clearHistory={clearHistory}
-            removeHistoryEntry={removeHistoryEntry}
-          />
-        ) : null}
+          {section === "quicklinks" ? (
+            <QuicklinksSettingsPage
+              links={links}
+              platform={platform}
+              selectedId={selectedRowId}
+              aliasMap={aliasMap}
+              hotkeyMap={hotkeyMap}
+              conflictMap={conflictMap}
+              linkTitle={linkTitle}
+              linkTarget={linkTarget}
+              editingLink={editingLink}
+              savingLink={savingLink}
+              onSelect={setSelectedRowId}
+              setLinkTitle={setLinkTitle}
+              setLinkTarget={setLinkTarget}
+              saveLink={() => void saveLink()}
+              editLink={(entry) => {
+                setEditingLink(entry);
+                setLinkTitle(entry?.title ?? "");
+                setLinkTarget(entry?.target ?? "");
+                setError("");
+              }}
+              dropLink={(entry) => void dropLink(entry)}
+              onSaveAlias={(id, alias) => void saveAlias(id, alias)}
+              onClearAlias={(id) => void clearAlias(id)}
+              onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
+              onClearHotkey={(id) => void clearCommandHotkey(id)}
+            />
+          ) : null}
 
-        {section === "import" ? (
-          <ImportPage onImported={() => void refresh()} notify={notify} />
-        ) : null}
+          {section === "snippets" ? (
+            <SnippetsSettingsPage
+              snippets={snippets}
+              platform={platform}
+              selectedId={selectedRowId}
+              aliasMap={aliasMap}
+              hotkeyMap={hotkeyMap}
+              conflictMap={conflictMap}
+              onSelect={setSelectedRowId}
+              onSaveAlias={(id, alias) => void saveAlias(id, alias)}
+              onClearAlias={(id) => void clearAlias(id)}
+              onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
+              onClearHotkey={(id) => void clearCommandHotkey(id)}
+            />
+          ) : null}
 
-        {section === "store" ? (
-          <ExtensionStoreView onChanged={() => void refresh()} notify={notify} />
-        ) : null}
+          {section === "files" ? (
+            <FilesSettingsPage
+              authorizedRoots={(privacy ?? configFromSnapshot(null)).authorizedRoots}
+              onAuthorizeRoot={(root) => void authorizeRoot(root)}
+              onRevokeRoot={(root) => void revokeRoot(root)}
+              error={privacyError}
+              platform={platform}
+              selectedId={selectedRowId}
+              aliasMap={aliasMap}
+              hotkeyMap={hotkeyMap}
+              conflictMap={conflictMap}
+              onSelect={setSelectedRowId}
+              onSaveAlias={(id, alias) => void saveAlias(id, alias)}
+              onClearAlias={(id) => void clearAlias(id)}
+              onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
+              onClearHotkey={(id) => void clearCommandHotkey(id)}
+            />
+          ) : null}
 
-        {section === "privacy" ? (
-          <PrivacyAndFilesPage
-            value={privacy ?? configFromSnapshot(null)}
-            onChange={setPrivacy}
-            onSave={() => void savePrivacy()}
-            onAuthorizeRoot={(root) => void authorizeRoot(root)}
-            onRevokeRoot={(root) => void revokeRoot(root)}
-            onApplyRetention={() => void clipApplyRetention()}
-            onSimulateCapture={(name) => void simulateCapture(name)}
-            saving={savingPrivacy}
-            error={privacyError}
-            notice={privacyNotice}
-          />
-        ) : null}
+          {section === "window" ? (
+            <WindowLayoutSettingsPage
+              commands={layoutCommands}
+              platform={platform}
+              selectedId={selectedRowId}
+              aliasMap={aliasMap}
+              hotkeyMap={hotkeyMap}
+              conflictMap={conflictMap}
+              onSelect={setSelectedRowId}
+              onSaveAlias={(id, alias) => void saveAlias(id, alias)}
+              onClearAlias={(id) => void clearAlias(id)}
+              onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
+              onClearHotkey={(id) => void clearCommandHotkey(id)}
+            />
+          ) : null}
 
-        {section === "about" ? (
-          <AboutPage
-            platform={platform}
-            diagnosticsInfo={diagnosticsInfo}
-            defaultHotkey={DEFAULT_HOTKEY}
-          />
-        ) : null}
+          {section === "bookmarks" ? (
+            <BookmarksSettingsPage
+              platform={platform}
+              selectedId={selectedRowId}
+              aliasMap={aliasMap}
+              hotkeyMap={hotkeyMap}
+              conflictMap={conflictMap}
+              onSelect={setSelectedRowId}
+              onSaveAlias={(id, alias) => void saveAlias(id, alias)}
+              onClearAlias={(id) => void clearAlias(id)}
+              onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
+              onClearHotkey={(id) => void clearCommandHotkey(id)}
+            />
+          ) : null}
+
+          {section === "extension" && activePlugin ? (
+            <ExtensionDetailPage
+              plugin={activePlugin}
+              platform={platform}
+              selectedId={selectedRowId}
+              aliasMap={aliasMap}
+              hotkeyMap={hotkeyMap}
+              conflictMap={conflictMap}
+              onSelect={setSelectedRowId}
+              onToggleEnabled={async (id, enabled) => {
+                await setPluginEnabled(id, enabled);
+                await refresh();
+              }}
+              onUninstall={async (id) => {
+                await uninstallPlugin(id);
+                setActiveExtensionId(null);
+                setSection("store");
+                await refresh();
+              }}
+              onSaveAlias={(id, alias) => void saveAlias(id, alias)}
+              onClearAlias={(id) => void clearAlias(id)}
+              onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
+              onClearHotkey={(id) => void clearCommandHotkey(id)}
+              notify={notify}
+            />
+          ) : null}
+
+          {section === "store" ? (
+            <ExtensionStoreView onChanged={() => void refresh()} notify={notify} />
+          ) : null}
+
+          {section === "import" ? (
+            <ImportPage onImported={() => void refresh()} notify={notify} />
+          ) : null}
+
+          {section === "advanced" ? (
+            <AdvancedPage diagnosticsInfo={diagnosticsInfo} />
+          ) : null}
+
+          {section === "about" ? (
+            <AboutPage
+              platform={platform}
+              diagnosticsInfo={diagnosticsInfo}
+              defaultHotkey={DEFAULT_HOTKEY}
+            />
+          ) : null}
         </ErrorBoundary>
       </div>
+
+      <footer className="col-start-2 flex h-[42px] items-center gap-3.5 border-t border-border bg-elevated px-4 text-[11.5px] text-muted-foreground">
+        <span>
+          <kbd className="fd-kbd">↑</kbd>
+          <kbd className="fd-kbd">↓</kbd> {t("footer.select")}
+        </span>
+        <span>
+          <kbd className="fd-kbd">esc</kbd> {t("footer.back")}
+        </span>
+        <span className="ml-auto inline-flex items-center gap-2.5 text-[12px] text-muted-foreground">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1.5 rounded-[7px] px-2 py-1 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            onClick={() => setActionsOpen((prev) => !prev)}
+          >
+            {t("actionPanel.aria")} <kbd className="fd-kbd">{modifier}</kbd>
+            <kbd className="fd-kbd">K</kbd>
+          </button>
+        </span>
+      </footer>
+
+      <ActionPanel
+        open={actionsOpen}
+        title={headerTitle}
+        actions={panelActions}
+        onClose={() => setActionsOpen(false)}
+      />
     </div>
   );
 }

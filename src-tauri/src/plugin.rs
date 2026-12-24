@@ -73,6 +73,7 @@ use flickdash_core::open_target;
 use flickdash_core::protocol::RuntimeMessage;
 use flickdash_core::registry::{Plugin, Registry};
 use flickdash_core::secrets::SecretValue;
+use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use std::path::Path;
@@ -92,8 +93,157 @@ const MAX_LAUNCH_DEPTH: u16 = 3;
 #[tauri::command]
 pub fn list_plugins(app: AppHandle) -> Result<Vec<Plugin>, String> {
     let state = app.state::<AppState>();
-    let store = state.store.lock().map_err(|_| "store is poisoned")?;
+    let store = state.store.lock().map_err(|_| "error.database.unavailable")?;
     store.plugins().map_err(|error| error.to_string())
+}
+
+/// Summary of a local Raycast extension directory before installation.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginInspection {
+    pub root_path: String,
+    pub id: String,
+    pub title: String,
+    pub version: String,
+    pub command_count: usize,
+    pub preference_count: usize,
+    pub has_required_preference: bool,
+    pub built: bool,
+    pub missing_entries: Vec<String>,
+    pub already_installed: bool,
+    pub installed_version: Option<String>,
+}
+
+fn normalize_plugin_source(source: &str) -> Result<std::path::PathBuf, String> {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return Err("error.plugin.path_not_absolute".into());
+    }
+    let path = Path::new(trimmed);
+    if !path.is_absolute() || trimmed.starts_with("//") || trimmed.starts_with(r"\\") {
+        return Err("error.plugin.path_not_absolute".into());
+    }
+    if path.is_file() && path.file_name().and_then(|name| name.to_str()) == Some("package.json") {
+        return path
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| "error.plugin.manifest_invalid".to_string());
+    }
+    Ok(path.to_path_buf())
+}
+
+fn inspect_plugin_dir(root: &Path, installed: Option<String>) -> Result<PluginInspection, String> {
+    if !root.is_dir() {
+        return Err("error.plugin.not_found".into());
+    }
+    let manifest_path = root.join("package.json");
+    let metadata = manifest_path
+        .symlink_metadata()
+        .map_err(|_| "error.plugin.manifest_missing")?;
+    if !metadata.is_file() || metadata.len() > 1_048_576 {
+        return Err("error.plugin.manifest_invalid".into());
+    }
+    let raw = std::fs::read_to_string(&manifest_path)
+        .map_err(|_| "error.plugin.manifest_invalid")?;
+    let manifest = ExtensionManifest::parse(&raw)
+        .map_err(|_| "error.plugin.manifest_invalid")?;
+
+    let payload = manifest.preferences_payload();
+    let top_prefs = payload
+        .get("preferences")
+        .and_then(|value| value.as_array())
+        .map(|items| items.as_slice())
+        .unwrap_or(&[]);
+    let commands = payload
+        .get("commands")
+        .and_then(|value| value.as_array())
+        .map(|items| items.as_slice())
+        .unwrap_or(&[]);
+    let mut preference_count = top_prefs.len();
+    let mut has_required_preference = top_prefs
+        .iter()
+        .any(|item| item.get("required").and_then(|value| value.as_bool()) == Some(true));
+    for command in commands {
+        if let Some(cmd_prefs) = command.get("preferences").and_then(|value| value.as_array()) {
+            preference_count += cmd_prefs.len();
+            if !has_required_preference {
+                has_required_preference = cmd_prefs.iter().any(|item| {
+                    item.get("required").and_then(|value| value.as_bool()) == Some(true)
+                });
+            }
+        }
+    }
+
+    let mut missing_entries = Vec::new();
+    for command in &manifest.commands {
+        let candidate = root.join("dist").join(format!("{}.js", command.name));
+        if !candidate.is_file() {
+            missing_entries.push(command.name.clone());
+        }
+    }
+    let dist_dir = root.join("dist");
+    let has_dist_js = dist_dir.is_dir()
+        && std::fs::read_dir(&dist_dir)
+            .ok()
+            .map(|entries| {
+                entries.filter_map(Result::ok).any(|entry| {
+                    matches!(
+                        entry.path().extension().and_then(|ext| ext.to_str()),
+                        Some("js" | "cjs" | "mjs")
+                    )
+                })
+            })
+            .unwrap_or(false);
+    let built = has_dist_js && missing_entries.is_empty();
+
+    let version = serde_json::from_str::<Value>(&raw)
+        .ok()
+        .and_then(|value| value.get("version").and_then(|v| v.as_str()).map(str::to_string))
+        .unwrap_or_else(|| "0.0.0".to_string());
+    let title = manifest
+        .title
+        .clone()
+        .unwrap_or_else(|| manifest.name.clone());
+
+    Ok(PluginInspection {
+        root_path: root.to_string_lossy().to_string(),
+        id: manifest.name,
+        title,
+        version,
+        command_count: manifest.commands.len(),
+        preference_count,
+        has_required_preference,
+        built,
+        missing_entries,
+        already_installed: installed.is_some(),
+        installed_version: installed,
+    })
+}
+
+/// Opens a native folder dialog to select a local Raycast extension directory.
+#[tauri::command]
+pub async fn pick_plugin_source() -> Option<String> {
+    rfd::AsyncFileDialog::new()
+        .pick_folder()
+        .await
+        .map(|handle| handle.path().to_string_lossy().to_string())
+}
+
+/// Validates a local extension directory and summarizes its manifest, preferences, and build state.
+#[tauri::command]
+pub fn inspect_local_plugin(app: AppHandle, source: String) -> Result<PluginInspection, String> {
+    let root = normalize_plugin_source(&source)?;
+    let initial = inspect_plugin_dir(&root, None)?;
+    let state = app.state::<AppState>();
+    let store = state.store.lock().map_err(|_| "error.database.unavailable")?;
+    let installed_version = store
+        .plugins()
+        .map_err(|_| "error.plugin.unavailable")?
+        .into_iter()
+        .find(|item| item.id == initial.id)
+        .and_then(|item| item.version);
+    drop(store);
+    inspect_plugin_dir(&root, installed_version)
 }
 
 #[tauri::command]
@@ -103,24 +253,34 @@ pub async fn install_plugin(app: AppHandle, source: String) -> Result<Plugin, St
         .map_err(|_| "error.plugin.install_failed")?
 }
 
+#[tauri::command]
+pub async fn install_plugin_and_enable(
+    app: AppHandle,
+    source: String,
+    enable: bool,
+) -> Result<Plugin, String> {
+    tauri::async_runtime::spawn_blocking(move || install_local_with_state(app, source, enable))
+        .await
+        .map_err(|_| "error.plugin.install_failed")?
+}
+
 pub(crate) fn install_local(app: AppHandle, source: String) -> Result<Plugin, String> {
-    if !std::path::Path::new(&source).is_absolute()
-        || source.starts_with("//")
-        || source.starts_with(r"\\")
-    {
-        return Err("error.plugin.path_not_absolute".into());
-    }
+    install_local_with_state(app, source, false)
+}
+
+fn install_local_with_state(app: AppHandle, source: String, enable: bool) -> Result<Plugin, String> {
+    let root = normalize_plugin_source(&source)?;
     let state = app.state::<AppState>();
-    let store = state.store.lock().map_err(|_| "store is poisoned")?;
+    let store = state.store.lock().map_err(|_| "error.database.unavailable")?;
     let registry = Registry {
         store: &store,
         data: &state.data_dir,
     };
     let plugin = registry
-        .install(std::path::Path::new(&source))
+        .install(&root)
         .map_err(|error| error.to_string())?;
     drop(store);
-    refresh_plugin(&app, &plugin.id, Some(false))?;
+    refresh_plugin(&app, &plugin.id, Some(enable))?;
     Ok(plugin)
 }
 
@@ -185,13 +345,13 @@ pub(crate) fn refresh_plugin(
     enabled: Option<bool>,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let store = state.store.lock().map_err(|_| "store is poisoned")?;
+    let store = state.store.lock().map_err(|_| "error.database.unavailable")?;
     let registry = Registry {
         store: &store,
         data: &state.data_dir,
     };
     let aliases = store.aliases().map_err(|error| error.to_string())?;
-    let mut index = state.index.write().map_err(|_| "index is poisoned")?;
+    let mut index = state.index.write().map_err(|_| "error.index.unavailable")?;
     match enabled {
         Some(value) => registry.set_enabled(id, value),
         None => registry.uninstall(id),
@@ -513,11 +673,11 @@ fn execute(
         | Capability::StorageSet
         | Capability::StorageRemove
         | Capability::StorageAll => {
-            let _guard = state.index.read().map_err(|_| "index is poisoned")?;
+            let _guard = state.index.read().map_err(|_| "error.index.unavailable")?;
             let extension = state
                 .plugin_host
                 .session_extension(session_id)
-                .ok_or_else(|| "unknown session".to_string())?;
+                .ok_or_else(|| "error.plugin.unknown_session".to_string())?;
             match capability {
                 Capability::StorageGet => {
                     let key = string_argument(args, "key")?;
@@ -762,7 +922,7 @@ fn launch_command(
         let index = state
             .index
             .read()
-            .map_err(|_| "index is poisoned".to_string())?;
+            .map_err(|_| "error.index.unavailable".to_string())?;
         match &command_id {
             Some(id) => index.find(id).cloned(),
             None => {
@@ -826,7 +986,7 @@ fn launch_command(
                 let mut active = state
                     .active_session
                     .lock()
-                    .map_err(|_| "session state is poisoned".to_string())?;
+                    .map_err(|_| "error.plugin.session_unavailable".to_string())?;
                 *active = Some(started.clone());
             }
             Ok(json!({ "kind": "plugin", "sessionId": started }))
@@ -980,7 +1140,7 @@ fn handle_host_call(
             call_id,
             false,
             None,
-            Some("unknown session".to_string()),
+            Some("error.plugin.unknown_session".to_string()),
         );
         return;
     }
@@ -1171,5 +1331,39 @@ mod tests {
             preferences_manifest(&other, "other-name").unwrap_err(),
             "error.plugin.manifest_invalid"
         );
+    }
+
+    #[test]
+    fn inspect_reports_build_state_and_preferences() {
+        let root = manifest_folder("inspect-unbuilt");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{
+                "name": "demo-ext",
+                "title": "Demo Ext",
+                "version": "1.2.0",
+                "preferences": [{"name": "token", "type": "password", "required": true}],
+                "commands": [{"name": "run", "title": "Run", "preferences": [{"name": "mode", "type": "textfield"}]}]
+            }"#,
+        )
+        .unwrap();
+        let unbuilt = inspect_plugin_dir(&root, Some("1.0.0".to_string())).unwrap();
+        assert_eq!(unbuilt.id, "demo-ext");
+        assert_eq!(unbuilt.title, "Demo Ext");
+        assert_eq!(unbuilt.version, "1.2.0");
+        assert_eq!(unbuilt.command_count, 1);
+        assert_eq!(unbuilt.preference_count, 2);
+        assert!(unbuilt.has_required_preference);
+        assert!(!unbuilt.built);
+        assert_eq!(unbuilt.missing_entries, vec!["run"]);
+        assert!(unbuilt.already_installed);
+        assert_eq!(unbuilt.installed_version.as_deref(), Some("1.0.0"));
+
+        std::fs::create_dir_all(root.join("dist")).unwrap();
+        std::fs::write(root.join("dist").join("run.js"), "module.exports = {};").unwrap();
+        let built = inspect_plugin_dir(&root, None).unwrap();
+        assert!(built.built);
+        assert!(built.missing_entries.is_empty());
+        assert!(!built.already_installed);
     }
 }

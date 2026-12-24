@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::clipboard::{
     ClipboardEntry, ClipboardHistory, ClipboardKind, ClipboardLimits, PushOutcome, RejectReason,
+    SourceApp,
 };
 use crate::index::UsageMap;
 use crate::link;
@@ -12,7 +13,7 @@ use crate::model::Command;
 use crate::snippet::{Snippet, SnippetLibrary, SnippetOutcome};
 use crate::command_hotkey::CommandHotkey;
 
-const SCHEMA_VERSION: i32 = 5;
+const SCHEMA_VERSION: i32 = 6;
 /// Search history is a convenience list, not an archive. Old entries are
 /// pruned so the database cannot grow without bound.
 const HISTORY_LIMIT: usize = 200;
@@ -132,11 +133,18 @@ const MIGRATIONS: &[MigrationStep] = &[
             updated_at INTEGER NOT NULL
         );",
     },
+    // … → v6: the clipboard history learns which application an entry came
+    // from. Both columns stay empty for every row written before this step.
+    MigrationStep {
+        to: 6,
+        sql: "ALTER TABLE clipboard_items ADD COLUMN source_process TEXT;
+              ALTER TABLE clipboard_items ADD COLUMN source_bundle TEXT;",
+    },
 ];
 
 /// The columns of a clipboard row, in the order the mapper below reads them.
 const CLIPBOARD_COLUMNS: &str =
-    "id, kind, content_hash, text, byte_size, pinned, created_at, last_used";
+    "id, kind, content_hash, text, byte_size, pinned, created_at, last_used, source_process, source_bundle";
 
 /// Builds one clipboard entry from a row of [`CLIPBOARD_COLUMNS`].
 ///
@@ -157,7 +165,19 @@ fn clipboard_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ClipboardEntry> {
         pinned: pinned != 0,
         created_at: row.get(6)?,
         last_used: row.get(7)?,
+        source: source_of(row.get(8)?, row.get(9)?),
     })
+}
+
+/// Builds the source application of a stored row.
+///
+/// A row without a process name has no source: the columns were added after
+/// the row was written, so both are empty for every older entry.
+fn source_of(process: Option<String>, bundle: Option<String>) -> Option<SourceApp> {
+    let process_name = process.filter(|value| !value.trim().is_empty())?;
+    let mut source = SourceApp::new(process_name);
+    source.bundle_id = bundle.filter(|value| !value.trim().is_empty());
+    Some(source)
 }
 
 /// Maps a failure of an upgrade step onto the error the application reports.
@@ -795,10 +815,18 @@ impl Store {
         {
             let mut statement = transaction.prepare(
                 "INSERT INTO clipboard_items
-                    (id, kind, content_hash, text, byte_size, pinned, created_at, last_used)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    (id, kind, content_hash, text, byte_size, pinned, created_at, last_used,
+                     source_process, source_bundle)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )?;
             for entry in entries {
+                let (source_process, source_bundle) = match &entry.source {
+                    Some(source) => (
+                        Some(source.process_name.clone()),
+                        source.bundle_id.clone(),
+                    ),
+                    None => (None, None),
+                };
                 statement.execute(params![
                     entry.id,
                     entry.kind.as_str(),
@@ -808,6 +836,8 @@ impl Store {
                     i64::from(entry.pinned),
                     entry.created_at,
                     entry.last_used,
+                    source_process,
+                    source_bundle,
                 ])?;
             }
         }
@@ -1484,6 +1514,37 @@ mod tests {
             .replace_clipboard_history(history.entries())
             .expect("write");
         assert_eq!(store.clipboard_history(10).expect("read").len(), 4);
+    }
+
+    #[test]
+    fn clipboard_entries_keep_their_source_application() {
+        let store = Store::open_in_memory().expect("store");
+        let limits = ClipboardLimits::new(10, 1 << 20);
+        let source = SourceApp::new("Safari").with_bundle_id("com.apple.Safari");
+        store
+            .push_clipboard(
+                ClipboardEntry::text("first", 10).with_source(Some(source.clone())),
+                &limits,
+                10,
+            )
+            .expect("push");
+        store
+            .push_clipboard(ClipboardEntry::text("second", 20), &limits, 20)
+            .expect("push");
+
+        let entries = store.clipboard_history(10).expect("read");
+        let sourced = entries
+            .iter()
+            .find(|entry| entry.text.as_deref() == Some("first"))
+            .expect("entry");
+        assert_eq!(sourced.source.as_ref(), Some(&source));
+        // An entry without a source keeps an empty one, so the panel can tell
+        // "unknown" from "recorded".
+        let unsourced = entries
+            .iter()
+            .find(|entry| entry.text.as_deref() == Some("second"))
+            .expect("entry");
+        assert_eq!(unsourced.source, None);
     }
 
     #[test]

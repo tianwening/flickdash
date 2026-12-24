@@ -186,6 +186,12 @@ export interface ClipRaw {
   pinned: boolean;
   created_at: number;
   last_used: number;
+  source?: ClipSource | null;
+}
+/** The application an entry was copied from, when the platform reported it. */
+export interface ClipSource {
+  process_name: string;
+  bundle_id?: string | null;
 }
 /** One entry as the views use it. Placeholders without text never reach it. */
 export interface Clip {
@@ -196,6 +202,8 @@ export interface Clip {
   byteSize: number;
   createdAt: number;
   lastUsed: number;
+  previewDataUrl?: string;
+  source?: ClipSource | null;
 }
 export type ClipAction = { op: "list" | "capture" | "clear" }
   | { op: "pin"; id: string; pinned: boolean }

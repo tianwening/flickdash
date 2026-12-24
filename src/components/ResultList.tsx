@@ -1,4 +1,6 @@
 import { useEffect, useRef } from "react";
+import { Fragment } from "react";
+import { useI18n } from "../i18n/i18n";
 
 import { ResultRow } from "./ResultRow";
 import type { SearchResult } from "../types";
@@ -29,7 +31,24 @@ export function ResultList({
   onRun,
   onVisible,
 }: ResultListProps) {
+  const { t } = useI18n();
   const listRef = useRef<HTMLUListElement | null>(null);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    lastPointerRef.current = null;
+  }, [results]);
+
+  const handlePointerMove = (index: number, clientX: number, clientY: number) => {
+    const last = lastPointerRef.current;
+    if (!last) {
+      lastPointerRef.current = { x: clientX, y: clientY };
+      return;
+    }
+    if (last.x === clientX && last.y === clientY) return;
+    lastPointerRef.current = { x: clientX, y: clientY };
+    onSelect(index);
+  };
 
   useEffect(() => {
     const list = listRef.current;
@@ -51,24 +70,47 @@ export function ResultList({
       },
       { root: list.parentElement, rootMargin: "120px 0px" },
     );
-    for (const row of Array.from(list.children)) {
+    for (const row of Array.from(list.querySelectorAll("[data-index]"))) {
       observer.observe(row);
     }
     return () => observer.disconnect();
   }, [results, onVisible]);
 
+  const showSections = results.length > 1;
+
   return (
-    <ul className={`m-0 flex list-none flex-col gap-0.5 p-0${stale ? " opacity-60 transition-opacity" : ""}`} ref={listRef}>
+    <ul
+      role="listbox"
+      className={`m-0 flex scroll-py-1.5 list-none flex-col gap-0.5 p-0${stale ? " opacity-60 transition-opacity" : ""}`}
+      ref={listRef}
+    >
       {results.map((result, index) => (
-        <ResultRow
-          key={result.id}
-          result={result}
-          index={index}
-          selected={index === selected}
-          icon={icons[result.id]}
-          onSelect={onSelect}
-          onRun={onRun}
-        />
+        <Fragment key={result.id}>
+          {showSections && index === 0 ? (
+            <li
+              role="presentation"
+              className="px-2.5 pt-1.5 pb-1 text-[10.5px] font-semibold tracking-[0.06em] uppercase text-faint-foreground"
+            >
+              {t("result.section.bestMatch")}
+            </li>
+          ) : null}
+          {showSections && index === 1 ? (
+            <li
+              role="presentation"
+              className="px-2.5 pt-2.5 pb-1 text-[10.5px] font-semibold tracking-[0.06em] uppercase text-faint-foreground"
+            >
+              {t("result.section.results")}
+            </li>
+          ) : null}
+          <ResultRow
+            result={result}
+            index={index}
+            selected={index === selected}
+            icon={icons[result.id]}
+            onPointerMove={handlePointerMove}
+            onRun={onRun}
+          />
+        </Fragment>
       ))}
     </ul>
   );

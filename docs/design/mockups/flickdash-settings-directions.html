@@ -1,0 +1,1691 @@
+<div id="fd-settings-designs" class="viz-carousel viz-dotted-background" aria-label="Flickdash 设置页设计方向">
+  <style>
+    #fd-settings-designs {
+      --fs-radius: 14px;
+      --fs-accent: #ff6363;
+      color-scheme: light dark;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    #fd-settings-designs [hidden] {
+      display: none !important;
+    }
+
+    #fd-settings-designs * {
+      box-sizing: border-box;
+    }
+
+    #fd-settings-designs .fs-variant {
+      min-height: 780px;
+    }
+
+    #fd-settings-designs .fs-stage {
+      display: flex;
+      min-height: 780px;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 26px 14px 100px;
+    }
+
+    #fd-settings-designs .fs-window {
+      --fs-bg: #f5f5f6;
+      --fs-sidebar: #ededf0;
+      --fs-elevated: #ffffff;
+      --fs-sunken: #e8e9ec;
+      --fs-row: #e9ebee;
+      --fs-border: rgba(18, 22, 33, 0.1);
+      --fs-border-strong: rgba(18, 22, 33, 0.17);
+      --fs-text: #17181c;
+      --fs-dim: #5b626e;
+      --fs-faint: #858c98;
+      --fs-selected: #e6e8ec;
+      --fs-shadow: 0 30px 80px rgba(20, 24, 36, 0.24), 0 0 0 0.5px rgba(20, 24, 36, 0.12);
+      position: relative;
+      width: 100%;
+      overflow: hidden;
+      border: 1px solid var(--fs-border);
+      border-radius: var(--fs-radius);
+      background: var(--fs-bg);
+      color: var(--fs-text);
+      box-shadow: var(--fs-shadow);
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #fd-settings-designs .fs-window[data-theme="dark"] {
+      --fs-bg: #15161a;
+      --fs-sidebar: #111216;
+      --fs-elevated: #1b1d22;
+      --fs-sunken: #0f1013;
+      --fs-row: #25282e;
+      --fs-border: rgba(255, 255, 255, 0.075);
+      --fs-border-strong: rgba(255, 255, 255, 0.13);
+      --fs-text: #f1f2f4;
+      --fs-dim: #a4a9b3;
+      --fs-faint: #6f7580;
+      --fs-selected: #292c32;
+      --fs-shadow: 0 34px 90px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+      color-scheme: dark;
+    }
+
+    #fd-settings-designs .fs-window[data-theme="light"] {
+      color-scheme: light;
+    }
+
+    #fd-settings-designs button,
+    #fd-settings-designs input,
+    #fd-settings-designs select {
+      font: inherit;
+    }
+
+    #fd-settings-designs button {
+      color: inherit;
+    }
+
+    #fd-settings-designs .fs-logo {
+      display: inline-flex;
+      width: 26px;
+      height: 26px;
+      flex: none;
+      align-items: center;
+      justify-content: center;
+      border-radius: 7px;
+      background: linear-gradient(145deg, #5b5cf0, #19a7e6);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22), 0 4px 12px rgba(70, 92, 240, 0.28);
+    }
+
+    #fd-settings-designs .fs-logo svg {
+      width: 15px;
+      height: 15px;
+    }
+
+    #fd-settings-designs .fs-kbd {
+      display: inline-flex;
+      min-width: 20px;
+      height: 20px;
+      align-items: center;
+      justify-content: center;
+      padding: 0 5px;
+      border: 1px solid var(--fs-border-strong);
+      border-radius: 5px;
+      background: var(--fs-elevated);
+      color: var(--fs-dim);
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1;
+      box-shadow: 0 1px 0 var(--fs-border);
+    }
+
+    #fd-settings-designs .fs-icon {
+      display: inline-flex;
+      width: 30px;
+      height: 30px;
+      flex: none;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--fs-border);
+      border-radius: 8px;
+      background: var(--fs-elevated);
+      color: var(--fs-dim);
+    }
+
+    #fd-settings-designs .fs-icon i {
+      width: 16px;
+      height: 16px;
+    }
+
+    #fd-settings-designs .fs-icon[data-tone="amber"] {
+      border-color: transparent;
+      background: linear-gradient(145deg, #ffb340, #f97316);
+      color: #fff;
+    }
+
+    #fd-settings-designs .fs-icon[data-tone="blue"] {
+      border-color: transparent;
+      background: linear-gradient(145deg, #5aa7ff, #3b6df2);
+      color: #fff;
+    }
+
+    #fd-settings-designs .fs-icon[data-tone="violet"] {
+      border-color: transparent;
+      background: linear-gradient(145deg, #a78bfa, #6d5ce7);
+      color: #fff;
+    }
+
+    #fd-settings-designs .fs-icon[data-tone="green"] {
+      border-color: transparent;
+      background: linear-gradient(145deg, #55d69c, #1f9d6b);
+      color: #fff;
+    }
+
+    #fd-settings-designs .fs-icon[data-tone="slate"] {
+      border-color: transparent;
+      background: linear-gradient(145deg, #8b93a3, #555c69);
+      color: #fff;
+    }
+
+    #fd-settings-designs .fs-topbar {
+      display: flex;
+      height: 58px;
+      align-items: center;
+      gap: 12px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--fs-border);
+      background: var(--fs-bg);
+    }
+
+    #fd-settings-designs .fs-topbar-title {
+      font-size: 15px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+
+    #fd-settings-designs .fs-search-field {
+      display: flex;
+      min-width: 0;
+      flex: 1;
+      align-items: center;
+      gap: 9px;
+      height: 34px;
+      padding: 0 10px;
+      border: 1px solid var(--fs-border);
+      border-radius: 9px;
+      background: var(--fs-sunken);
+      color: var(--fs-faint);
+    }
+
+    #fd-settings-designs .fs-search-field i {
+      width: 15px;
+      height: 15px;
+      flex: none;
+    }
+
+    #fd-settings-designs .fs-search-field input {
+      min-width: 0;
+      flex: 1;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--fs-text);
+      font-size: 13px;
+    }
+
+    #fd-settings-designs .fs-search-field input::placeholder {
+      color: var(--fs-faint);
+    }
+
+    #fd-settings-designs .fs-button {
+      display: inline-flex;
+      min-height: 32px;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 0 11px;
+      border: 1px solid var(--fs-border);
+      border-radius: 8px;
+      background: var(--fs-elevated);
+      color: var(--fs-dim);
+      cursor: pointer;
+    }
+
+    #fd-settings-designs .fs-button:hover,
+    #fd-settings-designs .fs-button:focus-visible {
+      border-color: var(--fs-border-strong);
+      color: var(--fs-text);
+      outline: none;
+    }
+
+    #fd-settings-designs .fs-button.is-primary {
+      border-color: transparent;
+      background: var(--fs-accent);
+      color: #fff;
+    }
+
+    #fd-settings-designs .fs-button.is-danger {
+      color: #e5484d;
+    }
+
+    #fd-settings-designs .fs-button i {
+      width: 14px;
+      height: 14px;
+    }
+
+    #fd-settings-designs .fs-segmented {
+      display: inline-flex;
+      gap: 2px;
+      padding: 2px;
+      border: 1px solid var(--fs-border);
+      border-radius: 9px;
+      background: var(--fs-sunken);
+    }
+
+    #fd-settings-designs .fs-segmented button {
+      min-height: 28px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--fs-dim);
+      cursor: pointer;
+    }
+
+    #fd-settings-designs .fs-segmented button.is-selected {
+      background: var(--fs-elevated);
+      color: var(--fs-text);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), inset 0 0 0 1px var(--fs-border);
+    }
+
+    #fd-settings-designs .fs-select {
+      min-width: 150px;
+      height: 32px;
+      padding: 0 28px 0 10px;
+      border: 1px solid var(--fs-border);
+      border-radius: 8px;
+      background: var(--fs-elevated);
+      color: var(--fs-text);
+    }
+
+    #fd-settings-designs .fs-switch {
+      position: relative;
+      width: 38px;
+      height: 22px;
+      flex: none;
+      padding: 0;
+      border: 0;
+      border-radius: 999px;
+      background: var(--fs-border-strong);
+      cursor: pointer;
+      transition: background 140ms ease;
+    }
+
+    #fd-settings-designs .fs-switch::after {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+      content: "";
+      transition: transform 140ms ease;
+    }
+
+    #fd-settings-designs .fs-switch[aria-checked="true"] {
+      background: var(--fs-accent);
+    }
+
+    #fd-settings-designs .fs-switch[aria-checked="true"]::after {
+      transform: translateX(16px);
+    }
+
+    #fd-settings-designs .fs-page-title {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 680;
+      letter-spacing: -0.03em;
+    }
+
+    #fd-settings-designs .fs-page-description {
+      margin: 5px 0 0;
+      color: var(--fs-dim);
+      font-size: 12.5px;
+    }
+
+    #fd-settings-designs .fs-group {
+      margin-top: 26px;
+    }
+
+    #fd-settings-designs .fs-group-title {
+      margin: 0 0 8px;
+      color: var(--fs-faint);
+      font-size: 11px;
+      font-weight: 680;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    #fd-settings-designs .fs-group-list {
+      overflow: hidden;
+      border: 1px solid var(--fs-border);
+      border-radius: 11px;
+      background: var(--fs-elevated);
+    }
+
+    #fd-settings-designs .fs-setting-row {
+      display: flex;
+      min-height: 58px;
+      align-items: center;
+      gap: 18px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--fs-border);
+    }
+
+    #fd-settings-designs .fs-setting-row:last-child {
+      border-bottom: 0;
+    }
+
+    #fd-settings-designs .fs-setting-copy {
+      min-width: 0;
+      flex: 1;
+    }
+
+    #fd-settings-designs .fs-setting-title {
+      color: var(--fs-text);
+      font-size: 13.5px;
+      font-weight: 560;
+    }
+
+    #fd-settings-designs .fs-setting-description {
+      margin-top: 2px;
+      color: var(--fs-faint);
+      font-size: 11.5px;
+      line-height: 1.5;
+    }
+
+    #fd-settings-designs .fs-setting-control {
+      display: flex;
+      flex: none;
+      align-items: center;
+      gap: 8px;
+    }
+
+    #fd-settings-designs .fs-badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 0 8px;
+      border: 1px solid var(--fs-border);
+      border-radius: 999px;
+      color: var(--fs-dim);
+      font-size: 11px;
+    }
+
+    #fd-settings-designs .fs-badge.is-success {
+      border-color: color-mix(in srgb, #55d69c 35%, transparent);
+      background: color-mix(in srgb, #55d69c 12%, transparent);
+      color: #55d69c;
+    }
+
+    #fd-settings-designs .fs-badge.is-warning {
+      border-color: color-mix(in srgb, #ffb340 35%, transparent);
+      background: color-mix(in srgb, #ffb340 12%, transparent);
+      color: #ffb340;
+    }
+
+    #fd-settings-designs .fs-sidebar-layout {
+      max-width: 980px;
+    }
+
+    #fd-settings-designs .fs-sidebar-body {
+      display: grid;
+      min-height: 562px;
+      grid-template-columns: 224px minmax(0, 1fr);
+    }
+
+    #fd-settings-designs .fs-sidebar {
+      padding: 12px 9px;
+      border-right: 1px solid var(--fs-border);
+      background: var(--fs-sidebar);
+    }
+
+    #fd-settings-designs .fs-nav-group {
+      margin-bottom: 15px;
+    }
+
+    #fd-settings-designs .fs-nav-label {
+      padding: 0 9px 5px;
+      color: var(--fs-faint);
+      font-size: 10.5px;
+      font-weight: 680;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    #fd-settings-designs .fs-nav-item {
+      display: flex;
+      width: 100%;
+      min-height: 36px;
+      align-items: center;
+      gap: 9px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--fs-dim);
+      cursor: pointer;
+      text-align: left;
+    }
+
+    #fd-settings-designs .fs-nav-item:hover,
+    #fd-settings-designs .fs-nav-item:focus-visible {
+      background: color-mix(in srgb, var(--fs-row) 60%, transparent);
+      color: var(--fs-text);
+      outline: none;
+    }
+
+    #fd-settings-designs .fs-nav-item.is-selected {
+      background: var(--fs-selected);
+      color: var(--fs-text);
+      box-shadow: inset 0 0 0 1px var(--fs-border);
+    }
+
+    #fd-settings-designs .fs-nav-item i {
+      width: 15px;
+      height: 15px;
+      flex: none;
+    }
+
+    #fd-settings-designs .fs-nav-item span {
+      min-width: 0;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #fd-settings-designs .fs-nav-count {
+      color: var(--fs-faint);
+      font-size: 10.5px;
+    }
+
+    #fd-settings-designs .fs-sidebar-content {
+      min-width: 0;
+      padding: 26px 30px 34px;
+      background: var(--fs-bg);
+    }
+
+    #fd-settings-designs .fs-sidebar-page {
+      max-width: 680px;
+    }
+
+    #fd-settings-designs .fs-inline-list {
+      display: grid;
+      gap: 8px;
+    }
+
+    #fd-settings-designs .fs-inline-item {
+      display: flex;
+      min-height: 46px;
+      align-items: center;
+      gap: 11px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--fs-border);
+    }
+
+    #fd-settings-designs .fs-inline-item:last-child {
+      border-bottom: 0;
+    }
+
+    #fd-settings-designs .fs-inline-item .fs-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+    }
+
+    #fd-settings-designs .fs-inline-item-copy {
+      min-width: 0;
+      flex: 1;
+    }
+
+    #fd-settings-designs .fs-inline-item-title {
+      overflow: hidden;
+      font-size: 13px;
+      font-weight: 560;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #fd-settings-designs .fs-inline-item-subtitle {
+      overflow: hidden;
+      color: var(--fs-faint);
+      font-size: 11px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #fd-settings-designs .fs-search-first {
+      max-width: 860px;
+    }
+
+    #fd-settings-designs .fs-search-first .fs-topbar {
+      height: 78px;
+      padding: 0 22px;
+    }
+
+    #fd-settings-designs .fs-search-first .fs-search-field {
+      height: 46px;
+      border-color: var(--fs-border-strong);
+      border-radius: 12px;
+      font-size: 16px;
+    }
+
+    #fd-settings-designs .fs-search-first .fs-search-field input {
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+
+    #fd-settings-designs .fs-search-results {
+      min-height: 468px;
+      padding: 10px 12px 18px;
+    }
+
+    #fd-settings-designs .fs-search-group-title {
+      padding: 12px 10px 6px;
+      color: var(--fs-faint);
+      font-size: 10.5px;
+      font-weight: 680;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    #fd-settings-designs .fs-search-row {
+      display: flex;
+      min-height: 58px;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+
+    #fd-settings-designs .fs-search-row:hover {
+      background: color-mix(in srgb, var(--fs-row) 60%, transparent);
+    }
+
+    #fd-settings-designs .fs-search-row.is-selected {
+      background: var(--fs-selected);
+      box-shadow: inset 0 0 0 1px var(--fs-border);
+    }
+
+    #fd-settings-designs .fs-search-row-copy {
+      min-width: 0;
+      flex: 1;
+    }
+
+    #fd-settings-designs .fs-search-row-title {
+      font-size: 13.5px;
+      font-weight: 560;
+    }
+
+    #fd-settings-designs .fs-search-row-title mark {
+      padding: 0 2px;
+      border-radius: 3px;
+      background: color-mix(in srgb, var(--fs-accent) 22%, transparent);
+      color: var(--fs-text);
+    }
+
+    #fd-settings-designs .fs-search-row-path {
+      margin-top: 2px;
+      color: var(--fs-faint);
+      font-size: 11px;
+    }
+
+    #fd-settings-designs .fs-search-empty {
+      padding: 70px 20px;
+      color: var(--fs-faint);
+      text-align: center;
+    }
+
+    #fd-settings-designs .fs-search-footer {
+      display: flex;
+      min-height: 42px;
+      align-items: center;
+      gap: 14px;
+      padding: 0 14px;
+      border-top: 1px solid var(--fs-border);
+      background: var(--fs-elevated);
+      color: var(--fs-faint);
+      font-size: 11px;
+    }
+
+    #fd-settings-designs .fs-search-footer span {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    #fd-settings-designs .fs-hub {
+      max-width: 960px;
+    }
+
+    #fd-settings-designs .fs-hub-body {
+      display: grid;
+      min-height: 562px;
+      grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    }
+
+    #fd-settings-designs .fs-hub-categories {
+      padding: 22px 18px;
+      border-right: 1px solid var(--fs-border);
+      background: var(--fs-sidebar);
+    }
+
+    #fd-settings-designs .fs-hub-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 9px;
+      margin-top: 18px;
+    }
+
+    #fd-settings-designs .fs-category {
+      display: flex;
+      min-height: 112px;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 13px;
+      border: 1px solid var(--fs-border);
+      border-radius: 12px;
+      background: var(--fs-bg);
+      color: var(--fs-dim);
+      cursor: pointer;
+      text-align: left;
+    }
+
+    #fd-settings-designs .fs-category:hover,
+    #fd-settings-designs .fs-category:focus-visible {
+      border-color: var(--fs-border-strong);
+      color: var(--fs-text);
+      outline: none;
+    }
+
+    #fd-settings-designs .fs-category.is-selected {
+      border-color: color-mix(in srgb, var(--fs-accent) 55%, var(--fs-border));
+      background: var(--fs-selected);
+      color: var(--fs-text);
+    }
+
+    #fd-settings-designs .fs-category-title {
+      color: var(--fs-text);
+      font-size: 13.5px;
+      font-weight: 620;
+    }
+
+    #fd-settings-designs .fs-category-description {
+      color: var(--fs-faint);
+      font-size: 11px;
+      line-height: 1.5;
+    }
+
+    #fd-settings-designs .fs-category-status {
+      margin-top: auto;
+      color: var(--fs-faint);
+      font-size: 10.5px;
+    }
+
+    #fd-settings-designs .fs-hub-detail {
+      padding: 26px 28px 32px;
+      background: var(--fs-bg);
+    }
+
+    #fd-settings-designs .fs-hub-detail-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+    }
+
+    #fd-settings-designs .fs-hub-detail-head .fs-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 11px;
+    }
+
+    #fd-settings-designs .fs-hub-detail-head .fs-icon i {
+      width: 21px;
+      height: 21px;
+    }
+
+    #fd-settings-designs .fs-hub-detail-rows {
+      margin-top: 24px;
+    }
+
+    #fd-settings-designs .fs-hub-row {
+      display: flex;
+      min-height: 54px;
+      align-items: center;
+      gap: 14px;
+      border-bottom: 1px solid var(--fs-border);
+    }
+
+    #fd-settings-designs .fs-hub-row:last-child {
+      border-bottom: 0;
+    }
+
+    #fd-settings-designs .fs-hub-row-copy {
+      min-width: 0;
+      flex: 1;
+    }
+
+    #fd-settings-designs .fs-hub-row-title {
+      font-size: 13px;
+      font-weight: 560;
+    }
+
+    #fd-settings-designs .fs-hub-row-description {
+      margin-top: 2px;
+      color: var(--fs-faint);
+      font-size: 11px;
+    }
+
+    #fd-settings-designs .fs-extension-workspace {
+      max-width: 1000px;
+    }
+
+    #fd-settings-designs .fs-extension-body {
+      display: grid;
+      min-height: 562px;
+      grid-template-columns: 64px 300px minmax(0, 1fr);
+    }
+
+    #fd-settings-designs .fs-rail {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 0;
+      border-right: 1px solid var(--fs-border);
+      background: var(--fs-sidebar);
+    }
+
+    #fd-settings-designs .fs-rail-button {
+      display: inline-flex;
+      width: 38px;
+      height: 38px;
+      align-items: center;
+      justify-content: center;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--fs-faint);
+      cursor: pointer;
+    }
+
+    #fd-settings-designs .fs-rail-button:hover,
+    #fd-settings-designs .fs-rail-button:focus-visible {
+      background: var(--fs-row);
+      color: var(--fs-text);
+      outline: none;
+    }
+
+    #fd-settings-designs .fs-rail-button.is-selected {
+      background: var(--fs-selected);
+      color: var(--fs-text);
+      box-shadow: inset 0 0 0 1px var(--fs-border);
+    }
+
+    #fd-settings-designs .fs-rail-button i {
+      width: 17px;
+      height: 17px;
+    }
+
+    #fd-settings-designs .fs-extension-list {
+      padding: 12px 9px;
+      border-right: 1px solid var(--fs-border);
+      background: var(--fs-bg);
+    }
+
+    #fd-settings-designs .fs-extension-list-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 9px 10px;
+      color: var(--fs-faint);
+      font-size: 10.5px;
+      font-weight: 680;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    #fd-settings-designs .fs-extension-item {
+      display: flex;
+      width: 100%;
+      min-height: 58px;
+      align-items: center;
+      gap: 11px;
+      padding: 8px 9px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--fs-dim);
+      cursor: pointer;
+      text-align: left;
+    }
+
+    #fd-settings-designs .fs-extension-item:hover,
+    #fd-settings-designs .fs-extension-item:focus-visible {
+      background: color-mix(in srgb, var(--fs-row) 60%, transparent);
+      color: var(--fs-text);
+      outline: none;
+    }
+
+    #fd-settings-designs .fs-extension-item.is-selected {
+      background: var(--fs-selected);
+      color: var(--fs-text);
+      box-shadow: inset 0 0 0 1px var(--fs-border);
+    }
+
+    #fd-settings-designs .fs-extension-item-copy {
+      min-width: 0;
+      flex: 1;
+    }
+
+    #fd-settings-designs .fs-extension-item-title {
+      overflow: hidden;
+      color: var(--fs-text);
+      font-size: 13px;
+      font-weight: 560;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #fd-settings-designs .fs-extension-item-subtitle {
+      overflow: hidden;
+      color: var(--fs-faint);
+      font-size: 11px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #fd-settings-designs .fs-extension-detail {
+      min-width: 0;
+      padding: 26px 28px 30px;
+      background: var(--fs-elevated);
+    }
+
+    #fd-settings-designs .fs-extension-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 15px;
+      padding-bottom: 22px;
+      border-bottom: 1px solid var(--fs-border);
+    }
+
+    #fd-settings-designs .fs-extension-head .fs-icon {
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+    }
+
+    #fd-settings-designs .fs-extension-head .fs-icon i {
+      width: 25px;
+      height: 25px;
+    }
+
+    #fd-settings-designs .fs-extension-head-copy {
+      min-width: 0;
+      flex: 1;
+    }
+
+    #fd-settings-designs .fs-extension-name {
+      font-size: 20px;
+      font-weight: 680;
+      letter-spacing: -0.03em;
+    }
+
+    #fd-settings-designs .fs-extension-description {
+      margin-top: 5px;
+      color: var(--fs-dim);
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+
+    #fd-settings-designs .fs-extension-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 11px;
+    }
+
+    #fd-settings-designs .fs-extension-actions {
+      display: flex;
+      flex: none;
+      gap: 8px;
+    }
+
+    #fd-settings-designs .fs-extension-section {
+      margin-top: 24px;
+    }
+
+    #fd-settings-designs .fs-command-row {
+      display: flex;
+      min-height: 44px;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid var(--fs-border);
+    }
+
+    #fd-settings-designs .fs-command-row:last-child {
+      border-bottom: 0;
+    }
+
+    #fd-settings-designs .fs-command-row i {
+      width: 15px;
+      height: 15px;
+      color: var(--fs-faint);
+    }
+
+    #fd-settings-designs .fs-command-row span:nth-child(2) {
+      min-width: 0;
+      flex: 1;
+      font-size: 13px;
+    }
+
+    #fd-settings-designs .fs-preference-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    #fd-settings-designs .fs-preference {
+      padding: 12px;
+      border: 1px solid var(--fs-border);
+      border-radius: 10px;
+      background: var(--fs-bg);
+    }
+
+    #fd-settings-designs .fs-preference-title {
+      font-size: 12.5px;
+      font-weight: 560;
+    }
+
+    #fd-settings-designs .fs-preference-description {
+      margin: 3px 0 9px;
+      color: var(--fs-faint);
+      font-size: 11px;
+      line-height: 1.5;
+    }
+
+    @media (max-width: 820px) {
+      #fd-settings-designs .fs-variant,
+      #fd-settings-designs .fs-stage {
+        min-height: 1040px;
+      }
+
+      #fd-settings-designs .fs-sidebar-body,
+      #fd-settings-designs .fs-hub-body {
+        grid-template-columns: 1fr;
+      }
+
+      #fd-settings-designs .fs-sidebar,
+      #fd-settings-designs .fs-hub-categories {
+        border-right: 0;
+        border-bottom: 1px solid var(--fs-border);
+      }
+
+      #fd-settings-designs .fs-sidebar {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+
+      #fd-settings-designs .fs-extension-body {
+        grid-template-columns: 54px minmax(0, 1fr);
+      }
+
+      #fd-settings-designs .fs-extension-detail {
+        grid-column: 1 / -1;
+      }
+
+      #fd-settings-designs .fs-extension-list {
+        border-right: 0;
+      }
+    }
+
+    @media (max-width: 560px) {
+      #fd-settings-designs .fs-stage {
+        padding-inline: 4px;
+      }
+
+      #fd-settings-designs .fs-topbar {
+        padding-inline: 10px;
+      }
+
+      #fd-settings-designs .fs-topbar-title,
+      #fd-settings-designs .fs-topbar .fs-logo {
+        display: none;
+      }
+
+      #fd-settings-designs .fs-sidebar {
+        grid-template-columns: 1fr;
+      }
+
+      #fd-settings-designs .fs-sidebar-content,
+      #fd-settings-designs .fs-hub-detail,
+      #fd-settings-designs .fs-extension-detail {
+        padding: 20px 14px 26px;
+      }
+
+      #fd-settings-designs .fs-setting-row {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+
+      #fd-settings-designs .fs-setting-control {
+        width: 100%;
+        justify-content: flex-start;
+      }
+
+      #fd-settings-designs .fs-hub-grid,
+      #fd-settings-designs .fs-preference-grid {
+        grid-template-columns: 1fr;
+      }
+
+      #fd-settings-designs .fs-extension-head {
+        flex-direction: column;
+      }
+
+      #fd-settings-designs .fs-extension-actions {
+        width: 100%;
+      }
+    }
+  </style>
+
+  <section class="fs-variant" data-variant="Sidebar" aria-label="Sidebar 稳定侧栏设计">
+    <div class="fs-stage">
+      <div class="fs-window fs-sidebar-layout" data-theme="dark" aria-label="Sidebar 设置窗口">
+        <div class="fs-topbar">
+          <span class="fs-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M13.6 2.8 5.2 13h5.3l-1.4 8.2L17.5 11h-5.2l1.3-8.2Z" fill="white"/></svg>
+          </span>
+          <span class="fs-topbar-title">设置</span>
+          <label class="fs-search-field">
+            <i data-lucide="search" aria-hidden="true"></i>
+            <input value="" placeholder="搜索设置、命令或扩展…" aria-label="搜索设置、命令或扩展" autocomplete="off" spellcheck="false" />
+            <span class="fs-kbd">⌘</span><span class="fs-kbd">F</span>
+          </label>
+          <span class="fs-badge">自动保存</span>
+          <span class="fs-kbd">esc</span>
+        </div>
+
+        <div class="fs-sidebar-body">
+          <aside class="fs-sidebar" aria-label="设置分类">
+            <div class="fs-nav-group">
+              <div class="fs-nav-label">核心</div>
+              <button class="fs-nav-item is-selected" type="button" data-page="general"><i data-lucide="sliders-horizontal" aria-hidden="true"></i><span>通用</span></button>
+              <button class="fs-nav-item" type="button" data-page="commands"><i data-lucide="command" aria-hidden="true"></i><span>命令</span><span class="fs-nav-count">12</span></button>
+            </div>
+            <div class="fs-nav-group">
+              <div class="fs-nav-label">功能</div>
+              <button class="fs-nav-item" type="button" data-page="extensions"><i data-lucide="blocks" aria-hidden="true"></i><span>扩展</span><span class="fs-nav-count">5</span></button>
+              <button class="fs-nav-item" type="button" data-page="clipboard"><i data-lucide="clipboard-list" aria-hidden="true"></i><span>剪贴板</span></button>
+              <button class="fs-nav-item" type="button" data-page="files"><i data-lucide="folder-search" aria-hidden="true"></i><span>文件</span><span class="fs-nav-count">3</span></button>
+            </div>
+            <div class="fs-nav-group">
+              <div class="fs-nav-label">信任</div>
+              <button class="fs-nav-item" type="button" data-page="privacy"><i data-lucide="shield-check" aria-hidden="true"></i><span>隐私与数据</span></button>
+            </div>
+            <div class="fs-nav-group">
+              <div class="fs-nav-label">系统</div>
+              <button class="fs-nav-item" type="button" data-page="advanced"><i data-lucide="wrench" aria-hidden="true"></i><span>进阶</span></button>
+              <button class="fs-nav-item" type="button" data-page="about"><i data-lucide="info" aria-hidden="true"></i><span>关于</span></button>
+            </div>
+          </aside>
+
+          <div class="fs-sidebar-content">
+            <section class="fs-sidebar-page" data-page-panel="general">
+              <h1 class="fs-page-title">通用</h1>
+              <p class="fs-page-description">外观、语言、启动与搜索行为。更改会立即生效。</p>
+
+              <div class="fs-group">
+                <h2 class="fs-group-title">外观</h2>
+                <div class="fs-group-list">
+                  <div class="fs-setting-row">
+                    <div class="fs-setting-copy"><div class="fs-setting-title">主题</div><div class="fs-setting-description">跟随系统，或固定使用浅色或深色。</div></div>
+                    <div class="fs-setting-control"><div class="fs-segmented"><button type="button">系统</button><button type="button">浅色</button><button class="is-selected" type="button">深色</button></div></div>
+                  </div>
+                  <div class="fs-setting-row">
+                    <div class="fs-setting-copy"><div class="fs-setting-title">窗口材质</div><div class="fs-setting-description">毛玻璃更通透，实色对比更强。</div></div>
+                    <div class="fs-setting-control"><div class="fs-segmented"><button class="is-selected" type="button">毛玻璃</button><button type="button">实色</button></div></div>
+                  </div>
+                  <div class="fs-setting-row">
+                    <div class="fs-setting-copy"><div class="fs-setting-title">界面语言</div><div class="fs-setting-description">新增语言后会自动出现在这里。</div></div>
+                    <div class="fs-setting-control"><select class="fs-select" aria-label="界面语言"><option>简体中文</option><option>English</option><option>跟随系统</option></select></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="fs-group">
+                <h2 class="fs-group-title">启动与搜索</h2>
+                <div class="fs-group-list">
+                  <div class="fs-setting-row">
+                    <div class="fs-setting-copy"><div class="fs-setting-title">登录时启动</div><div class="fs-setting-description">登录系统后在后台启动 Flickdash。</div></div>
+                    <div class="fs-setting-control"><button class="fs-switch" type="button" role="switch" aria-checked="true" aria-label="登录时启动"></button></div>
+                  </div>
+                  <div class="fs-setting-row">
+                    <div class="fs-setting-copy"><div class="fs-setting-title">匹配灵敏度</div><div class="fs-setting-description">越高越容易匹配缩写，但结果也会更宽松。</div></div>
+                    <div class="fs-setting-control"><div class="fs-segmented"><button type="button">低</button><button class="is-selected" type="button">中</button><button type="button">高</button></div></div>
+                  </div>
+                  <div class="fs-setting-row">
+                    <div class="fs-setting-copy"><div class="fs-setting-title">记录搜索历史</div><div class="fs-setting-description">用于排序和快速找回最近搜索，不上传。</div></div>
+                    <div class="fs-setting-control"><button class="fs-switch" type="button" role="switch" aria-checked="true" aria-label="记录搜索历史"></button></div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="fs-sidebar-page" data-page-panel="commands" hidden>
+              <h1 class="fs-page-title">命令</h1>
+              <p class="fs-page-description">集中管理别名、快捷键与快捷链接，不再分散在多个页面。</p>
+              <div class="fs-group">
+                <h2 class="fs-group-title">已配置</h2>
+                <div class="fs-group-list">
+                  <div class="fs-inline-item"><span class="fs-icon" data-tone="blue"><i data-lucide="app-window" aria-hidden="true"></i></span><span class="fs-inline-item-copy"><span class="fs-inline-item-title">微信</span><span class="fs-inline-item-subtitle">别名 wx · 快捷键 ⌘ 1</span></span><span class="fs-badge">应用</span></div>
+                  <div class="fs-inline-item"><span class="fs-icon" data-tone="amber"><i data-lucide="clipboard-list" aria-hidden="true"></i></span><span class="fs-inline-item-copy"><span class="fs-inline-item-title">剪贴板历史</span><span class="fs-inline-item-subtitle">快捷键 ⌘ ⇧ V</span></span><span class="fs-badge">命令</span></div>
+                  <div class="fs-inline-item"><span class="fs-icon" data-tone="green"><i data-lucide="link" aria-hidden="true"></i></span><span class="fs-inline-item-copy"><span class="fs-inline-item-title">设计文档</span><span class="fs-inline-item-subtitle">https://design.flickdash.dev</span></span><span class="fs-badge">链接</span></div>
+                </div>
+              </div>
+              <div class="fs-group">
+                <h2 class="fs-group-title">管理方式</h2>
+                <div class="fs-group-list">
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">别名</div><div class="fs-setting-description">用中文、缩写或自定义名称呼出命令。</div></div><div class="fs-setting-control"><button class="fs-button" type="button"><i data-lucide="plus" aria-hidden="true"></i>添加别名</button></div></div>
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">快捷键</div><div class="fs-setting-description">为应用、命令和链接绑定独立快捷键。</div></div><div class="fs-setting-control"><button class="fs-button" type="button"><i data-lucide="keyboard" aria-hidden="true"></i>管理快捷键</button></div></div>
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">快捷链接</div><div class="fs-setting-description">保存常用网址，可带动态参数。</div></div><div class="fs-setting-control"><button class="fs-button" type="button"><i data-lucide="plus" aria-hidden="true"></i>添加链接</button></div></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="fs-sidebar-page" data-page-panel="extensions" hidden>
+              <h1 class="fs-page-title">扩展</h1>
+              <p class="fs-page-description">安装、更新与配置扩展。商店和 Raycast 导入都属于扩展工作流。</p>
+              <div class="fs-group">
+                <h2 class="fs-group-title">已安装</h2>
+                <div class="fs-group-list">
+                  <div class="fs-inline-item"><span class="fs-icon" data-tone="violet"><i data-lucide="calendar-days" aria-hidden="true"></i></span><span class="fs-inline-item-copy"><span class="fs-inline-item-title">Date Tools</span><span class="fs-inline-item-subtitle">3 个命令 · v1.4.0</span></span><span class="fs-badge is-success">已启用</span></div>
+                  <div class="fs-inline-item"><span class="fs-icon" data-tone="blue"><i data-lucide="binary" aria-hidden="true"></i></span><span class="fs-inline-item-copy"><span class="fs-inline-item-title">Base64</span><span class="fs-inline-item-subtitle">2 个命令 · v1.1.2</span></span><span class="fs-badge is-warning">可更新</span></div>
+                </div>
+              </div>
+              <div class="fs-group">
+                <h2 class="fs-group-title">扩展工作流</h2>
+                <div class="fs-group-list">
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">扩展商店</div><div class="fs-setting-description">浏览、校验并安装官方索引中的扩展。</div></div><div class="fs-setting-control"><button class="fs-button is-primary" type="button"><i data-lucide="store" aria-hidden="true"></i>打开商店</button></div></div>
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">从 Raycast 导入</div><div class="fs-setting-description">一次性迁移 Snippets 与 Quicklinks。</div></div><div class="fs-setting-control"><button class="fs-button" type="button"><i data-lucide="download" aria-hidden="true"></i>开始导入</button></div></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="fs-sidebar-page" data-page-panel="clipboard" hidden>
+              <h1 class="fs-page-title">剪贴板</h1>
+              <p class="fs-page-description">历史记录、保留策略和敏感应用排除。默认只在本机处理。</p>
+              <div class="fs-group">
+                <h2 class="fs-group-title">历史记录</h2>
+                <div class="fs-group-list">
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">启用剪贴板历史</div><div class="fs-setting-description">记录文本、链接、代码、颜色、图片和文件。</div></div><div class="fs-setting-control"><button class="fs-switch" type="button" role="switch" aria-checked="true" aria-label="启用剪贴板历史"></button></div></div>
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">保留时间</div><div class="fs-setting-description">超过期限的未固定内容会自动清理。</div></div><div class="fs-setting-control"><select class="fs-select" aria-label="保留时间"><option>30 天</option><option>7 天</option><option>24 小时</option><option>不限制</option></select></div></div>
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">最大条数</div><div class="fs-setting-description">达到上限后优先清理最久未使用的内容。</div></div><div class="fs-setting-control"><select class="fs-select" aria-label="最大条数"><option>500 条</option><option>200 条</option><option>1000 条</option></select></div></div>
+                </div>
+              </div>
+              <div class="fs-group">
+                <h2 class="fs-group-title">敏感应用</h2>
+                <div class="fs-group-list">
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">排除名单</div><div class="fs-setting-description">来自这些应用的复制内容不会被记录。</div></div><div class="fs-setting-control"><button class="fs-button" type="button"><i data-lucide="plus" aria-hidden="true"></i>添加应用</button></div></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="fs-sidebar-page" data-page-panel="files" hidden>
+              <h1 class="fs-page-title">文件</h1>
+              <p class="fs-page-description">只索引你明确授权的目录，路径和文件内容不会上传。</p>
+              <div class="fs-group">
+                <h2 class="fs-group-title">授权目录</h2>
+                <div class="fs-group-list">
+                  <div class="fs-inline-item"><span class="fs-icon" data-tone="blue"><i data-lucide="folder" aria-hidden="true"></i></span><span class="fs-inline-item-copy"><span class="fs-inline-item-title">~/Projects</span><span class="fs-inline-item-subtitle">已索引 12,480 个文件</span></span><span class="fs-badge is-success">已授权</span></div>
+                  <div class="fs-inline-item"><span class="fs-icon" data-tone="blue"><i data-lucide="folder" aria-hidden="true"></i></span><span class="fs-inline-item-copy"><span class="fs-inline-item-title">~/Documents</span><span class="fs-inline-item-subtitle">已索引 3,912 个文件</span></span><span class="fs-badge is-success">已授权</span></div>
+                </div>
+              </div>
+              <div class="fs-group">
+                <h2 class="fs-group-title">管理</h2>
+                <div class="fs-group-list">
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">添加目录</div><div class="fs-setting-description">选择文件夹后才会建立索引。</div></div><div class="fs-setting-control"><button class="fs-button" type="button"><i data-lucide="folder-plus" aria-hidden="true"></i>选择文件夹</button></div></div>
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">重建索引</div><div class="fs-setting-description">用于修复缺失或过期的搜索结果。</div></div><div class="fs-setting-control"><button class="fs-button" type="button"><i data-lucide="refresh-cw" aria-hidden="true"></i>重建</button></div></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="fs-sidebar-page" data-page-panel="privacy" hidden>
+              <h1 class="fs-page-title">隐私与数据</h1>
+              <p class="fs-page-description">查看本机数据、清理历史，并决定哪些内容允许被记录。</p>
+              <div class="fs-group">
+                <h2 class="fs-group-title">本机数据</h2>
+                <div class="fs-group-list">
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">搜索历史</div><div class="fs-setting-description">当前保存 42 条，仅用于排序与找回。</div></div><div class="fs-setting-control"><button class="fs-button" type="button">查看</button><button class="fs-button is-danger" type="button">清空</button></div></div>
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">剪贴板历史</div><div class="fs-setting-description">当前保存 128 条，其中 3 条已固定。</div></div><div class="fs-setting-control"><button class="fs-button is-danger" type="button">清空未固定</button></div></div>
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">诊断数据</div><div class="fs-setting-description">只包含性能计数，不包含搜索词或剪贴板内容。</div></div><div class="fs-setting-control"><span class="fs-badge is-success">未上传</span></div></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="fs-sidebar-page" data-page-panel="advanced" hidden>
+              <h1 class="fs-page-title">进阶</h1>
+              <p class="fs-page-description">运行时、索引与诊断信息。默认无需修改。</p>
+              <div class="fs-group">
+                <h2 class="fs-group-title">运行时</h2>
+                <div class="fs-group-list">
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">插件运行时</div><div class="fs-setting-description">仅在启用扩展时按需启动。</div></div><div class="fs-setting-control"><span class="fs-badge is-success">已就绪</span></div></div>
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">Node.js</div><div class="fs-setting-description">当前使用本机已安装版本。</div></div><div class="fs-setting-control"><span class="fs-badge">v22.14.0</span></div></div>
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">重置界面状态</div><div class="fs-setting-description">不会删除命令、扩展或历史数据。</div></div><div class="fs-setting-control"><button class="fs-button" type="button">重置</button></div></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="fs-sidebar-page" data-page-panel="about" hidden>
+              <h1 class="fs-page-title">关于 Flickdash</h1>
+              <p class="fs-page-description">版本、平台与更新信息。</p>
+              <div class="fs-group">
+                <h2 class="fs-group-title">版本</h2>
+                <div class="fs-group-list">
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">Flickdash</div><div class="fs-setting-description">macOS · Apple Silicon</div></div><div class="fs-setting-control"><span class="fs-badge">v0.1.0</span></div></div>
+                  <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">检查更新</div><div class="fs-setting-description">手动检查，不会在后台自动下载。</div></div><div class="fs-setting-control"><button class="fs-button" type="button"><i data-lucide="refresh-cw" aria-hidden="true"></i>检查</button></div></div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="fs-variant" data-variant="Search First" aria-label="Search First 搜索优先设计" hidden>
+    <div class="fs-stage">
+      <div class="fs-window fs-search-first" data-theme="dark" aria-label="Search First 设置窗口">
+        <div class="fs-topbar">
+          <span class="fs-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M13.6 2.8 5.2 13h5.3l-1.4 8.2L17.5 11h-5.2l1.3-8.2Z" fill="white"/></svg>
+          </span>
+          <label class="fs-search-field">
+            <i data-lucide="search" aria-hidden="true"></i>
+            <input value="剪贴板" placeholder="搜索任何设置…" aria-label="搜索任何设置" autocomplete="off" spellcheck="false" />
+            <span class="fs-kbd">esc</span>
+          </label>
+        </div>
+
+        <div class="fs-search-results" role="listbox" aria-label="设置搜索结果">
+          <div class="fs-search-group-title">剪贴板</div>
+          <div class="fs-search-row is-selected" role="option" aria-selected="true" data-search="剪贴板历史 启用记录 clipboard">
+            <span class="fs-icon" data-tone="amber"><i data-lucide="clipboard-list" aria-hidden="true"></i></span>
+            <span class="fs-search-row-copy"><span class="fs-search-row-title"><mark>剪贴板</mark>历史</span><span class="fs-search-row-path">设置 › 剪贴板 › 历史记录</span></span>
+            <button class="fs-switch" type="button" role="switch" aria-checked="true" aria-label="剪贴板历史"></button>
+          </div>
+          <div class="fs-search-row" role="option" aria-selected="false" data-search="剪贴板保留时间 30天 clipboard">
+            <span class="fs-icon"><i data-lucide="clock-3" aria-hidden="true"></i></span>
+            <span class="fs-search-row-copy"><span class="fs-search-row-title"><mark>剪贴板</mark>保留时间</span><span class="fs-search-row-path">设置 › 剪贴板 › 历史记录</span></span>
+            <span class="fs-badge">30 天</span>
+          </div>
+          <div class="fs-search-row" role="option" aria-selected="false" data-search="剪贴板敏感应用 排除名单 clipboard">
+            <span class="fs-icon"><i data-lucide="shield-off" aria-hidden="true"></i></span>
+            <span class="fs-search-row-copy"><span class="fs-search-row-title"><mark>剪贴板</mark>敏感应用</span><span class="fs-search-row-path">设置 › 剪贴板 › 敏感应用</span></span>
+            <span class="fs-badge">2 个应用</span>
+          </div>
+
+          <div class="fs-search-group-title">隐私与数据</div>
+          <div class="fs-search-row" role="option" aria-selected="false" data-search="清空剪贴板历史 未固定 clipboard">
+            <span class="fs-icon"><i data-lucide="trash-2" aria-hidden="true"></i></span>
+            <span class="fs-search-row-copy"><span class="fs-search-row-title">清空<mark>剪贴板</mark>历史</span><span class="fs-search-row-path">设置 › 隐私与数据 › 本机数据</span></span>
+            <span class="fs-badge">危险操作</span>
+          </div>
+          <div class="fs-search-row" role="option" aria-selected="false" data-search="剪贴板诊断数据 不上传 clipboard">
+            <span class="fs-icon"><i data-lucide="activity" aria-hidden="true"></i></span>
+            <span class="fs-search-row-copy"><span class="fs-search-row-title"><mark>剪贴板</mark>诊断数据</span><span class="fs-search-row-path">设置 › 隐私与数据 › 本机数据</span></span>
+            <span class="fs-badge is-success">未上传</span>
+          </div>
+
+          <div class="fs-search-group-title">命令</div>
+          <div class="fs-search-row" role="option" aria-selected="false" data-search="剪贴板历史快捷键 命令 clipboard">
+            <span class="fs-icon" data-tone="blue"><i data-lucide="keyboard" aria-hidden="true"></i></span>
+            <span class="fs-search-row-copy"><span class="fs-search-row-title"><mark>剪贴板</mark>历史快捷键</span><span class="fs-search-row-path">设置 › 命令 › 快捷键</span></span>
+            <span class="fs-badge">⌘ ⇧ V</span>
+          </div>
+          <div class="fs-search-empty" hidden>没有匹配的设置</div>
+        </div>
+
+        <div class="fs-search-footer">
+          <span><span class="fs-kbd">↑</span><span class="fs-kbd">↓</span>选择</span>
+          <span><span class="fs-kbd">↵</span>修改</span>
+          <span><span class="fs-kbd">esc</span>清空搜索</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="fs-variant" data-variant="Category Hub" aria-label="Category Hub 分类中枢设计" hidden>
+    <div class="fs-stage">
+      <div class="fs-window fs-hub" data-theme="dark" aria-label="Category Hub 设置窗口">
+        <div class="fs-topbar">
+          <span class="fs-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M13.6 2.8 5.2 13h5.3l-1.4 8.2L17.5 11h-5.2l1.3-8.2Z" fill="white"/></svg>
+          </span>
+          <span class="fs-topbar-title">设置</span>
+          <label class="fs-search-field">
+            <i data-lucide="search" aria-hidden="true"></i>
+            <input value="" placeholder="搜索设置…" aria-label="搜索设置" autocomplete="off" spellcheck="false" />
+          </label>
+          <span class="fs-kbd">esc</span>
+        </div>
+
+        <div class="fs-hub-body">
+          <div class="fs-hub-categories">
+            <h1 class="fs-page-title">你想调整什么？</h1>
+            <p class="fs-page-description">先选择领域，再在右侧完成设置。</p>
+            <div class="fs-hub-grid">
+              <button class="fs-category" type="button" data-title="通用" data-description="外观、语言、启动与搜索行为。" data-rows="主题|跟随系统|语言|简体中文|登录时启动|已开启|匹配灵敏度|中">
+                <span class="fs-icon" data-tone="slate"><i data-lucide="sliders-horizontal" aria-hidden="true"></i></span>
+                <span class="fs-category-title">通用</span>
+                <span class="fs-category-description">外观、语言与启动</span>
+                <span class="fs-category-status">3 项已配置</span>
+              </button>
+              <button class="fs-category is-selected" type="button" data-title="命令" data-description="别名、快捷键与快捷链接集中管理。" data-rows="别名|12 个|命令快捷键|5 个|快捷链接|3 个|文本片段|8 个">
+                <span class="fs-icon" data-tone="blue"><i data-lucide="command" aria-hidden="true"></i></span>
+                <span class="fs-category-title">命令</span>
+                <span class="fs-category-description">别名、快捷键与链接</span>
+                <span class="fs-category-status">12 项已配置</span>
+              </button>
+              <button class="fs-category" type="button" data-title="扩展" data-description="安装、更新、配置与导入扩展。" data-rows="已安装|5 个|可更新|1 个|扩展商店|可用|Raycast 导入|未完成">
+                <span class="fs-icon" data-tone="violet"><i data-lucide="blocks" aria-hidden="true"></i></span>
+                <span class="fs-category-title">扩展</span>
+                <span class="fs-category-description">安装、更新与导入</span>
+                <span class="fs-category-status">1 个可更新</span>
+              </button>
+              <button class="fs-category" type="button" data-title="剪贴板" data-description="历史记录、保留策略与敏感应用。" data-rows="剪贴板历史|已开启|保留时间|30 天|最大条数|500 条|敏感应用|2 个">
+                <span class="fs-icon" data-tone="amber"><i data-lucide="clipboard-list" aria-hidden="true"></i></span>
+                <span class="fs-category-title">剪贴板</span>
+                <span class="fs-category-description">历史、保留与隐私</span>
+                <span class="fs-category-status">128 条记录</span>
+              </button>
+              <button class="fs-category" type="button" data-title="文件" data-description="授权目录、索引状态与重建。" data-rows="授权目录|3 个|已索引文件|16,392 个|索引状态|正常|上次重建|今天">
+                <span class="fs-icon" data-tone="green"><i data-lucide="folder-search" aria-hidden="true"></i></span>
+                <span class="fs-category-title">文件</span>
+                <span class="fs-category-description">授权目录与索引</span>
+                <span class="fs-category-status">16,392 个文件</span>
+              </button>
+              <button class="fs-category" type="button" data-title="隐私与数据" data-description="本机数据、清理与诊断。" data-rows="搜索历史|42 条|剪贴板历史|128 条|诊断数据|未上传|数据位置|本机">
+                <span class="fs-icon"><i data-lucide="shield-check" aria-hidden="true"></i></span>
+                <span class="fs-category-title">隐私与数据</span>
+                <span class="fs-category-description">本机数据与清理</span>
+                <span class="fs-category-status">未上传任何数据</span>
+              </button>
+              <button class="fs-category" type="button" data-title="进阶" data-description="运行时、索引与诊断信息。" data-rows="插件运行时|已就绪|Node.js|v22.14.0|索引状态|正常|界面状态|默认">
+                <span class="fs-icon"><i data-lucide="wrench" aria-hidden="true"></i></span>
+                <span class="fs-category-title">进阶</span>
+                <span class="fs-category-description">运行时与诊断</span>
+                <span class="fs-category-status">无需处理</span>
+              </button>
+              <button class="fs-category" type="button" data-title="关于" data-description="版本、平台与更新。" data-rows="版本|v0.1.0|平台|macOS|架构|Apple Silicon|更新|手动检查">
+                <span class="fs-icon"><i data-lucide="info" aria-hidden="true"></i></span>
+                <span class="fs-category-title">关于</span>
+                <span class="fs-category-description">版本与更新</span>
+                <span class="fs-category-status">v0.1.0</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="fs-hub-detail" aria-live="polite">
+            <div class="fs-hub-detail-head">
+              <span class="fs-icon" data-tone="blue"><i data-lucide="command" aria-hidden="true"></i></span>
+              <div><h2 class="fs-page-title fs-hub-title">命令</h2><p class="fs-page-description fs-hub-description">别名、快捷键与快捷链接集中管理。</p></div>
+            </div>
+            <div class="fs-hub-detail-rows">
+              <div class="fs-hub-row"><div class="fs-hub-row-copy"><div class="fs-hub-row-title">别名</div><div class="fs-hub-row-description">用中文、缩写或自定义名称呼出命令。</div></div><span class="fs-badge">12 个</span></div>
+              <div class="fs-hub-row"><div class="fs-hub-row-copy"><div class="fs-hub-row-title">命令快捷键</div><div class="fs-hub-row-description">为应用、命令和链接绑定独立快捷键。</div></div><span class="fs-badge">5 个</span></div>
+              <div class="fs-hub-row"><div class="fs-hub-row-copy"><div class="fs-hub-row-title">快捷链接</div><div class="fs-hub-row-description">保存常用网址，可带动态参数。</div></div><span class="fs-badge">3 个</span></div>
+              <div class="fs-hub-row"><div class="fs-hub-row-copy"><div class="fs-hub-row-title">文本片段</div><div class="fs-hub-row-description">搜索关键词后快速展开并粘贴。</div></div><span class="fs-badge">8 个</span></div>
+            </div>
+            <div class="fs-group">
+              <h3 class="fs-group-title">建议</h3>
+              <div class="fs-group-list">
+                <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">为常用命令添加别名</div><div class="fs-setting-description">别名比长名称更容易输入，也更适合中文用户。</div></div><div class="fs-setting-control"><button class="fs-button is-primary" type="button"><i data-lucide="plus" aria-hidden="true"></i>添加别名</button></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="fs-variant" data-variant="Extension Workspace" aria-label="Extension Workspace 扩展工作区设计" hidden>
+    <div class="fs-stage">
+      <div class="fs-window fs-extension-workspace" data-theme="dark" aria-label="Extension Workspace 设置窗口">
+        <div class="fs-topbar">
+          <span class="fs-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M13.6 2.8 5.2 13h5.3l-1.4 8.2L17.5 11h-5.2l1.3-8.2Z" fill="white"/></svg>
+          </span>
+          <span class="fs-topbar-title">扩展</span>
+          <label class="fs-search-field">
+            <i data-lucide="search" aria-hidden="true"></i>
+            <input value="" placeholder="搜索已安装扩展或命令…" aria-label="搜索已安装扩展或命令" autocomplete="off" spellcheck="false" />
+          </label>
+          <button class="fs-button" type="button"><i data-lucide="download" aria-hidden="true"></i>导入</button>
+          <button class="fs-button is-primary" type="button"><i data-lucide="store" aria-hidden="true"></i>打开商店</button>
+        </div>
+
+        <div class="fs-extension-body">
+          <nav class="fs-rail" aria-label="设置主分类">
+            <button class="fs-rail-button" type="button" aria-label="通用"><i data-lucide="sliders-horizontal" aria-hidden="true"></i></button>
+            <button class="fs-rail-button" type="button" aria-label="命令"><i data-lucide="command" aria-hidden="true"></i></button>
+            <button class="fs-rail-button is-selected" type="button" aria-label="扩展"><i data-lucide="blocks" aria-hidden="true"></i></button>
+            <button class="fs-rail-button" type="button" aria-label="剪贴板"><i data-lucide="clipboard-list" aria-hidden="true"></i></button>
+            <button class="fs-rail-button" type="button" aria-label="文件"><i data-lucide="folder-search" aria-hidden="true"></i></button>
+            <button class="fs-rail-button" type="button" aria-label="隐私与数据"><i data-lucide="shield-check" aria-hidden="true"></i></button>
+          </nav>
+
+          <div class="fs-extension-list" role="listbox" aria-label="已安装扩展">
+            <div class="fs-extension-list-title"><span>已安装</span><span>5</span></div>
+            <button class="fs-extension-item is-selected" type="button" role="option" aria-selected="true" data-name="Date Tools" data-description="日期格式化、时区转换与工作日计算。" data-version="v1.4.0" data-status="已启用" data-commands="复制当前日期|日期格式转换|时区对照" data-preferences="日期格式|默认输出格式|YYYY-MM-DD|时区|转换结果使用的时区|Asia/Shanghai">
+              <span class="fs-icon" data-tone="violet"><i data-lucide="calendar-days" aria-hidden="true"></i></span>
+              <span class="fs-extension-item-copy"><span class="fs-extension-item-title">Date Tools</span><span class="fs-extension-item-subtitle">3 个命令 · v1.4.0</span></span>
+            </button>
+            <button class="fs-extension-item" type="button" role="option" aria-selected="false" data-name="Base64" data-description="编码、解码文本与文件内容。" data-version="v1.1.2" data-status="可更新" data-commands="编码为 Base64|解码 Base64|编码文件" data-preferences="换行|长文本是否自动换行|关闭|文件输出|复制还是保存结果|复制">
+              <span class="fs-icon" data-tone="blue"><i data-lucide="binary" aria-hidden="true"></i></span>
+              <span class="fs-extension-item-copy"><span class="fs-extension-item-title">Base64</span><span class="fs-extension-item-subtitle">2 个命令 · v1.1.2</span></span>
+            </button>
+            <button class="fs-extension-item" type="button" role="option" aria-selected="false" data-name="Emoji" data-description="搜索并复制 Emoji，支持名称与关键词。" data-version="v1.0.8" data-status="已启用" data-commands="搜索 Emoji|最近使用|复制 Emoji" data-preferences="默认分类|打开时显示的分类|最近使用|复制方式|复制字符或名称|复制字符">
+              <span class="fs-icon" data-tone="amber"><i data-lucide="smile" aria-hidden="true"></i></span>
+              <span class="fs-extension-item-copy"><span class="fs-extension-item-title">Emoji</span><span class="fs-extension-item-subtitle">3 个命令 · v1.0.8</span></span>
+            </button>
+            <button class="fs-extension-item" type="button" role="option" aria-selected="false" data-name="Word Count" data-description="统计选区或剪贴板中的字数与字符数。" data-version="v1.2.1" data-status="已启用" data-commands="统计字数|统计选区|统计剪贴板" data-preferences="计数单位|按字符或单词统计|字符|忽略空格|是否忽略空白字符|开启">
+              <span class="fs-icon" data-tone="green"><i data-lucide="text" aria-hidden="true"></i></span>
+              <span class="fs-extension-item-copy"><span class="fs-extension-item-title">Word Count</span><span class="fs-extension-item-subtitle">3 个命令 · v1.2.1</span></span>
+            </button>
+          </div>
+
+          <div class="fs-extension-detail" aria-live="polite">
+            <div class="fs-extension-head">
+              <span class="fs-icon" data-tone="violet"><i data-lucide="calendar-days" aria-hidden="true"></i></span>
+              <div class="fs-extension-head-copy">
+                <div class="fs-extension-name">Date Tools</div>
+                <div class="fs-extension-description">日期格式化、时区转换与工作日计算。</div>
+                <div class="fs-extension-meta"><span class="fs-badge fs-extension-version">v1.4.0</span><span class="fs-badge is-success fs-extension-status">已启用</span><span class="fs-badge">Raycast 兼容</span><span class="fs-badge">本机运行</span></div>
+              </div>
+              <div class="fs-extension-actions"><button class="fs-button" type="button"><i data-lucide="power" aria-hidden="true"></i>停用</button><button class="fs-button" type="button"><i data-lucide="ellipsis" aria-hidden="true"></i></button></div>
+            </div>
+
+            <div class="fs-extension-section">
+              <h2 class="fs-group-title">命令</h2>
+              <div class="fs-command-list">
+                <div class="fs-command-row"><i data-lucide="terminal" aria-hidden="true"></i><span>复制当前日期</span><span class="fs-badge">⌘ 1</span></div>
+                <div class="fs-command-row"><i data-lucide="terminal" aria-hidden="true"></i><span>日期格式转换</span><span class="fs-badge">⌘ 2</span></div>
+                <div class="fs-command-row"><i data-lucide="terminal" aria-hidden="true"></i><span>时区对照</span><span class="fs-badge">⌘ 3</span></div>
+              </div>
+            </div>
+
+            <div class="fs-extension-section">
+              <h2 class="fs-group-title">偏好</h2>
+              <div class="fs-preference-grid">
+                <div class="fs-preference"><div class="fs-preference-title">日期格式</div><div class="fs-preference-description">默认输出格式</div><select class="fs-select" aria-label="日期格式"><option>YYYY-MM-DD</option><option>MM/DD/YYYY</option></select></div>
+                <div class="fs-preference"><div class="fs-preference-title">时区</div><div class="fs-preference-description">转换结果使用的时区</div><select class="fs-select" aria-label="时区"><option>Asia/Shanghai</option><option>UTC</option></select></div>
+              </div>
+            </div>
+
+            <div class="fs-extension-section">
+              <h2 class="fs-group-title">权限</h2>
+              <div class="fs-group-list">
+                <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">剪贴板写入</div><div class="fs-setting-description">允许扩展把结果复制到剪贴板。</div></div><div class="fs-setting-control"><span class="fs-badge is-success">已授权</span></div></div>
+                <div class="fs-setting-row"><div class="fs-setting-copy"><div class="fs-setting-title">网络访问</div><div class="fs-setting-description">此扩展未请求网络权限。</div></div><div class="fs-setting-control"><span class="fs-badge">未请求</span></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    (() => {
+      const root = document.getElementById("fd-settings-designs");
+      if (!root) return;
+
+      root.querySelectorAll(".fs-window").forEach((windowElement) => {
+        windowElement.querySelectorAll(".fs-switch").forEach((control) => {
+          control.addEventListener("click", () => {
+            control.setAttribute("aria-checked", control.getAttribute("aria-checked") === "true" ? "false" : "true");
+          });
+        });
+
+        windowElement.querySelectorAll(".fs-segmented").forEach((group) => {
+          group.querySelectorAll("button").forEach((button) => {
+            button.addEventListener("click", () => {
+              group.querySelectorAll("button").forEach((candidate) => candidate.classList.toggle("is-selected", candidate === button));
+            });
+          });
+        });
+
+        const state = { dark: true, radius: 14, accent: "#ff6363" };
+        const render = () => {
+          windowElement.dataset.theme = state.dark ? "dark" : "light";
+          windowElement.style.setProperty("--fs-radius", `${state.radius}px`);
+          windowElement.style.setProperty("--fs-accent", state.accent);
+        };
+        render();
+
+        if (globalThis.Tweak) {
+          const tweak = new globalThis.Tweak({ container: windowElement, onChange: render });
+          tweak.addToggle(state, "dark", { label: "深色外观" });
+          tweak.addSlider(state, "radius", { label: "窗口圆角", min: 8, max: 24, unit: "px" });
+          tweak.addColorPicker(state, "accent", { label: "强调色", reference: "--fs-accent" });
+        }
+      });
+
+      const sidebarWindow = root.querySelector(".fs-sidebar-layout");
+      if (sidebarWindow) {
+        const navItems = Array.from(sidebarWindow.querySelectorAll(".fs-nav-item"));
+        const pages = Array.from(sidebarWindow.querySelectorAll(".fs-sidebar-page"));
+        navItems.forEach((item) => {
+          item.addEventListener("click", () => {
+            const page = item.dataset.page;
+            navItems.forEach((candidate) => candidate.classList.toggle("is-selected", candidate === item));
+            pages.forEach((panel) => {
+              panel.hidden = panel.dataset.pagePanel !== page;
+            });
+          });
+        });
+      }
+
+      const searchWindow = root.querySelector(".fs-search-first");
+      if (searchWindow) {
+        const input = searchWindow.querySelector("input");
+        const rows = Array.from(searchWindow.querySelectorAll(".fs-search-row"));
+        const empty = searchWindow.querySelector(".fs-search-empty");
+        const select = (row) => {
+          rows.forEach((candidate) => {
+            const selected = candidate === row;
+            candidate.classList.toggle("is-selected", selected);
+            candidate.setAttribute("aria-selected", selected ? "true" : "false");
+          });
+        };
+        rows.forEach((row) => row.addEventListener("click", () => select(row)));
+        input?.addEventListener("input", () => {
+          const needle = input.value.trim().toLowerCase();
+          rows.forEach((row) => {
+            row.hidden = needle !== "" && !(row.dataset.search || "").toLowerCase().includes(needle);
+          });
+          const visible = rows.filter((row) => !row.hidden);
+          if (empty) empty.hidden = visible.length > 0;
+          if (visible.length > 0 && !visible.some((row) => row.classList.contains("is-selected"))) select(visible[0]);
+        });
+      }
+
+      const hubWindow = root.querySelector(".fs-hub");
+      if (hubWindow) {
+        const categories = Array.from(hubWindow.querySelectorAll(".fs-category"));
+        const title = hubWindow.querySelector(".fs-hub-title");
+        const description = hubWindow.querySelector(".fs-hub-description");
+        const rowsHost = hubWindow.querySelector(".fs-hub-detail-rows");
+        categories.forEach((category) => {
+          category.addEventListener("click", () => {
+            categories.forEach((candidate) => candidate.classList.toggle("is-selected", candidate === category));
+            if (title) title.textContent = category.dataset.title || "";
+            if (description) description.textContent = category.dataset.description || "";
+            if (!rowsHost) return;
+            rowsHost.replaceChildren();
+            const values = (category.dataset.rows || "").split("|");
+            for (let index = 0; index < values.length; index += 2) {
+              const row = document.createElement("div");
+              row.className = "fs-hub-row";
+              const copy = document.createElement("div");
+              copy.className = "fs-hub-row-copy";
+              const rowTitle = document.createElement("div");
+              rowTitle.className = "fs-hub-row-title";
+              rowTitle.textContent = values[index] || "";
+              const rowDescription = document.createElement("div");
+              rowDescription.className = "fs-hub-row-description";
+              rowDescription.textContent = "点击进入详细设置";
+              const badge = document.createElement("span");
+              badge.className = "fs-badge";
+              badge.textContent = values[index + 1] || "";
+              copy.append(rowTitle, rowDescription);
+              row.append(copy, badge);
+              rowsHost.append(row);
+            }
+          });
+        });
+      }
+
+      const extensionWindow = root.querySelector(".fs-extension-workspace");
+      if (extensionWindow) {
+        const items = Array.from(extensionWindow.querySelectorAll(".fs-extension-item"));
+        const name = extensionWindow.querySelector(".fs-extension-name");
+        const description = extensionWindow.querySelector(".fs-extension-description");
+        const version = extensionWindow.querySelector(".fs-extension-version");
+        const status = extensionWindow.querySelector(".fs-extension-status");
+        const commandRows = Array.from(extensionWindow.querySelectorAll(".fs-command-row span:nth-child(2)"));
+        const preferences = Array.from(extensionWindow.querySelectorAll(".fs-preference"));
+        items.forEach((item) => {
+          item.addEventListener("click", () => {
+            items.forEach((candidate) => {
+              const selected = candidate === item;
+              candidate.classList.toggle("is-selected", selected);
+              candidate.setAttribute("aria-selected", selected ? "true" : "false");
+            });
+            if (name) name.textContent = item.dataset.name || "";
+            if (description) description.textContent = item.dataset.description || "";
+            if (version) version.textContent = item.dataset.version || "";
+            if (status) status.textContent = item.dataset.status || "";
+            const commands = (item.dataset.commands || "").split("|");
+            commandRows.forEach((row, index) => {
+              row.textContent = commands[index] || "";
+            });
+            const values = (item.dataset.preferences || "").split("|");
+            preferences.forEach((preference, index) => {
+              const offset = index * 3;
+              const preferenceTitle = preference.querySelector(".fs-preference-title");
+              const preferenceDescription = preference.querySelector(".fs-preference-description");
+              const select = preference.querySelector("select");
+              if (preferenceTitle) preferenceTitle.textContent = values[offset] || "";
+              if (preferenceDescription) preferenceDescription.textContent = values[offset + 1] || "";
+              if (select) {
+                select.replaceChildren();
+                const option = document.createElement("option");
+                option.textContent = values[offset + 2] || "";
+                select.append(option);
+              }
+            });
+          });
+        });
+      }
+
+      if (globalThis.lucide?.createIcons) {
+        globalThis.lucide.createIcons({ attrs: { width: 16, height: 16 } });
+      }
+    })();
+  </script>
+</div>

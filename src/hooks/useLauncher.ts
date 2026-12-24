@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import { errorMessage, t, translateText } from "../i18n";
+import { errorMessage, t, translateText } from "../i18n/i18n";
 import {
   activate,
   bookmarkOpen,
@@ -47,18 +47,18 @@ import {
   rootComponent,
   searchHandler,
   textProp,
-} from "../pluginTree";
-import { keyAction, nextIndex } from "../keyboard";
-import { isTextEntryElement, shouldKeepAlive } from "../keepAlive";
-import { applyQuickLinkPlaceholder, isParameterizedQuickLink } from "../quicklink";
-import { mergeSnippetResults } from "../snippetSearch";
+} from "../plugin/pluginTree";
+import { keyAction, nextIndex } from "../launcher/keyboard";
+import { isTextEntryElement, shouldKeepAlive } from "../launcher/keepAlive";
+import { applyQuickLinkPlaceholder, isParameterizedQuickLink } from "../lib/quicklink";
+import { mergeSnippetResults } from "../lib/snippetSearch";
 import {
   cancelProbe,
   startProbe,
   stepProbe,
   type InputFacts,
   type ReadyProbeState,
-} from "../ready";
+} from "../launcher/ready";
 import {
   acceptPluginRender,
   createIconEpoch,
@@ -68,14 +68,14 @@ import {
   nextShownGeneration,
   panelVisible,
   type SearchResponse,
-} from "../searchGuards";
+} from "../launcher/searchGuards";
 import {
   createActivationGuard,
   resolvePluginActivation,
   resolvePointerActivation,
   resolveRootActivation,
   type ActivationVia,
-} from "../selection";
+} from "../launcher/selection";
 import {
   HISTORY_SETTING,
   MATERIAL_SETTING,
@@ -84,7 +84,7 @@ import {
   resolveTheme,
   type Material,
   type Theme,
-} from "../settings";
+} from "../settings/settings";
 import {
   clampSelection as clampClipSelection,
   clipRows,
@@ -99,10 +99,10 @@ import {
   snippetRows,
 } from "../components/SnippetsView";
 import { layoutPresets } from "../components/WindowLayoutView";
-import type { BookmarkMatchItem } from "../bookmarks";
-import { requestPluginPreferences } from "../pluginPreferencesTarget";
-import { acceptRows, subviewKeyAction, type Subview } from "../subviews";
-import { createToastQueue, dismissToast, pushToast as queueToast } from "../toasts";
+import type { BookmarkMatchItem } from "../lib/bookmarks";
+import { requestPluginPreferences } from "../plugin/pluginPreferencesTarget";
+import { acceptRows, subviewKeyAction, type Subview } from "../launcher/subviews";
+import { createToastQueue, dismissToast, pushToast as queueToast } from "../launcher/toasts";
 import type {
   Clip,
   ClipAction,
@@ -145,13 +145,19 @@ export function isComposingEvent(event: PanelKeyEvent): boolean {
 /** The pages of the settings view. */
 export type SettingsSection =
   | "general"
+  | "commands"
+  | "extensions"
+  | "clipboard"
+  | "files"
+  | "privacy"
+  | "advanced"
+  | "about"
   | "hotkey"
   | "aliases"
   | "links"
   | "history"
-  | "privacy"
-  | "import"
-  | "about";
+  | "store"
+  | "import";
 
 export interface Toast extends ToastPayload {
   id: number;
@@ -740,6 +746,7 @@ export function useLauncher(): LauncherController {
       applyResultsMeta({ sequence: searchSequence.current(), generation: 0 });
       setResults([]);
       setResultsQuery("");
+      setSelected(0);
       rawResultsRef.current = [];
       resultsQueryRef.current = "";
       // The index may have finished scanning while the panel was hidden.
@@ -1405,7 +1412,7 @@ export function useLauncher(): LauncherController {
       // preferences of the extension that asked.
       onEvent<{ extensionId: string }>("launcher://plugin-preferences", (payload) => {
         requestPluginPreferences(payload.extensionId);
-        openSettings("general");
+        openSettings("extensions");
       }),
     ];
     return () => {

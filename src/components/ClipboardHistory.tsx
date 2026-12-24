@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { t } from "../i18n";
+import { t } from "../i18n/i18n";
+import * as ipc from "../ipc";
 import type { Clip } from "../types";
 import { ActionPanel, type ActionItem } from "./ActionPanel";
 
@@ -19,7 +20,7 @@ export const PREVIEW_MAX_CHARS = 64;
 /** The badge a pinned row carries. `null` for a row that is not pinned. */
 export const PINNED_BADGE = t("clipboard.pinnedBadge");
 
-export type ClipboardContentType = "text" | "link" | "email" | "code" | "color" | "image";
+export type ClipboardContentType = "text" | "link" | "email" | "code" | "color" | "file" | "image";
 export type ClipboardTypeFilter = "all" | ClipboardContentType;
 
 export const CONTENT_TYPE_LABELS: Record<ClipboardTypeFilter, string> = {
@@ -29,6 +30,7 @@ export const CONTENT_TYPE_LABELS: Record<ClipboardTypeFilter, string> = {
   email: t("clipboard.filter.email"),
   code: t("clipboard.filter.code"),
   color: t("clipboard.filter.color"),
+  file: t("clipboard.filter.file"),
   image: t("clipboard.filter.image"),
 };
 
@@ -195,6 +197,10 @@ export function classifyClipText(text: string): Exclude<ClipboardContentType, "i
   if (!/\s/.test(trimmed) && /^https?:\/\//i.test(trimmed)) return "link";
   if (!/\s/.test(trimmed) && EMAIL_RE.test(trimmed)) return "email";
   if (HEX_COLOR.test(trimmed) || FUNC_COLOR.test(trimmed)) return "color";
+  const lines = trimmed.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length > 0 && lines.every((line) => line.startsWith("/") || line.startsWith("file://"))) {
+    return "file";
+  }
   const hasMultiline = trimmed.includes("\n");
   const hasMarker = CODE_MARKERS.some((marker) => trimmed.includes(marker));
   const hasBraces = trimmed.includes("{") && trimmed.includes("}");
@@ -364,10 +370,20 @@ function ClipHistoryRow(props: {
   row: ClipRow;
   index: number;
   selected: boolean;
+  previewUrl?: string | null;
+  dimensions?: { width: number; height: number } | null;
+  onImageDimensions?: (id: string, width: number, height: number) => void;
   onSelect: (index: number) => void;
   onRun: (clip: Clip, index: number) => void;
 }) {
-  const { row, index, selected, onSelect, onRun } = props;
+  const { row, index, selected, previewUrl, dimensions, onImageDimensions, onSelect, onRun } = props;
+  const isImage = row.contentType === "image";
+  const rowTitle =
+    row.preview !== ""
+      ? row.preview
+      : isImage && dimensions
+        ? t("clipboard.imageDimensions", { width: dimensions.width, height: dimensions.height })
+        : placeholderLabel(row.clip);
   return (
     <li
       className={selected ? "row selected" : "row"}
@@ -378,12 +394,26 @@ function ClipHistoryRow(props: {
       onClick={() => onRun(row.clip, index)}
     >
       <span className="row-icon" aria-hidden="true">
-        {row.pinned ? "📌" : typeIcon(row.contentType, textOf(row.clip))}
+        {isImage && previewUrl ? (
+          <img
+            src={previewUrl}
+            alt=""
+            className="h-6 w-6 shrink-0 rounded-[5px] border border-border object-cover"
+            onLoad={(event) => {
+              const { naturalWidth, naturalHeight } = event.currentTarget;
+              if (naturalWidth > 0 && naturalHeight > 0 && onImageDimensions) {
+                onImageDimensions(row.clip.id, naturalWidth, naturalHeight);
+              }
+            }}
+          />
+        ) : row.pinned ? (
+          "📌"
+        ) : (
+          typeIcon(row.contentType, textOf(row.clip))
+        )}
       </span>
       <div className="row-main">
-        <span className="row-title">
-          {row.preview === "" ? placeholderLabel(row.clip) : row.preview}
-        </span>
+        <span className="row-title">{rowTitle}</span>
       </div>
       {row.badge ? <span className="row-kind">{row.badge}</span> : null}
     </li>
@@ -415,6 +445,10 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
   } = props;
   const [localFilter] = useState<ClipboardTypeFilter>("all");
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [imagePreviews, setImagePreviews] = useState<Record<string, string | null>>({});
+  const [imageDimensions, setImageDimensions] = useState<
+    Record<string, { width: number; height: number }>
+  >({});
   const activeFilter = typeFilter ?? localFilter;
   const running = busy === true;
 
@@ -451,6 +485,58 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
   const unpinned = (Array.isArray(clips) ? clips : []).filter((clip) => !isPinned(clip)).length;
   const totalCount = Array.isArray(clips) ? clips.length : 0;
   const activeRow = rows[active] ?? null;
+
+  useEffect(() => {
+    const pendingIds = rows
+      .filter(
+        (row) =>
+          row.contentType === "image" &&
+          !row.clip.previewDataUrl &&
+          row.clip.id !== "" &&
+          !(row.clip.id in imagePreviews),
+      )
+      .map((row) => row.clip.id);
+    if (pendingIds.length === 0) return;
+    let cancelled = false;
+    for (const id of pendingIds) {
+      ipc
+        .clipImagePreview(id)
+        .then((dataUrl) => {
+          if (!cancelled) {
+            setImagePreviews((prev) => (id in prev ? prev : { ...prev, [id]: dataUrl }));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setImagePreviews((prev) => (id in prev ? prev : { ...prev, [id]: null }));
+          }
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [rows, imagePreviews]);
+
+  const handleImageDimensions = (id: string, width: number, height: number) => {
+    setImageDimensions((prev) => {
+      const existing = prev[id];
+      if (existing && existing.width === width && existing.height === height) return prev;
+      return { ...prev, [id]: { width, height } };
+    });
+  };
+
+  const activePreviewUrl =
+    activeRow?.contentType === "image"
+      ? activeRow.clip.previewDataUrl ?? imagePreviews[activeRow.clip.id] ?? null
+      : null;
+  const activeDimensions =
+    activeRow?.contentType === "image" ? imageDimensions[activeRow.clip.id] ?? null : null;
+  const activeByteSize = (() => {
+    if (!activeRow || activeRow.contentType !== "image") return null;
+    const extra = activeRow.clip as { byteSize?: unknown; byte_size?: unknown; size?: unknown };
+    const raw = extra.byteSize ?? extra.byte_size ?? extra.size;
+    return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+  })();
 
   // The rows of the panel are described by a pure function, so the rule that
 // says which actions are offered can be read without a window; only the
@@ -497,8 +583,8 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
           <ul
             className={
               running
-                ? "results stale flex min-w-0 flex-col gap-0.5 overflow-y-auto"
-                : "results flex min-w-0 flex-col gap-0.5 overflow-y-auto"
+                ? "results stale flex min-w-0 flex-col gap-0.5 overflow-y-auto pr-1"
+                : "results flex min-w-0 flex-col gap-0.5 overflow-y-auto pr-1"
             }
             role="listbox"
             aria-label={t("clipboard.listAria")}
@@ -509,6 +595,15 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
                 row={row}
                 index={index}
                 selected={index === active}
+                previewUrl={
+                  row.contentType === "image"
+                    ? row.clip.previewDataUrl ?? imagePreviews[row.clip.id] ?? null
+                    : null
+                }
+                dimensions={
+                  row.contentType === "image" ? imageDimensions[row.clip.id] ?? null : null
+                }
+                onImageDimensions={handleImageDimensions}
                 onSelect={onSelect}
                 onRun={onRun}
               />
@@ -516,13 +611,20 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
           </ul>
           {activeRow ? (
             <aside
-              className="flex min-w-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-elevated/70 p-3.5 shadow-xs"
+              className="flex min-w-0 flex-col gap-3 overflow-y-auto rounded-[11px] border border-border bg-elevated p-4"
               aria-label={t("clipboard.preview.title")}
             >
               {activeRow.contentType === "color" ? (
                 <div
                   className="h-[76px] rounded-lg border border-border"
                   style={{ backgroundColor: textOf(activeRow.clip).trim() }}
+                />
+              ) : null}
+              {activeRow.contentType === "image" && activePreviewUrl ? (
+                <img
+                  src={activePreviewUrl}
+                  alt={t("clipboard.preview.imageAlt")}
+                  className="max-h-[160px] w-full rounded-lg border border-border object-contain bg-sunken/50"
                 />
               ) : null}
               <div
@@ -533,25 +635,62 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
                 }
               >
                 {activeRow.contentType === "image"
-                  ? t("clipboard.preview.imageNote")
+                  ? activePreviewUrl
+                    ? null
+                    : t("clipboard.preview.imageNote")
                   : textOf(activeRow.clip) || placeholderLabel(activeRow.clip)}
               </div>
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
+                <button
+                  type="button"
+                  disabled={running}
+                  onClick={() => {
+                    ipc
+                      .clipRestoreAndPaste(activeRow.clip.id)
+                      .catch(() => onRun(activeRow.clip, active));
+                  }}
+                  className="rounded-md bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-foreground disabled:opacity-50"
+                >
+                  {t("clipboard.restoreAndPaste")}
+                </button>
+                <button
+                  type="button"
+                  disabled={running}
+                  onClick={() => onTogglePin(activeRow.clip)}
+                  className="rounded-md border border-border px-2 py-1 text-[11px] text-foreground hover:bg-sunken disabled:opacity-50"
+                >
+                  {activeRow.pinned ? t("clipboard.unpin") : t("clipboard.pin")}
+                </button>
+                <button
+                  type="button"
+                  disabled={running}
+                  onClick={() => onRemove(activeRow.clip)}
+                  className="rounded-md border border-border px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                >
+                  {t("clipboard.remove")}
+                </button>
+              </div>
               <div className="flex flex-col gap-1.5 border-t border-border pt-2.5 text-[12px] tabular-nums">
+                <div className="flex justify-between gap-2 rounded-md bg-sunken/70 px-1.5 py-0.5">
+                  <span className="text-muted-foreground">{t("clipboard.preview.source")}</span>
+                  <span className="truncate">
+                    {activeRow.clip.source?.process_name || t("clipboard.preview.sourceUnknown")}
+                  </span>
+                </div>
                 <div className="flex justify-between gap-2 rounded-md bg-sunken/70 px-1.5 py-0.5">
                   <span className="text-muted-foreground">{t("clipboard.preview.type")}</span>
                   <span>{CONTENT_TYPE_LABELS[activeRow.contentType]}</span>
                 </div>
-                {activeRow.contentType === "image" &&
-                typeof ((activeRow.clip as { byte_size?: unknown; size?: unknown }).byte_size ??
-                  (activeRow.clip as { size?: unknown }).size) === "number" ? (
+                {activeRow.contentType === "image" && activeDimensions ? (
+                  <div className="flex justify-between gap-2 rounded-md bg-sunken/70 px-1.5 py-0.5">
+                    <span className="text-muted-foreground">{t("clipboard.preview.dimensions")}</span>
+                    <span>{`${activeDimensions.width}×${activeDimensions.height}`}</span>
+                  </div>
+                ) : null}
+                {activeRow.contentType === "image" && activeByteSize !== null ? (
                   <div className="flex justify-between gap-2 rounded-md bg-sunken/70 px-1.5 py-0.5">
                     <span className="text-muted-foreground">{t("clipboard.preview.size")}</span>
-                    <span>
-                      {formatBytes(
-                        ((activeRow.clip as { byte_size?: number; size?: number }).byte_size ??
-                          (activeRow.clip as unknown as { size: number }).size) as number,
-                      )}
-                    </span>
+                    <span>{formatBytes(activeByteSize)}</span>
                   </div>
                 ) : (
                   <div className="flex justify-between gap-2 rounded-md bg-sunken/70 px-1.5 py-0.5">
@@ -594,6 +733,7 @@ function typeIcon(type: ClipboardContentType, text: string) {
     link: "↗",
     email: "@",
     code: "</>",
+    file: "📄",
     image: "▣",
   };
   const tone: Record<Exclude<ClipboardContentType, "color">, string> = {
@@ -601,6 +741,7 @@ function typeIcon(type: ClipboardContentType, text: string) {
     link: "text-blue-600",
     email: "text-violet-600",
     code: "text-[9px] text-emerald-600",
+    file: "text-sky-600",
     image: "text-amber-600",
   };
   return (
@@ -614,7 +755,8 @@ function typeIcon(type: ClipboardContentType, text: string) {
 }
 
 function formatBytes(size: number): string {
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(2)} MB`;
+  if (!Number.isFinite(size) || size < 0) return "—";
+  if (size < 1000) return `${Math.trunc(size)} B`;
+  if (size < 1000 * 1000) return `${Math.trunc(size / 1000)} kB`;
+  return `${(size / (1000 * 1000)).toFixed(2)} MB`;
 }

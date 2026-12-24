@@ -1,5 +1,5 @@
-import type { BookmarkMatchItem } from "../bookmarks";
-import { useI18n } from "../i18n";
+import type { BookmarkMatchItem } from "../lib/bookmarks";
+import { useI18n } from "../i18n/i18n";
 
 export interface BookmarksViewProps {
   items: BookmarkMatchItem[];

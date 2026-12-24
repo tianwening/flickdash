@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { useI18n } from "../i18n";
+import { useI18n } from "../i18n/i18n";
 import { PluginManager } from "./PluginManager";
 import * as ipc from "../ipc";
 import type { Clip, ClipAction, Layout, Snippet, ToolStatus } from "../types";
 
-import { errorMessage } from "../i18n";
-import { windowLayoutTitle } from "../windowLayout";
+import { errorMessage } from "../i18n/i18n";
+import { windowLayoutTitle } from "../lib/windowLayout";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { Input } from "./ui/input";

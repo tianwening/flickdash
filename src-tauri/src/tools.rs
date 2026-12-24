@@ -336,7 +336,10 @@ fn update_history(
         ClipAction::Capture => {
             if mirror.len() > history.limits().max_bytes
                 || !matches!(
-                    history.push(ClipboardEntry::text(mirror.as_str(), now), now),
+                    history.push(
+                        ClipboardEntry::text(mirror.as_str(), now).with_source(frontmost_source()),
+                        now,
+                    ),
                     PushOutcome::Added { .. } | PushOutcome::MovedToTop { .. }
                 )
             {
@@ -381,9 +384,14 @@ pub fn clip_history(
                 if text.is_empty() || text.len() > limits.max_bytes {
                     return Err("error.clipboard.empty_or_full".into());
                 }
+                let source = frontmost_source();
                 let store = db(&state)?;
                 store
-                    .push_clipboard(ClipboardEntry::text(text.as_str(), now), &limits, now)
+                    .push_clipboard(
+                        ClipboardEntry::text(text.as_str(), now).with_source(source),
+                        &limits,
+                        now,
+                    )
                     .map_err(|_| "error.save_failed")?;
             }
             ClipAction::Pin { id, pinned } => {
@@ -392,9 +400,21 @@ pub fn clip_history(
                     .map_err(|_| "error.save_failed")?;
             }
             ClipAction::Remove { id } => {
+                let hash = db(&state)?
+                    .clipboard_history(limits.max_items)
+                    .ok()
+                    .and_then(|entries| {
+                        entries
+                            .into_iter()
+                            .find(|entry| entry.id == id && entry.kind == flickdash_core::clipboard::ClipboardKind::Image)
+                            .map(|entry| entry.content_hash)
+                    });
                 db(&state)?
                     .remove_clipboard(&id)
                     .map_err(|_| "error.delete_failed")?;
+                if let Some(content_hash) = hash {
+                    remove_cached_clipboard_image(&app, &content_hash);
+                }
             }
             ClipAction::Clear => {
                 db(&state)?
@@ -427,20 +447,146 @@ pub fn clip_history(
     update_history(state.simulated_clipboard, &mut history, &mut mirror, action)
 }
 
+fn clipboard_image_cache_dir(handle: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    handle
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join("clipboard_images"))
+}
+
+fn safe_image_cache_path(
+    dir: &std::path::Path,
+    content_hash: &str,
+) -> Option<std::path::PathBuf> {
+    if content_hash.is_empty()
+        || !content_hash
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return None;
+    }
+    Some(dir.join(format!("{content_hash}.png")))
+}
+
+fn cache_clipboard_image(handle: &tauri::AppHandle, content_hash: &str, png: &[u8]) {
+    if png.is_empty() || png.len() > flickdash_platform::clipboard::MAX_CLIPBOARD_IMAGE_BYTES {
+        return;
+    }
+    let Some(dir) = clipboard_image_cache_dir(handle) else {
+        return;
+    };
+    let Some(path) = safe_image_cache_path(&dir, content_hash) else {
+        return;
+    };
+    if path.exists() {
+        return;
+    }
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = std::fs::write(path, png);
+    }
+}
+
+fn remove_cached_clipboard_image(handle: &tauri::AppHandle, content_hash: &str) {
+    let Some(dir) = clipboard_image_cache_dir(handle) else {
+        return;
+    };
+    let Some(path) = safe_image_cache_path(&dir, content_hash) else {
+        return;
+    };
+    if path.is_file() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn read_cached_clipboard_image(
+    handle: &tauri::AppHandle,
+    content_hash: &str,
+) -> Option<Vec<u8>> {
+    let dir = clipboard_image_cache_dir(handle)?;
+    let path = safe_image_cache_path(&dir, content_hash)?;
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.is_empty() || bytes.len() > flickdash_platform::clipboard::MAX_CLIPBOARD_IMAGE_BYTES {
+        return None;
+    }
+    Some(bytes)
+}
+
+#[tauri::command]
+pub fn clip_image_preview(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<String>, String> {
+    let limits = flickdash_core::clipboard::ClipboardLimits::default();
+    let entries = db(&state)?
+        .clipboard_history(limits.max_items)
+        .map_err(|_| "error.read_failed")?;
+    let Some(entry) = entries
+        .into_iter()
+        .find(|e| e.id == id && e.kind == flickdash_core::clipboard::ClipboardKind::Image)
+    else {
+        return Ok(None);
+    };
+    let Some(bytes) = read_cached_clipboard_image(&app, &entry.content_hash) else {
+        return Ok(None);
+    };
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(Some(format!("data:image/png;base64,{encoded}")))
+}
+
+#[tauri::command]
+pub fn clip_restore_and_paste(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    use tauri::Manager;
+    let limits = flickdash_core::clipboard::ClipboardLimits::default();
+    let now = now_seconds();
+    let entries = db(&state)?
+        .clipboard_history(limits.max_items)
+        .map_err(|_| "error.read_failed")?;
+    let entry = entries
+        .into_iter()
+        .find(|e| e.id == id)
+        .ok_or("error.record.not_found")?;
+    if entry.kind == flickdash_core::clipboard::ClipboardKind::Image {
+        let bytes = read_cached_clipboard_image(&app, &entry.content_hash)
+            .ok_or("error.record.not_found")?;
+        let backend = flickdash_platform::clipboard::SystemClipboardBackend::new(true);
+        backend
+            .write_image_png(&bytes)
+            .map_err(|_| "error.clipboard.unavailable")?;
+    } else if let Some(text) = entry.text {
+        crate::commands::write_clipboard(&app, &state, text)
+            .map_err(|_| "error.clipboard.unavailable")?;
+    } else {
+        return Err("error.record.not_found".into());
+    }
+    let _ = db(&state)?.touch_clipboard(&id, now);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    let _ = flickdash_platform::paste::paste_into_frontmost_app();
+    Ok(())
+}
+
 /// Starts a lightweight background loop that polls the system clipboard via
 /// `NSPasteboard::changeCount` and stores new text entries in SQLite.
 pub fn start_clipboard_watcher(handle: tauri::AppHandle) {
     use tauri::Manager;
-    use flickdash_platform::clipboard::ClipboardBackend;
+    use flickdash_platform::clipboard::{ClipboardBackend, ClipboardPayload};
     std::thread::spawn(move || {
         let backend = flickdash_platform::clipboard::SystemClipboardBackend::new(true);
-        let mut monitor = flickdash_platform::clipboard::ClipboardMonitor::new(backend);
-        let _ = monitor.sync_baseline();
         let limits = flickdash_core::clipboard::ClipboardLimits::default();
-        let mut last_change_count = monitor.backend().change_count().ok();
+        let mut last_change_count = backend.change_count().ok();
+        let mut last_hash: Option<String> = None;
         loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
-            let Ok(current) = monitor.backend().change_count() else {
+            let Ok(current) = backend.change_count() else {
                 continue;
             };
             if last_change_count == Some(current) {
@@ -451,22 +597,46 @@ pub fn start_clipboard_watcher(handle: tauri::AppHandle) {
             if state.quitting.load(std::sync::atomic::Ordering::Relaxed) {
                 break;
             }
-            let entry = match monitor.poll_change() {
-                Ok(Some(text)) if !text.is_empty() && text.len() <= limits.max_bytes => {
-                    Some(ClipboardEntry::text(text.as_str(), now_seconds()))
-                }
-                _ => match monitor.backend().read_image() {
-                    Ok(Some(bytes)) if !bytes.is_empty() => {
-                        Some(ClipboardEntry::image(bytes.len(), &bytes, now_seconds()))
+            let now = now_seconds();
+            // The application in front when the change is noticed is the one
+            // the user copied from, so the panel can name it.
+            let source = frontmost_source();
+            let entry = match backend.read_payload() {
+                Ok(Some(ClipboardPayload::Files(paths))) => {
+                    let joined = paths.join("\n");
+                    if !joined.is_empty() && joined.len() <= limits.max_bytes {
+                        Some(ClipboardEntry::text(joined, now).with_source(source.clone()))
+                    } else {
+                        None
                     }
-                    _ => None,
-                },
+                }
+                Ok(Some(ClipboardPayload::Image { png, byte_size })) => {
+                    if !png.is_empty() {
+                        let item =
+                            ClipboardEntry::image(byte_size, &png, now).with_source(source.clone());
+                        cache_clipboard_image(&handle, &item.content_hash, &png);
+                        Some(item)
+                    } else {
+                        None
+                    }
+                }
+                Ok(Some(ClipboardPayload::Text(text))) => {
+                    if !text.is_empty() && text.len() <= limits.max_bytes {
+                        Some(ClipboardEntry::text(text, now).with_source(source.clone()))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
             };
             let Some(entry) = entry else {
                 continue;
             };
+            if last_hash.as_deref() == Some(entry.content_hash.as_str()) {
+                continue;
+            }
+            last_hash = Some(entry.content_hash.clone());
             if let Ok(store) = state.store.lock() {
-                let now = now_seconds();
                 let _ = store.push_clipboard(entry, &limits, now);
             };
         }
@@ -475,6 +645,21 @@ pub fn start_clipboard_watcher(handle: tauri::AppHandle) {
 
 fn db(state: &AppState) -> Result<MutexGuard<'_, Store>, String> {
     state.store.lock().map_err(|_| "error.database.unavailable".into())
+}
+
+/// The application that is in front right now, as a history source.
+///
+/// A platform that cannot report the foreground application returns `None`,
+/// so an entry simply has no source to show.
+fn frontmost_source() -> Option<flickdash_core::clipboard::SourceApp> {
+    let backend = flickdash_platform::clipboard::SystemClipboardBackend::new(true);
+    // The application that wrote the clipboard item is the exact answer; the
+    // foreground application is the fallback for a platform that cannot
+    // report the owner.
+    let owner = backend.owner_app().or_else(|| backend.frontmost_app())?;
+    let mut source = flickdash_core::clipboard::SourceApp::new(owner.process_name);
+    source.bundle_id = owner.bundle_id;
+    Some(source)
 }
 
 #[tauri::command]

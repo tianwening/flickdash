@@ -1,4 +1,4 @@
-import { t } from "../i18n";
+import { t } from "../i18n/i18n";
 import type { KeyboardEvent } from "react";
 import type { Snippet } from "../types";
 
@@ -362,9 +362,13 @@ export function SnippetsView(props: SnippetsViewProps) {
           </div>
         </div>
       ) : (
-        <>
+        <div className="grid min-h-[260px] flex-1 grid-cols-1 gap-3 px-1 py-1 sm:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
           <ul
-            className={busy === true ? "results stale" : "results"}
+            className={
+              busy === true
+                ? "results stale min-w-0 overflow-y-auto pr-1"
+                : "results min-w-0 overflow-y-auto pr-1"
+            }
             role="listbox"
             aria-label={t("snippets.listAria")}
           >
@@ -391,74 +395,85 @@ export function SnippetsView(props: SnippetsViewProps) {
                     </span>
                   </div>
                   {row.keywordBadge ? (
-                    <span className="row-kind">{row.keywordBadge}</span>
+                    <span className="shrink-0 rounded-[5px] border border-border bg-sunken px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                      {row.keywordBadge}
+                    </span>
                   ) : null}
-                  <span className="row-action">
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      type="button"
-                      disabled={blocked}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        triggerExpand(row, index);
-                      }}
-                    >
-                      {t("snippets.expand")}
-                    </Button>
-                    {onCopy ? (
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        type="button"
-                        disabled={blocked || clipboardEnabled !== true}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          triggerCopy(row, index);
-                        }}
-                      >
-                        {t("snippets.copy")}
-                      </Button>
-                    ) : null}
-                  </span>
                 </li>
               );
             })}
           </ul>
 
           {activeRow && activePreview ? (
-            <div className="empty" aria-label={t("snippets.previewAria")}>
-              <div className="empty-title">
-                {t("snippets.previewHeading", {
-                  title: stringField(activeRow.snippet.name).trim() || t("snippets.untitled"),
-                })}
-              </div>
-              <div className="empty-hint">
-                {activePreview.beforeCursor}
-                {activePreview.cursor !== null ? (
-                  <span className="snippet-cursor" aria-label={t("snippets.cursorAria")}>
-                    |
-                  </span>
-                ) : null}
-                {activePreview.afterCursor}
-              </div>
-              <div className="text-[12px] text-muted-foreground">
-                {activePreview.cursor !== null
-                  ? t("snippets.cursorInfo", {
-                      cursor: activePreview.cursor,
-                      length: activePreview.codePointLength,
-                    })
-                  : t("snippets.lengthInfo", {
-                      length: activePreview.codePointLength,
-                      cursor: "{cursor}",
+            <aside
+              className="flex min-w-0 flex-col justify-between gap-3 overflow-y-auto rounded-[11px] border border-border bg-elevated p-4"
+              aria-label={t("snippets.previewAria")}
+            >
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+                  <div className="truncate text-[14px] font-semibold text-foreground">
+                    {t("snippets.previewHeading", {
+                      title: stringField(activeRow.snippet.name).trim() || t("snippets.untitled"),
                     })}
-                {activePreview.disabledPlaceholders.length > 0
-                  ? t("snippets.containsDisabledClipboard")
-                  : ""}
+                  </div>
+                  {activeRow.keywordBadge ? (
+                    <span className="shrink-0 rounded-[5px] border border-border bg-sunken px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                      {activeRow.keywordBadge}
+                    </span>
+                  ) : null}
+                </div>
+                <pre className="m-0 max-h-[180px] overflow-y-auto whitespace-pre-wrap break-words rounded-[8px] border border-border bg-sunken p-3 font-mono text-[12px] leading-relaxed text-foreground">
+                  {activePreview.beforeCursor}
+                  {activePreview.cursor !== null ? (
+                    <span className="snippet-cursor" aria-label={t("snippets.cursorAria")}>
+                      |
+                    </span>
+                  ) : null}
+                  {activePreview.afterCursor}
+                </pre>
               </div>
-            </div>
+
+              <div className="space-y-2.5 border-t border-border pt-2.5">
+                <div className="text-[11.5px] text-muted-foreground">
+                  {activePreview.cursor !== null
+                    ? t("snippets.cursorInfo", {
+                        cursor: activePreview.cursor,
+                        length: activePreview.codePointLength,
+                      })
+                    : t("snippets.lengthInfo", {
+                        length: activePreview.codePointLength,
+                        cursor: "{cursor}",
+                      })}
+                  {activePreview.disabledPlaceholders.length > 0
+                    ? t("snippets.containsDisabledClipboard")
+                    : ""}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="default"
+                    size="sm"
+                    type="button"
+                    disabled={blocked}
+                    onClick={() => triggerExpand(activeRow, active)}
+                  >
+                    {t("snippets.expand")}
+                  </Button>
+                  {onCopy ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      disabled={blocked || clipboardEnabled !== true}
+                      onClick={() => triggerCopy(activeRow, active)}
+                    >
+                      {t("snippets.copy")}
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            </aside>
           ) : null}
-        </>
+        </div>
       )}
     </section>
   );

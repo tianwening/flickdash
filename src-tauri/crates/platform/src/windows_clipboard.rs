@@ -14,9 +14,15 @@ use windows::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
 };
 use windows::Win32::System::Ole::{CF_DIB, CF_DIBV5, CF_UNICODETEXT};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::System::DataExchange::GetClipboardOwner;
 
 use crate::clipboard::{
-    text_to_utf16_units, utf16_units_to_text, ClipboardError, MAX_CLIPBOARD_TEXT_BYTES,
+    text_to_utf16_units, utf16_units_to_text, ClipboardError, ClipboardOwner,
+    MAX_CLIPBOARD_TEXT_BYTES,
 };
 use crate::windows_clipboard_logic::{
     dib_to_png, text_exceeds_limit, utf16_byte_len, IMAGE_FORMAT_PRIORITY,
@@ -50,6 +56,69 @@ const _: () = {
 /// The monotonic clipboard sequence number of the running session.
 pub(crate) fn change_count() -> Result<u64, ClipboardError> {
     Ok(u64::from(unsafe { GetClipboardSequenceNumber() }))
+}
+
+/// The application that owns the foreground window.
+///
+/// Only the executable name is reported, because the history panel shows the
+/// application a clipboard entry came from and nothing else.
+pub(crate) fn frontmost_app() -> Option<ClipboardOwner> {
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.0.is_null() {
+            return None;
+        }
+        let mut process_id = 0u32;
+        GetWindowThreadProcessId(window, Some(&mut process_id));
+        process_name_of(process_id)
+    }
+}
+
+/// The application that owns the current clipboard content.
+///
+/// The clipboard owner is the window that put the current item there, which
+/// is the exact answer to "where did this come from".
+pub(crate) fn owner_app() -> Option<ClipboardOwner> {
+    unsafe {
+        let window = GetClipboardOwner();
+        if window.0.is_null() {
+            return None;
+        }
+        let mut process_id = 0u32;
+        GetWindowThreadProcessId(window, &mut process_id);
+        process_name_of(process_id)
+    }
+}
+
+/// The name of the executable that belongs to a process id.
+fn process_name_of(process_id: u32) -> Option<ClipboardOwner> {
+    if process_id == 0 {
+        return None;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id).ok()?;
+        let mut buffer = [0u16; 260];
+        let mut length = buffer.len() as u32;
+        if QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, &mut buffer, &mut length).is_err() {
+            let _ = windows::Win32::Foundation::CloseHandle(handle);
+            return None;
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(handle);
+        let path = String::from_utf16_lossy(&buffer[..length as usize]);
+        let process_name = path
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(".exe")
+            .to_string();
+        if process_name.is_empty() {
+            return None;
+        }
+        Some(ClipboardOwner {
+            process_name,
+            bundle_id: None,
+        })
+    }
 }
 
 /// Reads the plain text of the clipboard, when the clipboard holds any.

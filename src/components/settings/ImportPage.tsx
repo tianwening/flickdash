@@ -1,28 +1,21 @@
 import { useCallback, useRef, useState } from "react";
-import { Button } from "../ui/button";
-import { Card } from "../ui/card";
-import { Input } from "../ui/input";
-import { SettingsPageHeader } from "./SettingsPageHeader";
-
+import { Braces, Check, Eye, EyeOff, Info, Link2, Type } from "lucide-react";
+import { errorMessage, useI18n } from "../../i18n/i18n";
 import {
   raycastImportCommit,
   raycastImportPickFile,
   raycastImportPreview,
 } from "../../ipc";
-import { useI18n } from "../../i18n";
-import {
-  canCommit,
-  categoriesOf,
-  conflictPolicyOf,
-  ImportView,
-  type ImportCategory,
-  type ConflictPolicy,
-  type ImportPreview,
-  type ImportReport,
-  type PassphraseState,
-} from "../ImportView";
+import { Button } from "../ui/button";
+import { Card } from "../ui/card";
+import { Input } from "../ui/input";
+import type { ImportCategory, ImportReport } from "../ImportView";
+import { loadLastImport, saveLastImport, type LastImportRecord } from "./importHistory";
 
-import { errorMessage } from "../../i18n";
+const DEFAULT_CATEGORIES: ImportCategory[] = ["snippets", "quicklinks", "aliases"];
+
+type Step = "pick" | "passphrase" | "importing" | "done";
+
 interface Props {
   /** Refreshes the alias, link and snippet lists after a write. */
   onImported: () => void;
@@ -37,219 +30,295 @@ function fileNameOf(path: string): string {
   return parts[parts.length - 1] || trimmed;
 }
 
-/**
- * The import page of the settings.
- *
- * This is the only place that owns the two things `ImportView` deliberately
- * does not: the path of the file, and the passphrase. The passphrase lives in a
- * ref rather than in state, so it is never part of a render and never ends up
- * in the markup; what the view gets is the *fact* that one was typed. It is
- * cleared as soon as an import finished or was cancelled.
- */
-const ONBOARDING_SKIP_KEY = "flickdash.raycastMigrationSkipped";
+function summarizeByCategory(report: ImportReport) {
+  const counts = new Map<ImportCategory, { created: number; updated: number; skipped: number; failed: number }>();
+  for (const category of DEFAULT_CATEGORIES) {
+    counts.set(category, { created: 0, updated: 0, skipped: 0, failed: 0 });
+  }
+  for (const entry of report.entries) {
+    const bucket = counts.get(entry.category) ?? { created: 0, updated: 0, skipped: 0, failed: 0 };
+    bucket[entry.outcome] += 1;
+    counts.set(entry.category, bucket);
+  }
+  return DEFAULT_CATEGORIES.map((category) => ({
+    category,
+    ...counts.get(category)!,
+  }));
+}
 
 export function ImportPage({ onImported, notify }: Props) {
   const { t } = useI18n();
-  const [skippedOnboarding, setSkippedOnboarding] = useState<boolean>(() => {
-    try {
-      return globalThis.localStorage?.getItem(ONBOARDING_SKIP_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
-  const [path, setPath] = useState("");
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [report, setReport] = useState<ImportReport | null>(null);
+  const [step, setStep] = useState<Step>("pick");
+  const [filePath, setFilePath] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [selected, setSelected] = useState<ImportCategory[]>([
-    "snippets",
-    "quicklinks",
-    "aliases",
-  ]);
-  const [policy, setPolicy] = useState<ConflictPolicy>("skip");
-  const [passphraseState, setPassphraseState] = useState<PassphraseState>("empty");
-  const [row, setRow] = useState(0);
-  const passphrase = useRef("");
-  const pathField = useRef<HTMLInputElement | null>(null);
-
-  const forgetPassphrase = useCallback(() => {
-    passphrase.current = "";
-    setPassphraseState("empty");
-  }, []);
-
-  /** Drops everything of the file that was open, without writing anything. */
-  const reset = useCallback(() => {
-    setPreview(null);
-    setReport(null);
-    setError(null);
-    setRow(0);
-    forgetPassphrase();
-  }, [forgetPassphrase]);
-
-  const pickFile = useCallback(async () => {
-    const chosen = await raycastImportPickFile();
-    if (chosen) {
-      setPath(chosen);
-      setPreview(null);
-      setReport(null);
-      setError(null);
-      setRow(0);
-    }
-  }, []);
-
-  const runPreview = useCallback(async () => {
-    const target = path.trim();
-    if (target === "") {
-      setError(t("settings.import.errorMissingPath"));
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    setReport(null);
-    try {
-      const answer = await raycastImportPreview(
-        target,
-        passphrase.current === "" ? undefined : passphrase.current,
-      );
-      setPreview(answer);
-      setRow(0);
-      if (answer.encrypted) {
-        // The backend refused it without using the passphrase; keeping it
-        // around would only suggest it could still be used.
-        forgetPassphrase();
-      }
-    } catch (failure) {
-      setPreview(null);
-      const raw = typeof failure === "string" ? failure : String(failure);
-      const sep = raw.indexOf(": ");
-      const detail = sep >= 0 ? raw.slice(sep + 2).trim() : "";
-      const base = errorMessage(failure);
-      setError(detail ? `${base} (${detail})` : base);
-      // The backend answers with a stable code, so the check is on the code
-      // and not on a translated sentence.
-      if (String(failure).includes("error.import.bad_passphrase")) {
-        setPassphraseState("refused");
-      }
-    } finally {
-      setBusy(false);
-    }
-  }, [forgetPassphrase, path, t]);
-
-  const commit = useCallback(async () => {
-    const target = path.trim();
-    if (!canCommit({ preview, selected, policy, encrypted: preview?.encrypted, busy })) {
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const answer = await raycastImportCommit(target, selected, policy, passphrase.current);
-      setReport(answer);
-      setPreview(null);
-      if (answer.failed > 0) {
-        notify(
-          answer.rolledBack
-            ? t("settings.import.rolledBack")
-            : t("settings.import.rollbackIncomplete"),
-          answer.rolledBack ? "warning" : "error",
-        );
-      } else {
-        notify(
-          t("settings.import.importedCount", { count: answer.created + answer.updated }),
-          "info",
-        );
-      }
-      // The rows are in the database now, so the lists and the index have to
-      // catch up before anything can be searched or run.
-      if (answer.created > 0 || answer.updated > 0) onImported();
-    } catch (failure) {
-      setError(errorMessage(failure));
-    } finally {
-      // The passphrase has done its job either way.
-      forgetPassphrase();
-      setBusy(false);
-    }
-  }, [busy, forgetPassphrase, notify, onImported, path, policy, preview, selected, t]);
+  const [report, setReport] = useState<ImportReport | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [selected, setSelected] = useState<ImportCategory[]>(DEFAULT_CATEGORIES);
+  const [showPassphrase, setShowPassphrase] = useState(false);
+  const [lastImport, setLastImport] = useState<LastImportRecord | null>(() => loadLastImport());
+  const passphraseRef = useRef("");
 
   const toggleCategory = useCallback((category: ImportCategory) => {
     setSelected((current) =>
       current.includes(category)
-        ? current.filter((entry) => entry !== category)
+        ? current.filter((item) => item !== category)
         : [...current, category],
     );
   }, []);
 
+  const allSelected = selected.length === DEFAULT_CATEGORIES.length;
+
+  const runImport = useCallback(
+    async (target: string, pwd: string) => {
+      setStep("importing");
+      setError(null);
+      setProgress(25);
+      try {
+        const preview = await raycastImportPreview(target, pwd === "" ? undefined : pwd);
+        if (preview.encrypted) {
+          passphraseRef.current = "";
+          setProgress(0);
+          setStep("passphrase");
+          return;
+        }
+        setProgress(65);
+        const answer = await raycastImportCommit(
+          target,
+          selected.length > 0 ? selected : DEFAULT_CATEGORIES,
+          "skip",
+          pwd,
+        );
+        setProgress(100);
+        setLastImport(saveLastImport(answer));
+        setReport(answer);
+        if (answer.created > 0 || answer.updated > 0) {
+          onImported();
+        }
+        notify(
+          t("settings.import.importedCount", { count: answer.created + answer.updated }),
+          "info",
+        );
+        setStep("done");
+      } catch (failure) {
+        const raw = typeof failure === "string" ? failure : String(failure);
+        if (raw.includes("error.import.bad_passphrase") || raw.includes("error.import.encrypted_unsupported")) {
+          passphraseRef.current = "";
+          setProgress(0);
+          setError(raw.includes("error.import.bad_passphrase") ? errorMessage(failure) : null);
+          setStep("passphrase");
+          return;
+        }
+        setProgress(0);
+        setError(errorMessage(failure));
+        setStep("pick");
+      } finally {
+        passphraseRef.current = "";
+      }
+    },
+    [notify, onImported, selected, t],
+  );
+
+  const chooseFile = useCallback(async () => {
+    setError(null);
+    const chosen = await raycastImportPickFile();
+    if (!chosen) return;
+    setFilePath(chosen);
+    passphraseRef.current = "";
+    await runImport(chosen, "");
+  }, [runImport]);
+
+  const submitPassphrase = useCallback(() => {
+    if (!filePath) return;
+    void runImport(filePath, passphraseRef.current);
+  }, [filePath, runImport]);
+
+  const categoryMeta: { id: ImportCategory; icon: typeof Braces; badge: string }[] = [
+    { id: "snippets", icon: Braces, badge: "bg-amber-600/90 text-white" },
+    { id: "quicklinks", icon: Link2, badge: "bg-sky-500/90 text-white" },
+    { id: "aliases", icon: Type, badge: "bg-zinc-700 text-white" },
+  ];
+
   return (
     <div className="space-y-4">
-      {!skippedOnboarding && (
-        <Card className="space-y-2.5 p-3.5">
-          <SettingsPageHeader
-            title={t("settings.import.onboardingHeading")}
-            description={t("settings.import.onboardingDesc")}
-          />
+      {lastImport && !report ? (
+        <Card className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-[12px]">
+          <span className="font-medium text-foreground">
+            {t("settings.import.lastImportHeading")}
+          </span>
+          <span className="text-muted-foreground">
+            {t("settings.import.lastImportSummary", {
+              file: lastImport.sourceFile,
+              created: lastImport.created,
+              updated: lastImport.updated,
+              skipped: lastImport.skipped,
+            })}
+          </span>
+        </Card>
+      ) : null}
+
+      <Card className="divide-y divide-border overflow-hidden">
+        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+          <div className="min-w-0">
+            <div className="text-[13px] font-medium text-foreground">
+              {t("settings.import.rowTitle")}
+            </div>
+            <div className="truncate text-[12px] text-muted-foreground">
+              {filePath ? fileNameOf(filePath) : t("settings.import.rowSubtitle")}
+            </div>
+          </div>
+          <Button type="button" variant="secondary" size="sm" onClick={() => void chooseFile()}>
+            {t("settings.import.pickButton")}
+          </Button>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <span className="shrink-0 text-[13px] font-medium text-foreground">
+            {t("import.passphraseLabel")}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <Input
+              type={showPassphrase ? "text" : "password"}
+              name="raycast-settings-passphrase"
+              autoComplete="off"
+              autoFocus={step === "passphrase"}
+              className="h-8 w-52 text-[12px]"
+              placeholder={t("onboarding.passphrase.placeholder")}
+              aria-label={t("import.passphraseAria")}
+              onChange={(event) => {
+                passphraseRef.current = event.target.value;
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && filePath) {
+                  event.preventDefault();
+                  submitPassphrase();
+                }
+              }}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-muted-foreground"
+              aria-label={
+                showPassphrase
+                  ? t("settings.import.hidePassphrase")
+                  : t("settings.import.showPassphrase")
+              }
+              onClick={() => setShowPassphrase((v) => !v)}
+            >
+              {showPassphrase ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </Button>
+          </div>
+        </div>
+
+        <div className="space-y-3 px-4 py-3.5">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-2.5">
+            {categoryMeta.map(({ id, icon: Icon, badge }) => {
+              const checked = selected.includes(id);
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => toggleCategory(id)}
+                  className="flex items-center gap-2.5 text-left text-[13px] text-foreground"
+                >
+                  <span
+                    className={
+                      checked
+                        ? "flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] bg-primary text-primary-foreground"
+                        : "flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border border-border-strong bg-background"
+                    }
+                  >
+                    {checked ? <Check className="h-3 w-3" strokeWidth={3} /> : null}
+                  </span>
+                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] ${badge}`}>
+                    <Icon className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="truncate">{t(`import.cat.${id}.label`)}</span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => setSelected(allSelected ? [] : DEFAULT_CATEGORIES)}
+            className="text-[12px] font-medium text-primary hover:underline"
+          >
+            {allSelected ? t("settings.import.deselectAll") : t("settings.import.selectAll")}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 px-4 py-2.5 text-[12px] text-muted-foreground">
+          <Info className="h-3.5 w-3.5 shrink-0" />
+          <span>{t("settings.import.conflictNote")}</span>
+        </div>
+
+        {error ? (
+          <div className="bg-destructive/10 px-4 py-2.5 text-[12px] text-destructive" role="alert">
+            {error}
+          </div>
+        ) : null}
+
+        {step === "importing" ? (
+          <div className="space-y-2 px-4 py-3">
+            <div className="text-[12px] text-muted-foreground">
+              {t("onboarding.importing.subtitle", { file: fileNameOf(filePath) })}
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-sunken">
+              <div
+                className="h-full rounded-full bg-primary transition-all duration-300"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {step === "done" && report ? (
+          <div className="space-y-2.5 px-4 py-3">
+            <div className="flex items-center justify-between text-[12px]">
+              <span className="font-medium text-foreground">{t("onboarding.done.title")}</span>
+              <span className="text-muted-foreground">
+                {t("onboarding.done.subtitle", {
+                  created: report.created,
+                  skipped: report.skipped,
+                  updated: report.updated,
+                })}
+              </span>
+            </div>
+            <ul className="divide-y divide-border rounded-control border border-border bg-sunken/50 text-[12px]">
+              {summarizeByCategory(report).map((row) => (
+                <li key={row.category} className="flex items-center justify-between px-3 py-1.5">
+                  <span className="font-medium text-foreground">
+                    {t(`import.cat.${row.category}.label`)}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {t("onboarding.done.categoryRow", {
+                      created: row.created,
+                      updated: row.updated,
+                      skipped: row.skipped,
+                    })}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+        <div className="flex items-center justify-between px-4 py-3">
+          <span className="text-[13px] font-medium text-foreground">
+            {t("onboarding.action.importNow")}
+          </span>
           <Button
             type="button"
-            variant="secondary"
+            variant="default"
             size="sm"
-            onClick={() => {
-              try {
-                globalThis.localStorage?.setItem(ONBOARDING_SKIP_KEY, "1");
-              } catch {
-                // ignore storage errors
-              }
-              setSkippedOnboarding(true);
-            }}
+            disabled={!filePath || selected.length === 0 || step === "importing"}
+            onClick={submitPassphrase}
           >
-            {t("settings.import.skipOnboarding")}
+            {t("onboarding.action.importNow")}
           </Button>
-        </Card>
-      )}
-      <Card className="space-y-2.5 p-3.5">
-        <SettingsPageHeader title={t("settings.import.fileHeading")} />
-        <div className="flex items-center gap-2">
-          <Input
-            ref={pathField}
-            placeholder={t("settings.import.filePlaceholder")}
-            aria-label={t("settings.import.fileAria")}
-            value={path}
-            onChange={(event) => {
-              setPath(event.target.value);
-              setPreview(null);
-              setReport(null);
-              setError(null);
-            }}
-          />
         </div>
-        <p className="text-[12px] text-muted-foreground">
-          {t("settings.import.fileHint")}
-        </p>
       </Card>
-
-      <ImportView
-        sourceName={fileNameOf(path)}
-        preview={preview}
-        report={report}
-        error={error}
-        busy={busy}
-        encrypted={preview?.encrypted ?? path.trim().toLowerCase().endsWith(".rayconfig")}
-        selected={categoriesOf(selected)}
-        policy={conflictPolicyOf(policy)}
-        passphraseState={passphraseState}
-        selectedRow={row}
-        onPickFile={pickFile}
-        onPreview={() => void runPreview()}
-        onPassphraseChange={(value) => {
-          passphrase.current = value;
-          setPassphraseState(value === "" ? "empty" : "entered");
-        }}
-        onToggleCategory={toggleCategory}
-        onPolicyChange={setPolicy}
-        onCommit={() => void commit()}
-        onCancel={reset}
-        onSelectRow={setRow}
-        onBack={reset}
-      />
     </div>
   );
 }

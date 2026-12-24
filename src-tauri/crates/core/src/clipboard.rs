@@ -198,6 +198,12 @@ pub struct ClipboardEntry {
     pub pinned: bool,
     pub created_at: i64,
     pub last_used: i64,
+    /// The application the entry was copied from.
+    ///
+    /// `None` when the platform could not report it, and for entries that
+    /// were restored or imported without a source.
+    #[serde(default)]
+    pub source: Option<SourceApp>,
 }
 
 /// FNV-1a over the kind and the payload. The database has no hashing helper
@@ -226,6 +232,7 @@ impl ClipboardEntry {
             pinned: false,
             created_at: now,
             last_used: now,
+            source: None,
         }
     }
 
@@ -243,11 +250,18 @@ impl ClipboardEntry {
             pinned: false,
             created_at: now,
             last_used: now,
+            source: None,
         }
     }
 
     pub fn with_pinned(mut self, pinned: bool) -> Self {
         self.pinned = pinned;
+        self
+    }
+
+    /// Records the application the entry came from.
+    pub fn with_source(mut self, source: Option<SourceApp>) -> Self {
+        self.source = source;
         self
     }
 
@@ -1009,7 +1023,9 @@ impl ClipboardPrivacy {
         source: &SourceApp,
     ) -> AdmitOutcome {
         match self.decide(source) {
-            CaptureDecision::Capture => AdmitOutcome::Stored(history.push(entry, now)),
+            CaptureDecision::Capture => {
+                AdmitOutcome::Stored(history.push(entry.with_source(Some(source.clone())), now))
+            }
             decision => AdmitOutcome::Skipped(decision),
         }
     }

@@ -1,8 +1,7 @@
-import { useI18n } from "../../i18n";
-import { formatShortcut } from "../../settings";
+import { useI18n } from "../../i18n/i18n";
+import { formatShortcut } from "../../settings/settings";
 import type { Diagnostics } from "../../types";
-import { Card } from "../ui/card";
-import { SettingsPageHeader } from "./SettingsPageHeader";
+import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 
 interface Props {
   platform: string;
@@ -16,41 +15,38 @@ export function AboutPage({
   defaultHotkey,
 }: Props) {
   const { t } = useI18n();
-  return (
-    <Card className="p-3.5">
-      <SettingsPageHeader title="Flickdash" />
-      <dl className="grid grid-cols-[120px_1fr] gap-x-4 gap-y-2 text-[13px]">
-        <dt className="text-muted-foreground">{t("settings.about.version")}</dt>
-        <dd className="text-foreground">{diagnosticsInfo?.version ?? "0.1.0"}</dd>
-        <dt className="text-muted-foreground">{t("settings.about.platform")}</dt>
-        <dd className="text-foreground">{diagnosticsInfo?.platform ?? platform}</dd>
-        <dt className="text-muted-foreground">{t("settings.about.indexSize")}</dt>
-        <dd className="text-foreground">{diagnosticsInfo?.indexSize ?? "—"}</dd>
-        <dt className="text-muted-foreground">{t("settings.about.pluginDir")}</dt>
-        <dd className="break-all font-mono text-[12px] text-foreground">
-          {diagnosticsInfo?.pluginDir ?? "—"}
-        </dd>
-        <dt className="text-muted-foreground">{t("settings.about.runtime")}</dt>
-        <dd className="text-foreground">
-          {diagnosticsInfo?.runtimeExists
-            ? t("settings.about.runtimeReady")
-            : t("settings.about.runtimeMissing")}
-        </dd>
-        <dt className="text-muted-foreground">{t("settings.about.lastReady")}</dt>
-        <dd className="text-foreground">
-          {diagnosticsInfo?.lastReadyMs != null
-            ? `${diagnosticsInfo.lastReadyMs.toFixed(1)} ms`
-            : t("settings.about.noSamples")}
-          {diagnosticsInfo?.readyFailures
+  const latencyText =
+    diagnosticsInfo?.lastReadyMs != null
+      ? `${diagnosticsInfo.lastReadyMs.toFixed(1)} ms${
+          diagnosticsInfo.readyFailures
             ? t("settings.about.readyFailures", { count: diagnosticsInfo.readyFailures })
-            : ""}
-        </dd>
-      </dl>
-      <p className="mt-3 text-[12px] text-muted-foreground">
+            : ""
+        }`
+      : t("settings.about.noSamples");
+  return (
+    <div className="space-y-5">
+      <SettingsGroup title="Flickdash">
+        <SettingsRow title={t("settings.about.version")}>
+          <span className="font-mono text-[12.5px] text-muted-foreground">
+            {diagnosticsInfo?.version ?? "0.1.0"}
+          </span>
+        </SettingsRow>
+        <SettingsRow title={t("settings.about.platform")}>
+          <span className="text-[12.5px] text-muted-foreground">
+            {diagnosticsInfo?.platform ?? platform}
+          </span>
+        </SettingsRow>
+        <SettingsRow title={t("settings.about.lastReady")}>
+          <span className="font-mono text-[12.5px] text-muted-foreground">
+            {latencyText}
+          </span>
+        </SettingsRow>
+      </SettingsGroup>
+      <p className="px-0.5 text-[12px] text-faint-foreground">
         {t("settings.about.note", {
           shortcut: formatShortcut(defaultHotkey, platform),
         })}
       </p>
-    </Card>
+    </div>
   );
 }

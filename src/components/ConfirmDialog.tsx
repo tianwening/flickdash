@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-import { useI18n } from "../i18n";
+import { useI18n } from "../i18n/i18n";
 import type { ConfirmRequest } from "../types";
 import { Button } from "./ui/button";
 

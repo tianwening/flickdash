@@ -1,9 +1,9 @@
-import { t, translateText } from "../i18n";
+import { t, translateText } from "../i18n/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 
 import { pluginDispatch } from "../ipc";
-import { isComposing, keyAction } from "../keyboard";
+import { isComposing, keyAction } from "../launcher/keyboard";
 import {
   buildActionPanel,
   closedPanel,
@@ -20,17 +20,17 @@ import {
   type PanelEvent,
   type PanelPlatform,
   type SessionContext,
-} from "../pluginActions";
+} from "../plugin/pluginActions";
 import {
   actionsOf, actionSourcesOf, fieldOptions, fieldValue, formArguments, formProblems,
   handlerOf, iconOf, itemSubtitle, itemTitle, markdownBlocks, nodeProp, primaryAction,
   textProp, formKeyDecision, formScope, iconGlyph, submitPlan, translatePluginText,
   type FormDraft, type SubmitPlan,
   type MarkdownNode, type PluginActionRow, type PluginIcon,
-} from "../pluginTree";
+} from "../plugin/pluginTree";
 import type { RenderNode, RenderValue } from "../types";
 
-import { errorMessage } from "../i18n";
+import { errorMessage } from "../i18n/i18n";
 interface Props {
   root: RenderNode | null;
   items: RenderNode[];

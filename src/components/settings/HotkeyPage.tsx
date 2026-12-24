@@ -7,7 +7,7 @@ import {
   type CommandHotkeyBinding,
   type HotkeyGroupId,
   type UnifiedCommandItem,
-} from "../../commandHotkeys";
+} from "../../settings/commandHotkeys";
 import {
   aliasApply,
   aliasList,
@@ -18,13 +18,14 @@ import {
   linkList,
   search,
 } from "../../ipc";
-import { errorMessage, useI18n } from "../../i18n";
-import { formatShortcut, hotkeyDraftState } from "../../settings";
+import { errorMessage, translateText, useI18n } from "../../i18n/i18n";
+import { formatShortcut, hotkeyDraftState } from "../../settings/settings";
 import type { AliasView, LinkView, SearchResult } from "../../types";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { Input } from "../ui/input";
+import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 import { SettingsPageHeader } from "./SettingsPageHeader";
 import { SettingsTable, SettingsTableRow } from "./SettingsTable";
 
@@ -57,6 +58,7 @@ export function HotkeyPage({
   const [aliases, setAliases] = useState<AliasView[]>([]);
   const [filterQuery, setFilterQuery] = useState("");
   const [recordingId, setRecordingId] = useState<string | null>(null);
+  const [recordingGlobal, setRecordingGlobal] = useState(false);
   const [aliasDrafts, setAliasDrafts] = useState<Record<string, string>>({});
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
 
@@ -195,51 +197,79 @@ export function HotkeyPage({
   };
 
   return (
-    <div className="space-y-4">
-      <Card className="space-y-3 p-3.5">
-        <SettingsPageHeader
-          title={t("settings.hotkey.globalHeading")}
+    <div className="space-y-5">
+      <SettingsGroup
+        title={t("settings.hotkey.globalHeading")}
+        actions={
+          <Button type="button" variant="ghost" size="xs" onClick={() => void restoreDefaultHotkey()}>
+            {t("common.restoreDefault")}
+          </Button>
+        }
+      >
+        <SettingsRow
+          title={t("settings.hotkey.toggleLabel")}
           description={t("settings.hotkey.note", { example: "ctrl+alt+space" })}
-          actions={
-            <Button type="button" variant="secondary" size="sm" onClick={() => void restoreDefaultHotkey()}>
-              {t("common.restoreDefault")}
-            </Button>
-          }
-        />
-        <div className="flex items-center gap-2">
-          <span className="shrink-0 text-[13px] text-foreground">{t("settings.hotkey.toggleLabel")}</span>
-          <Input
-            value={hotkeyDraft}
-            onChange={(event) => setHotkeyDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                void applyHotkey();
-              }
-            }}
-            aria-label={t("settings.hotkey.globalAria")}
-            placeholder="ctrl+alt+space"
-            spellCheck={false}
-            autoComplete="off"
-          />
+        >
           <Button
             type="button"
-            variant="default"
-            size="sm"
-            onClick={() => void applyHotkey()}
-            disabled={applying || !draftState.dirty}
+            variant={recordingGlobal ? "default" : "secondary"}
+            size="xs"
+            className="font-mono"
+            onClick={() => setRecordingGlobal((current) => !current)}
+            onKeyDown={(event) => {
+              if (!recordingGlobal || event.nativeEvent.isComposing) return;
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setRecordingGlobal(false);
+                return;
+              }
+              const recorded = shortcutFromKeyEvent(event);
+              if (recorded) {
+                event.preventDefault();
+                setHotkeyDraft(recorded);
+                setRecordingGlobal(false);
+              }
+            }}
           >
-            {applying ? t("common.applying") : t("common.apply")}
+            {recordingGlobal
+              ? t("settings.hotkey.recording")
+              : t("settings.hotkey.recordGlobal")}
           </Button>
-        </div>
-        {draftState.hint ? (
-          <div className="text-[12px] text-muted-foreground">{draftState.hint}</div>
-        ) : null}
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-[13px] text-foreground">{t("settings.hotkey.currentLabel")}</span>
           <Badge className="font-mono">{formatShortcut(appliedHotkey, platform)}</Badge>
+        </SettingsRow>
+
+        <div className="space-y-1.5 px-3.5 py-2.5">
+          <div className="flex items-center gap-2">
+            <Input
+              value={hotkeyDraft}
+              onChange={(event) => setHotkeyDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void applyHotkey();
+                }
+              }}
+              aria-label={t("settings.hotkey.globalAria")}
+              placeholder="ctrl+alt+space"
+              spellCheck={false}
+              autoComplete="off"
+              className="h-8 font-mono text-[12.5px]"
+            />
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              onClick={() => void applyHotkey()}
+              disabled={applying || !draftState.dirty}
+            >
+              {applying ? t("common.applying") : t("common.apply")}
+            </Button>
+          </div>
+          {draftState.hint ? (
+            <div className="text-[12px] text-muted-foreground">{draftState.hint}</div>
+          ) : null}
         </div>
-      </Card>
+      </SettingsGroup>
 
       <Card className="space-y-4 p-3.5">
         <SettingsPageHeader title={t("settings.hotkey.unifiedHeading")} />
@@ -269,6 +299,8 @@ export function HotkeyPage({
                 <SettingsTable columns={columns} ariaLabel={groupLabel(groupId)}>
                   {items.map((item) => {
                     const isRecording = recordingId === item.commandId;
+                    const displayTitle = translateText(item.title);
+                    const displaySubtitle = item.subtitle ? translateText(item.subtitle) : null;
                     const aliasValue =
                       item.commandId in aliasDrafts
                         ? aliasDrafts[item.commandId]
@@ -277,11 +309,11 @@ export function HotkeyPage({
                     return (
                       <div key={item.commandId}>
                         <SettingsTableRow columns={columns}>
-                          <span className="block truncate" title={item.subtitle ?? item.commandId}>
-                            <span className="font-medium text-foreground">{item.title}</span>
-                            {item.subtitle ? (
+                          <span className="block truncate" title={displaySubtitle ?? item.commandId}>
+                            <span className="font-medium text-foreground">{displayTitle}</span>
+                            {displaySubtitle ? (
                               <span className="ml-2 text-[12px] text-muted-foreground">
-                                {item.subtitle}
+                                {displaySubtitle}
                               </span>
                             ) : null}
                           </span>
@@ -304,7 +336,7 @@ export function HotkeyPage({
                                 });
                               }
                             }}
-                            aria-label={t("settings.hotkey.aliasAria", { name: item.title })}
+                            aria-label={t("settings.hotkey.aliasAria", { name: displayTitle })}
                             placeholder={t("settings.hotkey.aliasPlaceholder")}
                             className="h-7 px-2 text-[12px]"
                             spellCheck={false}

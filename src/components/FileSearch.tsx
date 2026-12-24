@@ -1,4 +1,4 @@
-import { t } from "../i18n";
+import { t } from "../i18n/i18n";
 //! The file search page of the launcher.
 //!
 //! The page is presentational: it never touches the file system, never builds
@@ -551,6 +551,22 @@ function glyphOf(row: FileRow): string {
   return first ? first.toUpperCase() : "?";
 }
 
+function formatFileSize(size: number | null): string | null {
+  if (typeof size !== "number" || !Number.isFinite(size) || size < 0) return null;
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  if (size < 1024 * 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function formatModified(modified: number | null): string | null {
+  if (typeof modified !== "number" || !Number.isFinite(modified) || modified <= 0) return null;
+  const ms = modified < 1e12 ? modified * 1000 : modified;
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleString();
+}
+
 export function FileSearch({
   rows,
   query,
@@ -596,53 +612,117 @@ export function FileSearch({
           </div>
         </div>
       ) : (
-        <ul
-          className={`results${loading ? " stale" : ""}`}
-          data-request-id={requestId}
-          aria-label={t("files.listAria")}
-        >
-          {visible.map((row, index) => {
-            const subtitle = rowSubtitle(row, ambiguous.has(row.path));
-            return (
-              <li
-                key={row.path}
-                className={index === active ? "row selected" : "row"}
-                data-index={index}
-                data-kind={kindLabel(row)}
-                onMouseEnter={() => {
-                  const chosen = activation(visible, index);
-                  if (chosen) onSelect(chosen.index);
-                }}
-                onClick={() => {
-                  const chosen = activation(visible, index);
-                  if (chosen) onRun(chosen.row, chosen.index);
-                }}
-              >
-                <span className="row-icon" aria-hidden="true">
-                  {glyphOf(row)}
-                </span>
-                <div className="row-main">
-                  <span className="row-title">{nameOf(row)}</span>
-                  {subtitle ? <span className="row-subtitle">{subtitle}</span> : null}
+        <div className="grid min-h-[280px] flex-1 grid-cols-1 gap-3 px-1.5 py-1 sm:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+          <div className="min-w-0 overflow-y-auto pr-1">
+            <ul
+              className={loading ? "results stale" : "results"}
+              data-request-id={requestId}
+              aria-label={t("files.listAria")}
+            >
+            {visible.map((row, index) => {
+              const subtitle = rowSubtitle(row, ambiguous.has(row.path));
+              return (
+                <li
+                  key={row.path}
+                  className={index === active ? "row selected" : "row"}
+                  data-index={index}
+                  data-kind={kindLabel(row)}
+                  onMouseEnter={() => {
+                    const chosen = activation(visible, index);
+                    if (chosen) onSelect(chosen.index);
+                  }}
+                  onClick={() => {
+                    const chosen = activation(visible, index);
+                    if (chosen) onRun(chosen.row, chosen.index);
+                  }}
+                >
+                  <span className="row-icon" aria-hidden="true">
+                    {glyphOf(row)}
+                  </span>
+                  <div className="row-main">
+                    <span className="row-title">{nameOf(row)}</span>
+                    {subtitle ? <span className="row-subtitle">{subtitle}</span> : null}
+                  </div>
+                  {index === active ? (
+                    <kbd className="fd-kbd shrink-0" aria-hidden="true">
+                      ↵
+                    </kbd>
+                  ) : (
+                    <span className="row-kind">{kindLabel(row)}</span>
+                  )}
+                </li>
+              );
+            })}
+            </ul>
+          </div>
+
+          {current ? (
+            <aside
+              className="flex min-w-0 flex-col justify-between gap-3 overflow-y-auto rounded-[11px] border border-border bg-elevated p-4"
+              aria-label={t("files.preview.aria")}
+            >
+              <div className="space-y-3">
+                <div className="flex items-start gap-3 border-b border-border pb-3">
+                  <span className="row-icon h-10 w-10 rounded-[10px] text-[15px]" aria-hidden="true">
+                    {glyphOf(current)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-foreground">
+                      {`${nameOf(current)} · ${kindLabel(current)}`}
+                    </div>
+                  </div>
                 </div>
-                <span className="row-kind">{kindLabel(row)}</span>
-              </li>
-            );
-          })}
-        </ul>
+
+                <dl className="space-y-2 text-[12px]">
+                  <div>
+                    <dt className="text-[10.5px] font-semibold tracking-[0.06em] uppercase text-faint-foreground">
+                      {t("files.preview.path")}
+                    </dt>
+                    <dd className="mt-1 break-all rounded-[8px] border border-border bg-sunken px-2.5 py-2 font-mono text-[11.5px] text-muted-foreground">
+                      {previewPath(current.path, PREVIEW_WIDTH)}
+                    </dd>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div>
+                      <dt className="text-[10.5px] font-semibold tracking-[0.06em] uppercase text-faint-foreground">
+                        {t("files.preview.kind")}
+                      </dt>
+                      <dd className="mt-0.5 text-foreground">{kindLabel(current)}</dd>
+                    </div>
+                    {formatFileSize(current.size) ? (
+                      <div>
+                        <dt className="text-[10.5px] font-semibold tracking-[0.06em] uppercase text-faint-foreground">
+                          {t("files.preview.size")}
+                        </dt>
+                        <dd className="mt-0.5 tabular-nums text-foreground">
+                          {formatFileSize(current.size)}
+                        </dd>
+                      </div>
+                    ) : null}
+                  </div>
+                  {formatModified(current.modified) ? (
+                    <div>
+                      <dt className="text-[10.5px] font-semibold tracking-[0.06em] uppercase text-faint-foreground">
+                        {t("files.preview.modified")}
+                      </dt>
+                      <dd className="mt-0.5 tabular-nums text-muted-foreground">
+                        {formatModified(current.modified)}
+                      </dd>
+                    </div>
+                  ) : null}
+                </dl>
+              </div>
+
+              <div className="border-t border-border pt-2.5 text-[11px] text-faint-foreground">
+                {t("files.preview.openHint")}
+              </div>
+            </aside>
+          ) : null}
+        </div>
       )}
 
       {refused > 0 ? (
         <div className="empty-hint">{t("files.refusedCount", { count: refused })}</div>
-      ) : null}
-
-      {current ? (
-        <div className="detail">
-          <div className="detail-title">
-            {nameOf(current)} · {kindLabel(current)}
-          </div>
-          <div className="detail-body">{previewPath(current.path, PREVIEW_WIDTH)}</div>
-        </div>
       ) : null}
     </section>
   );
