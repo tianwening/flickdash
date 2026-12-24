@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
 import { shortcutFromKeyEvent } from "../../settings/commandHotkeys";
 import { useI18n } from "../../i18n/i18n";
-import { formatShortcut } from "../../settings/settings";
+import { formatShortcutParts } from "../../settings/settings";
 
 interface AliasTriggerProps {
   value: string | null;
@@ -58,55 +57,49 @@ export function AliasTrigger({
 
   if (editing) {
     return (
-      <input
-        ref={inputRef}
-        type="text"
-        className="h-7 w-[112px] rounded-[7px] border border-border-strong bg-sunken px-2 text-[12.5px] text-foreground focus:outline-none"
-        value={draft}
-        placeholder={t("settings.trigger.aliasPlaceholder")}
-        aria-label={ariaLabel ?? t("settings.trigger.alias")}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === "Enter") {
-            event.preventDefault();
-            event.stopPropagation();
-            commit();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            cancelledRef.current = true;
-            setDraft(value ?? "");
-            setEditing(false);
-          }
-        }}
-      />
+      <span className="sc-alias">
+        <input
+          ref={inputRef}
+          type="text"
+          value={draft}
+          maxLength={24}
+          placeholder={t("settings.trigger.aliasPlaceholder")}
+          aria-label={ariaLabel ?? t("settings.trigger.alias")}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Enter") {
+              event.preventDefault();
+              event.stopPropagation();
+              commit();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              cancelledRef.current = true;
+              setDraft(value ?? "");
+              setEditing(false);
+            }
+          }}
+        />
+      </span>
     );
   }
 
   if (value) {
     return (
-      <span className="group/trigger inline-flex items-center gap-1">
-        <button
-          type="button"
-          disabled={disabled}
-          className="rounded-[6px] px-1.5 py-0.5 font-mono text-[12.5px] text-foreground transition-colors hover:bg-sunken disabled:opacity-50"
-          aria-label={ariaLabel ?? t("settings.trigger.alias")}
-          onClick={() => setEditing(true)}
-        >
-          {value}
-        </button>
-        <button
-          type="button"
-          disabled={disabled}
-          className="inline-flex h-4 w-4 items-center justify-center rounded text-faint-foreground opacity-0 transition-opacity hover:bg-sunken hover:text-foreground group-hover/trigger:opacity-100 focus:opacity-100 disabled:opacity-0"
-          aria-label={t("settings.trigger.clear")}
-          onClick={() => void onClear()}
-        >
-          <X size={11} aria-hidden="true" />
-        </button>
-      </span>
+      <button
+        type="button"
+        disabled={disabled}
+        className="sc-alias"
+        aria-label={ariaLabel ?? t("settings.trigger.alias")}
+        onClick={(event) => {
+          event.stopPropagation();
+          setEditing(true);
+        }}
+      >
+        {value}
+      </button>
     );
   }
 
@@ -114,9 +107,12 @@ export function AliasTrigger({
     <button
       type="button"
       disabled={disabled}
-      className="rounded-[6px] px-1.5 py-0.5 text-[12.5px] text-faint-foreground transition-colors hover:bg-sunken hover:text-foreground disabled:opacity-50"
+      className="sc-alias empty"
       aria-label={ariaLabel ?? t("settings.trigger.alias")}
-      onClick={() => setEditing(true)}
+      onClick={(event) => {
+        event.stopPropagation();
+        setEditing(true);
+      }}
     >
       {t("settings.trigger.alias")}
     </button>
@@ -179,9 +175,12 @@ export function HotkeyTrigger({
       <button
         ref={buttonRef}
         type="button"
-        className="rounded-[6px] bg-sunken px-2 py-0.5 text-[12px] font-medium text-primary"
+        className="sc-hotkey rec"
         onBlur={() => setRecording(false)}
-        onClick={() => setRecording(false)}
+        onClick={(event) => {
+          event.stopPropagation();
+          setRecording(false);
+        }}
       >
         {t("settings.trigger.recording")}
       </button>
@@ -189,33 +188,24 @@ export function HotkeyTrigger({
   }
 
   if (value) {
+    const tokens = formatShortcutParts(value, platform);
     return (
-      <span className="group/trigger inline-flex items-center gap-1">
-        <button
-          ref={buttonRef}
-          type="button"
-          disabled={disabled}
-          title={conflict ?? undefined}
-          className={
-            conflict
-              ? "rounded-[6px] px-1.5 py-0.5 font-mono text-[12.5px] font-medium text-destructive transition-colors hover:bg-sunken disabled:opacity-50"
-              : "rounded-[6px] px-1.5 py-0.5 font-mono text-[12.5px] text-foreground transition-colors hover:bg-sunken disabled:opacity-50"
-          }
-          aria-label={ariaLabel ?? t("settings.trigger.addHotkey")}
-          onClick={() => setRecording(true)}
-        >
-          {formatShortcut(value, platform)}
-        </button>
-        <button
-          type="button"
-          disabled={disabled}
-          className="inline-flex h-4 w-4 items-center justify-center rounded text-faint-foreground opacity-0 transition-opacity hover:bg-sunken hover:text-foreground group-hover/trigger:opacity-100 focus:opacity-100 disabled:opacity-0"
-          aria-label={t("settings.trigger.clear")}
-          onClick={() => void onClear()}
-        >
-          <X size={11} aria-hidden="true" />
-        </button>
-      </span>
+      <button
+        ref={buttonRef}
+        type="button"
+        disabled={disabled}
+        title={conflict ?? undefined}
+        className={`sc-hotkey${conflict ? " conflict" : ""}`}
+        aria-label={ariaLabel ?? t("settings.trigger.addHotkey")}
+        onClick={(event) => {
+          event.stopPropagation();
+          setRecording(true);
+        }}
+      >
+        {tokens.map((token, idx) => (
+          <kbd key={`${token}-${idx}`}>{token}</kbd>
+        ))}
+      </button>
     );
   }
 
@@ -224,9 +214,12 @@ export function HotkeyTrigger({
       ref={buttonRef}
       type="button"
       disabled={disabled}
-      className="rounded-[6px] px-1.5 py-0.5 text-[12.5px] text-faint-foreground transition-colors hover:bg-sunken hover:text-foreground disabled:opacity-50"
+      className="sc-hotkey empty"
       aria-label={ariaLabel ?? t("settings.trigger.addHotkey")}
-      onClick={() => setRecording(true)}
+      onClick={(event) => {
+        event.stopPropagation();
+        setRecording(true);
+      }}
     >
       {t("settings.trigger.addHotkey")}
     </button>

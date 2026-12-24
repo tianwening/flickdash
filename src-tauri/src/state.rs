@@ -26,6 +26,8 @@ pub const SESSION_TIMEOUT: Duration = Duration::from_secs(180);
 pub const HOTKEY_SETTING: &str = "hotkey";
 pub const SENSITIVITY_SETTING: &str = "search.sensitivity";
 pub const HISTORY_SETTING: &str = "history.enabled";
+pub const APPS_ENABLED_SETTING: &str = "apps.enabled";
+pub const APPS_INCLUDE_SYSTEM_SETTINGS_SETTING: &str = "apps.include_system_settings";
 pub const MATERIAL_SETTING: &str = "appearance.material";
 pub const THEME_SETTING: &str = "appearance";
 
@@ -702,9 +704,15 @@ impl AppState {
 /// the list and it must not reach the operating system.
 pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
     let state = app.state::<AppState>();
+    let include_system_settings = state
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.get_setting(APPS_INCLUDE_SYSTEM_SETTINGS_SETTING).ok().flatten())
+        .is_some_and(|value| value == "true");
     let mut app_commands = Vec::new();
     let mut seen = HashSet::new();
-    for entry in flickdash_platform::scan_applications() {
+    for entry in flickdash_platform::scan_applications_with_options(include_system_settings) {
         let command =
             Command::app(entry.path, entry.bundle_id, entry.title).with_keywords(entry.keywords);
         if seen.insert(command.id.clone()) {

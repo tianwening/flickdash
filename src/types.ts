@@ -52,11 +52,14 @@ export interface ToastPayload {
 
 export interface Diagnostics {
   indexSize: number;
+  dataDir: string;
   pluginDir: string;
   runtimePath: string;
   runtimeExists: boolean;
   pluginRuntimeRunning: boolean;
   platform: string;
+  /** The CPU architecture the app runs on, for example `aarch64`. */
+  arch: string;
   version: string;
   hotkeyError: string | null;
   /** The shortcut that is registered with the system. */

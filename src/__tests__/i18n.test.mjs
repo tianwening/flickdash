@@ -69,9 +69,13 @@ test("a backend error code is mapped to the dictionary", () => {
   assert.equal(errorMessage("error.alias.spaces"), "The alias cannot contain spaces");
   assert.equal(errorMessage("error.alias.taken: Settings"), "The alias is already taken");
 
-  // Anything that is not a known code is shown as it is.
-  assert.equal(errorMessage("store is poisoned"), "store is poisoned");
-  assert.equal(errorMessage(42), "42");
+  // Anything that is not a known code falls back to the generic localized message.
+  assert.equal(errorMessage("store is poisoned"), "Something went wrong. Please try again.");
+  assert.equal(errorMessage(42), "Something went wrong. Please try again.");
+
+  setLocale("zh-CN");
+  assert.equal(errorMessage("store is poisoned"), "操作失败，请稍后重试");
+  assert.equal(errorMessage(42), "操作失败，请稍后重试");
 
   setLocale("zh-CN");
 });

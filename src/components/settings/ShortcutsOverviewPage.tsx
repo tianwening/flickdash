@@ -1,9 +1,25 @@
-import { AppWindow, ArrowUpRight, Blocks, ClipboardList, FileSearch, LayoutGrid, Scissors, Bookmark } from "lucide-react";
+import { useState } from "react";
+import {
+  AppWindow,
+  ArrowUpRight,
+  Blocks,
+  Bookmark,
+  ClipboardList,
+  FileSearch,
+  LayoutGrid,
+  Scissors,
+  Search,
+} from "lucide-react";
 import { useI18n, translateText } from "../../i18n/i18n";
-import { formatShortcut } from "../../settings/settings";
 import { CommandIcon } from "./CommandIcon";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
-import { SettingsGroup } from "./SettingsGroup";
+import {
+  SettingsCard,
+  SettingsFootnote,
+  SettingsGroupTitle,
+  SettingsIconTile,
+  type IconColorClass,
+} from "./Controls";
 
 export type ShortcutsFilter = "all" | "alias" | "hotkey" | "conflict";
 
@@ -11,6 +27,7 @@ export interface OverviewCommandEntry {
   id: string;
   title: string;
   group: "app" | "clipboard" | "quicklinks" | "snippets" | "files" | "window" | "bookmarks" | "extension" | "builtin";
+  groupTitle?: string;
   alias: string | null;
   shortcut: string | null;
   conflict: string | null;
@@ -23,57 +40,83 @@ interface ShortcutsOverviewPageProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   onJump: (entry: OverviewCommandEntry) => void;
+  onSaveAlias?: (id: string, alias: string) => void;
+  onClearAlias?: (id: string) => void;
+  onSaveHotkey?: (id: string, shortcut: string) => void;
+  onClearHotkey?: (id: string) => void;
+}
+
+function groupColor(group: OverviewCommandEntry["group"]): IconColorClass {
+  switch (group) {
+    case "app":
+      return "sc-c-blue";
+    case "clipboard":
+      return "sc-c-orange";
+    case "quicklinks":
+      return "sc-c-purple";
+    case "snippets":
+      return "sc-c-pink";
+    case "files":
+      return "sc-c-cyan";
+    case "window":
+      return "sc-c-indigo";
+    case "bookmarks":
+      return "sc-c-teal";
+    default:
+      return "sc-c-gray";
+  }
 }
 
 function groupIcon(group: OverviewCommandEntry["group"]) {
+  const color = groupColor(group);
   switch (group) {
     case "app":
       return (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-blue-500 to-blue-600 text-white">
-          <AppWindow size={15} aria-hidden="true" />
-        </span>
+        <SettingsIconTile color={color} size="md">
+          <AppWindow size={14} aria-hidden="true" />
+        </SettingsIconTile>
       );
     case "clipboard":
       return (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-amber-500 to-orange-600 text-white">
-          <ClipboardList size={15} aria-hidden="true" />
-        </span>
+        <SettingsIconTile color={color} size="md">
+          <ClipboardList size={14} aria-hidden="true" />
+        </SettingsIconTile>
       );
     case "quicklinks":
       return (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-violet-500 to-purple-600 text-white">
-          <ArrowUpRight size={15} aria-hidden="true" />
-        </span>
+        <SettingsIconTile color={color} size="md">
+          <ArrowUpRight size={14} aria-hidden="true" />
+        </SettingsIconTile>
       );
     case "snippets":
       return (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-rose-500 to-rose-600 text-white">
-          <Scissors size={15} aria-hidden="true" />
-        </span>
+        <SettingsIconTile color={color} size="md">
+          <Scissors size={14} aria-hidden="true" />
+        </SettingsIconTile>
       );
     case "files":
       return (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-sky-500 to-sky-600 text-white">
-          <FileSearch size={15} aria-hidden="true" />
-        </span>
+        <SettingsIconTile color={color} size="md">
+          <FileSearch size={14} aria-hidden="true" />
+        </SettingsIconTile>
       );
     case "window":
       return (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-indigo-500 to-indigo-600 text-white">
-          <LayoutGrid size={15} aria-hidden="true" />
-        </span>
+        <SettingsIconTile color={color} size="md">
+          <LayoutGrid size={14} aria-hidden="true" />
+        </SettingsIconTile>
       );
     case "bookmarks":
       return (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-teal-500 to-teal-600 text-white">
-          <Bookmark size={15} aria-hidden="true" />
-        </span>
+        <SettingsIconTile color={color} size="md">
+          <Bookmark size={14} aria-hidden="true" />
+        </SettingsIconTile>
       );
     default:
       return (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-purple-500 to-violet-700 text-white">
-          <Blocks size={15} aria-hidden="true" />
-        </span>
+        <SettingsIconTile color={color} size="md">
+          <Blocks size={14} aria-hidden="true" />
+        </SettingsIconTile>
       );
   }
 }
@@ -85,15 +128,13 @@ export function ShortcutsOverviewPage({
   selectedId,
   onSelect,
   onJump,
+  onSaveAlias,
+  onClearAlias,
+  onSaveHotkey,
+  onClearHotkey,
 }: ShortcutsOverviewPageProps) {
   const { t } = useI18n();
-
-  const filtered = items.filter((entry) => {
-    if (filter === "alias") return Boolean(entry.alias);
-    if (filter === "hotkey") return Boolean(entry.shortcut);
-    if (filter === "conflict") return Boolean(entry.conflict);
-    return true;
-  });
+  const [query, setQuery] = useState("");
 
   const groupLabel = (group: OverviewCommandEntry["group"]) => {
     switch (group) {
@@ -118,37 +159,90 @@ export function ShortcutsOverviewPage({
     }
   };
 
-  const rows: CommandRowData[] = filtered.map((entry) => ({
-    id: entry.id,
-    title: translateText(entry.title),
-    subtitle: entry.conflict ?? groupLabel(entry.group),
-    icon:
-      entry.group === "app" ? (
-        <CommandIcon id={entry.id} fallback={groupIcon(entry.group)} />
-      ) : (
-        groupIcon(entry.group)
-      ),
-    alias: entry.alias,
-    shortcut: entry.shortcut ? formatShortcut(entry.shortcut, platform) : null,
-    conflict: entry.conflict,
-  }));
+  const needle = query.trim().toLowerCase();
+  const filtered = items.filter((entry) => {
+    if (filter === "alias" && !entry.alias) return false;
+    if (filter === "hotkey" && !entry.shortcut) return false;
+    if (filter === "conflict" && !entry.conflict) return false;
+    if (!needle) return true;
+    const label = entry.groupTitle ?? groupLabel(entry.group);
+    const hay = `${translateText(entry.title)} ${label} ${entry.alias ?? ""} ${entry.shortcut ?? ""}`.toLowerCase();
+    return hay.includes(needle);
+  });
+
+  const grouped = new Map<string, OverviewCommandEntry[]>();
+  for (const entry of filtered) {
+    const key = entry.groupTitle ?? groupLabel(entry.group);
+    const bucket = grouped.get(key) ?? [];
+    bucket.push(entry);
+    grouped.set(key, bucket);
+  }
+
+  const editable = Boolean(onSaveAlias && onSaveHotkey);
 
   return (
-    <div className="space-y-5">
-      <SettingsGroup title={t("settings.commandsHeading")}>
-        <CommandListCard
-          items={rows}
-          platform={platform}
-          selectedId={selectedId}
-          emptyText={t("settings.page.shortcuts.empty")}
-          readOnly
-          onSelect={onSelect}
-          onJump={(id) => {
-            const match = filtered.find((entry) => entry.id === id);
-            if (match) onJump(match);
-          }}
+    <>
+      <label className="sc-list-search">
+        <Search size={14} aria-hidden="true" />
+        <input
+          type="text"
+          value={query}
+          placeholder={t("settings.page.shortcuts.searchPlaceholder")}
+          aria-label={t("settings.page.shortcuts.searchPlaceholder")}
+          onChange={(event) => setQuery(event.target.value)}
         />
-      </SettingsGroup>
-    </div>
+      </label>
+
+      <div className="sc-list-head">
+        <span className="sc-grow">{t("settings.table.command")}</span>
+        <span style={{ width: 92, textAlign: "right" }}>{t("settings.trigger.aliasColumn")}</span>
+        <span style={{ width: 124, textAlign: "right" }}>{t("settings.trigger.hotkeyColumn")}</span>
+      </div>
+
+      {grouped.size === 0 ? (
+        <div className="sc-empty-hint">{t("settings.page.shortcuts.empty")}</div>
+      ) : (
+        Array.from(grouped.entries()).map(([heading, entries]) => {
+          const rows: CommandRowData[] = entries.map((entry) => ({
+            id: entry.id,
+            title: translateText(entry.title),
+            icon:
+              entry.group === "app" ? (
+                <CommandIcon id={entry.id} size={24} fallback={groupIcon(entry.group)} />
+              ) : (
+                groupIcon(entry.group)
+              ),
+            alias: entry.alias,
+            shortcut: entry.shortcut,
+            conflict: entry.conflict,
+          }));
+          return (
+            <div key={heading}>
+              <SettingsGroupTitle>{heading}</SettingsGroupTitle>
+              <SettingsCard>
+                <CommandListCard
+                  items={rows}
+                  platform={platform}
+                  selectedId={selectedId}
+                  emptyText={t("settings.page.shortcuts.empty")}
+                  readOnly={!editable}
+                  onSelect={onSelect}
+                  onSaveAlias={onSaveAlias}
+                  onClearAlias={onClearAlias}
+                  onSaveHotkey={onSaveHotkey}
+                  onClearHotkey={onClearHotkey}
+                  onJump={(id) => {
+                    const match = entries.find((entry) => entry.id === id);
+                    if (match) onJump(match);
+                  }}
+                />
+              </SettingsCard>
+            </div>
+          );
+        })
+      )}
+
+      <SettingsFootnote>{t("settings.page.shortcuts.footnote")}</SettingsFootnote>
+    </>
   );
 }

@@ -24,6 +24,15 @@ import type { CommandHotkeyBinding } from "./settings/commandHotkeys";
 
 export const bookmarksSearch = (query: string, limit = 50) =>
   invoke<BookmarkMatchItem[]>("bookmarks_search", { query, limit });
+export interface BookmarkBrowserInfo {
+  browser: string;
+  profiles: string[];
+  count: number;
+}
+
+export const bookmarkBrowsers = (): Promise<BookmarkBrowserInfo[]> =>
+  invoke<BookmarkBrowserInfo[]>("bookmark_browsers");
+
 export const bookmarkOpen = (url: string) =>
   invoke<void>("bookmark_open", { url });
 export const commandHotkeysList = () =>
@@ -319,6 +328,18 @@ export const settingsGet = (key: string): Promise<string | null> =>
 
 export const settingsSet = (key: string, value: string): Promise<void> =>
   invoke<void>("settings_set", { key, value });
+
+export const settingsOpen = (
+  section?: string | null,
+  extensionId?: string | null,
+): Promise<void> =>
+  invoke<void>("settings_open", {
+    section: section ?? null,
+    extensionId: extensionId ?? null,
+  });
+
+export const settingsRevealDir = (target: "plugins" | "data"): Promise<void> =>
+  invoke<void>("settings_reveal_dir", { target });
 
 /**
  * Hands the tray menu titles to the backend.

@@ -1,8 +1,14 @@
-import { Scissors } from "lucide-react";
+import { Type } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
 import type { Snippet } from "../../types";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
-import { SettingsGroup, SettingsRow } from "./SettingsGroup";
+import {
+  SettingsCard,
+  SettingsGroupTitle,
+  SettingsHeroCard,
+  SettingsIconTile,
+  SettingsRowC,
+} from "./Controls";
 
 interface SnippetsSettingsPageProps {
   snippets: Snippet[];
@@ -37,11 +43,10 @@ export function SnippetsSettingsPage({
     {
       id: "builtin:snippets",
       title: t("builtin.snippets.title"),
-      subtitle: t("builtin.snippets.description"),
       icon: (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-rose-500 to-rose-600 text-white">
-          <Scissors size={15} aria-hidden="true" />
-        </span>
+        <SettingsIconTile color="sc-c-pink" size="md">
+          <Type size={14} aria-hidden="true" />
+        </SettingsIconTile>
       ),
       alias: aliasMap.get("builtin:snippets") ?? null,
       shortcut: hotkeyMap.get("builtin:snippets") ?? null,
@@ -50,8 +55,19 @@ export function SnippetsSettingsPage({
   ];
 
   return (
-    <div className="space-y-5">
-      <SettingsGroup title={t("settings.commandsHeading")}>
+    <>
+      <SettingsHeroCard
+        icon={
+          <SettingsIconTile color="sc-c-pink" size="lg">
+            <Type size={24} aria-hidden="true" />
+          </SettingsIconTile>
+        }
+        title={t("settings.nav.snippets")}
+        description={t("settings.page.snippets.subtitle")}
+      />
+
+      <SettingsGroupTitle>{t("settings.commandsHeading")}</SettingsGroupTitle>
+      <SettingsCard>
         <CommandListCard
           items={commandRows}
           platform={platform}
@@ -63,27 +79,33 @@ export function SnippetsSettingsPage({
           onSaveHotkey={onSaveHotkey}
           onClearHotkey={onClearHotkey}
         />
-      </SettingsGroup>
+      </SettingsCard>
 
-      <SettingsGroup title={t("settings.page.snippets.listHeading")}>
+      <SettingsGroupTitle>{t("settings.page.snippets.listHeading")}</SettingsGroupTitle>
+      <SettingsCard>
         {snippets.length === 0 ? (
-          <div className="px-3.5 py-6 text-center text-[12px] text-faint-foreground">
-            {t("snippets.empty")}
-          </div>
+          <div className="sc-empty-hint">{t("snippets.empty")}</div>
         ) : (
           snippets.map((snippet) => (
-            <SettingsRow
+            <SettingsRowC
               key={snippet.id}
-              title={snippet.name || snippet.keyword}
-              description={snippet.body}
+              indent
+              leading={
+                <span
+                  className="sc-ico md sc-c-pink"
+                  style={{ fontSize: 11, fontWeight: 700 }}
+                >
+                  {(snippet.name || snippet.keyword || "@").slice(0, 1).toUpperCase()}
+                </span>
+              }
+              label={snippet.name || snippet.keyword}
+              sub={snippet.keyword}
             >
-              <span className="rounded-[6px] bg-sunken px-2 py-0.5 font-mono text-[11.5px] text-muted-foreground">
-                {snippet.keyword}
-              </span>
-            </SettingsRow>
+              <span className="sc-muted">{snippet.body.slice(0, 32)}</span>
+            </SettingsRowC>
           ))
         )}
-      </SettingsGroup>
-    </div>
+      </SettingsCard>
+    </>
   );
 }

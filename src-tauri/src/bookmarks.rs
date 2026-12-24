@@ -3,6 +3,25 @@ use flickdash_core::bookmarks::{
     search_bookmarks as core_search, Bookmark, BookmarkMatch,
 };
 use flickdash_platform::bookmarks::{default_bookmark_sources, BookmarkFileKind, BookmarkSource};
+use serde::Serialize;
+use std::collections::BTreeMap;
+use tauri::{AppHandle, Manager};
+
+/// The preference that holds the browsers the user wants to read bookmarks
+/// from. An empty list means every discovered browser is enabled.
+pub const BOOKMARK_BROWSERS_SETTING: &str = "bookmarks.browsers";
+
+/// One browser that Flickdash can read bookmarks from.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookmarkBrowserInfo {
+    /// The stable browser id, for example `chrome`.
+    pub browser: String,
+    /// The profiles the bookmarks were found in.
+    pub profiles: Vec<String>,
+    /// How many bookmarks the browser contributes.
+    pub count: usize,
+}
 
 /// Loads bookmarks on demand from discovered browser sources without logging
 /// or persisting bookmark content.
@@ -74,10 +93,70 @@ pub fn validate_open_url(url: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn bookmarks_search(query: String, limit: Option<usize>) -> Result<Vec<BookmarkMatch>, String> {
-    let sources = default_bookmark_sources();
+pub fn bookmarks_search(
+    app: AppHandle,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<BookmarkMatch>, String> {
+    let sources = enabled_sources(&app);
     let items = load_from_sources_checked(&sources)?;
     Ok(search(&items, &query, limit.unwrap_or(50).min(200)))
+}
+
+/// The browsers the user enabled, or every discovered browser when nothing
+/// was chosen yet.
+fn enabled_browsers(app: &AppHandle) -> Option<Vec<String>> {
+    let raw = app
+        .try_state::<crate::state::AppState>()
+        .and_then(|state| {
+            state
+                .store
+                .lock()
+                .ok()
+                .and_then(|store| store.get_setting(BOOKMARK_BROWSERS_SETTING).ok().flatten())
+        })?;
+    let parsed: Vec<String> = serde_json::from_str(&raw).ok()?;
+    if parsed.is_empty() {
+        None
+    } else {
+        Some(parsed)
+    }
+}
+
+/// The discovered sources that the user did not switch off.
+fn enabled_sources(app: &AppHandle) -> Vec<BookmarkSource> {
+    let sources = default_bookmark_sources();
+    match enabled_browsers(app) {
+        Some(enabled) => sources
+            .into_iter()
+            .filter(|source| enabled.iter().any(|id| id == source.browser.as_str()))
+            .collect(),
+        None => sources,
+    }
+}
+
+/// The browsers that Fickdash can read bookmarks from, with the number of
+/// bookmarks each one contributes.
+#[tauri::command]
+pub fn bookmark_browsers(_app: AppHandle) -> Result<Vec<BookmarkBrowserInfo>, String> {
+    let sources = default_bookmark_sources();
+    let mut grouped: BTreeMap<String, (Vec<String>, usize)> = BTreeMap::new();
+    for source in &sources {
+        let items = load_from_sources_checked(std::slice::from_ref(source)).unwrap_or_default();
+        let entry = grouped
+            .entry(source.browser.as_str().to_string())
+            .or_insert_with(|| (Vec::new(), 0));
+        entry.0.push(source.profile.clone());
+        entry.1 += items.len();
+    }
+    Ok(grouped
+        .into_iter()
+        .map(|(browser, (profiles, count))| BookmarkBrowserInfo {
+            browser,
+            profiles,
+            count,
+        })
+        .collect())
 }
 
 #[tauri::command]

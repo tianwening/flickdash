@@ -234,6 +234,25 @@ fn is_app_bundle(path: &Path) -> bool {
         && path.is_dir()
 }
 
+fn is_preference_pane(path: &Path) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.eq_ignore_ascii_case("prefPane"))
+        .unwrap_or(false)
+        && path.is_dir()
+}
+
+fn preference_pane_scopes() -> Vec<PathBuf> {
+    let mut scopes = vec![
+        PathBuf::from("/System/Library/PreferencePanes"),
+        PathBuf::from("/Library/PreferencePanes"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        scopes.push(PathBuf::from(home).join("Library/PreferencePanes"));
+    }
+    scopes
+}
+
 fn info_dictionary(path: &Path) -> Option<plist::Dictionary> {
     let value = plist::Value::from_file(path.join("Contents/Info.plist")).ok()?;
     value.into_dictionary()
@@ -498,6 +517,10 @@ fn collect_directory(
 }
 
 pub fn scan_applications() -> Vec<AppEntry> {
+    scan_applications_with_options(false)
+}
+
+pub fn scan_applications_with_options(include_system_settings: bool) -> Vec<AppEntry> {
     let languages: Vec<_> = objc2_foundation::NSLocale::preferredLanguages()
         .iter()
         .map(|language| language.to_string())
@@ -514,6 +537,23 @@ pub fn scan_applications() -> Vec<AppEntry> {
             continue;
         }
         collect_directory(&scope, &languages, 0, &mut entries, &mut seen);
+    }
+    if include_system_settings {
+        for scope in preference_pane_scopes() {
+            let Ok(children) = std::fs::read_dir(&scope) else {
+                continue;
+            };
+            for child in children.flatten() {
+                let path = child.path();
+                if is_preference_pane(&path) && seen.insert(path.clone()) {
+                    if let Some(entry) =
+                        app_entry(&path, &languages, localized_display_name(&path))
+                    {
+                        entries.push(entry);
+                    }
+                }
+            }
+        }
     }
     entries
 }

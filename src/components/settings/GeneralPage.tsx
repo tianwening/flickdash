@@ -1,14 +1,22 @@
 import { useEffect, useState } from "react";
+import { RotateCcw } from "lucide-react";
 import { errorMessage, useI18n, type LocalePreference } from "../../i18n/i18n";
 import { autostartSet, autostartStatus } from "../../ipc";
 import { SUPPORTED_LOCALES } from "../../locales";
 import { type Theme, type Material } from "../../settings/settings";
 import type { MaterialStatus, Sensitivity } from "../../types";
-import { Button } from "../ui/button";
-import { Switch } from "../ui/switch";
-import { HistorySwitch } from "./Controls";
+import {
+  SegmentedControl,
+  SettingsCard,
+  SettingsFootnote,
+  SettingsGroupTitle,
+  SettingsIconButton,
+  SettingsRowC,
+  SettingsSelect,
+  SettingsSwitch,
+  ThumbOption,
+} from "./Controls";
 import { HotkeyTrigger } from "./InlineTriggers";
-import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 
 const SENSITIVITIES: Sensitivity[] = ["low", "medium", "high"];
 
@@ -21,6 +29,7 @@ interface Props {
   historyEnabled: boolean;
   localePreference: LocalePreference;
   appliedHotkey?: string;
+  hotkeyError?: string | null;
   onSaveHotkey?: (shortcut: string) => void;
   onRestoreDefaultHotkey?: () => void;
   changeTheme: (value: Theme) => void;
@@ -41,6 +50,7 @@ export function GeneralPage({
   historyEnabled,
   localePreference,
   appliedHotkey,
+  hotkeyError = null,
   onSaveHotkey,
   onRestoreDefaultHotkey,
   changeTheme,
@@ -88,22 +98,15 @@ export function GeneralPage({
         setAutostartBusy(false);
       });
   };
-  const themes: { id: Theme; label: string }[] = [
-    { id: "auto", label: t("settings.theme.auto") },
-    { id: "light", label: t("settings.theme.light") },
-    { id: "dark", label: t("settings.theme.dark") },
-  ];
-  const materials: { id: Material; label: string }[] = [
-    { id: "glass", label: t("settings.material.glass") },
-    { id: "solid", label: t("settings.material.solid") },
-  ];
-  const languages: { id: LocalePreference; label: string }[] = [
-    { id: "system", label: t("settings.language.system") },
+
+  const languages: { value: LocalePreference; label: string }[] = [
+    { value: "system", label: t("settings.language.system") },
     ...SUPPORTED_LOCALES.map((entry) => ({
-      id: entry.code as LocalePreference,
+      value: entry.code as LocalePreference,
       label: entry.displayName,
     })),
   ];
+
   const sensitivityText = (value: Sensitivity) => {
     switch (value) {
       case "low":
@@ -114,139 +117,154 @@ export function GeneralPage({
         return t("settings.sensitivity.medium");
     }
   };
+
+  const materialWarning =
+    (materialStatus && !materialStatus.supported) ||
+    materialStatus?.reason ||
+    (materialStatus && materialStatus.effective !== material);
+
   return (
-    <div className="space-y-5">
-      <SettingsGroup title={t("settings.appearance.heading")}>
-        <SettingsRow
-          title={t("settings.theme.label")}
-          description={t("settings.theme.desc")}
+    <>
+      <SettingsCard>
+        <SettingsRowC
+          label={t("settings.autostart.label")}
+          sub={
+            autostartError ? (
+              <span className="sc-conflict-text" role="alert">
+                {autostartError}
+              </span>
+            ) : undefined
+          }
         >
-          <div className="inline-flex items-center gap-0.5 rounded-control border border-border bg-sunken p-0.5">
-            {themes.map((entry) => (
-              <Button
-                key={entry.id}
-                type="button"
-                size="xs"
-                variant={theme === entry.id ? "default" : "ghost"}
-                onClick={() => void changeTheme(entry.id)}
-              >
-                {entry.label}
-              </Button>
-            ))}
-          </div>
-        </SettingsRow>
-
-        <SettingsRow
-          title={t("settings.material.label")}
-          description={t("settings.material.desc")}
-        >
-          <div className="inline-flex items-center gap-0.5 rounded-control border border-border bg-sunken p-0.5">
-            {materials.map((entry) => (
-              <Button
-                key={entry.id}
-                type="button"
-                size="xs"
-                variant={material === entry.id ? "default" : "ghost"}
-                onClick={() => onMaterialChange(entry.id)}
-              >
-                {entry.label}
-              </Button>
-            ))}
-          </div>
-        </SettingsRow>
-
-        <SettingsRow
-          title={t("settings.language.label")}
-          description={t("settings.language.desc")}
-        >
-          <div className="inline-flex items-center gap-0.5 rounded-control border border-border bg-sunken p-0.5">
-            {languages.map((entry) => (
-              <Button
-                key={entry.id}
-                type="button"
-                size="xs"
-                variant={localePreference === entry.id ? "default" : "ghost"}
-                onClick={() => changeLocale(entry.id)}
-              >
-                {entry.label}
-              </Button>
-            ))}
-          </div>
-        </SettingsRow>
-
-        {(materialStatus && !materialStatus.supported) ||
-        materialStatus?.reason ||
-        (materialStatus && materialStatus.effective !== material) ? (
-          <div className="space-y-1 px-3.5 py-2.5 text-[12px] text-muted-foreground">
-            {materialStatus && !materialStatus.supported ? (
-              <p>{t("settings.material.unsupported")}</p>
-            ) : null}
-            {materialStatus?.reason ? <p>{materialStatus.reason}</p> : null}
-            {materialStatus && materialStatus.effective !== material ? (
-              <p>{t("settings.material.fallback")}</p>
-            ) : null}
-          </div>
-        ) : null}
-      </SettingsGroup>
-
-      <SettingsGroup title={t("settings.search.heading")}>
-        {onSaveHotkey ? (
-          <SettingsRow
-            title={t("settings.hotkey.toggleLabel")}
-            description={t("settings.page.general.hotkeyDesc")}
-          >
-            <HotkeyTrigger
-              value={appliedHotkey || null}
-              platform={platform}
-              onSave={(shortcut) => onSaveHotkey(shortcut)}
-              onClear={() => onRestoreDefaultHotkey?.()}
-            />
-          </SettingsRow>
-        ) : null}
-
-        <SettingsRow
-          title={t("settings.sensitivity.label")}
-          description={t("settings.sensitivity.desc")}
-        >
-          <div className="inline-flex items-center gap-0.5 rounded-control border border-border bg-sunken p-0.5">
-            {SENSITIVITIES.map((value) => (
-              <Button
-                key={value}
-                type="button"
-                size="xs"
-                variant={sensitivity === value ? "default" : "ghost"}
-                onClick={() => void changeSensitivity(value)}
-              >
-                {sensitivityText(value)}
-              </Button>
-            ))}
-          </div>
-        </SettingsRow>
-
-        <SettingsRow
-          title={t("settings.history.label")}
-          description={t("settings.history.note")}
-        >
-          <HistorySwitch enabled={historyEnabled} onChange={changeHistoryEnabled} />
-        </SettingsRow>
-
-        <SettingsRow
-          title={t("settings.autostart.label")}
-          description={t("settings.autostart.note")}
-        >
-          <Switch
+          <SettingsSwitch
             checked={autostartEnabled}
             disabled={autostartBusy}
-            onCheckedChange={(checked) => toggleAutostart(checked)}
+            ariaLabel={t("settings.autostart.label")}
+            onCheckedChange={toggleAutostart}
           />
-        </SettingsRow>
+        </SettingsRowC>
 
-        {autostartError ? (
-          <p className="px-3.5 py-2.5 text-[12px] text-destructive" role="alert">
-            {autostartError}
-          </p>
+        {onSaveHotkey ? (
+          <SettingsRowC
+            label={t("settings.hotkey.toggleLabel")}
+            sub={hotkeyError ? <span className="sc-conflict-text">{hotkeyError}</span> : undefined}
+          >
+            <div className="sc-cmd-cols">
+              <HotkeyTrigger
+                value={appliedHotkey || null}
+                platform={platform}
+                conflict={hotkeyError}
+                onSave={(shortcut) => onSaveHotkey(shortcut)}
+                onClear={() => onRestoreDefaultHotkey?.()}
+              />
+              {onRestoreDefaultHotkey ? (
+                <SettingsIconButton
+                  title={t("settings.action.restoreDefaultHotkey")}
+                  ariaLabel={t("settings.action.restoreDefaultHotkey")}
+                  onClick={onRestoreDefaultHotkey}
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
+                </SettingsIconButton>
+              ) : null}
+            </div>
+          </SettingsRowC>
         ) : null}
-      </SettingsGroup>
-    </div>
+      </SettingsCard>
+
+      <SettingsGroupTitle>{t("settings.appearance.heading")}</SettingsGroupTitle>
+      <SettingsCard>
+        <SettingsRowC label={t("settings.theme.label")} tall>
+          <div className="sc-thumbs">
+            <ThumbOption
+              selected={theme === "auto"}
+              label={t("settings.theme.auto")}
+              picClass="auto"
+              onClick={() => changeTheme("auto")}
+            />
+            <ThumbOption
+              selected={theme === "light"}
+              label={t("settings.theme.light")}
+              picClass="light"
+              onClick={() => changeTheme("light")}
+            />
+            <ThumbOption
+              selected={theme === "dark"}
+              label={t("settings.theme.dark")}
+              picClass="dark"
+              onClick={() => changeTheme("dark")}
+            />
+          </div>
+        </SettingsRowC>
+
+        <SettingsRowC
+          label={t("settings.material.label")}
+          sub={t("settings.material.desc")}
+          tall
+        >
+          <div className="sc-thumbs">
+            <ThumbOption
+              selected={material === "glass"}
+              label={t("settings.material.glass")}
+              picClass="glass"
+              onClick={() => onMaterialChange("glass")}
+            />
+            <ThumbOption
+              selected={material === "solid"}
+              label={t("settings.material.solid")}
+              picClass="solid"
+              onClick={() => onMaterialChange("solid")}
+            />
+          </div>
+        </SettingsRowC>
+
+        <SettingsRowC label={t("settings.language.label")}>
+          <SettingsSelect
+            value={localePreference}
+            options={languages}
+            ariaLabel={t("settings.language.label")}
+            onChange={(value) => changeLocale(value as LocalePreference)}
+          />
+        </SettingsRowC>
+      </SettingsCard>
+
+      {materialWarning ? (
+        <SettingsFootnote>
+          {materialStatus && !materialStatus.supported
+            ? t("settings.material.unsupported")
+            : materialStatus?.reason
+              ? materialStatus.reason
+              : t("settings.material.fallback")}
+        </SettingsFootnote>
+      ) : null}
+
+      <SettingsGroupTitle>{t("settings.search.heading")}</SettingsGroupTitle>
+      <SettingsCard>
+        <SettingsRowC
+          label={t("settings.sensitivity.label")}
+          sub={t("settings.sensitivity.desc")}
+        >
+          <SegmentedControl
+            value={sensitivity}
+            ariaLabel={t("settings.sensitivity.label")}
+            options={SENSITIVITIES.map((value) => ({
+              value,
+              label: sensitivityText(value),
+            }))}
+            onChange={(value) => changeSensitivity(value)}
+          />
+        </SettingsRowC>
+
+        <SettingsRowC
+          label={t("settings.history.label")}
+          sub={t("settings.history.note")}
+        >
+          <SettingsSwitch
+            checked={historyEnabled}
+            ariaLabel={t("settings.history.label")}
+            onCheckedChange={changeHistoryEnabled}
+          />
+        </SettingsRowC>
+      </SettingsCard>
+    </>
   );
 }

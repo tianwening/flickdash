@@ -443,8 +443,7 @@ mod native {
                     });
                 }
                 CMD_SETTINGS => {
-                    crate::show_window(app);
-                    let _ = tauri::Emitter::emit(app, "launcher://settings", ());
+                    let _ = crate::settings_window::open(app, None, None);
                 }
                 CMD_QUIT => {
                     use std::sync::atomic::Ordering;

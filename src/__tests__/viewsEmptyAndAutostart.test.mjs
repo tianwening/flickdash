@@ -16,9 +16,6 @@ const { GeneralPage } = loadTsx("./components/settings/GeneralPage.tsx", {
     autostartStatus: async () => ({ enabled: false }),
     autostartSet: async (enabled) => ({ enabled }),
   },
-  "../LocalTools": {
-    LocalTools: () => null,
-  },
   "../../locales": {
     SUPPORTED_LOCALES: [
       { code: "zh-CN", displayName: "zh-CN" },
@@ -64,11 +61,9 @@ function renderGeneralPage(overrides = {}) {
 
 test("GeneralPage renders autostart switch in disabled, enabled, and error states", () => {
   const labelText = t("settings.autostart.label");
-  const noteText = t("settings.autostart.note");
 
   const offHtml = renderGeneralPage({ initialAutostartEnabled: false });
   assert.ok(offHtml.includes(labelText));
-  assert.ok(offHtml.includes(noteText));
   assert.match(offHtml, /role="switch"[^>]*aria-checked="false"/);
   assert.doesNotMatch(offHtml, /role="alert"/);
 

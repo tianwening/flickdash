@@ -31,6 +31,7 @@ import {
   search,
   setKeepAlive,
   settingsGet,
+  settingsOpen,
   shownGeneration,
   snippetExpand,
   snippetList,
@@ -1365,7 +1366,9 @@ export function useLauncher(): LauncherController {
   const openSettings = useCallback(
     (section: SettingsSection = "general") => {
       setSettingsSection(section);
-      applyMode("settings");
+      void settingsOpen(section).catch(() => {
+        applyMode("settings");
+      });
     },
     [applyMode],
   );
@@ -1412,7 +1415,23 @@ export function useLauncher(): LauncherController {
       // preferences of the extension that asked.
       onEvent<{ extensionId: string }>("launcher://plugin-preferences", (payload) => {
         requestPluginPreferences(payload.extensionId);
-        openSettings("extensions");
+        void settingsOpen("extension", payload.extensionId).catch(() => {
+          openSettings("extensions");
+        });
+      }),
+      onEvent<{ key: string; value: string }>("settings://changed", (payload) => {
+        if (
+          payload.key === THEME_SETTING &&
+          (payload.value === "auto" || payload.value === "light" || payload.value === "dark")
+        ) {
+          setTheme(payload.value);
+        } else if (payload.key === HISTORY_SETTING) {
+          setHistoryEnabled(payload.value !== "false");
+        }
+      }),
+      onEvent<MaterialStatus>("settings://material-changed", (status) => {
+        setMaterialStatus(status);
+        setMaterial(status.effective);
       }),
     ];
     return () => {
@@ -1641,7 +1660,13 @@ export function useLauncher(): LauncherController {
     (event: PanelKeyEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ",") {
         event.preventDefault();
-        applyMode(mode === "settings" ? "root" : "settings");
+        if (mode === "settings") {
+          applyMode("root");
+        } else {
+          // The settings live in their own window. The in-panel view stays
+          // as the fallback for when that window cannot be opened.
+          openSettings();
+        }
         return;
       }
       if (mode === "settings") {
@@ -1701,6 +1726,7 @@ export function useLauncher(): LauncherController {
       escape,
       mode,
       move,
+      openSettings,
       pinSelectedClip,
       removeSelectedClip,
       runPrimary,

@@ -1,9 +1,22 @@
-import { AppWindow } from "lucide-react";
-import { useI18n } from "../../i18n/i18n";
-import { Button } from "../ui/button";
+import { useEffect, useState } from "react";
+import { AppWindow, Search } from "lucide-react";
+import { errorMessage, useI18n } from "../../i18n/i18n";
+import { settingsGet, settingsSet } from "../../ipc";
 import { CommandIcon } from "./CommandIcon";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
-import { SettingsGroup, SettingsRow } from "./SettingsGroup";
+import {
+  SettingsButton,
+  SettingsCard,
+  SettingsFootnote,
+  SettingsGroupTitle,
+  SettingsHeroCard,
+  SettingsIconTile,
+  SettingsRowC,
+  SettingsSwitch,
+} from "./Controls";
+
+const APPS_ENABLED_SETTING = "apps.enabled";
+const APPS_INCLUDE_SYSTEM_SETTINGS_SETTING = "apps.include_system_settings";
 
 export type AppsFilter = "all" | "recent" | "no-alias";
 
@@ -47,24 +60,72 @@ export function AppsSettingsPage({
   onClearHotkey,
 }: AppsSettingsPageProps) {
   const { t } = useI18n();
+  const [query, setQuery] = useState("");
+  const [appsEnabled, setAppsEnabled] = useState(true);
+  const [includeSystemSettings, setIncludeSystemSettings] = useState(false);
+  const [toggleError, setToggleError] = useState("");
+  const needle = query.trim().toLowerCase();
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      settingsGet(APPS_ENABLED_SETTING).catch(() => null),
+      settingsGet(APPS_INCLUDE_SYSTEM_SETTINGS_SETTING).catch(() => null),
+    ]).then(([enabledRaw, includeRaw]) => {
+      if (cancelled) return;
+      if (enabledRaw === "false") setAppsEnabled(false);
+      else if (enabledRaw === "true") setAppsEnabled(true);
+      if (includeRaw === "true") setIncludeSystemSettings(true);
+      else if (includeRaw === "false") setIncludeSystemSettings(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleAppsEnabledChange = (next: boolean) => {
+    const prev = appsEnabled;
+    setToggleError("");
+    setAppsEnabled(next);
+    void settingsSet(APPS_ENABLED_SETTING, next ? "true" : "false").catch((failure) => {
+      setAppsEnabled(prev);
+      setToggleError(errorMessage(failure));
+    });
+  };
+
+  const handleIncludeSystemSettingsChange = (next: boolean) => {
+    const prev = includeSystemSettings;
+    setToggleError("");
+    setIncludeSystemSettings(next);
+    void settingsSet(APPS_INCLUDE_SYSTEM_SETTINGS_SETTING, next ? "true" : "false").catch(
+      (failure) => {
+        setIncludeSystemSettings(prev);
+        setToggleError(errorMessage(failure));
+      },
+    );
+  };
 
   const filtered = apps.filter((entry) => {
     if (filter === "no-alias") return !entry.alias;
     if (filter === "recent") return entry.recent !== false;
+    if (needle) {
+      const hay = `${entry.title} ${entry.subtitle ?? ""} ${entry.alias ?? ""}`.toLowerCase();
+      if (!hay.includes(needle)) return false;
+    }
     return true;
   });
 
   const rows: CommandRowData[] = filtered.map((entry) => ({
     id: entry.id,
     title: entry.title,
-    subtitle: entry.subtitle,
     icon: (
       <CommandIcon
         id={entry.id}
+        size={24}
         fallback={
-          <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-blue-500 to-blue-600 text-white">
-            <AppWindow size={15} aria-hidden="true" />
-          </span>
+          <SettingsIconTile color="sc-c-blue" size="md">
+            <AppWindow size={14} aria-hidden="true" />
+          </SettingsIconTile>
         }
       />
     ),
@@ -74,27 +135,66 @@ export function AppsSettingsPage({
   }));
 
   return (
-    <div className="space-y-5">
-      <SettingsGroup title={t("settings.nav.apps")}>
-        <SettingsRow
-          title={t("settings.page.apps.indexedTitle")}
-          description={t("settings.page.apps.indexedCount", { count: indexedCount })}
-        >
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            disabled={rescanning}
-            onClick={onRescan}
-          >
-            {rescanning
-              ? t("settings.page.apps.rescanning")
-              : t("settings.page.apps.rescan")}
-          </Button>
-        </SettingsRow>
-      </SettingsGroup>
+    <>
+      <SettingsHeroCard
+        icon={
+          <SettingsIconTile color="sc-c-blue" size="lg">
+            <AppWindow size={24} aria-hidden="true" />
+          </SettingsIconTile>
+        }
+        title={t("settings.nav.apps")}
+        description={t("settings.page.apps.subtitle")}
+        trailing={
+          <SettingsSwitch
+            checked={appsEnabled}
+            ariaLabel={t("settings.nav.apps")}
+            onCheckedChange={handleAppsEnabledChange}
+          />
+        }
+      />
 
-      <SettingsGroup title={t("settings.commandsHeading")}>
+      {toggleError ? (
+        <SettingsFootnote>
+          <span className="sc-conflict-text" role="alert">{toggleError}</span>
+        </SettingsFootnote>
+      ) : null}
+
+      <SettingsGroupTitle>{t("settings.advanced.indexGroup")}</SettingsGroupTitle>
+      <SettingsCard>
+        <SettingsRowC label={t("settings.page.apps.indexedTitle")}>
+          <div className="sc-cmd-cols">
+            <span className="sc-muted">
+              {t("settings.page.apps.indexedCount", { count: indexedCount })}
+            </span>
+            <SettingsButton disabled={rescanning} onClick={onRescan}>
+              {rescanning
+                ? t("settings.page.apps.rescanning")
+                : t("settings.page.apps.rescan")}
+            </SettingsButton>
+          </div>
+        </SettingsRowC>
+        <SettingsRowC label={t("settings.page.apps.includeSystemSettings")}>
+          <SettingsSwitch
+            checked={includeSystemSettings}
+            ariaLabel={t("settings.page.apps.includeSystemSettings")}
+            onCheckedChange={handleIncludeSystemSettingsChange}
+          />
+        </SettingsRowC>
+      </SettingsCard>
+
+      <SettingsGroupTitle>{t("settings.page.apps.listHeading")}</SettingsGroupTitle>
+      <label className="sc-list-search">
+        <Search size={14} aria-hidden="true" />
+        <input
+          type="text"
+          value={query}
+          placeholder={t("settings.page.apps.filterPlaceholder")}
+          aria-label={t("settings.page.apps.filterPlaceholder")}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </label>
+
+      <SettingsCard>
         <CommandListCard
           items={rows}
           platform={platform}
@@ -106,7 +206,7 @@ export function AppsSettingsPage({
           onSaveHotkey={onSaveHotkey}
           onClearHotkey={onClearHotkey}
         />
-      </SettingsGroup>
-    </div>
+      </SettingsCard>
+    </>
   );
 }

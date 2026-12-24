@@ -114,6 +114,13 @@ fn record_history(state: &AppState, kind: &str, command_id: &str, query: &str) {
 
 #[tauri::command]
 pub fn search(state: State<'_, AppState>, query: String) -> Result<Vec<SearchResult>, String> {
+    let apps_enabled = state
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.get_setting(crate::state::APPS_ENABLED_SETTING).ok().flatten())
+        .map(|value| value != "false")
+        .unwrap_or(true);
     let usage = state
         .usage
         .read()
@@ -130,6 +137,7 @@ pub fn search(state: State<'_, AppState>, query: String) -> Result<Vec<SearchRes
     let results = index.search(&query, sensitivity, &usage, now_seconds(), 50);
     let mut items = results
         .into_iter()
+        .filter(|item| apps_enabled || item.command.kind != CommandKind::App)
         .map(|item| SearchResult {
             id: item.command.id,
             kind: kind_name(item.command.kind).to_string(),
@@ -312,12 +320,12 @@ pub fn activate(
                     &command.id,
                     query.as_deref().unwrap_or(""),
                 );
-                let _ = app.emit("launcher://settings", ());
+                let _ = crate::settings_window::open(&app, None, None);
                 Ok(Activation {
                     kind: "builtin".into(),
                     session_id: None,
                     mode: None,
-                    hidden: false,
+                    hidden: true,
                 })
             }
             "clear-history" => {
@@ -397,12 +405,12 @@ pub fn activate(
                     &command.id,
                     query.as_deref().unwrap_or(""),
                 );
-                let _ = app.emit("launcher://settings-section", "import");
+                let _ = crate::settings_window::open(&app, Some("import".to_string()), None);
                 Ok(Activation {
                     kind: "builtin".into(),
                     session_id: None,
                     mode: None,
-                    hidden: false,
+                    hidden: true,
                 })
             }
             action if action.starts_with("window.") => {
@@ -577,11 +585,14 @@ pub fn plugin_stop(state: State<'_, AppState>, session_id: String) -> Result<(),
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostics {
     pub index_size: usize,
+    pub data_dir: String,
     pub plugin_dir: String,
     pub runtime_path: String,
     pub runtime_exists: bool,
     pub plugin_runtime_running: bool,
     pub platform: String,
+    /// The CPU architecture the app runs on, for example `aarch64`.
+    pub arch: String,
     pub version: String,
     pub hotkey_error: Option<String>,
     /// The shortcut that is registered with the system. It is empty when no
@@ -606,11 +617,13 @@ pub fn diagnostics(app: AppHandle, state: State<'_, AppState>) -> Result<Diagnos
         .len();
     Ok(Diagnostics {
         index_size,
+        data_dir: state.data_dir.to_string_lossy().to_string(),
         plugin_dir: state.plugin_dir.to_string_lossy().to_string(),
         runtime_path: state.runtime_path.to_string_lossy().to_string(),
         runtime_exists: state.runtime_path.exists(),
         plugin_runtime_running: state.plugin_host.is_running(),
         platform: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         hotkey_error: state
             .hotkey_error
@@ -1287,8 +1300,41 @@ pub fn settings_set(
     if key == crate::tray::LOCALE_SETTING {
         crate::tray::rebuild(&app);
     }
-    let _ = app;
+    if key == crate::state::APPS_INCLUDE_SYSTEM_SETTINGS_SETTING {
+        let _ = crate::state::rebuild_index(&app);
+    }
+    let _ = app.emit(
+        "settings://changed",
+        serde_json::json!({ "key": key, "value": value }),
+    );
     Ok(())
+}
+
+#[tauri::command]
+pub fn settings_open(
+    app: AppHandle,
+    section: Option<String>,
+    extension_id: Option<String>,
+) -> Result<(), String> {
+    crate::settings_window::open(&app, section, extension_id)
+}
+
+#[tauri::command]
+pub fn settings_reveal_dir(state: State<'_, AppState>, target: String) -> Result<(), String> {
+    let path = match target.as_str() {
+        "plugins" => &state.plugin_dir,
+        "data" => &state.data_dir,
+        _ => return Err("error.settings.invalid_dir".to_string()),
+    };
+    if !path.exists() {
+        let _ = std::fs::create_dir_all(path);
+    }
+    tauri_plugin_opener::reveal_item_in_dir(path)
+        .map_err(|err| format!("error.target.open_failed: {err}"))
+}
+
+pub(crate) fn stored_material_value(app: &AppHandle) -> crate::material::Material {
+    crate::material::Material::from_name(&stored_material(app))
 }
 
 #[tauri::command]
@@ -1354,6 +1400,7 @@ pub fn panel_material_set(
     if let Ok(mut guard) = state.material_status.lock() {
         *guard = Some(status.clone());
     }
+    let _ = app.emit("settings://material-changed", status.clone());
     Ok(status)
 }
 

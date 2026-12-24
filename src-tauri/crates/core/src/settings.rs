@@ -16,8 +16,19 @@ pub fn validate(key: &str, value: &str) -> Result<(), &'static str> {
             "true" | "false" => Ok(()),
             _ => Err("error.setting.invalid_tray_flag"),
         },
+        "apps.enabled" | "apps.include_system_settings" => match value {
+            "true" | "false" => Ok(()),
+            _ => Err("error.setting.invalid_apps_flag"),
+        },
         "hotkey" => Err("error.setting.hotkey_read_only"),
         "appearance.material" => Err("error.setting.material_read_only"),
+        "bookmarks.browsers" => {
+            if is_string_list(value) {
+                Ok(())
+            } else {
+                Err("error.setting.invalid_bookmark_browsers")
+            }
+        }
         "appearance.locale" => {
             if value == "system" || is_locale_tag(value) {
                 Ok(())
@@ -27,6 +38,16 @@ pub fn validate(key: &str, value: &str) -> Result<(), &'static str> {
         }
         _ => Err("error.setting.unknown_key"),
     }
+}
+
+/// A JSON array of short strings, for example `["chrome","firefox"]`.
+fn is_string_list(value: &str) -> bool {
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(value) else {
+        return false;
+    };
+    items
+        .iter()
+        .all(|item| item.as_str().is_some_and(|text| !text.is_empty() && text.len() <= 32))
 }
 
 /// A BCP 47 language tag such as `zh-CN`, `en-US` or `ja-JP`.
@@ -72,6 +93,8 @@ mod tests {
             ("appearance", &["auto", "light", "dark"]),
             ("history.enabled", &["true", "false"]),
             ("tray.enabled", &["true", "false"]),
+            ("apps.enabled", &["true", "false"]),
+            ("apps.include_system_settings", &["true", "false"]),
         ];
         for &(key, allowed) in domains {
             for &(_, values) in domains {

@@ -1,8 +1,104 @@
 # 开发进度
 
-最后更新于 2026-12-24 第二十七批（剪贴板图片元信息对齐 Raycast）之后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
+最后更新于 2026-12-25 第三十一批（设置页 C 遗留问题修复）之后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
 
 ## 迭代记录
+
+### 2026-12-25 第三十一批 · 设置页 C 遗留问题修复（P0/P1/P2）
+
+**目标**：修复设计稿 C 设置页走查遗留的 P0/P1/P2 问题，保持不改动设计稿 D、不擅自决定需用户确认的设计项、不删除未确认的文件。
+
+- **已修复**
+  - **P0-1 危险操作二次确认**：在 `src/components/SettingsView.tsx` 接入 `ConfirmDialog`，覆盖清除搜索历史、重置所有设置、卸载扩展三个操作；取消无任何副作用，文案全部走双语词典，危险按钮使用红色样式（确认弹窗先沿用现有 `ConfirmDialog` 视觉）。
+  - **P0-2 原始异常兜底与事件清理**：`src/SettingsWindowApp.tsx` 的 `onEvent` 订阅改为安全 `try/catch` + `Promise.resolve().catch(...)` 并在卸载时清理；`src/i18n/i18n.ts` 的 `errorMessage()` 对未知异常只输出到 `console.error`，UI 统一返回词典键 `error.unknown`；同步更新 `src/__tests__/i18n.test.mjs`。
+  - **P1-1 扩展详情页权限分组**：在 `src/components/settings/ExtensionDetailPage.tsx` 新增 `settings.page.extension.permissionsGroup` 分组，展示 `settings.page.extension.isolationTitle` 与 `settings.page.extension.permissionsEmpty` 空态，不再隐藏整组或留下未使用词典键。
+  - **P1-2 扩展确定性图标色**：`src/components/settings/CommandIcon.tsx` 新增 `pluginIconColor(pluginId)` 哈希配色；`ExtensionDetailPage.tsx` 与 `SettingsView.tsx` 侧边栏优先使用 `CommandIcon`，回退为按扩展 ID 稳定派生的彩色瓦片。
+  - **P1-3 扩展更新徽标与更新卡片**：`SettingsView.tsx` 后台复用 `storeGetConfig` / `storeSearchExtensions` / `storeInstallRemote` 检查更新（离线失败仅记 `console.warn`），侧边栏有新版本时显示「可更新」徽标，`ExtensionDetailPage.tsx` 顶部渲染「有可用更新」卡片与更新按钮。
+  - **P2-1 书签页占位卡清理**：移除 `src/components/settings/BookmarksSettingsPage.tsx` 中与「读取的浏览器」重复的 `sourceGroup` 卡片，隐私说明合并为页脚一行 `SettingsFootnote`。
+  - **P2-2 死代码与失效脚本清理**：经用户确认，逐个删除 `src/components/settings/CommandsPage.tsx`、`ExtensionsPage.tsx`、`HotkeyPage.tsx`、`LinksPage.tsx`、`PrivacyPage.tsx`、`SettingsTable.tsx`、`SettingsPageHeader.tsx`、`src/components/PluginManager.tsx`、`src/components/LocalTools.tsx` 与失效脚本 `scripts/privacy-and-files-e2e.mjs`，并移除 `src/__tests__/viewsEmptyAndAutostart.test.mjs` 中已无用的 `LocalTools` mock。
+  - **P2-3 文档顺序**：将 `docs/STATUS.md` 中的第三十批移到第二十九批之前，使首条记录与开头说明一致，不改写历史内容。
+  - **P1-4 应用页两个开关**：新增偏好键 `apps.enabled`（默认 `true`）与 `apps.include_system_settings`（默认 `false`）及校验错误码 `error.setting.invalid_apps_flag`（`src-tauri/crates/core/src/settings.rs`）；`src-tauri/crates/platform/src/{lib.rs,macos.rs,windows.rs,unsupported.rs}` 新增 `scan_applications_with_options(include_system_settings)`（macOS 扫描 `/System/Library/PreferencePanes`、`/Library/PreferencePanes`、`~/Library/PreferencePanes` 的 `.prefPane`；Windows/其他平台暂等同 `scan_applications()`）；`src-tauri/src/commands.rs` 在 `search()` 中按 `apps.enabled` 过滤应用条目，在 `settings_set()` 切换 `apps.include_system_settings` 时重建索引；`src/components/settings/AppsSettingsPage.tsx` 接入 hero 启用开关与「包含系统设置面板」开关并同步双语词典。
+- **已确认决策（对齐 Raycast）**
+  - 「重置所有设置」改名为「重置界面与搜索设置」，保持当前 5 项范围（主题、材质、灵敏度、搜索历史开关、全局热键），与实际行为一致。
+  - 快捷键总览页保留表头（命令 / 别名 / 快捷键），对齐设计稿 C 与 Raycast。
+  - 「读取的浏览器」仅保留在书签页，不在进阶页重复放置。
+  - **P1-4 应用页两个开关**已完成实现与自动化验证，macOS 真机开关持久化与 `.prefPane` 检索、Windows 侧系统设置面板支持仍为待验。
+- **已通过（自动化）**
+  - `npm run typecheck`：通过。
+  - `npm run check:i18n`：通过（`2 locales, 1054 keys aligned, 217 backend keys, 16 runtime keys resolved`）。
+  - `npm run check:ipc`：通过（`85 invoked, 85 registered, 26 imported types`）。
+  - `npm run check:contrast`：通过（`550 graded pairs`、`270 Tailwind pairs`，`0 below AA`）。
+  - `npm run build`：通过（`vite build` 284ms）。
+  - `npm test`：通过（`318/318`）。
+  - `cargo test --manifest-path src-tauri/Cargo.toml --workspace --offline`：通过（`flickdash` 93、`flickdash-core` 425+7+5、`flickdash-geom` 10、`flickdash-platform` 151；沙箱外复跑以允许回环端口绑定）。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`：通过（0 warnings）。
+- **待验（真机）**
+  - macOS Ghostty Dev 模式：三个危险操作确认弹窗（确认/取消行为）、断网/无 IPC 时页面文案与控制台、扩展详情页权限分组/图标/更新徽标与更新卡片（需先安装有更新的扩展）、书签页脚说明、应用页两个开关的持久化与重启保持、`.prefPane` 搜索与打开。
+  - Windows：窗口装饰、透明标题栏、`Ctrl`/`Alt` 键帽等全部表现待验。
+
+### 2026-12-25 第三十批 · 设置页 C 实机走查与独立窗口接线修复
+
+**目标**：在 Ghostty 的 Dev 模式下逐页实机走查设置页 C，对照 `docs/design/mockups/flickdash-settings-c.html` 修正差异，并修复「设置没有真的开独立窗口」的问题。
+
+- **修复 · 设置窗口没有真正独立打开**
+  - 根因：启动器面板的 `⌘,` 快捷键直接调用 `applyMode("settings")` 走面板内嵌视图，从不触发 `settings_open`，因此独立窗口永远不会被创建。
+  - 修复：`src/hooks/useLauncher.ts` 的 `⌘,` 处理改为调用 `openSettings()`（走 `settings_open` → Rust 建独立窗口），面板内嵌视图保留为窗口创建失败时的兜底；`openSettings` 加入 `onKeyDown` 的依赖数组。
+- **对齐设计稿文案（zh-CN / en-US 同步）**
+  - `开机自启` → `登录时启动`；`呼出面板` → `呼出 Flickdash`；`材质` → `窗口材质`；匹配灵敏度与记录搜索历史的二级说明改用设计稿原句。
+- **关于页平台信息**
+  - Rust `Diagnostics` 增加 `arch` 字段；关于页「平台」由裸值 `macos` 改为 `macOS · Apple Silicon` 这类可读文本（新增 `settings.about.os.*` / `settings.about.arch.*` 词典条目）。
+- **书签页 · 浏览器开关（补齐设计稿缺口）**
+  - Rust 新增命令 `bookmark_browsers`：按浏览器聚合真实发现的书签源（浏览器、配置文件、书签数量），`bookmarks_search` 改为按用户启用的浏览器过滤。
+  - 新增偏好 `bookmarks.browsers`（JSON 数组），`flickdash_core::settings::validate` 增加该键的校验规则与错误码 `error.setting.invalid_bookmark_browsers`。
+  - 前端 `BookmarksSettingsPage` 增加「读取的浏览器」卡片，每个浏览器一行开关 + 真实书签数与配置文件名；`src/ipc.ts` 增加 `bookmarkBrowsers()`。
+- **实机走查（macOS，Ghostty Dev 模式，深色 / 浅色各一轮）**
+  - **已通过**：独立窗口以 `920×640` 打开、macOS 红黄绿按钮在左上角、侧边栏延伸至顶部；侧边栏 232px 三组结构（系统组 /「功能」/「扩展」+ `+`）与设计稿一致；搜索框实时过滤并高亮、`Esc` 清空并恢复列表；顶部工具栏前进/后退按钮组 + 仅四页显示页名；卡片无描边、10px 圆角、行高与内边距一致；主题/材质缩略图选中 2px 蓝色描边；开关、选中缩略图、链接色为系统蓝，危险操作为红色文字；通用、快捷键、进阶、关于、剪贴板历史、快捷链接、文本片段、文件搜索、窗口布局、书签各页与设计稿逐页对照无结构性差异；快捷键页顶部保留 `⌘P` 筛选下拉。
+  - **差异与处理**：书签页原为「本地浏览器书签 / 未上传」占位行，改为真实的按浏览器开关（见上）；关于页「平台」原显示裸 `macos`，改为 `macOS · Apple Silicon`；通用页三处标题文案与设计稿不一致，已改齐。
+  - **待验**：扩展详情页（需先安装扩展才有数据）、扩展「更新」徽标、`⌘P` 下拉在设置内的完整过滤行为、Windows 全部表现。
+- **已通过（复测）**
+  - `npm run typecheck`、`npm run build`、`npm test`（`318/318`）、`npm run check:i18n`（`2 locales, 1042 keys aligned, 216 backend keys, 16 runtime keys resolved`）、`npm run check:ipc`（`85 invoked, 85 registered`）、`npm run check:contrast`（`0 below AA`）。
+  - `cargo test --manifest-path src-tauri/Cargo.toml --workspace --offline`：`flickdash` 93、`flickdash-core` 425+7+5、`flickdash-geom` 10、`flickdash-platform` 151，全绿。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`：0 warning。
+- **下一步**
+  - 安装一个扩展后复验扩展详情页与「更新」徽标；Windows 真机复验窗口装饰与 `Ctrl`/`Alt` 键帽；处理 `scripts/privacy-and-files-e2e.mjs` 对已不存在的 `PrivacyAndFilesPage.tsx` 的残留引用。
+
+### 2026-12-24 第二十九批 · 按设计稿 C 重构设置页（对标 Raycast，独立窗口 + 系统蓝强调色）
+
+**目标**：严格按 `docs/design/mockups/flickdash-settings-c.html` 重做设置页视觉与交互，并落实两项默认决策：强调色改用系统蓝、设置拆分为独立常规窗口。
+
+- **两项决策**
+  - 强调色：开关、选中缩略图、录制中快捷键与链接色统一改用系统蓝（`--sc-accent` 浅色 `#007aff` / 深色 `#0a84ff`；`--c-accent` 为满足 AA 对比度使用浅色 `#0055cc` / 深色 `#4aa3ff`），珊瑚红仅保留给危险操作与冲突提示。
+  - 窗口形态：拆分为独立常规窗口（label `settings`，默认 `920×640`，最小 `820×560`，可缩放，透明标题栏，macOS `TitleBarStyle::Overlay` + `hidden_title(true)` 侧边栏延伸至顶部）；启动器主面板 `main` 保持不变。
+- **Rust 独立窗口与 IPC**
+  - 新增 `src-tauri/src/settings_window.rs`：封装 `SETTINGS_LABEL`、`open()`、查询参数路由（`index.html?window=settings&section=...&extension=...`）与 `settings://navigate` 事件。
+  - 更新 `src-tauri/capabilities/default.json`：为 `windows` 加入 `"settings"`。
+  - 更新 `src-tauri/src/material.rs`：新增 `apply_to_window()`，`settings` 窗口使用 `Effect::Sidebar`，材质切换同步作用于 `main` 与 `settings`。
+  - 更新 `src-tauri/src/commands.rs`：`Diagnostics` 增加 `data_dir`；新增 `settings_open` 与 `settings_reveal_dir`（`"plugins"` / `"data"`）；新增 `stored_material_value`；广播 `settings://changed` 与 `settings://material-changed`；`"settings"` 与 `"import"` 内置命令改为打开独立窗口。
+  - 更新 `src-tauri/src/tray.rs`、`src-tauri/src/plugin.rs`、`src-tauri/src/lib.rs`：托盘设置入口与插件偏好跳转改调 `settings_window::open()`，注册新模块与命令，并将 `.on_window_event` 失焦隐藏逻辑限定在 `main` 窗口。
+- **前端独立窗口与设置页 C**
+  - 新增 `src/SettingsWindowApp.tsx`，更新 `src/main.tsx`、`src/types.ts`、`src/ipc.ts`、`src/hooks/useLauncher.ts`：按 `?window=settings` 路由到独立设置窗口，监听 `settings://navigate` / `settings://changed` / `settings://material-changed` 并同步主题与材质；`launcher://plugin-preferences` 跳转对应扩展详情页；保留旧 `section` 路由兼容。
+  - 更新 `src/styles.css`：写入系统蓝强调色、`[data-theme]` 下完整 `--sc-*` 变量、`.sc-*` 布局与控件样式，毛玻璃模式侧边栏启用半透明模糊（`backdrop-filter: blur(30px) saturate(1.4)`）。
+  - 更新 `src/settings/settings.ts`：抽离 `formatShortcutParts(spec, platform)`（Windows 显示 `Ctrl` / `Alt`）。
+  - 重构 `src/components/settings/Controls.tsx`、`InlineTriggers.tsx`、`CommandListCard.tsx`、`CommandIcon.tsx`：统一开关、中性分段选择器、无底色下拉、按钮、键帽录制/冲突态、等宽别名行内编辑、主题/材质缩略图选择器、卡片/行/可删列表行与 `size` 图标尺寸。
+  - 重构 `src/components/SettingsView.tsx`：232px 侧边栏（无边框搜索框 + `⌘F`/`Ctrl F` + 实时高亮/回车/Esc、无标题系统组 +「功能」+「扩展」三组、`+` 导入按钮与「浏览扩展商店…」行）、顶部工具栏（前进/后退按钮组 + 仅在通用/快捷键/进阶/关于显示页名 + `⌘P` 下拉筛选），移除页头大标题、「自动保存」标签与底栏。
+  - 重构页面：`GeneralPage.tsx`、`ShortcutsOverviewPage.tsx`、`AdvancedPage.tsx`、`AboutPage.tsx`、`AppsSettingsPage.tsx`、`ClipboardSettingsPage.tsx`、`QuicklinksSettingsPage.tsx`、`FilesSettingsPage.tsx`、`SnippetsSettingsPage.tsx`、`WindowLayoutSettingsPage.tsx`、`BookmarksSettingsPage.tsx`、`ExtensionDetailPage.tsx`。
+  - 同步更新 `src/locales/zh-CN.json`、`src/locales/en-US.json`（1025 keys 对齐）与 `src/__tests__/viewsEmptyAndAutostart.test.mjs`（对齐单行自启行断言）。
+- **已通过**
+  - `npm run typecheck`：通过。
+  - `npm run check:i18n`：通过（`2 locales, 1025 keys aligned, 215 backend keys, 16 runtime keys resolved`）。
+  - `npm run check:ipc`：通过（`84 invoked, 84 registered, 26 imported types`）。
+  - `npm run check:contrast`：通过（`550 graded pairs`、`270 Tailwind pairs`，`0 below AA`）。
+  - `npm run build`：通过（`vite build` 270ms）。
+  - `npm test`：通过（`318/318`）。
+  - `cargo test --manifest-path src-tauri/Cargo.toml --workspace --offline`：通过（`flickdash` 93、`flickdash-core` 425+7+5、`flickdash-geom` 10、`flickdash-platform` 151）。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`：通过（0 warnings）。
+- **旧文件核查**
+  - `src/components/settings/` 下当前**已不存在** `AliasesPage.tsx`、`HistoryPage.tsx`、`PrivacyAndFilesPage.tsx`；仅 `scripts/privacy-and-files-e2e.mjs` 仍引用 `src/components/settings/PrivacyAndFilesPage.tsx`（未擅自删除或改动该脚本）。
+- **待验**
+  - macOS：在外部终端 **Ghostty** 运行 `npm run app:dev`，逐页截图深色/浅色与 `docs/design/mockups/flickdash-settings-c.html` 并排对比，记录视觉差异（本次未完成逐页截图对比）。
+  - Windows：未在真机运行，窗口装饰、透明标题栏、侧边栏留白与 `Ctrl`/`Alt` 键帽展示全部**待验**。
+- **下一步**
+  - 在 Ghostty Dev 模式完成深色/浅色逐页视觉对比与微调；确认后处理 `scripts/privacy-and-files-e2e.mjs` 及旧页面残留引用（如 `CommandsPage.tsx` / `ExtensionsPage.tsx` / `HotkeyPage.tsx` / `ImportPage.tsx` / `LinksPage.tsx` / `PrivacyPage.tsx` 等旧设置子页是否继续保留）。
 
 ### 2026-12-24 第二十八批 · 统一交互契约与设置页方案 B（上下双区 + 无框行内触发）
 
@@ -25,8 +121,10 @@
   - `npm run check:ipc`：通过（`82 invoked, 82 registered, 26 imported types`）。
   - `npm run check:contrast`：通过（`550 graded pairs` + `270 Tailwind utilities`，`0 below AA`）。
   - `npm run build`：通过（`vite build` 297ms）。
-- **未通过（既有/与本次改动无关）**
-  - `npm test`：282/287 通过；5 个失败均源自既有环境/历史问题（`src/tsxHarness.mjs` 加载 `import.meta.env?.DEV` 报 CJS `SyntaxError` 影响 `clipboardHistory.test.mjs`、`viewsEmptyAndAutostart.test.mjs`、`viewsRender.test.mjs`；`subviewFlow.test.mjs` 缺少 `../ipc` mock；`importView.test.mjs` 报告文案断言）。
+- **`npm test` 复测（2026-12-24 22:40，提交 `032a2b3` 之后）**
+  - 测试已统一迁入 `src/__tests__/`，`tsxHarness.mjs` 随迁移修正后，原先 5 个失败用例（`clipboardHistory`、`viewsEmptyAndAutostart`、`viewsRender`、`subviewFlow`、`importView`）全部恢复：**318/318 通过**。
+  - 同时复跑：`npm run typecheck` 通过；`npm run check:i18n` 通过（978 keys）；`node --test plugin-runtime/test/*.test.mjs` 100/100、`plugin-runtime/src/browserExtension.test.mjs` 2/2 通过。
+  - 本次复测前的记录（282/287，5 个失败）作废。
 - **待验**
   - 在外部终端 Ghostty 运行 `npm run app:dev` 真机验收深色/浅色、侧边栏双区、行内 `Alias`/`Add Hotkey` 触发、`⌘K` / `⌘P` / `⌘F` 交互。
   - 后续收口：`ClipboardHistory.tsx` 与 `PluginView.tsx` 内部 `⌘K` 面板彻底并轨到根级 `ActionPanel`；死页面 `AliasesPage.tsx` / `HistoryPage.tsx` / `PrivacyAndFilesPage.tsx` 待用户逐个确认后删除。

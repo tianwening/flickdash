@@ -1,15 +1,23 @@
 import { useEffect, useState } from "react";
-import { Blocks } from "lucide-react";
+import { Blocks, ChevronRight, ShieldCheck } from "lucide-react";
 import { errorMessage, useI18n } from "../../i18n/i18n";
 import * as ipc from "../../ipc";
+import type { StoreExtensionView } from "../../ipc";
 import type { LocalPlugin } from "../../types";
 import type { PluginPreferencesManifest } from "../../types";
 import { PluginPreferences } from "../PluginPreferences";
-import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
-import { Switch } from "../ui/switch";
+import { CommandIcon, pluginIconColor } from "./CommandIcon";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
-import { SettingsGroup, SettingsRow } from "./SettingsGroup";
+import {
+  SettingsButton,
+  SettingsCard,
+  SettingsFootnote,
+  SettingsGroupTitle,
+  SettingsHeroCard,
+  SettingsIconTile,
+  SettingsRowC,
+  SettingsSwitch,
+} from "./Controls";
 
 interface ExtensionDetailPageProps {
   plugin: LocalPlugin;
@@ -21,6 +29,9 @@ interface ExtensionDetailPageProps {
   onSelect: (id: string) => void;
   onToggleEnabled: (id: string, enabled: boolean) => void | Promise<void>;
   onUninstall: (id: string) => void | Promise<void>;
+  onOpenStore?: () => void;
+  availableUpdate?: StoreExtensionView | null;
+  onUpdateExtension?: (entry: StoreExtensionView) => void | Promise<void>;
   onSaveAlias: (commandId: string, alias: string) => void;
   onClearAlias: (commandId: string) => void;
   onSaveHotkey: (commandId: string, shortcut: string) => void;
@@ -38,6 +49,9 @@ export function ExtensionDetailPage({
   onSelect,
   onToggleEnabled,
   onUninstall,
+  onOpenStore,
+  availableUpdate = null,
+  onUpdateExtension,
   onSaveAlias,
   onClearAlias,
   onSaveHotkey,
@@ -76,11 +90,16 @@ export function ExtensionDetailPage({
     return {
       id: commandId,
       title: command.title || command.name,
-      subtitle: command.name,
       icon: (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-purple-500 to-violet-700 text-white">
-          <Blocks size={15} aria-hidden="true" />
-        </span>
+        <CommandIcon
+          id={commandId}
+          size={24}
+          fallback={
+            <SettingsIconTile color={pluginIconColor(commandId)} size="md">
+              <Blocks size={14} aria-hidden="true" />
+            </SettingsIconTile>
+          }
+        />
       ),
       alias: aliasMap.get(commandId) ?? null,
       shortcut: hotkeyMap.get(commandId) ?? null,
@@ -88,44 +107,81 @@ export function ExtensionDetailPage({
     };
   });
 
-  return (
-    <div className="space-y-5">
-      {error ? (
-        <div className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
-          {error}
-        </div>
-      ) : null}
+  const heroColor = pluginIconColor(plugin.id);
+  const firstCommandId = manifest?.commands?.[0]
+    ? `plugin:${plugin.id}:${manifest.commands[0].name}`
+    : `plugin:${plugin.id}`;
 
-      <SettingsGroup title={t("settings.nav.extensionsHeading")}>
-        <SettingsRow
-          title={manifest?.title || plugin.id}
-          description={plugin.version ? `v${plugin.version}` : plugin.id}
-        >
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            disabled={busy}
-            className="text-destructive hover:text-destructive"
-            onClick={() => {
-              setBusy(true);
-              Promise.resolve(onUninstall(plugin.id)).finally(() => setBusy(false));
-            }}
-          >
-            {t("plugins.uninstall")}
-          </Button>
-          <Switch
+  const metaParts = [
+    plugin.version ? `v${plugin.version}` : null,
+    t("settings.page.extension.localBadge"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <>
+      <SettingsHeroCard
+        icon={
+          <CommandIcon
+            id={firstCommandId}
+            size={40}
+            fallback={
+              <SettingsIconTile color={heroColor} size="lg">
+                <Blocks size={24} aria-hidden="true" />
+              </SettingsIconTile>
+            }
+          />
+        }
+        title={manifest?.title || plugin.id}
+        description={plugin.id}
+        meta={<span>{metaParts}</span>}
+        trailing={
+          <SettingsSwitch
             checked={plugin.enabled}
             disabled={busy}
+            ariaLabel={manifest?.title || plugin.id}
             onCheckedChange={(checked) => {
               setBusy(true);
               Promise.resolve(onToggleEnabled(plugin.id, checked)).finally(() => setBusy(false));
             }}
           />
-        </SettingsRow>
-      </SettingsGroup>
+        }
+      />
 
-      <SettingsGroup title={t("settings.commandsHeading")}>
+      {availableUpdate && onUpdateExtension ? (
+        <SettingsCard>
+          <SettingsRowC
+            label={t("settings.page.extension.updateTitle")}
+            sub={t("settings.page.extension.updateDesc", {
+              current: availableUpdate.installedVersion || plugin.version || "?",
+              latest: availableUpdate.extension.version,
+            })}
+          >
+            <SettingsButton
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                setError("");
+                Promise.resolve(onUpdateExtension(availableUpdate))
+                  .catch((failure) => setError(errorMessage(failure)))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {t("store.update")}
+            </SettingsButton>
+          </SettingsRowC>
+        </SettingsCard>
+      ) : null}
+
+      {error ? (
+        <SettingsFootnote>
+          <span className="sc-conflict-text" role="alert">{error}</span>
+        </SettingsFootnote>
+      ) : null}
+
+      <SettingsGroupTitle>{t("settings.commandsHeading")}</SettingsGroupTitle>
+      <SettingsCard>
         <CommandListCard
           items={commandRows}
           platform={platform}
@@ -137,9 +193,10 @@ export function ExtensionDetailPage({
           onSaveHotkey={onSaveHotkey}
           onClearHotkey={onClearHotkey}
         />
-      </SettingsGroup>
+      </SettingsCard>
 
-      <SettingsGroup title={t("settings.page.extension.preferencesGroup")}>
+      <SettingsGroupTitle>{t("settings.page.extension.preferencesGroup")}</SettingsGroupTitle>
+      <SettingsCard>
         <div className="p-3.5">
           <PluginPreferences
             extensionId={plugin.id}
@@ -160,16 +217,47 @@ export function ExtensionDetailPage({
             }}
           />
         </div>
-      </SettingsGroup>
+      </SettingsCard>
 
-      <SettingsGroup title={t("settings.page.extension.permissionsGroup")}>
-        <SettingsRow
-          title={t("settings.page.extension.isolationTitle")}
-          description={plugin.id}
+      <SettingsGroupTitle>{t("settings.page.extension.permissionsGroup")}</SettingsGroupTitle>
+      <SettingsCard>
+        <SettingsRowC
+          label={t("settings.page.extension.isolationTitle")}
+          sub={t("settings.page.extension.permissionsEmpty")}
         >
-          <Badge variant="success">{t("settings.page.extension.localBadge")}</Badge>
-        </SettingsRow>
-      </SettingsGroup>
-    </div>
+          <span className="sc-muted inline-flex items-center gap-1">
+            <ShieldCheck size={14} aria-hidden="true" />
+            {t("settings.page.extension.localBadge")}
+          </span>
+        </SettingsRowC>
+      </SettingsCard>
+
+      <SettingsGroupTitle />
+      <SettingsCard>
+        {onOpenStore ? (
+          <SettingsRowC
+            label={t("settings.extension.viewInStore")}
+            clickable
+            onClick={onOpenStore}
+          >
+            <span className="sc-icon-btn ghost">
+              <ChevronRight size={13} aria-hidden="true" />
+            </span>
+          </SettingsRowC>
+        ) : null}
+        <SettingsRowC label={t("plugins.uninstall")}>
+          <SettingsButton
+            variant="danger"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              Promise.resolve(onUninstall(plugin.id)).finally(() => setBusy(false));
+            }}
+          >
+            {t("plugins.uninstall")}
+          </SettingsButton>
+        </SettingsRowC>
+      </SettingsCard>
+    </>
   );
 }

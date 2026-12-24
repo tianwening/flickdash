@@ -70,7 +70,65 @@ pub fn supported() -> bool {
     cfg!(any(target_os = "macos", target_os = "windows"))
 }
 
-/// Applies the material to the panel.
+/// Applies the material to a single webview window.
+pub fn apply_to_window(
+    window: &tauri::WebviewWindow,
+    requested: Material,
+    solid_color: Option<Color>,
+) -> MaterialStatus {
+    if !supported() {
+        set_solid_background(window, solid_color);
+        return MaterialStatus {
+            requested,
+            effective: Material::Solid,
+            supported: false,
+            reason: Some("this platform has no system material".to_string()),
+        };
+    }
+
+    let is_settings = window.label() == crate::settings_window::SETTINGS_LABEL;
+    let effects = match requested {
+        Material::Glass => {
+            let mut builder = EffectsBuilder::new()
+                .effect(if is_settings {
+                    Effect::Sidebar
+                } else {
+                    Effect::UnderWindowBackground
+                })
+                .state(EffectState::FollowsWindowActiveState);
+            if !is_settings {
+                builder = builder.radius(PANEL_RADIUS);
+            }
+            builder.build()
+        }
+        Material::Solid => EffectsBuilder::new().build(),
+    };
+    if let Err(error) = window.set_effects(effects) {
+        set_solid_background(window, solid_color);
+        return MaterialStatus {
+            requested,
+            effective: Material::Solid,
+            supported: true,
+            reason: Some(format!("the system material could not be applied: {error}")),
+        };
+    }
+    if requested == Material::Solid {
+        set_solid_background(window, solid_color);
+    } else {
+        // The glass panel needs a transparent window, otherwise the blur is
+        // covered by the window background.
+        let _ = window.set_background_color(None);
+    }
+    MaterialStatus {
+        requested,
+        effective: requested,
+        supported: true,
+        reason: None,
+    }
+}
+
+/// Applies the material to the panel and, if open, the standalone settings
+/// window.
 ///
 /// The window is transparent, so in the solid mode the window background is
 /// filled with the given colour. The rounded corners of the panel then show
@@ -84,46 +142,11 @@ pub fn apply(app: &AppHandle, requested: Material, solid_color: Option<Color>) -
             reason: Some("panel window is missing".to_string()),
         };
     };
-    if !supported() {
-        set_solid_background(&window, solid_color);
-        return MaterialStatus {
-            requested,
-            effective: Material::Solid,
-            supported: false,
-            reason: Some("this platform has no system material".to_string()),
-        };
+    let status = apply_to_window(&window, requested, solid_color);
+    if let Some(settings_window) = app.get_webview_window(crate::settings_window::SETTINGS_LABEL) {
+        let _ = apply_to_window(&settings_window, requested, solid_color);
     }
-
-    let effects = match requested {
-        Material::Glass => EffectsBuilder::new()
-            .effect(Effect::UnderWindowBackground)
-            .state(EffectState::FollowsWindowActiveState)
-            .radius(PANEL_RADIUS)
-            .build(),
-        Material::Solid => EffectsBuilder::new().build(),
-    };
-    if let Err(error) = window.set_effects(effects) {
-        set_solid_background(&window, solid_color);
-        return MaterialStatus {
-            requested,
-            effective: Material::Solid,
-            supported: true,
-            reason: Some(format!("the system material could not be applied: {error}")),
-        };
-    }
-    if requested == Material::Solid {
-        set_solid_background(&window, solid_color);
-    } else {
-        // The glass panel needs a transparent window, otherwise the blur is
-        // covered by the window background.
-        let _ = window.set_background_color(None);
-    }
-    MaterialStatus {
-        requested,
-        effective: requested,
-        supported: true,
-        reason: None,
-    }
+    status
 }
 
 /// Fills the window with an opaque colour so the rounded corners of a solid

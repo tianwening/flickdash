@@ -206,7 +206,7 @@ const KEY_LABELS: Record<string, string> = {
 };
 
 /** Renders `ctrl+alt+space` the way each platform writes shortcuts. */
-export function formatShortcut(spec: string, platform: string): string {
+export function formatShortcutParts(spec: string, platform: string): string[] {
   const mac = platform !== "windows";
   const parts = spec
     .toLowerCase()
@@ -231,5 +231,11 @@ export function formatShortcut(spec: string, platform: string): string {
       else rendered.push(part);
     }
   }
+  return rendered;
+}
+
+export function formatShortcut(spec: string, platform: string): string {
+  const mac = platform !== "windows";
+  const rendered = formatShortcutParts(spec, platform);
   return mac ? rendered.join("") : rendered.join(" + ");
 }

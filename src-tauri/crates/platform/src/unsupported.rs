@@ -10,6 +10,10 @@ pub fn scan_applications() -> Vec<AppEntry> {
     Vec::new()
 }
 
+pub fn scan_applications_with_options(_include_system_settings: bool) -> Vec<AppEntry> {
+    Vec::new()
+}
+
 pub fn launch_application(path: &str) -> Result<(), PlatformError> {
     Err(PlatformError::Unsupported(path.to_string()))
 }

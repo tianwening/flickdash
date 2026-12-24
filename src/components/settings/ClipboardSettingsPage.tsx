@@ -2,11 +2,20 @@ import { useState } from "react";
 import { ClipboardList } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
 import { addExcludedApp, clampRetention, type PrivacyPolicyConfig } from "../../settings/privacyPolicy";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
-import { HistorySwitch } from "./Controls";
-import { SettingsGroup, SettingsRow } from "./SettingsGroup";
+import {
+  SettingsAddRow,
+  SettingsButton,
+  SettingsCard,
+  SettingsFootnote,
+  SettingsGroupTitle,
+  SettingsHeroCard,
+  SettingsIconTile,
+  SettingsRemovableRow,
+  SettingsRowC,
+  SettingsSelect,
+  SettingsSwitch,
+} from "./Controls";
 
 interface ClipboardSettingsPageProps {
   value: PrivacyPolicyConfig;
@@ -57,6 +66,7 @@ export function ClipboardSettingsPage({
 }: ClipboardSettingsPageProps) {
   const { t } = useI18n();
   const [appInput, setAppInput] = useState("");
+  const [addingApp, setAddingApp] = useState(false);
 
   const patch = (partial: Partial<PrivacyPolicyConfig>) => {
     onUpdate({ ...value, ...partial });
@@ -68,6 +78,7 @@ export function ClipboardSettingsPage({
       patch({ excludedApps: next });
     }
     setAppInput("");
+    setAddingApp(false);
   };
 
   const handleRemoveApp = (app: string) => {
@@ -83,11 +94,10 @@ export function ClipboardSettingsPage({
     {
       id: "builtin:clipboard-history",
       title: t("builtin.clipboard-history.title"),
-      subtitle: t("builtin.clipboard-history.description"),
       icon: (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-amber-500 to-orange-600 text-white">
-          <ClipboardList size={15} aria-hidden="true" />
-        </span>
+        <SettingsIconTile color="sc-c-orange" size="md">
+          <ClipboardList size={14} aria-hidden="true" />
+        </SettingsIconTile>
       ),
       alias: aliasMap?.get("builtin:clipboard-history") ?? null,
       shortcut: hotkeyMap?.get("builtin:clipboard-history") ?? null,
@@ -96,108 +106,152 @@ export function ClipboardSettingsPage({
   ];
 
   return (
-    <div className="space-y-5">
+    <>
+      <SettingsHeroCard
+        icon={
+          <SettingsIconTile color="sc-c-orange" size="lg">
+            <ClipboardList size={24} aria-hidden="true" />
+          </SettingsIconTile>
+        }
+        title={t("settings.nav.clipboard")}
+        description={t("settings.page.clipboard.subtitle")}
+        trailing={
+          <SettingsSwitch
+            checked={value.enabled}
+            ariaLabel={t("settings.privacy.enableTitle")}
+            onCheckedChange={(enabled) => patch({ enabled })}
+          />
+        }
+      />
+
       {error ? (
-        <div className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
-          {error}
-        </div>
+        <SettingsFootnote>
+          <span className="sc-conflict-text" role="alert">{error}</span>
+        </SettingsFootnote>
       ) : null}
-
-      <SettingsGroup title={t("settings.clipboard.captureGroup")}>
-        <SettingsRow
-          title={t("settings.privacy.enableTitle")}
-          description={t("settings.privacy.enableDesc")}
-        >
-          <HistorySwitch enabled={value.enabled} onChange={(enabled) => patch({ enabled })} />
-        </SettingsRow>
-
-        <SettingsRow
-          title={t("settings.privacy.pauseTitle")}
-          description={t("settings.privacy.pauseDesc")}
-        >
-          <HistorySwitch enabled={value.paused} onChange={(paused) => patch({ paused })} />
-        </SettingsRow>
-
-        <SettingsRow title={t("settings.clipboard.retentionLabel")}>
-          <select
-            aria-label={t("settings.clipboard.retentionLabel")}
-            className="h-8 rounded-control border border-border bg-sunken px-2.5 text-[12.5px] text-foreground focus-visible:border-primary/60 focus-visible:outline-none"
-            value={retentionValue}
-            onChange={(event) => {
-              const next = clampRetention(Number(event.target.value), value.maxItems);
-              patch(next);
-            }}
-          >
-            {RETENTION_PRESETS.map((preset) => (
-              <option key={preset.seconds} value={preset.seconds}>
-                {t(preset.labelKey)}
-              </option>
-            ))}
-          </select>
-        </SettingsRow>
-
-        <SettingsRow title={t("settings.privacy.maxItemsLabel")}>
-          <select
-            aria-label={t("settings.privacy.maxItemsLabel")}
-            className="h-8 rounded-control border border-border bg-sunken px-2.5 text-[12.5px] text-foreground focus-visible:border-primary/60 focus-visible:outline-none"
-            value={value.maxItems}
-            onChange={(event) => {
-              const next = clampRetention(value.maxAgeSeconds, Number(event.target.value));
-              patch(next);
-            }}
-          >
-            {maxItemsOptions.map((count) => (
-              <option key={count} value={count}>
-                {t("settings.clipboard.maxItemsPreset", { count })}
-              </option>
-            ))}
-          </select>
-        </SettingsRow>
-      </SettingsGroup>
 
       {onSaveAlias && onSaveHotkey ? (
-        <SettingsGroup title={t("settings.commandsHeading")}>
-          <CommandListCard
-            items={commandRows}
-            platform={platform}
-            selectedId={selectedId}
-            emptyText={t("settings.page.shortcuts.empty")}
-            onSelect={onSelect}
-            onSaveAlias={onSaveAlias}
-            onClearAlias={onClearAlias}
-            onSaveHotkey={onSaveHotkey}
-            onClearHotkey={onClearHotkey}
-          />
-        </SettingsGroup>
+        <>
+          <SettingsGroupTitle>{t("settings.commandsHeading")}</SettingsGroupTitle>
+          <SettingsCard>
+            <CommandListCard
+              items={commandRows}
+              platform={platform}
+              selectedId={selectedId}
+              emptyText={t("settings.page.shortcuts.empty")}
+              onSelect={onSelect}
+              onSaveAlias={onSaveAlias}
+              onClearAlias={onClearAlias}
+              onSaveHotkey={onSaveHotkey}
+              onClearHotkey={onClearHotkey}
+            />
+          </SettingsCard>
+        </>
       ) : null}
 
-      <SettingsGroup title={t("settings.privacy.excludedHeading")}>
-        <div className="flex items-center gap-2 px-3.5 py-3">
-          <Input
-            type="text"
-            placeholder={t("settings.privacy.excludedPlaceholder")}
-            value={appInput}
-            onChange={(event) => setAppInput(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                handleAddApp();
-              }
+      <SettingsGroupTitle>{t("settings.clipboard.captureGroup")}</SettingsGroupTitle>
+      <SettingsCard>
+        <SettingsRowC
+          label={t("settings.privacy.pauseTitle")}
+          sub={t("settings.privacy.pauseDesc")}
+        >
+          <SettingsSwitch
+            checked={value.paused}
+            ariaLabel={t("settings.privacy.pauseTitle")}
+            onCheckedChange={(paused) => patch({ paused })}
+          />
+        </SettingsRowC>
+
+        <SettingsRowC label={t("settings.clipboard.retentionLabel")}>
+          <SettingsSelect
+            value={retentionValue}
+            ariaLabel={t("settings.clipboard.retentionLabel")}
+            options={RETENTION_PRESETS.map((preset) => ({
+              value: preset.seconds,
+              label: t(preset.labelKey),
+            }))}
+            onChange={(raw) => {
+              const next = clampRetention(Number(raw), value.maxItems);
+              patch(next);
             }}
           />
-          <Button type="button" variant="default" size="sm" onClick={handleAddApp}>
-            {t("common.add")}
-          </Button>
-        </div>
+        </SettingsRowC>
+
+        <SettingsRowC label={t("settings.privacy.maxItemsLabel")}>
+          <SettingsSelect
+            value={value.maxItems}
+            ariaLabel={t("settings.privacy.maxItemsLabel")}
+            options={maxItemsOptions.map((count) => ({
+              value: count,
+              label: t("settings.clipboard.maxItemsPreset", { count }),
+            }))}
+            onChange={(raw) => {
+              const next = clampRetention(value.maxAgeSeconds, Number(raw));
+              patch(next);
+            }}
+          />
+        </SettingsRowC>
+      </SettingsCard>
+
+      <SettingsGroupTitle>{t("settings.privacy.excludedHeading")}</SettingsGroupTitle>
+      <SettingsCard>
         {value.excludedApps.map((app) => (
-          <div key={app} className="flex items-center justify-between gap-2 px-3.5 py-2 text-[13px]">
-            <span className="truncate text-foreground">{app}</span>
-            <Button type="button" variant="ghost" size="xs" onClick={() => handleRemoveApp(app)}>
-              {t("common.remove")}
-            </Button>
-          </div>
+          <SettingsRemovableRow
+            key={app}
+            leading={
+              <span
+                className="sc-ico md sc-c-gray"
+                style={{ fontSize: 11, fontWeight: 700 }}
+              >
+                {app.slice(0, 2).toUpperCase()}
+              </span>
+            }
+            label={app}
+            removeLabel={t("common.remove")}
+            onRemove={() => handleRemoveApp(app)}
+          />
         ))}
-      </SettingsGroup>
-    </div>
+        {addingApp ? (
+          <div className="sc-inline-form">
+            <input
+              type="text"
+              autoFocus
+              className="sc-inline-input"
+              style={{ flex: 1, minWidth: 160 }}
+              placeholder={t("settings.privacy.excludedPlaceholder")}
+              value={appInput}
+              onChange={(event) => setAppInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  handleAddApp();
+                } else if (event.key === "Escape") {
+                  setAddingApp(false);
+                  setAppInput("");
+                }
+              }}
+            />
+            <SettingsButton variant="primary" onClick={handleAddApp}>
+              {t("common.add")}
+            </SettingsButton>
+            <SettingsButton
+              onClick={() => {
+                setAddingApp(false);
+                setAppInput("");
+              }}
+            >
+              {t("common.cancel")}
+            </SettingsButton>
+          </div>
+        ) : (
+          <SettingsAddRow
+            label={t("settings.clipboard.addApp")}
+            onClick={() => setAddingApp(true)}
+          />
+        )}
+      </SettingsCard>
+
+      <SettingsFootnote>{t("settings.clipboard.footnote")}</SettingsFootnote>
+    </>
   );
 }

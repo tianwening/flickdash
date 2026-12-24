@@ -1,5 +1,27 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { commandIcon } from "../../ipc";
+import type { IconColorClass } from "./Controls";
+
+const PLUGIN_TILE_COLORS: readonly IconColorClass[] = [
+  "sc-c-blue",
+  "sc-c-cyan",
+  "sc-c-green",
+  "sc-c-indigo",
+  "sc-c-orange",
+  "sc-c-pink",
+  "sc-c-purple",
+  "sc-c-teal",
+  "sc-c-yellow",
+];
+
+/** Deterministic accent tile color derived from a plugin identifier. */
+export function pluginIconColor(pluginId: string): IconColorClass {
+  let hash = 0;
+  for (let i = 0; i < pluginId.length; i += 1) {
+    hash = (hash * 31 + pluginId.charCodeAt(i)) >>> 0;
+  }
+  return PLUGIN_TILE_COLORS[hash % PLUGIN_TILE_COLORS.length];
+}
 
 const iconCache = new Map<string, string | null>();
 const pendingRequests = new Map<string, Promise<string | null>>();
@@ -32,9 +54,10 @@ export function clearCommandIconCache(): void {
 interface CommandIconProps {
   id: string;
   fallback: ReactNode;
+  size?: number;
 }
 
-export function CommandIcon({ id, fallback }: CommandIconProps) {
+export function CommandIcon({ id, fallback, size = 30 }: CommandIconProps) {
   const cached = iconCache.has(id) ? iconCache.get(id) ?? null : undefined;
   const [src, setSrc] = useState<string | null>(cached ?? null);
   const [visible, setVisible] = useState(cached !== undefined);
@@ -87,13 +110,18 @@ export function CommandIcon({ id, fallback }: CommandIconProps) {
         src={src}
         alt=""
         aria-hidden="true"
-        className="h-[30px] w-[30px] rounded-[8px] object-contain"
+        style={{ width: size, height: size, borderRadius: size <= 24 ? 6 : 8 }}
+        className="shrink-0 object-contain"
       />
     );
   }
 
   return (
-    <span ref={hostRef} className="inline-flex h-[30px] w-[30px] items-center justify-center">
+    <span
+      ref={hostRef}
+      style={{ width: size, height: size }}
+      className="inline-flex shrink-0 items-center justify-center"
+    >
       {fallback}
     </span>
   );

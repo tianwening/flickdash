@@ -1,10 +1,18 @@
-import { ArrowUpRight } from "lucide-react";
+import { useState } from "react";
+import { Link2, X } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
 import type { LinkView } from "../../types";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
-import { SettingsGroup } from "./SettingsGroup";
+import {
+  SettingsAddRow,
+  SettingsButton,
+  SettingsCard,
+  SettingsFootnote,
+  SettingsGroupTitle,
+  SettingsHeroCard,
+  SettingsIconButton,
+  SettingsIconTile,
+} from "./Controls";
 
 interface QuicklinksSettingsPageProps {
   links: LinkView[];
@@ -52,6 +60,8 @@ export function QuicklinksSettingsPage({
   onClearHotkey,
 }: QuicklinksSettingsPageProps) {
   const { t } = useI18n();
+  const [adding, setAdding] = useState(false);
+  const showForm = adding || Boolean(editingLink);
 
   const rows: CommandRowData[] = links.map((link) => {
     const commandId = link.id.startsWith("link:") ? link.id : `link:${link.id}`;
@@ -60,46 +70,41 @@ export function QuicklinksSettingsPage({
       title: link.title,
       subtitle: link.valid ? link.target : `${link.target} · ${link.error ?? t("settings.links.invalidUrl")}`,
       icon: (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-violet-500 to-purple-600 text-white">
-          <ArrowUpRight size={15} aria-hidden="true" />
-        </span>
+        <SettingsIconTile color="sc-c-purple" size="md">
+          <Link2 size={14} aria-hidden="true" />
+        </SettingsIconTile>
       ),
       alias: aliasMap.get(commandId) ?? null,
       shortcut: hotkeyMap.get(commandId) ?? null,
       conflict: conflictMap.get(commandId) ?? null,
       badge: (
-        <span className="mr-1 inline-flex items-center gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={(event) => {
-              event.stopPropagation();
-              editLink(link);
-            }}
-          >
-            {t("common.edit")}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="text-destructive hover:text-destructive"
-            onClick={(event) => {
-              event.stopPropagation();
-              dropLink(link);
-            }}
-          >
-            {t("common.delete")}
-          </Button>
-        </span>
+        <SettingsIconButton
+          ghost
+          className="sc-hide-hover"
+          title={t("common.delete")}
+          ariaLabel={t("common.delete")}
+          onClick={() => dropLink(link)}
+        >
+          <X size={13} aria-hidden="true" />
+        </SettingsIconButton>
       ),
     };
   });
 
   return (
-    <div className="space-y-5">
-      <SettingsGroup title={t("settings.commandsHeading")}>
+    <>
+      <SettingsHeroCard
+        icon={
+          <SettingsIconTile color="sc-c-purple" size="lg">
+            <Link2 size={24} aria-hidden="true" />
+          </SettingsIconTile>
+        }
+        title={t("settings.nav.quicklinks")}
+        description={t("settings.page.quicklinks.subtitle")}
+      />
+
+      <SettingsGroupTitle>{t("settings.nav.quicklinks")}</SettingsGroupTitle>
+      <SettingsCard>
         <CommandListCard
           items={rows}
           platform={platform}
@@ -111,49 +116,66 @@ export function QuicklinksSettingsPage({
           onSaveHotkey={onSaveHotkey}
           onClearHotkey={onClearHotkey}
         />
-      </SettingsGroup>
-
-      <SettingsGroup
-        title={
-          editingLink
-            ? t("settings.links.editHeading")
-            : t("settings.links.addHeading")
-        }
-      >
-        <div className="flex flex-wrap items-center gap-2 px-3.5 py-3">
-          <Input
-            className="h-8 w-[160px] bg-sunken text-[12.5px]"
-            value={linkTitle}
-            onChange={(event) => setLinkTitle(event.target.value)}
-            aria-label={t("settings.links.titleAria")}
-            placeholder={t("settings.links.titlePlaceholder")}
-          />
-          <Input
-            className="h-8 min-w-[200px] flex-1 bg-sunken text-[12.5px]"
-            value={linkTarget}
-            onChange={(event) => setLinkTarget(event.target.value)}
-            aria-label={t("settings.links.targetAria")}
-            placeholder={t("settings.links.targetPlaceholder")}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                event.preventDefault();
+        {showForm ? (
+          <div className="sc-inline-form" style={{ borderTop: "0.5px solid var(--sc-sep)" }}>
+            <input
+              className="sc-inline-input"
+              style={{ width: 150 }}
+              value={linkTitle}
+              autoFocus
+              onChange={(event) => setLinkTitle(event.target.value)}
+              aria-label={t("settings.links.titleAria")}
+              placeholder={t("settings.links.titlePlaceholder")}
+            />
+            <input
+              className="sc-inline-input"
+              style={{ flex: 1, minWidth: 180 }}
+              value={linkTarget}
+              onChange={(event) => setLinkTarget(event.target.value)}
+              aria-label={t("settings.links.targetAria")}
+              placeholder={t("settings.links.targetPlaceholder")}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  saveLink();
+                  setAdding(false);
+                } else if (event.key === "Escape") {
+                  editLink(null);
+                  setAdding(false);
+                }
+              }}
+            />
+            <SettingsButton
+              variant="primary"
+              disabled={savingLink}
+              onClick={() => {
                 saveLink();
-              }
+                setAdding(false);
+              }}
+            >
+              {editingLink ? t("common.save") : t("common.add")}
+            </SettingsButton>
+            <SettingsButton
+              onClick={() => {
+                editLink(null);
+                setAdding(false);
+              }}
+            >
+              {t("common.cancel")}
+            </SettingsButton>
+          </div>
+        ) : (
+          <SettingsAddRow
+            label={t("settings.quicklinks.addRow")}
+            onClick={() => {
+              editLink(null);
+              setAdding(true);
             }}
           />
-          <Button type="button" variant="default" size="sm" onClick={saveLink} disabled={savingLink}>
-            {editingLink ? t("common.save") : t("common.add")}
-          </Button>
-          {editingLink ? (
-            <Button type="button" variant="ghost" size="sm" onClick={() => editLink(null)}>
-              {t("common.cancel")}
-            </Button>
-          ) : null}
-        </div>
-        <div className="px-3.5 py-2 text-[11.5px] text-faint-foreground">
-          {t("settings.links.note")}
-        </div>
-      </SettingsGroup>
-    </div>
+        )}
+      </SettingsCard>
+
+      <SettingsFootnote>{t("settings.links.note")}</SettingsFootnote>
+    </>
   );
 }

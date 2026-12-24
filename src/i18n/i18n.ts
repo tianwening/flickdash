@@ -207,14 +207,20 @@ export function translateText(value: string, locale: string = currentLocale): st
  * Renders a failure that came from the backend.
  *
  * The backend returns a stable error code, optionally followed by `: ` and a
- * technical detail for the log. The code is mapped to the dictionary; a
- * value that is not a known code is shown as it is, so nothing is ever
- * swallowed.
+ * technical detail for the log. Known codes are mapped to the dictionary.
+ * Unknown values are logged to the console for debugging and never surfaced
+ * raw to the user.
  */
 export function errorMessage(raw: unknown, locale: string = currentLocale): string {
-  if (typeof raw !== "string") return String(raw);
+  if (typeof raw !== "string") {
+    console.error("[error]", raw);
+    return t("error.unknown", undefined, locale);
+  }
   const base = raw.split(":")[0]?.trim() ?? raw;
-  if (!isMessageKey(base)) return raw;
+  if (!isMessageKey(base)) {
+    console.error("[error]", raw);
+    return t("error.unknown", undefined, locale);
+  }
   return t(base, undefined, locale);
 }
 

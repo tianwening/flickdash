@@ -1,7 +1,13 @@
 import { LayoutGrid } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
-import { SettingsGroup } from "./SettingsGroup";
+import {
+  SettingsCard,
+  SettingsFootnote,
+  SettingsGroupTitle,
+  SettingsHeroCard,
+  SettingsIconTile,
+} from "./Controls";
 
 export interface LayoutCommandSummary {
   id: string;
@@ -42,11 +48,10 @@ export function WindowLayoutSettingsPage({
     {
       id: "builtin:window-layout",
       title: t("builtin.window-layout.title"),
-      subtitle: t("builtin.window-layout.description"),
       icon: (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-gradient-to-br from-indigo-500 to-indigo-600 text-white">
-          <LayoutGrid size={15} aria-hidden="true" />
-        </span>
+        <SettingsIconTile color="sc-c-indigo" size="md">
+          <LayoutGrid size={14} aria-hidden="true" />
+        </SettingsIconTile>
       ),
       alias: aliasMap.get("builtin:window-layout") ?? null,
       shortcut: hotkeyMap.get("builtin:window-layout") ?? null,
@@ -55,11 +60,10 @@ export function WindowLayoutSettingsPage({
     ...commands.map((cmd) => ({
       id: cmd.id,
       title: cmd.title,
-      subtitle: cmd.subtitle,
       icon: (
-        <span className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[8px] bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
+        <SettingsIconTile color="sc-c-indigo" size="md">
           <LayoutGrid size={14} aria-hidden="true" />
-        </span>
+        </SettingsIconTile>
       ),
       alias: aliasMap.get(cmd.id) ?? null,
       shortcut: hotkeyMap.get(cmd.id) ?? null,
@@ -68,8 +72,19 @@ export function WindowLayoutSettingsPage({
   ];
 
   return (
-    <div className="space-y-5">
-      <SettingsGroup title={t("settings.commandsHeading")}>
+    <>
+      <SettingsHeroCard
+        icon={
+          <SettingsIconTile color="sc-c-indigo" size="lg">
+            <LayoutGrid size={24} aria-hidden="true" />
+          </SettingsIconTile>
+        }
+        title={t("settings.nav.window")}
+        description={t("settings.page.window.subtitle")}
+      />
+
+      <SettingsGroupTitle>{t("settings.page.window.layoutsHeading")}</SettingsGroupTitle>
+      <SettingsCard>
         <CommandListCard
           items={rows}
           platform={platform}
@@ -81,7 +96,9 @@ export function WindowLayoutSettingsPage({
           onSaveHotkey={onSaveHotkey}
           onClearHotkey={onClearHotkey}
         />
-      </SettingsGroup>
-    </div>
+      </SettingsCard>
+
+      <SettingsFootnote>{t("settings.window.footnote")}</SettingsFootnote>
+    </>
   );
 }

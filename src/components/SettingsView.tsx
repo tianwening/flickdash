@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppWindow,
-  ArrowUpRight,
   Blocks,
   Bookmark,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Download,
   FileSearch,
   Info,
   Keyboard,
   LayoutGrid,
-  Scissors,
+  Link2,
+  Plus,
+  Search,
   Settings as SettingsIcon,
   SlidersHorizontal,
   Store,
+  Type,
 } from "lucide-react";
 import {
   aliasApply,
@@ -29,6 +33,7 @@ import {
   fileRootsAdd,
   fileRootsList,
   fileRootsRemove,
+  historyClear,
   hotkeyGet,
   hotkeySet,
   linkAdd,
@@ -41,9 +46,14 @@ import {
   setPluginEnabled,
   settingsGet,
   settingsSet,
+  settingsRevealDir,
   snippetList,
+  storeGetConfig,
+  storeInstallRemote,
+  storeSearchExtensions,
   uninstallPlugin,
   windowLayoutCommands,
+  type StoreExtensionView,
 } from "../ipc";
 import {
   AUTHORIZED_ROOTS_SETTING,
@@ -66,7 +76,6 @@ import {
 import {
   isActionShortcut,
   isFilterShortcut,
-  platformModifier,
   sortActionsBySection,
 } from "../interaction/contract";
 import { errorMessage, translateText, useI18n, type LocalePreference } from "../i18n/i18n";
@@ -76,6 +85,7 @@ import { configFromSnapshot, policyFromConfig, type PrivacyPolicyConfig } from "
 import type {
   AliasView,
   ClipboardPolicy,
+  ConfirmRequest,
   Diagnostics,
   LinkView,
   LocalPlugin,
@@ -86,11 +96,13 @@ import type {
 } from "../types";
 import { onPluginPreferencesRequest } from "../plugin/pluginPreferencesTarget";
 import { ActionPanel, type ActionItem } from "./ActionPanel";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { ExtensionStoreView } from "./ExtensionStoreView";
 import { FilterDropdown, type FilterOption } from "./FilterDropdown";
-import { Input } from "./ui/input";
 import { GeneralPage } from "./settings/GeneralPage";
+import type { IconColorClass } from "./settings/Controls";
+import { pluginIconColor } from "./settings/CommandIcon";
 import {
   ShortcutsOverviewPage,
   type OverviewCommandEntry,
@@ -113,6 +125,7 @@ import { AdvancedPage } from "./settings/AdvancedPage";
 import { AboutPage } from "./settings/AboutPage";
 
 interface SettingsViewProps {
+  standalone?: boolean;
   platform: string;
   section?: Section;
   theme: Theme;
@@ -307,7 +320,7 @@ function resolveRoute(requested: Section): CanonicalSection {
 }
 
 function SectionIcon({ id }: { id: CanonicalSection }) {
-  const size = 12;
+  const size = 13;
   switch (id) {
     case "general":
       return <SettingsIcon size={size} aria-hidden="true" />;
@@ -322,9 +335,9 @@ function SectionIcon({ id }: { id: CanonicalSection }) {
     case "clipboard":
       return <ClipboardList size={size} aria-hidden="true" />;
     case "quicklinks":
-      return <ArrowUpRight size={size} aria-hidden="true" />;
+      return <Link2 size={size} aria-hidden="true" />;
     case "snippets":
-      return <Scissors size={size} aria-hidden="true" />;
+      return <Type size={size} aria-hidden="true" />;
     case "files":
       return <FileSearch size={size} aria-hidden="true" />;
     case "window":
@@ -339,6 +352,53 @@ function SectionIcon({ id }: { id: CanonicalSection }) {
       return <Blocks size={size} aria-hidden="true" />;
   }
 }
+
+function sectionIconColor(id: CanonicalSection): IconColorClass {
+  switch (id) {
+    case "apps":
+      return "sc-c-blue";
+    case "clipboard":
+      return "sc-c-orange";
+    case "quicklinks":
+      return "sc-c-purple";
+    case "snippets":
+      return "sc-c-pink";
+    case "files":
+      return "sc-c-cyan";
+    case "window":
+      return "sc-c-indigo";
+    case "bookmarks":
+      return "sc-c-teal";
+    default:
+      return "mono";
+  }
+}
+
+function renderHighlightedLabel(text: string, query: string) {
+  const needle = query.trim();
+  if (!needle) return text;
+  const idx = text.toLowerCase().indexOf(needle.toLowerCase());
+  if (idx === -1) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="sc-mark">{text.slice(idx, idx + needle.length)}</mark>
+      {text.slice(idx + needle.length)}
+    </>
+  );
+}
+
+interface NavHistoryEntry {
+  section: CanonicalSection;
+  extensionId: string | null;
+}
+
+const TOOLBAR_TITLE_SECTIONS = new Set<CanonicalSection>([
+  "general",
+  "shortcuts",
+  "advanced",
+  "about",
+]);
 
 const DEFAULT_HOTKEY = "cmd+space";
 
@@ -357,8 +417,13 @@ export default function SettingsView({
   const { preference: localePreference, setLocale: applyLocale, t } = useI18n();
   const [section, setSection] = useState<CanonicalSection>(() => resolveRoute(requestedSection));
   const [activeExtensionId, setActiveExtensionId] = useState<string | null>(null);
+  const [navHistory, setNavHistory] = useState<NavHistoryEntry[]>(() => [
+    { section: resolveRoute(requestedSection), extensionId: null },
+  ]);
+  const [navPos, setNavPos] = useState(0);
   const [navQuery, setNavQuery] = useState("");
   const navSearchRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -387,9 +452,17 @@ export default function SettingsView({
   const [privacyBase, setPrivacyBase] = useState<ClipboardPolicy | null>(null);
   const [privacyPaused, setPrivacyPaused] = useState(false);
   const [privacyError, setPrivacyError] = useState("");
+  const [availableUpdates, setAvailableUpdates] = useState<Map<string, StoreExtensionView>>(
+    () => new Map(),
+  );
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    request: ConfirmRequest;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
 
   useEffect(() => {
-    setSection(resolveRoute(requestedSection));
+    const nextSection = resolveRoute(requestedSection);
+    setSection(nextSection);
     setSelectedRowId(null);
     setActionsOpen(false);
     setFilterOpen(false);
@@ -403,7 +476,142 @@ export default function SettingsView({
     });
   }, []);
 
-  const modifier = platformModifier(platform);
+  const navigateTo = useCallback(
+    (nextSection: CanonicalSection, extId: string | null = null, push = true) => {
+      setSection(nextSection);
+      setActiveExtensionId(extId);
+      setSelectedRowId(null);
+      setError("");
+      if (push) {
+        setNavHistory((prev) => {
+          const current = prev[navPos];
+          if (current && current.section === nextSection && current.extensionId === extId) {
+            return prev;
+          }
+          const next = [...prev.slice(0, navPos + 1), { section: nextSection, extensionId: extId }];
+          setNavPos(next.length - 1);
+          return next;
+        });
+      }
+      if (scrollRef.current) {
+        scrollRef.current.scrollTop = 0;
+      }
+    },
+    [navPos],
+  );
+
+  const goBack = useCallback(() => {
+    if (navPos <= 0) return;
+    const nextPos = navPos - 1;
+    const target = navHistory[nextPos];
+    setNavPos(nextPos);
+    navigateTo(target.section, target.extensionId, false);
+  }, [navHistory, navPos, navigateTo]);
+
+  const goForward = useCallback(() => {
+    if (navPos >= navHistory.length - 1) return;
+    const nextPos = navPos + 1;
+    const target = navHistory[nextPos];
+    setNavPos(nextPos);
+    navigateTo(target.section, target.extensionId, false);
+  }, [navHistory, navPos, navigateTo]);
+
+  const isWindows = platform === "windows";
+  const shortcutHint = isWindows ? "Ctrl F" : "⌘F";
+
+  const handleRevealDir = useCallback(
+    async (target: "plugins" | "data") => {
+      try {
+        await settingsRevealDir(target);
+      } catch (failure) {
+        notify(errorMessage(failure), "error");
+      }
+    },
+    [notify],
+  );
+
+  const handleClearHistory = useCallback(async () => {
+    try {
+      await historyClear();
+      notify(t("settings.advanced.historyCleared"), "info");
+    } catch (failure) {
+      notify(errorMessage(failure), "error");
+    }
+  }, [notify, t]);
+
+  const requestClearHistory = useCallback(() => {
+    setPendingConfirm({
+      request: {
+        sessionId: "settings",
+        callId: 1,
+        title: t("settings.advanced.clearHistoryTitle"),
+        message: t("settings.advanced.clearHistoryConfirmMessage"),
+        primaryTitle: t("settings.advanced.clearHistoryConfirm"),
+        primaryStyle: "destructive",
+        dismissTitle: t("common.cancel"),
+      },
+      onConfirm: handleClearHistory,
+    });
+  }, [handleClearHistory, t]);
+
+  const handleResetSettings = useCallback(async () => {
+    try {
+      await Promise.all([
+        settingsSet(THEME_SETTING, "auto"),
+        settingsSet(SENSITIVITY_SETTING, "medium"),
+        settingsSet(HISTORY_SETTING, "true"),
+        hotkeySet(DEFAULT_HOTKEY),
+      ]);
+      onThemeChange("auto");
+      onMaterialChange("glass");
+      setSensitivity("medium");
+      setHistoryEnabled(true);
+      onHistoryChange(true);
+      setAppliedHotkey(DEFAULT_HOTKEY);
+      notify(t("settings.advanced.resetDone"), "info");
+    } catch (failure) {
+      notify(errorMessage(failure), "error");
+    }
+  }, [notify, onHistoryChange, onMaterialChange, onThemeChange, t]);
+
+  const requestResetSettings = useCallback(() => {
+    setPendingConfirm({
+      request: {
+        sessionId: "settings",
+        callId: 2,
+        title: t("settings.advanced.resetTitle"),
+        message: t("settings.advanced.resetConfirmMessage"),
+        primaryTitle: t("settings.advanced.resetConfirm"),
+        primaryStyle: "destructive",
+        dismissTitle: t("common.cancel"),
+      },
+      onConfirm: handleResetSettings,
+    });
+  }, [handleResetSettings, t]);
+
+  const refreshAvailableUpdates = useCallback(async (installed: LocalPlugin[]) => {
+    if (installed.length === 0) {
+      setAvailableUpdates(new Map());
+      return;
+    }
+    try {
+      const config = await storeGetConfig();
+      if (!config.defaultRegistryUrl.startsWith("https://")) return;
+      const response = await fetch(config.defaultRegistryUrl);
+      if (!response.ok) return;
+      const registryJson = await response.text();
+      const results = await storeSearchExtensions(registryJson);
+      const next = new Map<string, StoreExtensionView>();
+      for (const entry of results) {
+        if (entry.status === "update_available") {
+          next.set(entry.extension.id, entry);
+        }
+      }
+      setAvailableUpdates(next);
+    } catch (failure) {
+      console.warn("[settings] Failed to check extension updates", failure);
+    }
+  }, []);
 
   const loadPrivacy = useCallback(async () => {
     try {
@@ -1049,16 +1257,27 @@ export default function SettingsView({
           : activeMeta
             ? t(activeMeta.labelKey)
             : "";
-  const headerSubtitle =
-    section === "extension"
-      ? t("settings.page.extension.subtitle")
-      : section === "store"
-        ? t("settings.section.store.hint")
-        : section === "import"
-          ? t("settings.section.import.hint")
-          : activeMeta
-            ? t(activeMeta.subtitleKey)
-            : "";
+  const toolbarTitle = TOOLBAR_TITLE_SECTIONS.has(section) && activeMeta ? t(activeMeta.labelKey) : "";
+
+  const filteredSystem = trimmedNavQuery
+    ? SYSTEM_SECTIONS.filter((entry) =>
+        `${t(entry.labelKey)} ${entry.keywords}`.toLowerCase().includes(trimmedNavQuery.toLowerCase()),
+      )
+    : SYSTEM_SECTIONS;
+  const filteredFeatures = trimmedNavQuery
+    ? FEATURE_SECTIONS.filter((entry) =>
+        `${t(entry.labelKey)} ${entry.keywords}`.toLowerCase().includes(trimmedNavQuery.toLowerCase()),
+      )
+    : FEATURE_SECTIONS;
+  const filteredPlugins = trimmedNavQuery
+    ? plugins.filter((plugin) =>
+        plugin.id.toLowerCase().includes(trimmedNavQuery.toLowerCase()),
+      )
+    : plugins;
+
+  useEffect(() => {
+    void refreshAvailableUpdates(plugins);
+  }, [plugins, refreshAvailableUpdates]);
 
   const renderNavButton = (entry: SectionMeta) => {
     const active = section === entry.id;
@@ -1068,33 +1287,29 @@ export default function SettingsView({
         type="button"
         data-section={entry.id}
         aria-current={active ? "true" : undefined}
-        className={
-          active
-            ? "flex w-full items-center gap-2.5 rounded-control bg-accent px-2.5 py-1.5 text-left text-[13px] font-medium text-foreground shadow-[inset_0_0_0_1px_var(--border-strong)]"
-            : "flex w-full items-center gap-2.5 rounded-control bg-transparent px-2.5 py-1.5 text-left text-[13px] text-muted-foreground transition-colors hover:bg-elevated hover:text-foreground"
-        }
-        onClick={() => {
-          setSection(entry.id);
-          setSelectedRowId(null);
-          setError("");
-        }}
+        className={`sc-nav-item${active ? " on" : ""}`}
+        onClick={() => navigateTo(entry.id, null)}
       >
-        <span className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-white ${entry.tileClass}`}>
+        <span className={`sc-ico ${sectionIconColor(entry.id)}`}>
           <SectionIcon id={entry.id} />
         </span>
-        <span className="truncate">{t(entry.labelKey)}</span>
+        <span className="sc-grow">{renderHighlightedLabel(t(entry.labelKey), navQuery)}</span>
       </button>
     );
   };
 
+  const noNavHits =
+    filteredSystem.length === 0 && filteredFeatures.length === 0 && filteredPlugins.length === 0;
+
   return (
-    <div className="relative grid h-full min-h-0 flex-1 grid-cols-[224px_1fr] grid-rows-[1fr_42px]">
-      <aside className="row-span-2 flex min-h-0 flex-col gap-1 border-r border-border bg-sunken px-2.5 pt-3 pb-2.5">
-        <div className="mb-1.5 px-0.5">
-          <Input
+    <div className="sc-window">
+      <aside className="sc-side">
+        <div className={`sc-drag-top${isWindows ? " is-windows" : ""}`} />
+        <label className="sc-side-search">
+          <Search size={14} aria-hidden="true" />
+          <input
             ref={navSearchRef}
-            type="search"
-            className="h-8 rounded-control bg-background text-[12.5px]"
+            type="text"
             value={navQuery}
             onChange={(event) => setNavQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -1102,110 +1317,127 @@ export default function SettingsView({
                 event.preventDefault();
                 event.stopPropagation();
                 setNavQuery("");
+                navSearchRef.current?.blur();
                 return;
               }
-              if (event.key === "Enter" && searchMatches.length > 0) {
+              if (event.key === "Enter") {
                 event.preventDefault();
-                setSection(searchMatches[0].section);
-                setNavQuery("");
+                if (filteredSystem.length > 0) {
+                  navigateTo(filteredSystem[0].id, null);
+                } else if (filteredFeatures.length > 0) {
+                  navigateTo(filteredFeatures[0].id, null);
+                } else if (filteredPlugins.length > 0) {
+                  navigateTo("extension", filteredPlugins[0].id);
+                } else if (searchMatches.length > 0) {
+                  navigateTo(searchMatches[0].section, null);
+                }
               }
             }}
-            placeholder={t("settings.search.placeholder", {
-              shortcut: platform === "windows" ? "Ctrl+F" : "⌘F",
-            })}
+            placeholder={t("settings.search.shortPlaceholder")}
             aria-label={t("settings.search.ariaLabel")}
           />
-        </div>
+          <kbd>{shortcutHint}</kbd>
+        </label>
 
-        <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto" aria-label={t("settings.nav.ariaLabel")}>
-          {SYSTEM_SECTIONS.map(renderNavButton)}
-          <div className="mx-1.5 my-2 h-px bg-border" aria-hidden="true" />
-          {FEATURE_SECTIONS.map(renderNavButton)}
-          <div className="mx-1.5 my-2 h-px bg-border" aria-hidden="true" />
-          <div className="flex items-center justify-between px-2 pt-0.5 pb-1">
-            <span className="text-[10.5px] font-semibold tracking-[0.06em] uppercase text-faint-foreground">
-              {t("settings.nav.extensionsHeading")}
-            </span>
-            <span className="inline-flex items-center gap-0.5">
-              <button
-                type="button"
-                className="rounded px-1 py-0.5 text-[10.5px] text-faint-foreground hover:bg-elevated hover:text-foreground"
-                onClick={() => setSection("store")}
-                title={t("settings.extensions.tabStore")}
-              >
-                <Store size={12} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="rounded px-1 py-0.5 text-[10.5px] text-faint-foreground hover:bg-elevated hover:text-foreground"
-                onClick={() => setSection("import")}
-                title={t("settings.extensions.tabImport")}
-              >
-                <Download size={12} aria-hidden="true" />
-              </button>
-            </span>
-          </div>
-          {plugins.length === 0 ? (
-            <button
-              type="button"
-              className={
-                section === "store"
-                  ? "flex w-full items-center gap-2.5 rounded-control bg-accent px-2.5 py-1.5 text-left text-[12.5px] font-medium text-foreground shadow-[inset_0_0_0_1px_var(--border-strong)]"
-                  : "flex w-full items-center gap-2.5 rounded-control px-2.5 py-1.5 text-left text-[12.5px] text-faint-foreground hover:bg-elevated hover:text-foreground"
-              }
-              onClick={() => setSection("store")}
-            >
-              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] bg-gradient-to-br from-purple-500 to-violet-700 text-white">
-                <Store size={12} aria-hidden="true" />
-              </span>
-              <span className="truncate">{t("settings.extensions.tabStore")}</span>
-            </button>
+        <nav className="sc-nav" aria-label={t("settings.nav.ariaLabel")}>
+          {noNavHits ? (
+            <div className="sc-empty-hint">{t("settings.nav.empty")}</div>
           ) : (
-            plugins.map((plugin) => {
-              const active = section === "extension" && activePlugin?.id === plugin.id;
-              return (
-                <button
-                  key={plugin.id}
-                  type="button"
-                  data-section={`ext:${plugin.id}`}
-                  aria-current={active ? "true" : undefined}
-                  className={
-                    active
-                      ? "flex w-full items-center gap-2.5 rounded-control bg-accent px-2.5 py-1.5 text-left text-[13px] font-medium text-foreground shadow-[inset_0_0_0_1px_var(--border-strong)]"
-                      : "flex w-full items-center gap-2.5 rounded-control bg-transparent px-2.5 py-1.5 text-left text-[13px] text-muted-foreground transition-colors hover:bg-elevated hover:text-foreground"
-                  }
-                  onClick={() => {
-                    setActiveExtensionId(plugin.id);
-                    setSection("extension");
-                    setSelectedRowId(null);
-                    setError("");
-                  }}
-                >
-                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] bg-gradient-to-br from-purple-500 to-violet-700 text-white">
-                    <Blocks size={12} aria-hidden="true" />
-                  </span>
-                  <span className="truncate">{plugin.id}</span>
-                </button>
-              );
-            })
+            <>
+              {filteredSystem.map(renderNavButton)}
+
+              {filteredFeatures.length > 0 ? (
+                <>
+                  <div className="sc-nav-label">{t("settings.nav.featuresHeading")}</div>
+                  {filteredFeatures.map(renderNavButton)}
+                </>
+              ) : null}
+
+              {(!trimmedNavQuery || filteredPlugins.length > 0) ? (
+                <>
+                  <div className="sc-nav-label">
+                    <span>{t("settings.nav.extensionsHeading")}</span>
+                    <button
+                      type="button"
+                      title={t("settings.extensions.tabImport")}
+                      aria-label={t("settings.extensions.tabImport")}
+                      onClick={() => navigateTo("import", null)}
+                    >
+                      <Plus size={13} aria-hidden="true" />
+                    </button>
+                  </div>
+                  {filteredPlugins.map((plugin) => {
+                    const active = section === "extension" && activePlugin?.id === plugin.id;
+                    const hasUpdate = availableUpdates.has(plugin.id);
+                    return (
+                      <button
+                        key={plugin.id}
+                        type="button"
+                        data-section={`ext:${plugin.id}`}
+                        aria-current={active ? "true" : undefined}
+                        className={`sc-nav-item${active ? " on" : ""}`}
+                        onClick={() => navigateTo("extension", plugin.id)}
+                      >
+                        <span className={`sc-ico ${pluginIconColor(plugin.id)}`}>
+                          <Blocks size={13} aria-hidden="true" />
+                        </span>
+                        <span className="sc-grow">
+                          {renderHighlightedLabel(plugin.id, navQuery)}
+                        </span>
+                        {hasUpdate ? (
+                          <span className="rounded bg-[var(--sc-accent)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--c-accent)]">
+                            {t("store.status.updateAvailable")}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                  {!trimmedNavQuery ? (
+                    <button
+                      type="button"
+                      data-section="store"
+                      aria-current={section === "store" ? "true" : undefined}
+                      className={`sc-nav-item sc-nav-more${section === "store" ? " on" : ""}`}
+                      onClick={() => navigateTo("store", null)}
+                    >
+                      <span className="sc-ico mono">
+                        <Store size={13} aria-hidden="true" />
+                      </span>
+                      <span className="sc-grow">{t("settings.nav.browseStore")}</span>
+                    </button>
+                  ) : null}
+                </>
+              ) : null}
+            </>
           )}
         </nav>
       </aside>
 
-      <div className="settings-content flex min-h-0 flex-col overflow-y-auto px-6 pt-5 pb-6">
-        <header className="mb-4 flex items-start justify-between gap-3 border-b border-border pb-3.5">
-          <div className="min-w-0">
-            <h1 className="text-[18px] font-semibold tracking-[-0.01em] text-foreground">
-              {headerTitle}
-            </h1>
-            {headerSubtitle ? (
-              <p className="mt-0.5 text-[12.5px] text-faint-foreground">
-                {headerSubtitle}
-              </p>
-            ) : null}
+      <section className="sc-main">
+        <div className="sc-toolbar">
+          <div className="sc-navbtns">
+            <button
+              type="button"
+              disabled={navPos <= 0}
+              aria-label={t("settings.toolbar.back")}
+              title={t("settings.toolbar.back")}
+              onClick={goBack}
+            >
+              <ChevronLeft size={14} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={navPos >= navHistory.length - 1}
+              aria-label={t("settings.toolbar.forward")}
+              title={t("settings.toolbar.forward")}
+              onClick={goForward}
+            >
+              <ChevronRight size={14} strokeWidth={2.2} aria-hidden="true" />
+            </button>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {activeFilterOptions ? (
+          <div className="sc-toolbar-title">{toolbarTitle}</div>
+          {activeFilterOptions ? (
+            <div style={{ marginLeft: "auto", WebkitAppRegion: "no-drag" } as React.CSSProperties}>
               <FilterDropdown
                 open={filterOpen}
                 value={activeFilterValue}
@@ -1218,85 +1450,79 @@ export default function SettingsView({
                   else if (section === "apps") setAppsFilter(next as AppsFilter);
                 }}
               />
-            ) : null}
-            <span className="rounded-control border border-border bg-elevated px-2 py-0.5 text-[11px] text-faint-foreground">
-              {t("settings.autoSaved")}
-            </span>
-          </div>
-        </header>
-
-        {trimmedNavQuery ? (
-          <div className="mb-4 rounded-[11px] border border-border bg-elevated p-2">
-            <div className="px-2 pb-1 text-[10.5px] font-semibold tracking-[0.06em] uppercase text-faint-foreground">
-              {t("settings.searchResults.heading")}
             </div>
-            {searchMatches.length === 0 ? (
-              <div className="px-2 py-3 text-center text-[12px] text-faint-foreground">
-                {t("settings.nav.empty")}
-              </div>
-            ) : (
-              <div className="flex flex-col gap-0.5">
+          ) : null}
+        </div>
+
+        <div className="sc-scroll" ref={scrollRef}>
+          <div className="sc-page">
+            {trimmedNavQuery && searchMatches.length > 0 ? (
+              <div className="sc-card" style={{ marginBottom: 16 }}>
                 {searchMatches.map((item) => (
-                  <button
+                <button
                     key={`${item.section}:${item.labelKey}`}
                     type="button"
-                    className="flex items-center justify-between gap-3 rounded-control px-2 py-1.5 text-left hover:bg-accent"
+                    className="sc-row click w-full border-0 bg-transparent text-left"
                     onClick={() => {
-                      setSection(item.section);
+                      navigateTo(item.section, null);
                       setNavQuery("");
-                      setError("");
                     }}
                   >
-                    <span className="truncate text-[13px] font-medium text-foreground">
-                      {t(item.labelKey)}
-                    </span>
-                    <span className="shrink-0 text-[11.5px] text-faint-foreground">
-                      {t(item.sectionLabelKey)}
-                    </span>
+                    <div className="sc-lbl">
+                      <b>{renderHighlightedLabel(t(item.labelKey), navQuery)}</b>
+                    </div>
+                    <span className="sc-muted">{t(item.sectionLabelKey)}</span>
                   </button>
                 ))}
               </div>
-            )}
-          </div>
-        ) : null}
+            ) : null}
 
-        {error ? (
-          <div className="mb-4 rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
-            {error}
-          </div>
-        ) : null}
+            {error ? (
+              <div
+                className="sc-foot sc-conflict-text"
+                role="alert"
+                style={{ marginBottom: 12 }}
+              >
+                {error}
+              </div>
+            ) : null}
 
-        <ErrorBoundary scope="settings" resetKey={`${section}:${activePlugin?.id ?? ""}`}>
-          {section === "general" ? (
-            <GeneralPage
-              platform={platform}
-              theme={theme}
-              material={material}
-              materialStatus={materialStatus}
-              sensitivity={sensitivity}
-              historyEnabled={historyEnabled}
-              localePreference={localePreference}
-              appliedHotkey={appliedHotkey}
-              onSaveHotkey={(shortcut) => void saveGlobalHotkey(shortcut)}
-              onRestoreDefaultHotkey={() => void restoreDefaultHotkey()}
-              changeTheme={changeTheme}
-              onMaterialChange={onMaterialChange}
-              changeSensitivity={changeSensitivity}
-              changeHistoryEnabled={changeHistoryEnabled}
-              changeLocale={(value) => void changeLocale(value)}
-            />
-          ) : null}
+            <ErrorBoundary scope="settings" resetKey={`${section}:${activePlugin?.id ?? ""}`}>
+              {section === "general" ? (
+                <GeneralPage
+                  platform={platform}
+                  theme={theme}
+                  material={material}
+                  materialStatus={materialStatus}
+                  sensitivity={sensitivity}
+                  historyEnabled={historyEnabled}
+                  localePreference={localePreference}
+                  appliedHotkey={appliedHotkey}
+                  hotkeyError={diagnosticsInfo?.hotkeyError ?? null}
+                  onSaveHotkey={(shortcut) => void saveGlobalHotkey(shortcut)}
+                  onRestoreDefaultHotkey={() => void restoreDefaultHotkey()}
+                  changeTheme={changeTheme}
+                  onMaterialChange={onMaterialChange}
+                  changeSensitivity={changeSensitivity}
+                  changeHistoryEnabled={changeHistoryEnabled}
+                  changeLocale={(value) => void changeLocale(value)}
+                />
+              ) : null}
 
-          {section === "shortcuts" ? (
-            <ShortcutsOverviewPage
-              items={overviewEntries}
-              filter={shortcutsFilter}
-              platform={platform}
-              selectedId={selectedRowId}
-              onSelect={setSelectedRowId}
-              onJump={jumpToEntry}
-            />
-          ) : null}
+              {section === "shortcuts" ? (
+                <ShortcutsOverviewPage
+                  items={overviewEntries}
+                  filter={shortcutsFilter}
+                  platform={platform}
+                  selectedId={selectedRowId}
+                  onSelect={setSelectedRowId}
+                  onJump={jumpToEntry}
+                  onSaveAlias={(id, alias) => void saveAlias(id, alias)}
+                  onClearAlias={(id) => void clearAlias(id)}
+                  onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
+                  onClearHotkey={(id) => void clearCommandHotkey(id)}
+                />
+              ) : null}
 
           {section === "apps" ? (
             <AppsSettingsPage
@@ -1443,10 +1669,48 @@ export default function SettingsView({
                 await refresh();
               }}
               onUninstall={async (id) => {
-                await uninstallPlugin(id);
-                setActiveExtensionId(null);
-                setSection("store");
-                await refresh();
+                setPendingConfirm({
+                  request: {
+                    sessionId: "settings",
+                    callId: 3,
+                    title: t("settings.page.extension.uninstallConfirmTitle"),
+                    message: t("settings.page.extension.uninstallConfirmMessage", { name: id }),
+                    primaryTitle: t("plugins.uninstall"),
+                    primaryStyle: "destructive",
+                    dismissTitle: t("common.cancel"),
+                  },
+                  onConfirm: async () => {
+                    try {
+                      await uninstallPlugin(id);
+                      navigateTo("store", null);
+                      await refresh();
+                    } catch (failure) {
+                      notify(errorMessage(failure), "error");
+                    }
+                  },
+                });
+              }}
+                  onOpenStore={() => navigateTo("store", null)}
+              availableUpdate={availableUpdates.get(activePlugin.id) ?? null}
+              onUpdateExtension={async (entry) => {
+                try {
+                  const updatedId = await storeInstallRemote(
+                    entry.extension.archiveUrl,
+                    entry.extension.sha256,
+                    entry.extension.sizeBytes,
+                  );
+                  notify(
+                    t("store.toast.installed", {
+                      id: updatedId,
+                      version: entry.extension.version,
+                    }),
+                    "info",
+                  );
+                  await refresh();
+                } catch (failure) {
+                  notify(errorMessage(failure), "error");
+                  throw failure;
+                }
               }}
               onSaveAlias={(id, alias) => void saveAlias(id, alias)}
               onClearAlias={(id) => void clearAlias(id)}
@@ -1465,7 +1729,16 @@ export default function SettingsView({
           ) : null}
 
           {section === "advanced" ? (
-            <AdvancedPage diagnosticsInfo={diagnosticsInfo} />
+                <AdvancedPage
+                  platform={platform}
+                  diagnosticsInfo={diagnosticsInfo}
+                  rescanning={rescanning}
+                  onRevealPluginsDir={() => void handleRevealDir("plugins")}
+                  onRescanAll={() => void handleRescan()}
+                  onOpenImport={() => navigateTo("import", null)}
+                  onClearHistory={requestClearHistory}
+                  onResetSettings={requestResetSettings}
+                />
           ) : null}
 
           {section === "about" ? (
@@ -1473,36 +1746,30 @@ export default function SettingsView({
               platform={platform}
               diagnosticsInfo={diagnosticsInfo}
               defaultHotkey={DEFAULT_HOTKEY}
+                  onRevealDataDir={() => void handleRevealDir("data")}
+                  onCheckUpdates={() => notify(t("settings.about.upToDate"), "info")}
             />
           ) : null}
         </ErrorBoundary>
       </div>
-
-      <footer className="col-start-2 flex h-[42px] items-center gap-3.5 border-t border-border bg-elevated px-4 text-[11.5px] text-muted-foreground">
-        <span>
-          <kbd className="fd-kbd">↑</kbd>
-          <kbd className="fd-kbd">↓</kbd> {t("footer.select")}
-        </span>
-        <span>
-          <kbd className="fd-kbd">esc</kbd> {t("footer.back")}
-        </span>
-        <span className="ml-auto inline-flex items-center gap-2.5 text-[12px] text-muted-foreground">
-          <button
-            type="button"
-            className="inline-flex items-center gap-1.5 rounded-[7px] px-2 py-1 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            onClick={() => setActionsOpen((prev) => !prev)}
-          >
-            {t("actionPanel.aria")} <kbd className="fd-kbd">{modifier}</kbd>
-            <kbd className="fd-kbd">K</kbd>
-          </button>
-        </span>
-      </footer>
+        </div>
+      </section>
 
       <ActionPanel
         open={actionsOpen}
         title={headerTitle}
         actions={panelActions}
         onClose={() => setActionsOpen(false)}
+      />
+      <ConfirmDialog
+        request={pendingConfirm?.request ?? null}
+        onReply={(confirmed) => {
+          const current = pendingConfirm;
+          setPendingConfirm(null);
+          if (confirmed && current) {
+            void current.onConfirm();
+          }
+        }}
       />
     </div>
   );

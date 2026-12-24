@@ -107,6 +107,10 @@ pub fn scan_applications() -> Vec<AppEntry> {
     imp::scan_applications()
 }
 
+pub fn scan_applications_with_options(include_system_settings: bool) -> Vec<AppEntry> {
+    imp::scan_applications_with_options(include_system_settings)
+}
+
 pub fn launch_application(path: &str) -> Result<(), PlatformError> {
     imp::launch_application(path)
 }

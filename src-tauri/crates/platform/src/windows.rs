@@ -53,6 +53,10 @@ pub fn scan_applications() -> Vec<AppEntry> {
     shortcuts_to_app_entries(scan_shortcuts(&LocalFileSystem, &scopes))
 }
 
+pub fn scan_applications_with_options(_include_system_settings: bool) -> Vec<AppEntry> {
+    scan_applications()
+}
+
 /// Reads a shortcut file if `path` names one, otherwise nothing to read.
 fn shortcut_info(path: &str) -> Option<crate::lnk::ShortcutInfo> {
     if !is_shortcut_path(path) {

@@ -13,6 +13,7 @@ mod plugin;
 mod preferences;
 mod secret_backend;
 mod selftest;
+mod settings_window;
 mod state;
 mod store_cmd;
 #[cfg(test)]
@@ -623,6 +624,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             bookmarks::bookmarks_search,
+            bookmarks::bookmark_browsers,
             bookmarks::bookmark_open,
             store_cmd::store_get_config,
             store_cmd::store_search_extensions,
@@ -695,6 +697,8 @@ pub fn run() {
             commands::tray_set_titles,
             commands::settings_get,
             commands::settings_set,
+            commands::settings_open,
+            commands::settings_reveal_dir,
             commands::hotkey_set,
             commands::hotkey_get,
             commands::hotkey_status,
@@ -706,6 +710,9 @@ pub fn run() {
             commands::window_layout_apply,
         ])
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
             let app = window.app_handle();
             match event {
                 WindowEvent::Focused(true) => {
