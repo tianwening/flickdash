@@ -655,15 +655,18 @@ export const environment = {
   assetsPath: "",
   //! The folder the extension lives in.
   extensionPath: "",
+  //! A writable folder the extension may use for its own support files.
+  supportPath: "",
 };
 
 //! Fills the paths of the environment of the running session.
 //!
 //! The environment belongs to a session, and a session is what knows where
 //! the extension lives. The host sets the paths when the session starts.
-export function setEnvironmentPaths({ assetsPath, extensionPath }) {
+export function setEnvironmentPaths({ assetsPath, extensionPath, supportPath }) {
   environment.assetsPath = assetsPath ?? "";
   environment.extensionPath = extensionPath ?? "";
+  environment.supportPath = supportPath ?? extensionPath ?? "";
 }
 
 export const LaunchType = Object.freeze({

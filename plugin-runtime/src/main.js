@@ -114,6 +114,7 @@ function startSession(message) {
   raycastApi.setEnvironmentPaths({
     assetsPath: session.assets.assetsPath ?? "",
     extensionPath: session.assets.packageDir ?? "",
+    supportPath: session.assets.packageDir ?? "",
   });
   sessions.set(sessionId, session);
   runInSession(sessionId, () => {

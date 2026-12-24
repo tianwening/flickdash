@@ -614,3 +614,43 @@ export const AI = Object.freeze({
   useAI,
 });
 
+function createOAuthServiceDescriptor(provider, options = {}) {
+  return {
+    provider,
+    client: options.client ?? null,
+    scope: options.scope ?? "",
+    authorize: async () => options.personalAccessToken ?? "",
+    onAuthorize: options.onAuthorize ?? null,
+  };
+}
+
+//! Minimal `@raycast/utils` OAuthService facade so real extensions that
+//! construct a service at module load time can initialize and render.
+export const OAuthService = Object.freeze({
+  github: (options) => createOAuthServiceDescriptor("github", options),
+  google: (options) => createOAuthServiceDescriptor("google", options),
+  linear: (options) => createOAuthServiceDescriptor("linear", options),
+  slack: (options) => createOAuthServiceDescriptor("slack", options),
+  jira: (options) => createOAuthServiceDescriptor("jira", options),
+  asana: (options) => createOAuthServiceDescriptor("asana", options),
+  zoom: (options) => createOAuthServiceDescriptor("zoom", options),
+  dropbox: (options) => createOAuthServiceDescriptor("dropbox", options),
+});
+
+export function withAccessToken(_service) {
+  return (Component) => Component;
+}
+
+export function getAccessToken() {
+  return { token: "", type: "oauth" };
+}
+
+export function getProgressIcon(progress, color = "#3b7dd8", options = {}) {
+  const clamped = Math.max(0, Math.min(1, Number(progress) || 0));
+  return {
+    source: "circle-progress-75",
+    tintColor: options.background ?? color,
+    tooltip: `${Math.round(clamped * 100)}%`,
+  };
+}
+
