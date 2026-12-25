@@ -10,10 +10,11 @@ use crate::clipboard::{
 use crate::index::UsageMap;
 use crate::link;
 use crate::model::Command;
+use crate::notes::{derive_note_title, Note};
 use crate::snippet::{Snippet, SnippetLibrary, SnippetOutcome};
 use crate::command_hotkey::CommandHotkey;
 
-const SCHEMA_VERSION: i32 = 6;
+const SCHEMA_VERSION: i32 = 8;
 /// Search history is a convenience list, not an archive. Old entries are
 /// pruned so the database cannot grow without bound.
 const HISTORY_LIMIT: usize = 200;
@@ -89,6 +90,29 @@ CREATE TABLE IF NOT EXISTS snippets (
 CREATE UNIQUE INDEX IF NOT EXISTS snippets_keyword ON snippets (keyword COLLATE NOCASE);
 ";
 
+const SCHEMA_V7: &str = "
+CREATE TABLE IF NOT EXISTS notes (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    daily_date TEXT,
+    pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notes_updated ON notes (pinned DESC, updated_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS notes_daily_date ON notes (daily_date) WHERE daily_date IS NOT NULL;
+";
+
+const SCHEMA_V8: &str = "
+CREATE TABLE IF NOT EXISTS favorites (
+    command_id TEXT PRIMARY KEY,
+    sort_order INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS favorites_order ON favorites (sort_order ASC, created_at ASC);
+";
+
 /// One ordered upgrade step.
 ///
 /// `to` is the `user_version` the database carries once the step has run, and
@@ -140,6 +164,14 @@ const MIGRATIONS: &[MigrationStep] = &[
         sql: "ALTER TABLE clipboard_items ADD COLUMN source_process TEXT;
               ALTER TABLE clipboard_items ADD COLUMN source_bundle TEXT;",
     },
+    MigrationStep {
+        to: 7,
+        sql: SCHEMA_V7,
+    },
+    MigrationStep {
+        to: 8,
+        sql: SCHEMA_V8,
+    },
 ];
 
 /// The columns of a clipboard row, in the order the mapper below reads them.
@@ -178,6 +210,19 @@ fn source_of(process: Option<String>, bundle: Option<String>) -> Option<SourceAp
     let mut source = SourceApp::new(process_name);
     source.bundle_id = bundle.filter(|value| !value.trim().is_empty());
     Some(source)
+}
+
+fn note_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
+    let pinned: i64 = row.get(4)?;
+    Ok(Note {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        content: row.get(2)?,
+        daily_date: row.get(3)?,
+        pinned: pinned != 0,
+        created_at: row.get(5)?,
+        updated_at: row.get(6)?,
+    })
 }
 
 /// Maps a failure of an upgrade step onto the error the application reports.
@@ -453,6 +498,72 @@ impl Store {
         Ok(())
     }
 
+    fn ensure_file_index_table(&self) -> Result<(), StoreError> {
+        self.connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS file_index (
+                path TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                is_dir INTEGER NOT NULL,
+                size INTEGER,
+                modified INTEGER,
+                depth INTEGER NOT NULL
+            );",
+        )?;
+        Ok(())
+    }
+
+    pub fn save_file_index(&self, entries: &[crate::files::FileEntry]) -> Result<(), StoreError> {
+        self.ensure_file_index_table()?;
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute("DELETE FROM file_index", [])?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO file_index (path, name, is_dir, size, modified, depth)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for entry in entries {
+                stmt.execute(params![
+                    entry.path.to_string_lossy().as_ref(),
+                    entry.name,
+                    i64::from(entry.is_dir),
+                    entry.size.map(|v| v as i64),
+                    entry.modified,
+                    entry.depth as i64,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn load_file_index(&self) -> Result<Vec<crate::files::FileEntry>, StoreError> {
+        self.ensure_file_index_table()?;
+        let mut stmt = self.connection.prepare(
+            "SELECT path, name, is_dir, size, modified, depth FROM file_index ORDER BY path ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let path_str: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            let is_dir: i64 = row.get(2)?;
+            let size: Option<i64> = row.get(3)?;
+            let modified: Option<i64> = row.get(4)?;
+            let depth: i64 = row.get(5)?;
+            Ok(crate::files::FileEntry {
+                name,
+                path: std::path::PathBuf::from(path_str),
+                is_dir: is_dir != 0,
+                size: size.map(|v| v.max(0) as u64),
+                modified,
+                depth: depth.max(0) as usize,
+            })
+        })?;
+        let mut entries = Vec::new();
+        for row in rows {
+            entries.push(row?);
+        }
+        Ok(entries)
+    }
+
     pub fn record_use(&self, command_id: &str, now: i64) -> Result<(), StoreError> {
         self.connection.execute(
             "INSERT INTO usage (command_id, use_count, last_used) VALUES (?1, 1, ?2)
@@ -481,6 +592,71 @@ impl Store {
             usage.insert(id, (count, last_used));
         }
         Ok(usage)
+    }
+
+    /// Returns favorited command IDs ordered by user-defined sort order.
+    pub fn favorites(&self) -> Result<Vec<String>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT command_id FROM favorites ORDER BY sort_order ASC, created_at ASC")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Toggles whether `command_id` is favorited. Appends to the end when added
+    /// and returns the updated ordered list.
+    pub fn favorite_toggle(&self, command_id: &str, now: i64) -> Result<Vec<String>, StoreError> {
+        let id = command_id.trim();
+        if id.is_empty() {
+            return self.favorites();
+        }
+        let deleted = self
+            .connection
+            .execute("DELETE FROM favorites WHERE command_id = ?1", [id])?;
+        if deleted == 0 {
+            let next_order: i64 = self.connection.query_row(
+                "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM favorites",
+                [],
+                |row| row.get(0),
+            )?;
+            self.connection.execute(
+                "INSERT INTO favorites (command_id, sort_order, created_at) VALUES (?1, ?2, ?3)",
+                params![id, next_order, now],
+            )?;
+        }
+        self.favorites()
+    }
+
+    /// Reorders existing favorites to match `ordered_ids`. Any existing favorites
+    /// omitted from `ordered_ids` keep their relative order at the end.
+    pub fn favorites_reorder(&self, ordered_ids: &[String]) -> Result<Vec<String>, StoreError> {
+        let existing = self.favorites()?;
+        let mut final_order = Vec::with_capacity(existing.len());
+        for id in ordered_ids {
+            if existing.iter().any(|item| item == id) && !final_order.iter().any(|item| item == id) {
+                final_order.push(id.clone());
+            }
+        }
+        for id in existing {
+            if !final_order.iter().any(|item| item == &id) {
+                final_order.push(id);
+            }
+        }
+        let tx = self.connection.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE favorites SET sort_order = ?1 WHERE command_id = ?2",
+            )?;
+            for (idx, id) in final_order.iter().enumerate() {
+                stmt.execute(params![idx as i64, id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(final_order)
     }
 
     pub fn replace_command_cache(
@@ -1020,6 +1196,121 @@ impl Store {
         let removed = self
             .connection
             .execute("DELETE FROM snippets WHERE id = ?1", params![id])?;
+        Ok(removed > 0)
+    }
+
+    pub fn notes(&self) -> Result<Vec<Note>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, title, content, daily_date, pinned, created_at, updated_at
+             FROM notes
+             ORDER BY pinned DESC, updated_at DESC, id ASC",
+        )?;
+        let rows = statement.query_map([], note_row)?;
+        let mut notes = Vec::new();
+        for row in rows {
+            notes.push(row?);
+        }
+        Ok(notes)
+    }
+
+    pub fn note_get(&self, id: &str) -> Result<Option<Note>, StoreError> {
+        let note = self
+            .connection
+            .query_row(
+                "SELECT id, title, content, daily_date, pinned, created_at, updated_at
+                 FROM notes
+                 WHERE id = ?1",
+                params![id],
+                note_row,
+            )
+            .optional()?;
+        Ok(note)
+    }
+
+    pub fn note_create(
+        &self,
+        id: &str,
+        content: &str,
+        daily_date: Option<&str>,
+        now: i64,
+    ) -> Result<Note, StoreError> {
+        let title = derive_note_title(content, daily_date);
+        self.connection.execute(
+            "INSERT INTO notes (id, title, content, daily_date, pinned, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?5)",
+            params![id, title, content, daily_date, now],
+        )?;
+        Ok(Note {
+            id: id.to_string(),
+            title,
+            content: content.to_string(),
+            daily_date: daily_date.map(str::to_string),
+            pinned: false,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    pub fn note_get_or_create_daily(
+        &self,
+        new_id: &str,
+        daily_date: &str,
+        now: i64,
+    ) -> Result<Note, StoreError> {
+        let existing = self
+            .connection
+            .query_row(
+                "SELECT id, title, content, daily_date, pinned, created_at, updated_at
+                 FROM notes
+                 WHERE daily_date = ?1",
+                params![daily_date],
+                note_row,
+            )
+            .optional()?;
+        if let Some(note) = existing {
+            return Ok(note);
+        }
+        let initial_content = format!("{daily_date}\n");
+        self.note_create(new_id, &initial_content, Some(daily_date), now)
+    }
+
+    pub fn note_update(&self, id: &str, content: &str, now: i64) -> Result<Option<Note>, StoreError> {
+        let Some(existing) = self.note_get(id)? else {
+            return Ok(None);
+        };
+        let title = derive_note_title(content, existing.daily_date.as_deref());
+        self.connection.execute(
+            "UPDATE notes SET title = ?1, content = ?2, updated_at = ?3 WHERE id = ?4",
+            params![title, content, now, id],
+        )?;
+        Ok(Some(Note {
+            title,
+            content: content.to_string(),
+            updated_at: now,
+            ..existing
+        }))
+    }
+
+    pub fn note_set_pinned(
+        &self,
+        id: &str,
+        pinned: bool,
+        now: i64,
+    ) -> Result<Option<Note>, StoreError> {
+        let changed = self.connection.execute(
+            "UPDATE notes SET pinned = ?1, updated_at = ?2 WHERE id = ?3",
+            params![if pinned { 1 } else { 0 }, now, id],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        self.note_get(id)
+    }
+
+    pub fn note_delete(&self, id: &str) -> Result<bool, StoreError> {
+        let removed = self
+            .connection
+            .execute("DELETE FROM notes WHERE id = ?1", params![id])?;
         Ok(removed > 0)
     }
 
@@ -2262,5 +2553,63 @@ mod tests {
         assert_eq!(all, vec![binding]);
         assert!(store.delete_command_hotkey("app:notes").expect("delete"));
         assert!(store.list_command_hotkeys().expect("empty").is_empty());
+    }
+
+    #[test]
+    fn favorites_toggle_reorder_and_persist() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("favorites.sqlite");
+        {
+            let store = Store::open(&path).expect("open");
+            assert!(store.favorites().expect("empty").is_empty());
+            let list = store.favorite_toggle("app:a", 10).expect("add a");
+            assert_eq!(list, vec!["app:a"]);
+            let list = store.favorite_toggle("app:b", 20).expect("add b");
+            assert_eq!(list, vec!["app:a", "app:b"]);
+            let list = store.favorite_toggle("app:c", 30).expect("add c");
+            assert_eq!(list, vec!["app:a", "app:b", "app:c"]);
+
+            let reordered = store
+                .favorites_reorder(&["app:c".into(), "unknown".into(), "app:a".into()])
+                .expect("reorder");
+            assert_eq!(reordered, vec!["app:c", "app:a", "app:b"]);
+
+            let removed = store.favorite_toggle("app:a", 40).expect("remove a");
+            assert_eq!(removed, vec!["app:c", "app:b"]);
+        }
+        let reopened = Store::open(&path).expect("reopen");
+        assert_eq!(reopened.schema_version().expect("version"), SCHEMA_VERSION);
+        assert_eq!(reopened.favorites().expect("persisted"), vec!["app:c", "app:b"]);
+    }
+
+    #[test]
+    fn file_index_round_trips_through_sqlite() {
+        let store = Store::open_in_memory().expect("store");
+        assert!(store.load_file_index().expect("empty").is_empty());
+        let entries = vec![
+            crate::files::FileEntry {
+                name: "report.pdf".into(),
+                path: std::path::PathBuf::from("/demo/docs/report.pdf"),
+                is_dir: false,
+                size: Some(2048),
+                modified: Some(1_700_000_000),
+                depth: 2,
+            },
+            crate::files::FileEntry {
+                name: "docs".into(),
+                path: std::path::PathBuf::from("/demo/docs"),
+                is_dir: true,
+                size: None,
+                modified: Some(1_700_000_010),
+                depth: 1,
+            },
+        ];
+        store.save_file_index(&entries).expect("save");
+        let loaded = store.load_file_index().expect("load");
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].name, "docs");
+        assert!(loaded[0].is_dir);
+        assert_eq!(loaded[1].name, "report.pdf");
+        assert_eq!(loaded[1].size, Some(2048));
     }
 }

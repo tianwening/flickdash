@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -28,6 +28,7 @@ pub const SENSITIVITY_SETTING: &str = "search.sensitivity";
 pub const HISTORY_SETTING: &str = "history.enabled";
 pub const APPS_ENABLED_SETTING: &str = "apps.enabled";
 pub const APPS_INCLUDE_SYSTEM_SETTINGS_SETTING: &str = "apps.include_system_settings";
+pub const PACKAGES_PROVIDER_SETTING: &str = "packages.provider";
 pub const MATERIAL_SETTING: &str = "appearance.material";
 pub const THEME_SETTING: &str = "appearance";
 
@@ -138,6 +139,72 @@ pub fn builtin_commands() -> Vec<Command> {
             ],
         ),
         Command::builtin(
+            "notes",
+            "builtin.notes.title",
+            Some("builtin.notes.description".to_string()),
+            vec![
+                "note".to_string(),
+                "notes".to_string(),
+                "sticky".to_string(),
+                "floating".to_string(),
+                "便签".to_string(),
+                "悬浮便签".to_string(),
+                "笔记".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "search-notes",
+            "builtin.search-notes.title",
+            Some("builtin.search-notes.description".to_string()),
+            vec![
+                "search notes".to_string(),
+                "notes".to_string(),
+                "note".to_string(),
+                "搜索便签".to_string(),
+                "查找便签".to_string(),
+                "笔记列表".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "create-note",
+            "builtin.create-note.title",
+            Some("builtin.create-note.description".to_string()),
+            vec![
+                "create note".to_string(),
+                "new note".to_string(),
+                "note".to_string(),
+                "新建便签".to_string(),
+                "创建便签".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "create-daily-note",
+            "builtin.create-daily-note.title",
+            Some("builtin.create-daily-note.description".to_string()),
+            vec![
+                "daily note".to_string(),
+                "create daily note".to_string(),
+                "today note".to_string(),
+                "每日便签".to_string(),
+                "今日便签".to_string(),
+                "日记".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "create-quicklink",
+            "builtin.create-quicklink.title",
+            Some("builtin.create-quicklink.description".to_string()),
+            vec![
+                "create quicklink".to_string(),
+                "new quicklink".to_string(),
+                "quicklink".to_string(),
+                "link".to_string(),
+                "新建快捷链接".to_string(),
+                "创建快捷链接".to_string(),
+                "快速链接".to_string(),
+            ],
+        ),
+        Command::builtin(
             "window-layout",
             "builtin.window-layout.title",
             Some("builtin.window-layout.description".to_string()),
@@ -173,6 +240,87 @@ pub fn builtin_commands() -> Vec<Command> {
             ],
         ),
         Command::builtin(
+            "emoji",
+            "builtin.emoji.title",
+            Some("builtin.emoji.description".to_string()),
+            vec![
+                "emoji".to_string(),
+                "emoticon".to_string(),
+                "表情".to_string(),
+                "颜文字".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "kill-process",
+            "builtin.kill-process.title",
+            Some("builtin.kill-process.description".to_string()),
+            vec![
+                "kill".to_string(),
+                "process".to_string(),
+                "task".to_string(),
+                "force quit".to_string(),
+                "结束进程".to_string(),
+                "杀死进程".to_string(),
+                "强制退出".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "system-monitor",
+            "builtin.system-monitor.title",
+            Some("builtin.system-monitor.description".to_string()),
+            vec![
+                "monitor".to_string(),
+                "system monitor".to_string(),
+                "cpu".to_string(),
+                "memory".to_string(),
+                "disk".to_string(),
+                "activity monitor".to_string(),
+                "系统监控".to_string(),
+                "活动监视器".to_string(),
+                "内存使用".to_string(),
+                "cpu占用".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "uninstall-app",
+            "builtin.uninstall-app.title",
+            Some("builtin.uninstall-app.description".to_string()),
+            vec![
+                "uninstall".to_string(),
+                "remove app".to_string(),
+                "delete app".to_string(),
+                "trash".to_string(),
+                "卸载".to_string(),
+                "卸载应用".to_string(),
+                "删除应用".to_string(),
+                "移到废纸篓".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "packages",
+            "builtin.packages.title",
+            Some("builtin.packages.description".to_string()),
+            vec![
+                "packages".to_string(),
+                "package manager".to_string(),
+                "package update".to_string(),
+                "outdated".to_string(),
+                "upgrade".to_string(),
+                "brew".to_string(),
+                "homebrew".to_string(),
+                "winget".to_string(),
+                "scoop".to_string(),
+                "choco".to_string(),
+                "包管理".to_string(),
+                "包管理器".to_string(),
+                "软件包".to_string(),
+                "包更新".to_string(),
+                "包升级".to_string(),
+                "软件更新".to_string(),
+                "失效包".to_string(),
+            ],
+        ),
+        Command::builtin(
             "system.lock-screen",
             "builtin.system.lock-screen.title",
             Some("builtin.system.lock-screen.description".to_string()),
@@ -193,6 +341,56 @@ pub fn builtin_commands() -> Vec<Command> {
                 "system".to_string(),
                 "睡眠".to_string(),
                 "休眠".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "system.restart",
+            "builtin.system.restart.title",
+            Some("builtin.system.restart.description".to_string()),
+            vec![
+                "restart".to_string(),
+                "reboot".to_string(),
+                "system".to_string(),
+                "重启".to_string(),
+                "重新启动".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "system.shut-down",
+            "builtin.system.shut-down.title",
+            Some("builtin.system.shut-down.description".to_string()),
+            vec![
+                "shut down".to_string(),
+                "shutdown".to_string(),
+                "power off".to_string(),
+                "system".to_string(),
+                "关机".to_string(),
+                "关闭电脑".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "system.log-out",
+            "builtin.system.log-out.title",
+            Some("builtin.system.log-out.description".to_string()),
+            vec![
+                "log out".to_string(),
+                "logout".to_string(),
+                "sign out".to_string(),
+                "system".to_string(),
+                "退出登录".to_string(),
+                "注销".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "system.screensaver",
+            "builtin.system.screensaver.title",
+            Some("builtin.system.screensaver.description".to_string()),
+            vec![
+                "screensaver".to_string(),
+                "screen saver".to_string(),
+                "system".to_string(),
+                "屏保".to_string(),
+                "屏幕保护".to_string(),
             ],
         ),
         Command::builtin(
@@ -225,6 +423,7 @@ pub fn builtin_commands() -> Vec<Command> {
         ),
     ];
     commands.extend(crate::window_bridge::window_layout_builtin_commands());
+    commands.extend(crate::scripts::script_commands());
     commands
 }
 
@@ -274,6 +473,41 @@ impl IndexedHost {
             root,
             command,
         )?;
+        if context.get("appearance").is_none() {
+            let appearance = match store
+                .get_setting(THEME_SETTING)
+                .ok()
+                .flatten()
+                .as_deref()
+            {
+                Some("light") => "light",
+                _ => "dark",
+            };
+            context["appearance"] = serde_json::Value::String(appearance.to_string());
+        }
+        if context.get("commandMode").is_none() {
+            let mode_name = match mode {
+                PluginMode::View => "view",
+                PluginMode::NoView => "no-view",
+                PluginMode::MenuBar => "menu-bar",
+            };
+            context["commandMode"] = serde_json::Value::String(mode_name.to_string());
+        }
+        if context.get("commandName").is_none() {
+            if let Some(name) = command {
+                context["commandName"] = serde_json::Value::String(name.to_string());
+            }
+        }
+        if context.get("extension").is_none() {
+            context["extension"] = serde_json::Value::String(extension.to_string());
+        }
+        if context.get("locale").is_none() {
+            if let Ok(Some(locale)) = store.get_setting(crate::tray::LOCALE_SETTING) {
+                if !locale.trim().is_empty() {
+                    context["locale"] = serde_json::Value::String(locale);
+                }
+            }
+        }
         drop(store);
         let mut sessions = self.sessions.lock().map_err(|_| "sessions are poisoned")?;
         sessions.retain(|id| self.host.has_session(id));
@@ -319,6 +553,9 @@ pub struct AppState {
     pub runtime_path: PathBuf,
     pub active_session: Mutex<Option<String>>,
     pub previous_app: Mutex<Option<FrontmostApp>>,
+    pub previous_pid: Mutex<Option<u32>>,
+    pub last_window_rects: Mutex<HashMap<u64, flickdash_platform::window_ops::WindowRect>>,
+    pub previous_input_focused: AtomicBool,
     pub shown_at: Mutex<Option<Instant>>,
     /// Set in the global shortcut callback. It is the start of the latency
     /// measurement: everything from the key press until the web view input is
@@ -333,6 +570,10 @@ pub struct AppState {
     /// settings are open and a path has to be copied from another app.
     /// A blur while this is set keeps the panel on screen.
     pub keep_alive: std::sync::atomic::AtomicBool,
+    /// Number of in-process native OS file/folder pickers currently open.
+    /// While non-zero, focus loss on the main launcher panel is not a
+    /// dismissal.
+    pub native_dialog_depth: AtomicUsize,
     /// Marks when the native side asked the window to take focus. Latency
     /// reporting waits until the web view actually owns keyboard focus.
     pub focus_wait_started_at: Mutex<Option<Instant>>,
@@ -397,6 +638,34 @@ pub struct AppState {
     /// In-memory browser tab session bridge shared across plugin calls.
     /// Tabs are never persisted or logged.
     pub browser_tabs: crate::browser_tabs::BrowserTabSession,
+}
+
+/// RAII guard that keeps the launcher panel from dismissing on blur while a
+/// native OS file/folder dialog opened by this process is on screen.
+pub struct NativeDialogGuard {
+    app: AppHandle,
+}
+
+impl NativeDialogGuard {
+    pub fn acquire(app: &AppHandle) -> Self {
+        app.state::<AppState>()
+            .native_dialog_depth
+            .fetch_add(1, Ordering::SeqCst);
+        Self { app: app.clone() }
+    }
+}
+
+impl Drop for NativeDialogGuard {
+    fn drop(&mut self) {
+        let previous = self
+            .app
+            .state::<AppState>()
+            .native_dialog_depth
+            .fetch_sub(1, Ordering::SeqCst);
+        if previous == 1 {
+            crate::on_native_dialog_closed(&self.app);
+        }
+    }
 }
 
 pub fn now_seconds() -> i64 {
@@ -662,10 +931,14 @@ impl AppState {
             runtime_path,
             active_session: Mutex::new(None),
             previous_app: Mutex::new(None),
+            previous_pid: Mutex::new(None),
+            last_window_rects: Mutex::new(HashMap::new()),
+            previous_input_focused: AtomicBool::new(false),
             shown_at: Mutex::new(None),
             hotkey_pressed_at: Mutex::new(None),
             focused_since_show: AtomicBool::new(false),
             keep_alive: AtomicBool::new(false),
+            native_dialog_depth: AtomicUsize::new(0),
             focus_wait_started_at: Mutex::new(None),
             emitted_at: Mutex::new(None),
             show_generation: AtomicU64::new(0),

@@ -34,3 +34,55 @@ export function nextIndex(current: number, delta: number, count: number): number
   if (count <= 0) return 0;
   return (current + delta + count) % count;
 }
+
+export type EscapeBehaviorMode = "clear-or-back" | "navigate-back" | "close-window";
+
+export type EscapeResolution =
+  | "cancel-quick-link"
+  | "exit-settings"
+  | "clear-query"
+  | "close-subview"
+  | "plugin-pop"
+  | "plugin-back"
+  | "plugin-close"
+  | "hide-window";
+
+export interface EscapeContext {
+  behavior: EscapeBehaviorMode;
+  hasQuery: boolean;
+  hasQuickLinkTarget: boolean;
+  mode: string;
+  pluginDepth: number;
+}
+
+const SUBVIEW_MODES = new Set([
+  "clipboard",
+  "files",
+  "snippets",
+  "notes",
+  "window-layout",
+  "bookmarks",
+  "emoji",
+  "processes",
+  "monitor",
+  "uninstall",
+  "packages",
+]);
+
+export function resolveEscapeAction(ctx: EscapeContext): EscapeResolution {
+  if (ctx.hasQuickLinkTarget) return "cancel-quick-link";
+  if (ctx.mode === "settings") return "exit-settings";
+  if (ctx.behavior === "close-window") {
+    return ctx.mode === "plugin" ? "plugin-close" : "hide-window";
+  }
+  if (SUBVIEW_MODES.has(ctx.mode)) {
+    if (ctx.behavior === "clear-or-back" && ctx.hasQuery) return "clear-query";
+    return "close-subview";
+  }
+  if (ctx.mode === "plugin") {
+    if (ctx.pluginDepth > 1) return "plugin-pop";
+    return "plugin-back";
+  }
+  if (ctx.behavior === "clear-or-back" && ctx.hasQuery) return "clear-query";
+  return "hide-window";
+}

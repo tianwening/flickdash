@@ -3,7 +3,15 @@ import { RotateCcw } from "lucide-react";
 import { errorMessage, useI18n, type LocalePreference } from "../../i18n/i18n";
 import { autostartSet, autostartStatus } from "../../ipc";
 import { SUPPORTED_LOCALES } from "../../locales";
-import { type Theme, type Material } from "../../settings/settings";
+import { type EscapeBehavior, type Material, type Theme } from "../../settings/settings";
+import {
+  DARK_THEME_MAP,
+  DARK_THEME_PRESETS,
+  LIGHT_THEME_MAP,
+  LIGHT_THEME_PRESETS,
+  type DarkThemePreset,
+  type LightThemePreset,
+} from "../../settings/themes";
 import type { MaterialStatus, Sensitivity } from "../../types";
 import {
   SegmentedControl,
@@ -17,15 +25,23 @@ import {
   ThumbOption,
 } from "./Controls";
 import { HotkeyTrigger } from "./InlineTriggers";
+import {
+  SET_CMD_COLS,
+  SET_CONFLICT,
+  SET_THUMBS,
+} from "./styles";
 
 const SENSITIVITIES: Sensitivity[] = ["low", "medium", "high"];
 
 interface Props {
   platform?: string;
   theme: Theme;
+  lightThemePreset?: LightThemePreset;
+  darkThemePreset?: DarkThemePreset;
   material: Material;
   materialStatus: MaterialStatus | null;
   sensitivity: Sensitivity;
+  escapeBehavior: EscapeBehavior;
   historyEnabled: boolean;
   localePreference: LocalePreference;
   appliedHotkey?: string;
@@ -33,8 +49,11 @@ interface Props {
   onSaveHotkey?: (shortcut: string) => void;
   onRestoreDefaultHotkey?: () => void;
   changeTheme: (value: Theme) => void;
+  changeLightThemePreset?: (value: LightThemePreset) => void;
+  changeDarkThemePreset?: (value: DarkThemePreset) => void;
   onMaterialChange: (value: Material) => void;
   changeSensitivity: (value: Sensitivity) => void;
+  changeEscapeBehavior: (value: EscapeBehavior) => void;
   changeHistoryEnabled: (enabled: boolean) => void;
   changeLocale: (value: LocalePreference) => void;
   initialAutostartEnabled?: boolean;
@@ -44,9 +63,12 @@ interface Props {
 export function GeneralPage({
   platform = "macos",
   theme,
+  lightThemePreset = "default",
+  darkThemePreset = "default",
   material,
   materialStatus,
   sensitivity,
+  escapeBehavior,
   historyEnabled,
   localePreference,
   appliedHotkey,
@@ -54,8 +76,11 @@ export function GeneralPage({
   onSaveHotkey,
   onRestoreDefaultHotkey,
   changeTheme,
+  changeLightThemePreset,
+  changeDarkThemePreset,
   onMaterialChange,
   changeSensitivity,
+  changeEscapeBehavior,
   changeHistoryEnabled,
   changeLocale,
   initialAutostartEnabled = false,
@@ -130,7 +155,7 @@ export function GeneralPage({
           label={t("settings.autostart.label")}
           sub={
             autostartError ? (
-              <span className="sc-conflict-text" role="alert">
+              <span className={SET_CONFLICT} role="alert">
                 {autostartError}
               </span>
             ) : undefined
@@ -147,9 +172,9 @@ export function GeneralPage({
         {onSaveHotkey ? (
           <SettingsRowC
             label={t("settings.hotkey.toggleLabel")}
-            sub={hotkeyError ? <span className="sc-conflict-text">{hotkeyError}</span> : undefined}
+            sub={hotkeyError ? <span className={SET_CONFLICT}>{hotkeyError}</span> : undefined}
           >
-            <div className="sc-cmd-cols">
+            <div className={SET_CMD_COLS}>
               <HotkeyTrigger
                 value={appliedHotkey || null}
                 platform={platform}
@@ -174,7 +199,7 @@ export function GeneralPage({
       <SettingsGroupTitle>{t("settings.appearance.heading")}</SettingsGroupTitle>
       <SettingsCard>
         <SettingsRowC label={t("settings.theme.label")} tall>
-          <div className="sc-thumbs">
+          <div className={SET_THUMBS}>
             <ThumbOption
               selected={theme === "auto"}
               label={t("settings.theme.auto")}
@@ -196,12 +221,54 @@ export function GeneralPage({
           </div>
         </SettingsRowC>
 
+        {changeLightThemePreset ? (
+          <SettingsRowC label={t("settings.theme.lightPreset")}>
+            <div className="flex items-center gap-2">
+              <span
+                className="h-3.5 w-3.5 shrink-0 rounded-full border border-border-strong"
+                style={{ backgroundColor: LIGHT_THEME_MAP[lightThemePreset].swatch }}
+                aria-hidden="true"
+              />
+              <SettingsSelect
+                value={lightThemePreset}
+                options={LIGHT_THEME_PRESETS.map((id) => ({
+                  value: id,
+                  label: t(LIGHT_THEME_MAP[id].labelKey),
+                }))}
+                ariaLabel={t("settings.theme.lightPreset")}
+                onChange={(value) => changeLightThemePreset(value as LightThemePreset)}
+              />
+            </div>
+          </SettingsRowC>
+        ) : null}
+
+        {changeDarkThemePreset ? (
+          <SettingsRowC label={t("settings.theme.darkPreset")}>
+            <div className="flex items-center gap-2">
+              <span
+                className="h-3.5 w-3.5 shrink-0 rounded-full border border-border-strong"
+                style={{ backgroundColor: DARK_THEME_MAP[darkThemePreset].swatch }}
+                aria-hidden="true"
+              />
+              <SettingsSelect
+                value={darkThemePreset}
+                options={DARK_THEME_PRESETS.map((id) => ({
+                  value: id,
+                  label: t(DARK_THEME_MAP[id].labelKey),
+                }))}
+                ariaLabel={t("settings.theme.darkPreset")}
+                onChange={(value) => changeDarkThemePreset(value as DarkThemePreset)}
+              />
+            </div>
+          </SettingsRowC>
+        ) : null}
+
         <SettingsRowC
           label={t("settings.material.label")}
           sub={t("settings.material.desc")}
           tall
         >
-          <div className="sc-thumbs">
+          <div className={SET_THUMBS}>
             <ThumbOption
               selected={material === "glass"}
               label={t("settings.material.glass")}
@@ -262,6 +329,22 @@ export function GeneralPage({
             checked={historyEnabled}
             ariaLabel={t("settings.history.label")}
             onCheckedChange={changeHistoryEnabled}
+          />
+        </SettingsRowC>
+
+        <SettingsRowC
+          label={t("settings.escapeBehavior.label")}
+          sub={t("settings.escapeBehavior.desc")}
+        >
+          <SettingsSelect
+            value={escapeBehavior}
+            ariaLabel={t("settings.escapeBehavior.label")}
+            options={[
+              { value: "clear-or-back", label: t("settings.escapeBehavior.clearOrBack") },
+              { value: "navigate-back", label: t("settings.escapeBehavior.navigateBack") },
+              { value: "close-window", label: t("settings.escapeBehavior.closeWindow") },
+            ]}
+            onChange={(value) => changeEscapeBehavior(value as EscapeBehavior)}
           />
         </SettingsRowC>
       </SettingsCard>

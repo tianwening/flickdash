@@ -14,6 +14,12 @@ import {
   SettingsRowC,
   SettingsSwitch,
 } from "./Controls";
+import {
+  SET_CMD_COLS,
+  SET_CONFLICT,
+  SET_MUTED,
+  SET_SEARCH_FIELD,
+} from "./styles";
 
 const APPS_ENABLED_SETTING = "apps.enabled";
 const APPS_INCLUDE_SYSTEM_SETTINGS_SETTING = "apps.include_system_settings";
@@ -123,7 +129,7 @@ export function AppsSettingsPage({
         id={entry.id}
         size={24}
         fallback={
-          <SettingsIconTile color="sc-c-blue" size="md">
+          <SettingsIconTile color="blue" size="md">
             <AppWindow size={14} aria-hidden="true" />
           </SettingsIconTile>
         }
@@ -138,7 +144,7 @@ export function AppsSettingsPage({
     <>
       <SettingsHeroCard
         icon={
-          <SettingsIconTile color="sc-c-blue" size="lg">
+          <SettingsIconTile color="blue" size="lg">
             <AppWindow size={24} aria-hidden="true" />
           </SettingsIconTile>
         }
@@ -155,15 +161,15 @@ export function AppsSettingsPage({
 
       {toggleError ? (
         <SettingsFootnote>
-          <span className="sc-conflict-text" role="alert">{toggleError}</span>
+          <span className={SET_CONFLICT} role="alert">{toggleError}</span>
         </SettingsFootnote>
       ) : null}
 
       <SettingsGroupTitle>{t("settings.advanced.indexGroup")}</SettingsGroupTitle>
       <SettingsCard>
         <SettingsRowC label={t("settings.page.apps.indexedTitle")}>
-          <div className="sc-cmd-cols">
-            <span className="sc-muted">
+          <div className={SET_CMD_COLS}>
+            <span className={SET_MUTED}>
               {t("settings.page.apps.indexedCount", { count: indexedCount })}
             </span>
             <SettingsButton disabled={rescanning} onClick={onRescan}>
@@ -183,7 +189,7 @@ export function AppsSettingsPage({
       </SettingsCard>
 
       <SettingsGroupTitle>{t("settings.page.apps.listHeading")}</SettingsGroupTitle>
-      <label className="sc-list-search">
+      <label className={SET_SEARCH_FIELD}>
         <Search size={14} aria-hidden="true" />
         <input
           type="text"

@@ -3,15 +3,15 @@ import { commandIcon } from "../../ipc";
 import type { IconColorClass } from "./Controls";
 
 const PLUGIN_TILE_COLORS: readonly IconColorClass[] = [
-  "sc-c-blue",
-  "sc-c-cyan",
-  "sc-c-green",
-  "sc-c-indigo",
-  "sc-c-orange",
-  "sc-c-pink",
-  "sc-c-purple",
-  "sc-c-teal",
-  "sc-c-yellow",
+  "blue",
+  "cyan",
+  "green",
+  "indigo",
+  "orange",
+  "pink",
+  "purple",
+  "teal",
+  "yellow",
 ];
 
 /** Deterministic accent tile color derived from a plugin identifier. */

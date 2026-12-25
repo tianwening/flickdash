@@ -80,12 +80,12 @@ pub(crate) fn frontmost_app() -> Option<ClipboardOwner> {
 /// is the exact answer to "where did this come from".
 pub(crate) fn owner_app() -> Option<ClipboardOwner> {
     unsafe {
-        let window = GetClipboardOwner();
-        if window.0.is_null() {
+        let window = GetClipboardOwner().ok()?;
+        if window.is_invalid() {
             return None;
         }
         let mut process_id = 0u32;
-        GetWindowThreadProcessId(window, &mut process_id);
+        GetWindowThreadProcessId(window, Some(&mut process_id));
         process_name_of(process_id)
     }
 }
@@ -99,7 +99,14 @@ fn process_name_of(process_id: u32) -> Option<ClipboardOwner> {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id).ok()?;
         let mut buffer = [0u16; 260];
         let mut length = buffer.len() as u32;
-        if QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, &mut buffer, &mut length).is_err() {
+        if QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buffer.as_mut_ptr()),
+            &mut length,
+        )
+        .is_err()
+        {
             let _ = windows::Win32::Foundation::CloseHandle(handle);
             return None;
         }

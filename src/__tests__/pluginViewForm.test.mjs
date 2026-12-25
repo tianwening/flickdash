@@ -44,6 +44,15 @@ const { PluginView, formSubmission } = loadTsx("./components/PluginView.tsx", {
   "../launcher/keyboard": keyboard,
   "../plugin/pluginActions": pluginActions,
   "../plugin/pluginTree": pluginTree,
+  "./ui/EmptyState": {
+    EmptyState: ({ title, hint, hintRole }) =>
+      createElement(
+        "div",
+        { className: "empty" },
+        createElement("div", { className: "empty-title" }, title),
+        hint ? createElement("div", { className: "empty-hint", role: hintRole }, hint) : null,
+      ),
+  },
 });
 
 function formTree() {

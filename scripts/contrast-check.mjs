@@ -50,6 +50,24 @@ function parseHex(value) {
   return [0, 2, 4].map((offset) => Number.parseInt(full.slice(offset, offset + 2), 16));
 }
 
+/** sRGB hex to OKLCH, so the chroma discipline can be measured. */
+function oklchFromHex(value) {
+  const rgb = parseHex(value);
+  if (!rgb) return null;
+  const linear = rgb.map((channel) => {
+    const raw = channel / 255;
+    return raw <= 0.04045 ? raw / 12.92 : ((raw + 0.055) / 1.055) ** 2.4;
+  });
+  const [r, g, b] = linear;
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const lightness = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  return { L: lightness, C: Math.hypot(a, bb) };
+}
+
 /** Converts CSS `oklch(L C H [/ A])` to clamped sRGB `[r, g, b]` + `alpha`. */
 function parseOklch(value) {
   const match = String(value)
@@ -229,6 +247,7 @@ const THEME_TOKENS = [
   "--c-text",
   "--c-text-dim",
   "--c-text-faint",
+  "--c-placeholder",
   "--c-accent",
   "--c-on-accent",
   "--c-selected",
@@ -722,6 +741,222 @@ function grade(context, check) {
   };
 }
 
+/* --------------------------------------------------------- theme presets */
+
+/**
+ * The presets of `src/settings/themes.ts`.
+ *
+ * The file is the single source of truth for the palettes, so the script
+ * reads it instead of keeping a second copy of the colours. A preset that
+ * only overrides some tokens inherits the rest from the base theme.
+ */
+function parseThemePresets(source) {
+  const groups = { light: [], dark: [] };
+  let group = null;
+  let preset = null;
+  for (const line of source.split("\n")) {
+    let match = line.match(/^export const (LIGHT_THEME_MAP|DARK_THEME_MAP)/);
+    if (match) {
+      group = match[1] === "LIGHT_THEME_MAP" ? "light" : "dark";
+      continue;
+    }
+    match = line.match(/^ {2}([A-Za-z0-9_]+): \{$/);
+    if (match && group) {
+      preset = { id: match[1], tokens: new Map() };
+      groups[group].push(preset);
+      continue;
+    }
+    match = line.match(/^ {6}"(--c-[a-z-]+)": "(#[0-9a-fA-F]{6})"/);
+    if (match && preset) {
+      preset.tokens.set(match[1], match[2]);
+    }
+  }
+  if (groups.light.length === 0 || groups.dark.length === 0) {
+    throw new Error("themes.ts: no light or dark theme preset could be read");
+  }
+  return groups;
+}
+
+/**
+ * The colour discipline of the palettes.
+ *
+ * The secondary text carries no hue of its own, so a preset only shows its
+ * colour in the places that are allowed to use the accent.
+ */
+const CHROMA_RULES = [
+  { token: "--c-text", max: 0.015 },
+  { token: "--c-text-dim", max: 0.03 },
+  { token: "--c-text-faint", max: 0.03 },
+  { token: "--c-accent", min: 0.1 },
+  { token: "--c-selected", max: 0.08 },
+];
+
+/**
+ * The three tiers of a graded pair.
+ *
+ * `text` is a pair a reader has to read, `control` is a stroke that marks a
+ * control or a focus ring, and `hairline` is a separator that only has to be
+ * a little bit visible.
+ */
+const TIERS = { text: 4.5, control: 3, hairline: 1.3 };
+
+const PRESET_TEXT_CHECKS = [
+  { id: "body-text", fg: "--text", usage: "row title, input value" },
+  { id: "secondary-text", fg: "--text-dim", usage: "row subtitle, footer" },
+  { id: "faint-text", fg: "--text-faint", usage: "hint, badge" },
+  { id: "accent-text", fg: "--accent", usage: "link, match highlight" },
+  { id: "danger-text", fg: "--danger", usage: "error label" },
+  { id: "success-text", fg: "--success", usage: "success badge" },
+  { id: "placeholder-text", fg: "--c-placeholder", usage: "input placeholder" },
+];
+
+const PRESET_CONTROL_CHECKS = [
+  { id: "focus-ring/panel", fg: "--accent", bg: ["--bg"], usage: "focus ring on the panel" },
+  {
+    id: "focus-ring/elevated",
+    fg: "--accent",
+    bg: ["--bg-elevated"],
+    usage: "focus ring on a raised surface",
+  },
+  {
+    id: "control-stroke/panel",
+    fg: "--border-strong",
+    bg: ["--bg"],
+    usage: "the stroke of a control (key cap, action panel)",
+  },
+  {
+    id: "control-stroke/elevated",
+    fg: "--border-strong",
+    bg: ["--bg-elevated"],
+    usage: "the stroke of a control on a raised surface",
+  },
+];
+
+const PRESET_HAIRLINE_CHECKS = [
+  { id: "hairline/panel", fg: "--border", bg: ["--bg"], usage: "a separator on the panel" },
+  {
+    id: "hairline/elevated",
+    fg: "--border",
+    bg: ["--bg-elevated"],
+    usage: "a separator on a raised surface",
+  },
+];
+
+const presetSource = readFileSync(resolve(repoRoot, "src/settings/themes.ts"), "utf8");
+const presetGroups = parseThemePresets(presetSource);
+
+/** The base palette of a mode, with the tokens of one preset merged in. */
+function presetTheme(mode, preset) {
+  const base = mode === "dark" ? darkTheme : lightTheme;
+  const merged = new Map(base);
+  for (const [name, value] of preset.tokens) merged.set(name, value);
+  return merged;
+}
+
+const presetContexts = [];
+for (const mode of ["light", "dark"]) {
+  for (const preset of presetGroups[mode]) {
+    const theme = presetTheme(mode, preset);
+    const base = resolveColor(theme.get("--c-bg"), (name) => theme.get(name) ?? null);
+    if (!base) throw new Error(`${mode}/${preset.id}: cannot resolve --c-bg`);
+    for (const [materialName, material] of [
+      ["solid", solidMaterial],
+      ["glass", glassMaterial],
+    ]) {
+      presetContexts.push(
+        createContext({
+          label: `${mode}/${preset.id} · ${materialName}`,
+          theme,
+          material,
+          backdrop: base.rgb,
+        }),
+      );
+    }
+  }
+}
+
+const presetResults = [];
+for (const context of presetContexts) {
+  for (const check of PRESET_TEXT_CHECKS) {
+    for (const surface of ["panel", "elevated", "sunken", "selected"]) {
+      presetResults.push(
+        grade(context, {
+          id: `${check.id}/${surface}`,
+          fg: check.fg,
+          bg: SURFACES[surface].layers,
+          min: TIERS.text,
+          usage: `${check.usage} on ${SURFACES[surface].usage}`,
+        }),
+      );
+    }
+  }
+  presetResults.push(
+    grade(context, {
+      id: "primary-button-label/accent",
+      fg: "--c-on-accent",
+      bg: ["--accent"],
+      min: TIERS.text,
+      usage: "the label of a primary button",
+    }),
+  );
+  for (const check of PRESET_CONTROL_CHECKS) {
+    presetResults.push(
+      grade(context, {
+        id: check.id,
+        fg: check.fg,
+        bg: check.bg,
+        min: TIERS.control,
+        usage: check.usage,
+      }),
+    );
+  }
+  for (const check of PRESET_HAIRLINE_CHECKS) {
+    presetResults.push(
+      grade(context, {
+        id: check.id,
+        fg: check.fg,
+        bg: check.bg,
+        min: TIERS.hairline,
+        usage: check.usage,
+      }),
+    );
+  }
+}
+
+/** The chroma discipline of every preset, measured on the raw tokens. */
+const chromaResults = [];
+for (const mode of ["light", "dark"]) {
+  for (const preset of presetGroups[mode]) {
+    const theme = presetTheme(mode, preset);
+    for (const rule of CHROMA_RULES) {
+      const value = theme.get(rule.token);
+      if (!value) {
+        chromaResults.push({
+          context: `${mode}/${preset.id}`,
+          id: `chroma:${rule.token}`,
+          ratio: 0,
+          status: "fail",
+          usage: `${rule.token} is missing`,
+        });
+        continue;
+      }
+      const measured = oklchFromHex(value);
+      if (!measured) continue;
+      const ok = rule.max === undefined ? measured.C >= rule.min : measured.C <= rule.max;
+      chromaResults.push({
+        context: `${mode}/${preset.id}`,
+        id: `chroma:${rule.token}`,
+        ratio: round(measured.C, 4),
+        status: ok ? "pass" : "fail",
+        usage:
+          rule.max === undefined
+            ? `${rule.token} chroma >= ${rule.min}`
+            : `${rule.token} chroma <= ${rule.max}`,
+      });
+    }
+  }
+}
+
 const contexts = buildContexts();
 const results = contexts.flatMap((context) => CHECKS.map((check) => grade(context, check)));
 const graded = results.filter((entry) => !entry.informational);
@@ -753,6 +988,8 @@ const tailwindBelow = tailwindResults.filter((entry) => entry.status === "fail")
 const failures = graded.filter((entry) => entry.status === "fail" || entry.status === "regressed");
 const resolved = graded.filter((entry) => entry.status === "resolved");
 const infoBelow = informational.filter((entry) => entry.status === "fail");
+const presetFailures = presetResults.filter((entry) => entry.status === "fail");
+const chromaFailures = chromaResults.filter((entry) => entry.status === "fail");
 
 if (flag("--json")) {
   writeSync(
@@ -762,7 +999,11 @@ if (flag("--json")) {
         graded,
         informational,
         tailwind: tailwindResults,
+        presets: presetResults,
+        chroma: chromaResults,
         failures,
+        presetFailures,
+        chromaFailures,
         tailwindFailures: tailwindBelow,
         known: [],
       },
@@ -770,7 +1011,14 @@ if (flag("--json")) {
       2,
     )}\n`,
   );
-  process.exit(failures.length === 0 && tailwindBelow.length === 0 ? 0 : 1);
+  process.exit(
+    failures.length === 0 &&
+      tailwindBelow.length === 0 &&
+      presetFailures.length === 0 &&
+      chromaFailures.length === 0
+      ? 0
+      : 1,
+  );
 }
 
 const label = (entry) =>
@@ -797,6 +1045,12 @@ console.log(`Neutral desktop · ${infoBelow.length} informational pairs below AA
 console.log(
   `Tailwind utilities · ${tailwindResults.length} pairs audited · ${tailwindBelow.length} below AA (graded)`,
 );
+console.log(
+  `Theme presets · ${presetResults.length} pairs audited · ${presetFailures.length} below the tier`,
+);
+console.log(
+  `Colour discipline · ${chromaResults.length} tokens audited · ${chromaFailures.length} out of range`,
+);
 
 if (resolved.length > 0) {
   console.log(`D4 · ${resolved.length}/${knownIndex.size} historical pairs resolved`);
@@ -816,6 +1070,22 @@ if (tailwindBelow.length > 0) {
   }
 }
 
+if (presetFailures.length > 0) {
+  console.log(`\ntheme presets below the tier (graded):`);
+  for (const entry of presetFailures) {
+    console.log(
+      `  ${entry.ratio.toFixed(2)} / ${entry.min}  ${entry.context} | ${entry.id}  ${entry.usage}`,
+    );
+  }
+}
+
+if (chromaFailures.length > 0) {
+  console.log(`\ncolour discipline out of range:`);
+  for (const entry of chromaFailures) {
+    console.log(`  ${entry.ratio}  ${entry.context} | ${entry.id}  ${entry.usage}`);
+  }
+}
+
 if (flag("--print-known")) {
   console.log(`\nconst KNOWN_SUB_AA = [`);
   for (const entry of failures) {
@@ -825,7 +1095,12 @@ if (flag("--print-known")) {
 }
 
 console.log("");
-if (failures.length > 0 || tailwindBelow.length > 0) {
+if (
+  failures.length > 0 ||
+  tailwindBelow.length > 0 ||
+  presetFailures.length > 0 ||
+  chromaFailures.length > 0
+) {
   if (failures.length > 0) {
     console.log(`FAIL · ${failures.length} pair(s) below AA:`);
   }
@@ -838,6 +1113,20 @@ if (failures.length > 0 || tailwindBelow.length > 0) {
     console.log(`FAIL · ${tailwindBelow.length} tailwind utility pair(s) below AA:`);
     for (const entry of tailwindBelow) {
       console.log(`  ${entry.context} | ${entry.id} = ${entry.ratio} (min ${entry.min})  ${entry.usage}`);
+    }
+  }
+  if (presetFailures.length > 0) {
+    console.log(`FAIL · ${presetFailures.length} theme preset pair(s) below the tier:`);
+    for (const entry of presetFailures) {
+      console.log(
+        `  ${entry.context} | ${entry.id} = ${entry.ratio} (min ${entry.min})  ${entry.usage}`,
+      );
+    }
+  }
+  if (chromaFailures.length > 0) {
+    console.log(`FAIL · ${chromaFailures.length} colour token(s) out of range:`);
+    for (const entry of chromaFailures) {
+      console.log(`  ${entry.context} | ${entry.id} = ${entry.ratio}  ${entry.usage}`);
     }
   }
   process.exit(1);

@@ -37,9 +37,23 @@ function loadComponent(path, names, i18nMock) {
   new Function("require", "exports", outputText)(
     (id) => {
       if (id === "../i18n/i18n") return i18nMock;
+      if (id === "../lib/dateGroup") return dateGroupMock;
       if (id === "../ipc") return {};
       if (id === "./ActionPanel") return { ActionPanel: () => null };
       if (id === "./FilterDropdown") return { FilterDropdown: () => null };
+      if (id === "./OverlayScrollbar") return { OverlayScrollbar: () => null };
+      if (id === "./ui/EmptyState") {
+        return {
+          EmptyState: ({ title, hint, hintRole }) =>
+            createElement(
+              "div",
+              { className: "empty" },
+              createElement("div", { className: "empty-title" }, title),
+              hint ? createElement("div", { className: "empty-hint", role: hintRole }, hint) : null,
+            ),
+        };
+      }
+      if (id === "./ui/LoadingState") return { LoadingState: () => null };
       return baseRequire(id);
     },
     components,
@@ -48,6 +62,7 @@ function loadComponent(path, names, i18nMock) {
 }
 
 const i18nMock = await import("../i18n/i18n.ts");
+const dateGroupMock = await import("../lib/dateGroup.ts");
 i18nMock.setLocale("zh-CN");
 const { clipRows, clampSelection } = loadComponent("../components/ClipboardHistory.tsx", [
   "clipRows",

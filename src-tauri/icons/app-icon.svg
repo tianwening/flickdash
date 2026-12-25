@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="tile" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E9E9EC"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="512" y1="300" x2="512" y2="724" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2B2B30"/>
+      <stop offset="1" stop-color="#0B0B0D"/>
+    </linearGradient>
+    <filter id="lift" x="60" y="80" width="904" height="904" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000000" flood-opacity="0.22"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)" filter="url(#lift)"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="185.5" stroke="#000000" stroke-opacity="0.08"/>
+  <g fill="url(#ink)" transform="translate(512 512) skewX(-9) translate(-512 -512)">
+    <rect x="352" y="300" width="96" height="424" rx="48"/>
+    <rect x="352" y="300" width="320" height="96" rx="48"/>
+    <rect x="486" y="464" width="168" height="96" rx="48"/>
+  </g>
+</svg>

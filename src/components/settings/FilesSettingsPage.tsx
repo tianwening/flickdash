@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { FileSearch, Folder } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
 import { fileRootsPick } from "../../ipc";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
@@ -9,9 +8,12 @@ import {
   SettingsFootnote,
   SettingsGroupTitle,
   SettingsHeroCard,
-  SettingsIconTile,
+  SettingsArtTile,
   SettingsRemovableRow,
 } from "./Controls";
+import {
+  SET_CONFLICT,
+} from "./styles";
 
 interface FilesSettingsPageProps {
   authorizedRoots: string[];
@@ -47,9 +49,10 @@ export function FilesSettingsPage({
   onClearHotkey,
 }: FilesSettingsPageProps) {
   const { t } = useI18n();
-  const [, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const handlePickRoot = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       const picked = await fileRootsPick();
@@ -64,9 +67,7 @@ export function FilesSettingsPage({
       id: "builtin:file-search",
       title: t("builtin.file-search.title"),
       icon: (
-        <SettingsIconTile color="sc-c-cyan" size="md">
-          <FileSearch size={14} aria-hidden="true" />
-        </SettingsIconTile>
+        <SettingsArtTile name="files" size={24} />
       ),
       alias: aliasMap?.get("builtin:file-search") ?? null,
       shortcut: hotkeyMap?.get("builtin:file-search") ?? null,
@@ -78,9 +79,7 @@ export function FilesSettingsPage({
     <>
       <SettingsHeroCard
         icon={
-          <SettingsIconTile color="sc-c-cyan" size="lg">
-            <FileSearch size={24} aria-hidden="true" />
-          </SettingsIconTile>
+          <SettingsArtTile name="files" size={34} />
         }
         title={t("settings.nav.files")}
         description={t("settings.page.files.subtitle")}
@@ -88,7 +87,7 @@ export function FilesSettingsPage({
 
       {error ? (
         <SettingsFootnote>
-          <span className="sc-conflict-text" role="alert">{error}</span>
+          <span className={SET_CONFLICT} role="alert">{error}</span>
         </SettingsFootnote>
       ) : null}
 
@@ -117,9 +116,7 @@ export function FilesSettingsPage({
           <SettingsRemovableRow
             key={root}
             leading={
-              <SettingsIconTile color="sc-c-cyan" size="md">
-                <Folder size={14} aria-hidden="true" />
-              </SettingsIconTile>
+              <SettingsArtTile name="files" size={24} />
             }
             label={root}
             removeLabel={t("common.remove")}
@@ -128,6 +125,7 @@ export function FilesSettingsPage({
         ))}
         <SettingsAddRow
           label={t("settings.files.addFolder")}
+          disabled={busy}
           onClick={() => void handlePickRoot()}
         />
       </SettingsCard>

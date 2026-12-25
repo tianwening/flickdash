@@ -10,7 +10,12 @@ const repoRoot = path.resolve(testDir, "../..");
 const runtimePath = path.join(repoRoot, "plugin-runtime", "dist", "runtime.cjs");
 const fixtureDir = path.join(repoRoot, "src-tauri", "target", "host-api-test-fixtures");
 
-async function runFixture(name, source, mockResult = () => ({ ok: true, value: null })) {
+async function runFixture(
+  name,
+  source,
+  mockResult = () => ({ ok: true, value: null }),
+  extraContext = {},
+) {
   mkdirSync(fixtureDir, { recursive: true });
   const entry = path.join(fixtureDir, `${name}.cjs`);
   writeFileSync(entry, source, "utf8");
@@ -39,7 +44,7 @@ async function runFixture(name, source, mockResult = () => ({ ok: true, value: n
                 sessionId: name,
                 entry,
                 mode: "no-view",
-                context: { launchType: "userInitiated", arguments: {} },
+                context: { launchType: "userInitiated", arguments: {}, ...extraContext },
               })}\n`,
             );
           } else if (msg.type === "hostCall") {
@@ -148,5 +153,41 @@ test("OAuth.PKCEClient and @raycast/utils showFailureToast dispatch expected hos
       ["OAuth", "removeTokens"],
       ["System", "showToast"],
     ],
+  );
+});
+
+test("popToRoot forwards clearSearchBar and startSession applies environment context", async () => {
+  const calls = await runFixture(
+    "pop-and-env",
+    `const { environment, popToRoot } = require("@raycast/api");
+    module.exports = async function () {
+      if (environment.theme !== "light") throw new Error("expected light theme: " + environment.theme);
+      if (environment.appearance !== "light") throw new Error("expected light appearance: " + environment.appearance);
+      if (environment.textColor !== "#1c1c1e") throw new Error("expected light textColor: " + environment.textColor);
+      if (environment.commandName !== "demo-cmd") throw new Error("expected commandName: " + environment.commandName);
+      if (environment.commandMode !== "no-view") throw new Error("expected commandMode: " + environment.commandMode);
+      if (environment.extensionName !== "demo-ext") throw new Error("expected extensionName: " + environment.extensionName);
+      if (environment.locale !== "zh-CN") throw new Error("expected locale: " + environment.locale);
+      await popToRoot({ clearSearchBar: true });
+    };`,
+    () => ({ ok: true, value: null }),
+    {
+      appearance: "light",
+      commandName: "demo-cmd",
+      commandMode: "no-view",
+      extension: "demo-ext",
+      locale: "zh-CN",
+    },
+  );
+
+  assert.deepEqual(
+    calls.map((call) => ({ api: call.api, method: call.method, args: call.args })),
+    [
+    {
+      api: "System",
+      method: "popToRoot",
+      args: [{ clearSearchBar: true }],
+    },
+  ],
   );
 });

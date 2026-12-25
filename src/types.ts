@@ -1,4 +1,4 @@
-export type CommandKind = "app" | "plugin" | "builtin" | "link" | "calculator" | "snippet";
+export type CommandKind = "app" | "plugin" | "builtin" | "link" | "calculator" | "snippet" | "file";
 
 export interface SearchResult {
   id: string;
@@ -6,6 +6,8 @@ export interface SearchResult {
   title: string;
   subtitle: string | null;
   positions: number[];
+  favorite?: boolean;
+  useCount?: number;
 }
 
 export interface Activation {
@@ -123,7 +125,16 @@ export interface HistoryView {
 
 export type Sensitivity = "low" | "medium" | "high";
 
-export interface ToolStatus { memory: boolean; files: number; layouts: string[] }
+export interface ToolStatus {
+  memory: boolean;
+  simulatedClipboard?: boolean;
+  files: number;
+  indexedFiles?: number;
+  authorizedRoots?: number;
+  truncated?: boolean;
+  indexing?: boolean;
+  layouts: string[];
+}
 export interface LocalPlugin { id: string; version: string | null; enabled: boolean }
 
 /** The kinds of field a manifest can declare. */
@@ -353,4 +364,15 @@ export interface ClipboardPolicy {
 export interface ClipboardPrivacySnapshot {
   policy: ClipboardPolicy;
   paused: boolean;
+}
+
+/** A floating note stored in SQLite. */
+export interface Note {
+  id: string;
+  title: string;
+  content: string;
+  dailyDate: string | null;
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
 }

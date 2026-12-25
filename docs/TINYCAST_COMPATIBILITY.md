@@ -75,7 +75,7 @@ Tinycast 用 JavaScriptCore，需要自行模拟 Node.js 能力。Flickdash 用�
 | `Navigation.useNavigation` | 已支持 | `push` / `pop` 走 `NavigationRoot`，切换会话后草稿隔离 |
 | `Icon`（内置图标名 + `Color` / `COLOR_HEX`） | 已支持 | 自写图标目录 `plugin-runtime/src/icons.js`，未知名字回退到安全占位 |
 | `Image` / `Image.Mask` | 部分 | 只接受受控来源；外部 URL 图片不加载，避免未校验的网络请求 |
-| `environment` | 部分 | `platform` 真实；`theme` 固定深色，`canAccess()` 恒为 `false`，`launchType` 固定 `userInitiated` |
+| `environment` | 部分 | `platform`、`theme` / `appearance`、`textColor`、`commandName`、`commandMode`、`extensionName`、`locale` 由宿主在 `start_session` 注入；`canAccess()` 恒为 `false` |
 | `Keyboard.Shortcut.Common` | 部分 | 只提供常量表，不注册真实全局快捷键 |
 | `PopToRootType` / `GridFit` / `GridInset` / `GridItemSize` / `GridAspectRatio` / `DatePickerType` | 已支持 | 枚举值齐备 |
 
@@ -106,7 +106,8 @@ Tinycast 用 JavaScriptCore，需要自行模拟 Node.js 能力。Flickdash 用�
 | `openExtensionPreferences` / `openCommandPreferences` | 已支持 | 走宿主事件 `launcher://plugin-preferences`，前端打开对应扩展的偏好面板 |
 | `OAuth.PKCEClient`（`authorizationRequest` / `authorize` / `getTokens` / `setTokens` / `removeTokens`） | 部分 | 宿主托管 PKCE 状态机与令牌存取：令牌只进凭证库，不进 SQLite、不进日志；宿主不做网络交换，令牌由插件自行换取后交回 |
 | `getPreferenceValues`（密码字段） | 部分 | 密码偏好走 `SecretStore`：设置页只见布尔值，插件运行时才拿到明文 |
-| `popToRoot` / `trash` / `showInFinder` / `getDefaultApplication` | 拒绝 | 导出占位并以可读原因拒绝，不静默失败 |
+| `popToRoot` | 已支持 | 走 `System.popToRoot` → `launcher://pop-to-root`，停止会话回到根视图并按 `clearSearchBar` 清空搜索框 |
+| `trash` / `showInFinder` / `getDefaultApplication` | 拒绝 | 导出占位并以可读原因拒绝，不静默失败 |
 | `getSelectedText` | 部分 | macOS 走辅助功能 API 读取当前聚焦元素的选中文本；需要「辅助功能」权限，无权限时报 `error.selection.permission_denied`；Windows 暂未实现，报 `error.selection.unsupported` |
 | `getSelectedFinderItems` | 部分 | macOS 走辅助功能 API 读取文件管理器当前选中的文件路径（只接受绝对路径，去重且上限 64 条）；Windows 暂未实现，报 `error.selection.unsupported` |
 | `getFrontmostBrowserTab` | 已支持 | 走宿主 → 浏览器扩展 Native Messaging；扩展未连接时报 `error.browser_extension.not_connected`，不再用空数组冒充成功 |

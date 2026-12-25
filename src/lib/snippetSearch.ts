@@ -72,6 +72,46 @@ export function matchSnippets(snippets: readonly Snippet[], query: string): Snip
   return hits;
 }
 
+/**
+ * The snippet a query triggers, or null.
+ *
+ * A trigger fires on the whole keyword and on nothing shorter: a word that
+ * is still being typed must not expand, or the field would swallow the rest
+ * of the word while the user is writing it. The case does not matter —
+ * `;SIG` and `;sig` are the same trigger.
+ */
+export function exactSnippetTrigger(
+  snippets: readonly Snippet[],
+  query: string,
+): Snippet | null {
+  const list = Array.isArray(snippets)
+    ? snippets.filter((entry) => entry !== null && entry !== undefined)
+    : [];
+  const needle = stringField(query).trim().toLowerCase();
+  if (needle === "") return null;
+  for (const snippet of list) {
+    const keyword = stringField(snippet.keyword).trim().toLowerCase();
+    if (keyword === "") continue;
+    if (keyword === needle) return snippet;
+  }
+  return null;
+}
+
+/**
+ * Where the caret belongs in a text, as an offset a text field understands.
+ *
+ * The backend counts characters, a text field counts UTF-16 units, so an
+ * emoji in front of the caret shifts the offset. The offset is counted over
+ * the characters in front of the caret, never over bytes.
+ */
+export function caretOffset(text: string, cursor: number | null): number {
+  const characters = Array.from(stringField(text));
+  const position =
+    typeof cursor === "number" && Number.isFinite(cursor) ? Math.trunc(cursor) : characters.length;
+  const clamped = Math.max(0, Math.min(position, characters.length));
+  return characters.slice(0, clamped).join("").length;
+}
+
 /** The row a snippet answers a search with. */
 export function snippetResult(snippet: Snippet, index: number): SearchResult {
   const keyword = stringField(snippet.keyword).trim();

@@ -20,10 +20,38 @@ const { outputText } = ts.transpileModule(source, {
 });
 const components = {};
 const i18nMock = await import("../i18n/i18n.ts");
+const dateGroupMock = await import("../lib/dateGroup.ts");
 i18nMock.setLocale("zh-CN");
 const baseRequire = createRequire(import.meta.url);
 new Function("require", "exports", outputText)(
-  (id) => (id === "../i18n/i18n" ? i18nMock : baseRequire(id)),
+  (id) => {
+    if (id === "../i18n/i18n") return i18nMock;
+    if (id === "../lib/dateGroup") return dateGroupMock;
+    if (id === "../ipc") return { filePreviewImage: async () => null };
+    if (id === "./ui/EmptyState") {
+      return {
+        EmptyState: ({ title, hint, hintRole }) =>
+          createElement(
+            "div",
+            { className: "empty" },
+            createElement("div", { className: "empty-title" }, title),
+            hint ? createElement("div", { className: "empty-hint", role: hintRole }, hint) : null,
+          ),
+      };
+    }
+    if (id === "./ui/LoadingState") {
+      return {
+        LoadingState: ({ label, hint }) =>
+          createElement(
+            "div",
+            { role: "status" },
+            createElement("div", null, label),
+            hint ? createElement("div", null, hint) : null,
+          ),
+      };
+    }
+    return baseRequire(id);
+  },
   components,
 );
 
@@ -75,12 +103,27 @@ function text(html) {
   return html.replace(/<[^>]+>/g, "");
 }
 
-test("no injected listing shows the missing-listing notice instead of rows", () => {
+test("no index shows the appropriate empty state instead of rows", () => {
   const { html } = render({ indexed: 0, rows: [row("a.txt", "/demo/a.txt")] });
-  assert.ok(html.includes("未注入文件清单"), html);
+  assert.ok(html.includes("暂无文件索引"), html);
   assert.ok(!html.includes("a.txt"), "no row may be drawn without a listing");
   assert.ok(!html.includes("data-index"));
   assert.ok(!html.includes("undefined") && !html.includes("NaN"));
+
+  const noRoots = render({ indexed: 0, authorizedRoots: 0, rows: [] }).html;
+  assert.ok(noRoots.includes("尚未授权搜索目录"), noRoots);
+
+  const emptyRoots = render({ indexed: 0, authorizedRoots: 1, rows: [] }).html;
+  assert.ok(emptyRoots.includes("未索引到文件"), emptyRoots);
+});
+
+test("truncated flag renders a partial-results notice above the list", () => {
+  const { html } = render({
+    indexed: 1,
+    truncated: true,
+    rows: [row("a.txt", "/demo/a.txt")],
+  });
+  assert.ok(html.includes("索引已达到数量或深度上限，仅展示部分结果"), html);
 });
 
 test("an empty result keeps the notice about the query away from any row", () => {
@@ -88,7 +131,7 @@ test("an empty result keeps the notice about the query away from any row", () =>
   assert.ok(html.includes("没有匹配的文件"), html);
   assert.ok(!html.includes("<li"), "no row element");
   const searching = render({ rows: [], loading: true }).html;
-  assert.ok(searching.includes("搜索中…"), searching);
+  assert.ok(searching.includes("循迹寻档…"), searching);
 });
 
 test("two files with the same name both show a path that tells them apart", () => {
@@ -302,8 +345,9 @@ test("rows carry data-index and the selected one previews its path", () => {
   const indexes = [...html.matchAll(/data-index="(\d)"/g)].map((match) => match[1]);
   assert.deepEqual(indexes, ["0", "1"]);
   assert.ok(html.includes('class="row selected" data-index="1"'), html);
-  assert.ok(html.includes(previewPath(LONG_PATH, PREVIEW_WIDTH)));
-  assert.ok(html.includes("lib.rs · 代码"), "the preview names the row and its kind");
+  assert.ok(html.includes(`title="${LONG_PATH}"`), "the preview preserves full path title");
+  assert.ok(html.includes("lib.rs"), "the preview names the row");
+  assert.ok(html.includes("RS"), "the preview shows the file type");
   assert.ok(!html.includes(previewPath("/demo/src/main.rs", PREVIEW_WIDTH)));
   const none = render({ rows: [], selected: 0 }).html;
   assert.ok(!none.includes('class="detail"'), none);

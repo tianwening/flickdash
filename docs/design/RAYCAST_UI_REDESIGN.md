@@ -26,6 +26,8 @@ Flickdash 的视觉与交互目标是对标 **Raycast** 的桌面级启动器质
 - **设置页方向稿**：
   - 源码片段：`docs/design/mockups/flickdash-settings-directions.html`
   - 浏览器独立预览：`docs/design/mockups/flickdash-settings-preview.html`
+  - 设置页定稿 C：`docs/design/mockups/flickdash-settings-c.html`（当前实现基线）
+  - 设置页补充稿 D：`docs/design/mockups/flickdash-settings-d.html`（扩展商店、导入、确认弹窗、`⌘P` 下拉、状态类、Windows 形态、最小窗口）
 
 ---
 

@@ -61,6 +61,18 @@
 | `@radix-ui/react-separator` | `^1` | MIT | 无障碍分隔线原语 |
 | `ureq`（`src-tauri`） | `2.12` | MIT OR Apache-2.0 | 扩展商店远程下载扩展压缩包（仅启用 `tls`） |
 
+## 开发与静态检查依赖（不打入发行包）
+
+| 依赖 | 版本 | 许可证 | 用途 |
+| --- | --- | --- | --- |
+| `eslint` / `@eslint/js` | `^10` | MIT | 前端静态代码规范检查 |
+| `typescript-eslint` | `^8` | MIT | TypeScript 解析与静态规范检查（含变量提前引用 TDZ 检测） |
+| `eslint-plugin-react-hooks` | `^7` | MIT | 强制检查 React Hooks 规则（禁止条件/提前返回后调用 Hook、依赖数组校验与渲染期纯度检查） |
+| `eslint-plugin-react-x` | `^5` | MIT | React 19 JSX 与组件规范检查（缺 key、嵌套定义组件、条件渲染泄漏、重复 key 等） |
+| `eslint-plugin-react-dom` | `^5` | MIT | React DOM 安全与语义检查（缺 button type、危险 HTML、`target="_blank"` 安全属性等） |
+| `eslint-plugin-react-refresh` | `^0.5` | MIT | Vite Fast Refresh 热更新边界提示 |
+| `globals` | `^17` | MIT | 浏览器 / Node 运行环境全局变量定义 |
+
 ## 仅参考、未复制代码
 | 项目 | 许可证 | 说明 |
 | --- | --- | --- |

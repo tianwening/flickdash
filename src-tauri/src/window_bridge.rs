@@ -1,7 +1,8 @@
 use flickdash_core::model::{Command, CommandKind, CommandPayload};
 use flickdash_core::window_layout::{self, Insets, LayoutCommand, Rect, Screen};
 use flickdash_platform::window_ops::{
-    apply_window_bounds, DisplayGeometry, WindowOpError, WindowOpResult, WindowRect,
+    apply_window_bounds, DisplayGeometry, NativeWindowInfo, WindowOpError, WindowOpResult,
+    WindowRect,
 };
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +69,16 @@ pub fn command_i18n_keys(command: LayoutCommand) -> (&'static str, Option<&'stat
             Some("window.action.bottomRightQuarterDesc"),
         ),
         LayoutCommand::Maximize => ("window.action.maximize", Some("window.action.maximizeDesc")),
+        LayoutCommand::AlmostMaximize => (
+            "window.action.almostMaximize",
+            Some("window.action.almostMaximizeDesc"),
+        ),
+        LayoutCommand::MaximizeHeight => (
+            "window.action.maximizeHeight",
+            Some("window.action.maximizeHeightDesc"),
+        ),
+        LayoutCommand::Larger => ("window.action.larger", Some("window.action.largerDesc")),
+        LayoutCommand::Smaller => ("window.action.smaller", Some("window.action.smallerDesc")),
         LayoutCommand::Restore => ("window.action.restore", None),
         LayoutCommand::Center => ("window.action.center", Some("window.action.centerDesc")),
         LayoutCommand::LeftThird => (
@@ -119,6 +130,14 @@ fn command_keywords(command: LayoutCommand) -> Vec<String> {
             keywords.extend(["quarter", "bottom right", "右下"].map(str::to_string))
         }
         LayoutCommand::Maximize => keywords.extend(["maximize", "full", "最大化"].map(str::to_string)),
+        LayoutCommand::AlmostMaximize => {
+            keywords.extend(["almost", "maximize", "近似最大化", "留边最大化"].map(str::to_string))
+        }
+        LayoutCommand::MaximizeHeight => {
+            keywords.extend(["height", "vertical", "垂直最大化", "高度最大化"].map(str::to_string))
+        }
+        LayoutCommand::Larger => keywords.extend(["larger", "bigger", "grow", "放大"].map(str::to_string)),
+        LayoutCommand::Smaller => keywords.extend(["smaller", "shrink", "缩小"].map(str::to_string)),
         LayoutCommand::Restore => keywords.extend(["restore", "undo", "还原"].map(str::to_string)),
         LayoutCommand::Center => keywords.extend(["center", "居中"].map(str::to_string)),
         LayoutCommand::LeftThird => keywords.extend(["third", "left", "三分之一"].map(str::to_string)),
@@ -275,6 +294,144 @@ pub fn plan_layout_command(
     apply_window_bounds(enabled, &target, &display).map_err(map_window_op_error)
 }
 
+/// Computes the target rectangle and applies it to the active native window.
+#[allow(dead_code)]
+pub fn apply_active_layout_command(
+    screens: &[Screen],
+    current_rect: WindowRect,
+    command_id: &str,
+    previous_rect: Option<WindowRect>,
+    insets: Insets,
+) -> Result<WindowOpResult, String> {
+    let target = apply_layout_command_id(screens, current_rect, command_id, previous_rect, insets)?;
+    let target_core = to_core_rect(target);
+    let screen_index = window_layout::screen_of(screens, &target_core)
+        .ok_or_else(|| ERR_NO_SCREENS.to_string())?;
+    let screen = screens[screen_index];
+    let display = DisplayGeometry::new(
+        screen.id.to_string(),
+        to_window_rect(screen.usable_area()),
+        screen.effective_scale(),
+    );
+    let active = flickdash_platform::window_ops::active_window(true)
+        .map_err(map_window_op_error)?
+        .ok_or_else(|| ERR_NO_SCREENS.to_string())?;
+    flickdash_platform::window_ops::set_window_bounds(true, active.id, &target, &display)
+        .map_err(map_window_op_error)
+}
+
+/// Picks the window to move: prefer the app that was frontmost before the
+/// launcher opened, falling back to the topmost window not owned by Flickdash.
+pub fn pick_target_window(
+    windows: &[NativeWindowInfo],
+    target_pid: Option<u32>,
+    own_pid: u32,
+) -> Option<NativeWindowInfo> {
+    if let Some(pid) = target_pid {
+        if let Some(found) = windows
+            .iter()
+            .find(|window| window.pid == pid && window.bounds.width > 0 && window.bounds.height > 0)
+        {
+            return Some(found.clone());
+        }
+    }
+    windows
+        .iter()
+        .find(|window| window.pid != own_pid && window.bounds.width > 0 && window.bounds.height > 0)
+        .cloned()
+}
+
+fn rect_matches(a: WindowRect, b: WindowRect, tolerance: i32) -> bool {
+    (a.x - b.x).abs() <= tolerance
+        && (a.y - b.y).abs() <= tolerance
+        && (a.width as i64 - b.width as i64).abs() <= i64::from(tolerance)
+        && (a.height as i64 - b.height as i64).abs() <= i64::from(tolerance)
+}
+
+/// Rectangle-style repeat-to-cycle: pressing Left Half repeatedly cycles
+/// `1/2 -> 2/3 -> 1/3 -> 1/2` (and similarly for Right Half).
+pub fn resolve_cycle_command(
+    screens: &[Screen],
+    current: WindowRect,
+    command_id: &str,
+    insets: Insets,
+) -> &'static str {
+    let cycle: &[LayoutCommand] = match command_id {
+        "window.left-half" => &[
+            LayoutCommand::LeftHalf,
+            LayoutCommand::FirstTwoThirds,
+            LayoutCommand::LeftThird,
+        ],
+        "window.right-half" => &[
+            LayoutCommand::RightHalf,
+            LayoutCommand::LastTwoThirds,
+            LayoutCommand::RightThird,
+        ],
+        _ => return LayoutCommand::parse(command_id).map(|cmd| cmd.as_str()).unwrap_or("window.restore"),
+    };
+    let current_core = to_core_rect(current);
+    for (index, cmd) in cycle.iter().enumerate() {
+        let candidate = to_window_rect(window_layout::apply(screens, &current_core, *cmd, insets));
+        if rect_matches(current, candidate, 4) {
+            return cycle[(index + 1) % cycle.len()].as_str();
+        }
+    }
+    cycle[0].as_str()
+}
+
+/// Computes the target rectangle from the real target window's current bounds
+/// and applies it directly. Returns `(original_bounds, op_result)` so callers
+/// can persist `original_bounds` for `window.restore`.
+pub fn apply_active_layout_command_for_target(
+    screens: &[Screen],
+    command_id: &str,
+    target_pid: Option<u32>,
+    own_pid: u32,
+    previous_rect: Option<WindowRect>,
+    insets: Insets,
+) -> Result<(u64, WindowRect, WindowOpResult), String> {
+    let windows =
+        flickdash_platform::window_ops::list_windows(true).map_err(map_window_op_error)?;
+    let active = pick_target_window(&windows, target_pid, own_pid)
+        .ok_or_else(|| ERR_NO_SCREENS.to_string())?;
+    let original = active.bounds;
+    let effective_id = if matches!(command_id, "window.left-half" | "window.right-half") {
+        resolve_cycle_command(screens, original, command_id, insets)
+    } else {
+        command_id
+    };
+    let target = apply_layout_command_id(screens, original, effective_id, previous_rect, insets)?;
+    let target_core = to_core_rect(target);
+    let screen_index = window_layout::screen_of(screens, &target_core)
+        .ok_or_else(|| ERR_NO_SCREENS.to_string())?;
+    let screen = screens[screen_index];
+    let display = DisplayGeometry::new(
+        screen.id.to_string(),
+        to_window_rect(screen.usable_area()),
+        screen.effective_scale(),
+    );
+    eprintln!(
+        "flickdash: window layout {effective_id} pid={} orig=({}, {}, {}x{}) target=({}, {}, {}x{}) area=({}, {}, {}x{})",
+        active.pid,
+        original.x,
+        original.y,
+        original.width,
+        original.height,
+        target.x,
+        target.y,
+        target.width,
+        target.height,
+        display.bounds.x,
+        display.bounds.y,
+        display.bounds.width,
+        display.bounds.height
+    );
+    let result =
+        flickdash_platform::window_ops::set_window_bounds(true, active.id, &target, &display)
+            .map_err(map_window_op_error)?;
+    Ok((active.id, original, result))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,5 +568,61 @@ mod tests {
         assert_eq!(clamped.height, 240);
         assert!(clamped.x + clamped.width as i32 <= work_area.right());
         assert!(clamped.y + clamped.height as i32 <= work_area.bottom());
+    }
+
+    #[test]
+    fn picks_previous_app_window_before_fallback() {
+        let windows = vec![
+            NativeWindowInfo {
+                id: 1,
+                pid: 100,
+                title: "Flickdash".into(),
+                bounds: WindowRect::new(100, 100, 600, 400),
+                minimized: false,
+            },
+            NativeWindowInfo {
+                id: 2,
+                pid: 200,
+                title: "Browser".into(),
+                bounds: WindowRect::new(0, 24, 900, 700),
+                minimized: false,
+            },
+            NativeWindowInfo {
+                id: 3,
+                pid: 300,
+                title: "Editor".into(),
+                bounds: WindowRect::new(50, 50, 1000, 800),
+                minimized: false,
+            },
+        ];
+        assert_eq!(pick_target_window(&windows, Some(300), 100).unwrap().id, 3);
+        assert_eq!(pick_target_window(&windows, None, 100).unwrap().id, 2);
+        assert_eq!(pick_target_window(&windows, Some(999), 100).unwrap().id, 2);
+    }
+
+    #[test]
+    fn left_and_right_half_cycle_through_thirds() {
+        let screens = single_screen();
+        let start = WindowRect::new(100, 100, 800, 600);
+        assert_eq!(
+            resolve_cycle_command(&screens, start, "window.left-half", Insets::zero()),
+            "window.left-half"
+        );
+        let half = compute_layout(&screens, start, LayoutCommand::LeftHalf, Insets::zero());
+        assert_eq!(
+            resolve_cycle_command(&screens, half, "window.left-half", Insets::zero()),
+            "window.first-two-thirds"
+        );
+        let two_thirds =
+            compute_layout(&screens, start, LayoutCommand::FirstTwoThirds, Insets::zero());
+        assert_eq!(
+            resolve_cycle_command(&screens, two_thirds, "window.left-half", Insets::zero()),
+            "window.left-third"
+        );
+        let third = compute_layout(&screens, start, LayoutCommand::LeftThird, Insets::zero());
+        assert_eq!(
+            resolve_cycle_command(&screens, third, "window.left-half", Insets::zero()),
+            "window.left-half"
+        );
     }
 }

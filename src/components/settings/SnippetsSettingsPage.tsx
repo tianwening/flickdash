@@ -1,4 +1,3 @@
-import { Type } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
 import type { Snippet } from "../../types";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
@@ -6,9 +5,16 @@ import {
   SettingsCard,
   SettingsGroupTitle,
   SettingsHeroCard,
-  SettingsIconTile,
+  SettingsArtTile,
   SettingsRowC,
 } from "./Controls";
+import {
+  SET_EMPTY_HINT,
+  SET_ICON,
+  SET_ICON_GRADIENTS,
+  SET_ICON_SIZES,
+  SET_MUTED,
+} from "./styles";
 
 interface SnippetsSettingsPageProps {
   snippets: Snippet[];
@@ -44,9 +50,7 @@ export function SnippetsSettingsPage({
       id: "builtin:snippets",
       title: t("builtin.snippets.title"),
       icon: (
-        <SettingsIconTile color="sc-c-pink" size="md">
-          <Type size={14} aria-hidden="true" />
-        </SettingsIconTile>
+        <SettingsArtTile name="snippets" size={24} />
       ),
       alias: aliasMap.get("builtin:snippets") ?? null,
       shortcut: hotkeyMap.get("builtin:snippets") ?? null,
@@ -58,9 +62,7 @@ export function SnippetsSettingsPage({
     <>
       <SettingsHeroCard
         icon={
-          <SettingsIconTile color="sc-c-pink" size="lg">
-            <Type size={24} aria-hidden="true" />
-          </SettingsIconTile>
+        <SettingsArtTile name="snippets" size={34} />
         }
         title={t("settings.nav.snippets")}
         description={t("settings.page.snippets.subtitle")}
@@ -84,7 +86,7 @@ export function SnippetsSettingsPage({
       <SettingsGroupTitle>{t("settings.page.snippets.listHeading")}</SettingsGroupTitle>
       <SettingsCard>
         {snippets.length === 0 ? (
-          <div className="sc-empty-hint">{t("snippets.empty")}</div>
+          <div className={SET_EMPTY_HINT}>{t("snippets.empty")}</div>
         ) : (
           snippets.map((snippet) => (
             <SettingsRowC
@@ -92,7 +94,7 @@ export function SnippetsSettingsPage({
               indent
               leading={
                 <span
-                  className="sc-ico md sc-c-pink"
+                  className={`${SET_ICON} ${SET_ICON_SIZES.md} ${SET_ICON_GRADIENTS.pink}`}
                   style={{ fontSize: 11, fontWeight: 700 }}
                 >
                   {(snippet.name || snippet.keyword || "@").slice(0, 1).toUpperCase()}
@@ -101,7 +103,7 @@ export function SnippetsSettingsPage({
               label={snippet.name || snippet.keyword}
               sub={snippet.keyword}
             >
-              <span className="sc-muted">{snippet.body.slice(0, 32)}</span>
+              <span className={SET_MUTED}>{snippet.body.slice(0, 32)}</span>
             </SettingsRowC>
           ))
         )}

@@ -1,0 +1,10 @@
+[package]
+name = "flickdash-packages"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+description = "Pure package-manager models and output parsers shared by flickdash-platform and the host"
+publish = false
+
+[dependencies]
+serde_json = "1"

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 import {
   BASE_LOCALE,
@@ -224,9 +224,12 @@ export function errorMessage(raw: unknown, locale: string = currentLocale): stri
   return t(base, undefined, locale);
 }
 
+function getLocaleSnapshot(): string {
+  return `${currentLocale}:${currentPreference}`;
+}
+
 export function useI18n() {
-  const [, setVersion] = useState(0);
-  useEffect(() => subscribeLocale(() => setVersion((v) => v + 1)), []);
+  useSyncExternalStore(subscribeLocale, getLocaleSnapshot, getLocaleSnapshot);
   return {
     locale: currentLocale,
     preference: currentPreference,

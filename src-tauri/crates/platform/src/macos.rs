@@ -1,23 +1,67 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::ffi::{c_char, c_void, CString};
 use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 
+use block2::RcBlock;
 use objc2::rc::{autoreleasepool, Retained};
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSScreen, NSWindow, NSWorkspace,
+    NSApplication, NSApplicationActivationOptions, NSEvent, NSEventMask, NSScreen, NSWindow,
+    NSWorkspace, NSWorkspaceDidActivateApplicationNotification,
 };
-use objc2_foundation::{NSBundle, NSString, NSURL};
+use objc2_foundation::{
+    NSBundle, NSNotification, NSObjectProtocol, NSOperationQueue, NSPoint, NSString, NSURL,
+};
 
+use crate::blur::{
+    should_dismiss_on_macos_blur, FrontmostAppInfo, OverlayWindowCandidate, ScreenRect,
+};
 use crate::{AppEntry, FrontmostApp, PlatformError};
 
 const MAX_SCOPE_DEPTH: usize = 1;
+const CG_WINDOW_LIST_ON_SCREEN_NO_DESKTOP: u32 = (1 << 0) | (1 << 4);
+const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+const CF_NUMBER_SINT64_TYPE: i32 = 4;
+const CF_NUMBER_DOUBLE_TYPE: i32 = 6;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CgPoint {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CgSize {
+    width: f64,
+    height: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CgRect {
+    origin: CgPoint,
+    size: CgSize,
+}
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGDisplayIsBuiltin(display: u32) -> u32;
     fn CGDisplayIsInMirrorSet(display: u32) -> u32;
     fn CGDisplayIsMain(display: u32) -> u32;
+    fn CGGetActiveDisplayList(
+        max_displays: u32,
+        active_displays: *mut u32,
+        display_count: *mut u32,
+    ) -> i32;
+    fn CGDisplayBounds(display: u32) -> CgRect;
+    fn CGWindowListCopyWindowInfo(options: u32, relative_to_window: u32) -> *mut c_void;
 }
 
 pub fn preview_builtin(pointer: *mut core::ffi::c_void) -> Result<(), String> {
@@ -46,6 +90,117 @@ pub fn place_on_builtin(pointer: *mut core::ffi::c_void) -> Result<(f64, f64, f6
     let (x, y, width, height) = center_on_screen(&window, &screen)?;
     eprintln!("flickdash: target screen \"{name}\" bounds ({x:.0}, {y:.0}) {width:.0}x{height:.0}");
     Ok((x, y, width, height))
+}
+
+/// Moves the panel onto the screen that holds the mouse pointer and centres
+/// it there.
+///
+/// A panel that already sits on that screen keeps the place the user dragged
+/// it to; only a panel that is somewhere else is moved. The result is the
+/// frame the panel ends up with.
+pub fn center_on_pointer(pointer: *mut core::ffi::c_void) -> Result<(f64, f64, f64, f64), String> {
+    let thread = MainThreadMarker::new().ok_or("placement requires main thread")?;
+    let window = window_for_pointer(thread, pointer)?;
+    let pointer_location = NSEvent::mouseLocation();
+    let Some(screen) = screen_at(thread, pointer_location) else {
+        return Err("no screen under the pointer".into());
+    };
+    let area = screen.visibleFrame();
+    let frame = window.frame();
+    let size = frame.size;
+    let middle = NSPoint::new(
+        frame.origin.x + size.width / 2.0,
+        frame.origin.y + size.height / 2.0,
+    );
+    // The user may have dragged the panel somewhere on this screen; that
+    // position is kept.
+    if rect_contains(area, middle) {
+        return Ok((
+            frame.origin.x,
+            frame.origin.y,
+            size.width,
+            size.height,
+        ));
+    }
+    if size.width > area.size.width || size.height > area.size.height {
+        return Err("screen too small for the panel".into());
+    }
+    const PANEL_REFERENCE_HEIGHT: f64 = 460.0;
+    let reference_height = size.height.max(PANEL_REFERENCE_HEIGHT).min(area.size.height);
+    let reference_top = area.origin.y + (area.size.height + reference_height) / 2.0;
+    let target_y = (reference_top - size.height)
+        .clamp(area.origin.y, area.origin.y + area.size.height - size.height);
+    let target = NSPoint::new(
+        area.origin.x + (area.size.width - size.width) / 2.0,
+        target_y,
+    );
+    window.setFrameOrigin(target);
+    let actual = window.frame();
+    Ok((
+        actual.origin.x,
+        actual.origin.y,
+        actual.size.width,
+        actual.size.height,
+    ))
+}
+
+/// Resizes the panel while keeping its top edge fixed in screen coordinates.
+///
+/// AppKit's `setContentSize:` anchors the bottom-left corner, so shrinking or
+/// growing a launcher panel moves the search bar vertically. Pinning the top
+/// edge keeps the search bar stationary and clamps the frame to the screen's
+/// visible area.
+pub fn set_panel_size_keep_top(
+    pointer: *mut core::ffi::c_void,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let thread = MainThreadMarker::new().ok_or("resize requires main thread")?;
+    let window = window_for_pointer(thread, pointer)?;
+    let frame = window.frame();
+    let top = frame.origin.y + frame.size.height;
+    let mut origin_y = top - height;
+    let screen = window.screen().or_else(|| {
+        let middle = NSPoint::new(
+            frame.origin.x + frame.size.width / 2.0,
+            frame.origin.y + frame.size.height / 2.0,
+        );
+        screen_at(thread, middle)
+    });
+    if let Some(screen) = screen {
+        let area = screen.visibleFrame();
+        if origin_y < area.origin.y {
+            origin_y = area.origin.y;
+        }
+        let max_origin_y = area.origin.y + area.size.height - height;
+        if origin_y > max_origin_y {
+            origin_y = max_origin_y;
+        }
+    }
+    let next = objc2_foundation::NSRect::new(
+        NSPoint::new(frame.origin.x, origin_y),
+        objc2_foundation::NSSize::new(width, height),
+    );
+    window.setFrame_display(next, true);
+    Ok(())
+}
+
+/// The screen whose frame contains the given screen coordinate.
+fn screen_at(
+    thread: MainThreadMarker,
+    point: objc2_foundation::NSPoint,
+) -> Option<Retained<NSScreen>> {
+    NSScreen::screens(thread)
+        .iter()
+        .find(|screen| rect_contains(screen.frame(), point))
+}
+
+/// Whether a screen coordinate lies inside a rectangle.
+fn rect_contains(rect: objc2_foundation::NSRect, point: NSPoint) -> bool {
+    point.x >= rect.origin.x
+        && point.x < rect.origin.x + rect.size.width
+        && point.y >= rect.origin.y
+        && point.y < rect.origin.y + rect.size.height
 }
 
 fn window_for_pointer(
@@ -148,12 +303,35 @@ fn looks_builtin(name: &str) -> bool {
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
-    fn CFRelease(value: *const core::ffi::c_void);
-    fn dlopen(filename: *const core::ffi::c_char, flags: i32) -> *mut core::ffi::c_void;
+    fn CFRelease(value: *const c_void);
+    fn CFArrayGetCount(the_array: *mut c_void) -> isize;
+    fn CFArrayGetValueAtIndex(the_array: *mut c_void, index: isize) -> *const c_void;
+    fn CFDictionaryGetValue(the_dict: *mut c_void, key: *mut c_void) -> *const c_void;
+    fn CFGetTypeID(cf: *mut c_void) -> usize;
+    fn CFStringGetTypeID() -> usize;
+    fn CFNumberGetTypeID() -> usize;
+    fn CFStringCreateWithCString(
+        alloc: *mut c_void,
+        c_string: *const c_char,
+        encoding: u32,
+    ) -> *mut c_void;
+    fn CFStringGetLength(the_string: *mut c_void) -> isize;
+    fn CFStringGetCString(
+        the_string: *mut c_void,
+        buffer: *mut u8,
+        buffer_size: isize,
+        encoding: u32,
+    ) -> bool;
+    fn CFNumberGetValue(
+        number: *mut c_void,
+        the_type: i32,
+        value_ptr: *mut c_void,
+    ) -> bool;
+    fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
     fn dlsym(
-        handle: *mut core::ffi::c_void,
-        symbol: *const core::ffi::c_char,
-    ) -> *mut core::ffi::c_void;
+        handle: *mut c_void,
+        symbol: *const c_char,
+    ) -> *mut c_void;
 }
 
 type LocalizedNameFn = unsafe extern "C" fn(
@@ -183,22 +361,356 @@ fn localized_name_fn() -> Option<LocalizedNameFn> {
     })
 }
 
+struct CfKey(*mut c_void);
+
+impl CfKey {
+    fn new(name: &str) -> Option<Self> {
+        let text = CString::new(name).ok()?;
+        let ptr = unsafe {
+            CFStringCreateWithCString(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                CF_STRING_ENCODING_UTF8,
+            )
+        };
+        if ptr.is_null() {
+            None
+        } else {
+            Some(Self(ptr))
+        }
+    }
+}
+
+impl Drop for CfKey {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CFRelease(self.0.cast_const()) };
+        }
+    }
+}
+
+fn cf_dict_string(dict: *mut c_void, key: &CfKey) -> Option<String> {
+    let value = unsafe { CFDictionaryGetValue(dict, key.0) } as *mut c_void;
+    if value.is_null() || unsafe { CFGetTypeID(value) != CFStringGetTypeID() } {
+        return None;
+    }
+    let length = unsafe { CFStringGetLength(value) };
+    let capacity = ((length.max(0) as usize) * 4) + 1;
+    let mut buffer = vec![0u8; capacity];
+    let ok = unsafe {
+        CFStringGetCString(
+            value,
+            buffer.as_mut_ptr(),
+            capacity as isize,
+            CF_STRING_ENCODING_UTF8,
+        )
+    };
+    if !ok {
+        return None;
+    }
+    let end = buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len());
+    String::from_utf8(buffer[..end].to_vec()).ok()
+}
+
+fn cf_dict_i64(dict: *mut c_void, key: &CfKey) -> Option<i64> {
+    let value = unsafe { CFDictionaryGetValue(dict, key.0) } as *mut c_void;
+    if value.is_null() || unsafe { CFGetTypeID(value) != CFNumberGetTypeID() } {
+        return None;
+    }
+    let mut number = 0i64;
+    let ok = unsafe {
+        CFNumberGetValue(
+            value,
+            CF_NUMBER_SINT64_TYPE,
+            &mut number as *mut i64 as *mut c_void,
+        )
+    };
+    if ok {
+        Some(number)
+    } else {
+        None
+    }
+}
+
+fn cf_dict_f64(dict: *mut c_void, key: &CfKey) -> Option<f64> {
+    let value = unsafe { CFDictionaryGetValue(dict, key.0) } as *mut c_void;
+    if value.is_null() || unsafe { CFGetTypeID(value) != CFNumberGetTypeID() } {
+        return None;
+    }
+    let mut number = 0.0f64;
+    let ok = unsafe {
+        CFNumberGetValue(
+            value,
+            CF_NUMBER_DOUBLE_TYPE,
+            &mut number as *mut f64 as *mut c_void,
+        )
+    };
+    if ok {
+        Some(number)
+    } else {
+        None
+    }
+}
+
+/// Active display frames in CoreGraphics global coordinates (same coordinate
+/// space as `CGWindowListCopyWindowInfo`).
+fn active_display_rects() -> Vec<ScreenRect> {
+    let mut ids = [0u32; 16];
+    let mut count = 0u32;
+    let status = unsafe {
+        CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count)
+    };
+    if status != 0 || count == 0 {
+        return Vec::new();
+    }
+    ids[..(count as usize).min(ids.len())]
+        .iter()
+        .map(|&display| {
+            let rect = unsafe { CGDisplayBounds(display) };
+            ScreenRect::new(
+                rect.origin.x,
+                rect.origin.y,
+                rect.size.width,
+                rect.size.height,
+            )
+        })
+        .collect()
+}
+
+fn collect_on_screen_overlay_candidates() -> Vec<OverlayWindowCandidate> {
+    let (
+        Some(pid_key),
+        Some(owner_key),
+        Some(layer_key),
+        Some(alpha_key),
+        Some(bounds_key),
+        Some(x_key),
+        Some(y_key),
+        Some(width_key),
+        Some(height_key),
+    ) = (
+        CfKey::new("kCGWindowOwnerPID"),
+        CfKey::new("kCGWindowOwnerName"),
+        CfKey::new("kCGWindowLayer"),
+        CfKey::new("kCGWindowAlpha"),
+        CfKey::new("kCGWindowBounds"),
+        CfKey::new("X"),
+        CfKey::new("Y"),
+        CfKey::new("Width"),
+        CfKey::new("Height"),
+    )
+    else {
+        return Vec::new();
+    };
+
+    let list = unsafe { CGWindowListCopyWindowInfo(CG_WINDOW_LIST_ON_SCREEN_NO_DESKTOP, 0) };
+    if list.is_null() {
+        return Vec::new();
+    }
+    let count = unsafe { CFArrayGetCount(list) };
+    let mut candidates = Vec::new();
+    for index in 0..count {
+        let entry = unsafe { CFArrayGetValueAtIndex(list, index) } as *mut c_void;
+        if entry.is_null() {
+            continue;
+        }
+        let bounds = unsafe { CFDictionaryGetValue(entry, bounds_key.0) } as *mut c_void;
+        if bounds.is_null() {
+            continue;
+        }
+        let width = cf_dict_f64(bounds, &width_key).unwrap_or(0.0);
+        let height = cf_dict_f64(bounds, &height_key).unwrap_or(0.0);
+        if width <= 0.0 || height <= 0.0 {
+            continue;
+        }
+        let x = cf_dict_f64(bounds, &x_key).unwrap_or(0.0);
+        let y = cf_dict_f64(bounds, &y_key).unwrap_or(0.0);
+        let layer = cf_dict_i64(entry, &layer_key).unwrap_or(0) as i32;
+        let alpha = cf_dict_f64(entry, &alpha_key).unwrap_or(1.0);
+        let pid = cf_dict_i64(entry, &pid_key)
+            .filter(|value| *value > 0)
+            .map(|value| value as u32)
+            .unwrap_or(0);
+        let owner_name = cf_dict_string(entry, &owner_key).unwrap_or_default();
+        candidates.push(OverlayWindowCandidate {
+            pid,
+            owner_name,
+            layer,
+            alpha,
+            bounds: ScreenRect::new(x, y, width, height),
+        });
+    }
+    unsafe { CFRelease(list.cast_const()) };
+    candidates
+}
+
+fn frontmost_app_info() -> Option<FrontmostAppInfo> {
+    let application = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    let pid = application.processIdentifier();
+    Some(FrontmostAppInfo {
+        pid: if pid > 0 { pid as u32 } else { 0 },
+        bundle_id: application.bundleIdentifier().map(|value| value.to_string()),
+        name: application.localizedName().map(|value| value.to_string()),
+    })
+}
+
 pub fn should_dismiss_on_blur(own_id: &str) -> bool {
     autoreleasepool(|_| {
-        let buttons = objc2_app_kit::NSEvent::pressedMouseButtons();
-        if buttons != 0 {
-            return true;
-        }
-        let Some(application) = NSWorkspace::sharedWorkspace().frontmostApplication() else {
-            return false;
-        };
-        if let Some(bundle_id) = application.bundleIdentifier() {
-            if bundle_id.to_string() == own_id {
-                return false;
+        let own_pid = std::process::id();
+        let frontmost = frontmost_app_info();
+        let screens = active_display_rects();
+        let windows = collect_on_screen_overlay_candidates();
+        should_dismiss_on_macos_blur(own_pid, own_id, frontmost.as_ref(), &screens, &windows)
+    })
+}
+
+static OUTSIDE_MONITOR_GEN: AtomicU64 = AtomicU64::new(0);
+
+struct ActiveOutsideMonitor {
+    mouse_token: Option<Retained<AnyObject>>,
+    workspace_token: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+}
+
+thread_local! {
+    static OUTSIDE_MONITOR: RefCell<Option<ActiveOutsideMonitor>> = const { RefCell::new(None) };
+}
+
+fn teardown_outside_monitor_on_main() {
+    OUTSIDE_MONITOR.with(|slot| {
+        if let Some(active) = slot.borrow_mut().take() {
+            if let Some(token) = active.mouse_token {
+                unsafe {
+                    NSEvent::removeMonitor(&token);
+                }
+            }
+            if let Some(observer) = active.workspace_token {
+                let center = NSWorkspace::sharedWorkspace().notificationCenter();
+                let raw_observer: &AnyObject =
+                    unsafe { &*(Retained::as_ptr(&observer).cast::<AnyObject>()) };
+                unsafe {
+                    center.removeObserver(raw_observer);
+                }
             }
         }
-        application.activationPolicy() == objc2_app_kit::NSApplicationActivationPolicy::Regular
-    })
+    });
+}
+
+pub fn stop_outside_dismiss_monitor() {
+    OUTSIDE_MONITOR_GEN.fetch_add(1, Ordering::SeqCst);
+    if MainThreadMarker::new().is_some() {
+        teardown_outside_monitor_on_main();
+    }
+}
+
+pub fn start_outside_dismiss_monitor(
+    panel_window: *mut c_void,
+    own_id: String,
+    previous_app_id: Option<String>,
+    on_dismiss: impl Fn() + Send + Sync + 'static,
+) {
+    let Some(thread) = MainThreadMarker::new() else {
+        return;
+    };
+    let generation = OUTSIDE_MONITOR_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    teardown_outside_monitor_on_main();
+
+    let window_addr = panel_window as usize;
+    let own_pid = std::process::id();
+    let initial_frontmost_pid = frontmost_application_pid();
+    let own_id = Arc::new(own_id);
+    let previous_app_id = Arc::new(previous_app_id);
+    let on_dismiss: Arc<dyn Fn() + Send + Sync> = Arc::new(on_dismiss);
+    let fired = Arc::new(AtomicBool::new(false));
+
+    let mouse_own_id = Arc::clone(&own_id);
+    let mouse_dismiss = Arc::clone(&on_dismiss);
+    let mouse_fired = Arc::clone(&fired);
+    let mouse_block = RcBlock::new(move |_event: NonNull<NSEvent>| {
+        if OUTSIDE_MONITOR_GEN.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        if !should_dismiss_on_blur(&mouse_own_id) {
+            return;
+        }
+        let Some(main_thread) = MainThreadMarker::new() else {
+            return;
+        };
+        if let Ok(window) = window_for_pointer(main_thread, window_addr as *mut c_void) {
+            if !window.isVisible() {
+                stop_outside_dismiss_monitor();
+                return;
+            }
+            let pointer = NSEvent::mouseLocation();
+            if rect_contains(window.frame(), pointer) {
+                return;
+            }
+        }
+        if !mouse_fired.swap(true, Ordering::SeqCst) {
+            stop_outside_dismiss_monitor();
+            mouse_dismiss();
+        }
+    });
+
+    let mask =
+        NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+    let mouse_token = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &mouse_block);
+
+    let ws_own_id = Arc::clone(&own_id);
+    let ws_prev_id = Arc::clone(&previous_app_id);
+    let ws_dismiss = Arc::clone(&on_dismiss);
+    let ws_fired = Arc::clone(&fired);
+    let workspace_block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
+        if OUTSIDE_MONITOR_GEN.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let Some(frontmost) = frontmost_app_info() else {
+            return;
+        };
+        if frontmost.pid == own_pid
+            || frontmost.bundle_id.as_deref() == Some(ws_own_id.as_str())
+        {
+            return;
+        }
+        // When a screenshot tool closes, macOS often auto-reactivates the app
+        // that was active before capture. Ignore that automatic reactivation
+        // here so the panel does not abruptly vanish right after capture; any
+        // real click on that app is caught immediately by the mouse monitor.
+        if initial_frontmost_pid == Some(frontmost.pid) {
+            return;
+        }
+        if ws_prev_id
+            .as_deref()
+            .is_some_and(|prev| frontmost.bundle_id.as_deref() == Some(prev))
+        {
+            return;
+        }
+        if !should_dismiss_on_blur(&ws_own_id) {
+            return;
+        }
+        if !ws_fired.swap(true, Ordering::SeqCst) {
+            stop_outside_dismiss_monitor();
+            ws_dismiss();
+        }
+    });
+
+    let _ = thread;
+    let center = NSWorkspace::sharedWorkspace().notificationCenter();
+    let main_queue = NSOperationQueue::mainQueue();
+    let workspace_token = unsafe {
+        center.addObserverForName_object_queue_usingBlock(
+            Some(NSWorkspaceDidActivateApplicationNotification),
+            None,
+            Some(&main_queue),
+            &workspace_block,
+        )
+    };
+
+    OUTSIDE_MONITOR.with(|slot| {
+        *slot.borrow_mut() = Some(ActiveOutsideMonitor {
+            mouse_token,
+            workspace_token: Some(workspace_token),
+        });
+    });
 }
 
 pub fn default_search_scopes() -> Vec<PathBuf> {
@@ -597,6 +1109,18 @@ pub fn frontmost_application() -> Option<FrontmostApp> {
     })
 }
 
+pub fn frontmost_application_pid() -> Option<u32> {
+    autoreleasepool(|_| {
+        let application = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        let pid = application.processIdentifier();
+        if pid > 0 {
+            Some(pid as u32)
+        } else {
+            None
+        }
+    })
+}
+
 pub fn activate_application(id: &str) -> Result<(), PlatformError> {
     autoreleasepool(|_| {
         let applications = NSWorkspace::sharedWorkspace().runningApplications();
@@ -617,6 +1141,92 @@ pub fn activate_application(id: &str) -> Result<(), PlatformError> {
         }
         Err(PlatformError::ApplicationNotRunning(id.to_string()))
     })
+}
+
+fn running_app_matches(
+    application: &objc2_app_kit::NSRunningApplication,
+    id: &str,
+) -> bool {
+    if application
+        .bundleIdentifier()
+        .map(|value| value.to_string() == id)
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    application
+        .bundleURL()
+        .and_then(|url| url.path())
+        .map(|path| path.to_string() == id)
+        .unwrap_or(false)
+}
+
+pub fn is_application_running(id: &str) -> bool {
+    autoreleasepool(|_| {
+        let applications = NSWorkspace::sharedWorkspace().runningApplications();
+        applications
+            .iter()
+            .any(|application| running_app_matches(&application, id))
+    })
+}
+
+pub fn hide_application(id: &str) -> Result<(), PlatformError> {
+    autoreleasepool(|_| {
+        let applications = NSWorkspace::sharedWorkspace().runningApplications();
+        for application in applications.iter() {
+            if running_app_matches(&application, id) {
+                let hidden = application.hide();
+                return if hidden {
+                    Ok(())
+                } else {
+                    Err(PlatformError::OpenFailed(id.to_string()))
+                };
+            }
+        }
+        Err(PlatformError::ApplicationNotRunning(id.to_string()))
+    })
+}
+
+pub fn quit_application(id: &str, force: bool) -> Result<(), PlatformError> {
+    autoreleasepool(|_| {
+        let applications = NSWorkspace::sharedWorkspace().runningApplications();
+        let mut matched = false;
+        let mut succeeded = false;
+        for application in applications.iter() {
+            if running_app_matches(&application, id) {
+                matched = true;
+                let ok = if force {
+                    application.forceTerminate()
+                } else {
+                    application.terminate()
+                };
+                if ok {
+                    succeeded = true;
+                }
+            }
+        }
+        if !matched {
+            return Err(PlatformError::ApplicationNotRunning(id.to_string()));
+        }
+        if succeeded {
+            Ok(())
+        } else {
+            Err(PlatformError::OpenFailed(id.to_string()))
+        }
+    })
+}
+
+pub fn restart_application(id: &str, path: &str) -> Result<(), PlatformError> {
+    if is_application_running(id) {
+        quit_application(id, false)?;
+        for _ in 0..20 {
+            if !is_application_running(id) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    launch_application(path)
 }
 
 pub fn activate_self() -> Result<(), PlatformError> {

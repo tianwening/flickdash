@@ -291,7 +291,7 @@ pub fn set_window_bounds(
         return Err(WindowOpError::Disabled);
     }
     let clamped = clamp_to_display(target, display)?;
-    native::set_window_bounds(window_id, &clamped)
+    native::set_window_bounds(window_id, &clamped, &display.bounds)
 }
 
 #[cfg(target_os = "macos")]
@@ -303,6 +303,20 @@ mod native {
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
         fn AXIsProcessTrusted() -> bool;
+        fn AXUIElementCreateApplication(pid: i32) -> CfTypeRef;
+        fn AXUIElementCopyAttributeValue(
+            element: CfTypeRef,
+            attribute: CfStringRef,
+            value: *mut CfTypeRef,
+        ) -> i32;
+        fn AXUIElementSetAttributeValue(
+            element: CfTypeRef,
+            attribute: CfStringRef,
+            value: CfTypeRef,
+        ) -> i32;
+        fn AXUIElementSetMessagingTimeout(element: CfTypeRef, timeout: f32) -> i32;
+        fn AXValueCreate(the_type: i32, value_ptr: *const c_void) -> CfTypeRef;
+        fn AXValueGetValue(value: CfTypeRef, the_type: i32, value_ptr: *mut c_void) -> bool;
     }
 
     type CfTypeRef = *mut c_void;
@@ -312,11 +326,40 @@ mod native {
     const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
     const CF_NUMBER_SINT64_TYPE: i32 = 3;
     const CF_NUMBER_DOUBLE_TYPE: i32 = 13;
+    const K_AX_VALUE_CG_POINT_TYPE: i32 = 1;
+    const K_AX_VALUE_CG_SIZE_TYPE: i32 = 2;
     /// `kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements`
     const CG_WINDOW_LIST_OPTIONS: u32 = 1 | 16;
 
+    #[repr(C)]
+    struct CgPoint {
+        x: f64,
+        y: f64,
+    }
+
+    #[repr(C)]
+    struct CgSize {
+        width: f64,
+        height: f64,
+    }
+
+    struct CfRef(CfTypeRef);
+
+    impl Drop for CfRef {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
+        static kCFBooleanTrue: CfTypeRef;
+        static kCFBooleanFalse: CfTypeRef;
+        fn CFBooleanGetValue(boolean: CfTypeRef) -> u8;
+        fn CFGetTypeID(cf: CfTypeRef) -> usize;
+        fn CFBooleanGetTypeID() -> usize;
         fn CFStringCreateWithCString(
             alloc: CfTypeRef,
             c_string: *const i8,
@@ -446,6 +489,10 @@ mod native {
             Some(key) => key,
             None => return Vec::new(),
         };
+        let pid_key = match Key::new("kCGWindowOwnerPID") {
+            Some(key) => key,
+            None => return Vec::new(),
+        };
         let owner_key = match Key::new("kCGWindowOwnerName") {
             Some(key) => key,
             None => return Vec::new(),
@@ -512,7 +559,10 @@ mod native {
                 dictionary_string(entry, &owner_key).unwrap_or_default(),
                 NativeWindowInfo {
                     id,
-                    pid: 0,
+                    pid: dictionary_i64(entry, &pid_key)
+                        .filter(|pid| *pid > 0)
+                        .map(|pid| pid as u32)
+                        .unwrap_or(0),
                     title: dictionary_string(entry, &title_key).unwrap_or_default(),
                     bounds: WindowRect::new(
                         x.round() as i32,
@@ -559,17 +609,214 @@ mod native {
         Ok(active.or_else(|| windows.first().map(|(_, window)| window.clone())))
     }
 
+    fn copy_ax_window_for_pid(pid: i32) -> Option<CfRef> {
+        let app = CfRef(unsafe { AXUIElementCreateApplication(pid) });
+        if app.0.is_null() {
+            return None;
+        }
+        unsafe { AXUIElementSetMessagingTimeout(app.0, 0.5) };
+        if let Some(focused_key) = Key::new("AXFocusedWindow") {
+            let mut focused: CfTypeRef = std::ptr::null_mut();
+            let status = unsafe { AXUIElementCopyAttributeValue(app.0, focused_key.0, &mut focused) };
+            if status == 0 && !focused.is_null() {
+                return Some(CfRef(focused));
+            }
+        }
+        let windows_key = Key::new("AXWindows")?;
+        let mut windows: CfTypeRef = std::ptr::null_mut();
+        let status = unsafe { AXUIElementCopyAttributeValue(app.0, windows_key.0, &mut windows) };
+        if status != 0 || windows.is_null() {
+            return None;
+        }
+        let windows_ref = CfRef(windows);
+        if unsafe { CFArrayGetCount(windows_ref.0) } <= 0 {
+            return None;
+        }
+        let first = unsafe { CFArrayGetValueAtIndex(windows_ref.0, 0) } as CfTypeRef;
+        if first.is_null() {
+            return None;
+        }
+        unsafe { CFRetain(first) };
+        Some(CfRef(first))
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRetain(cf: *const c_void) -> *const c_void;
+    }
+
+    fn read_ax_size(window: CfTypeRef, size_key: &Key) -> Option<CgSize> {
+        let mut raw: CfTypeRef = std::ptr::null_mut();
+        let status = unsafe { AXUIElementCopyAttributeValue(window, size_key.0, &mut raw) };
+        if status != 0 || raw.is_null() {
+            return None;
+        }
+        let raw_ref = CfRef(raw);
+        let mut actual = CgSize {
+            width: 0.0,
+            height: 0.0,
+        };
+        let ok = unsafe {
+            AXValueGetValue(
+                raw_ref.0,
+                K_AX_VALUE_CG_SIZE_TYPE,
+                &mut actual as *mut CgSize as *mut c_void,
+            )
+        };
+        if ok && actual.width > 0.0 && actual.height > 0.0 {
+            Some(actual)
+        } else {
+            None
+        }
+    }
+
+    fn ax_set_bounds(
+        window: CfTypeRef,
+        target: &WindowRect,
+        display_bounds: &WindowRect,
+    ) -> Result<(), WindowOpError> {
+        let pos_key = Key::new("AXPosition").ok_or(WindowOpError::Unsupported)?;
+        let size_key = Key::new("AXSize").ok_or(WindowOpError::Unsupported)?;
+        let point = CgPoint {
+            x: f64::from(target.x),
+            y: f64::from(target.y),
+        };
+        let size = CgSize {
+            width: f64::from(target.width),
+            height: f64::from(target.height),
+        };
+        let size_val = CfRef(unsafe {
+            AXValueCreate(K_AX_VALUE_CG_SIZE_TYPE, &size as *const CgSize as *const c_void)
+        });
+        let pos_val = CfRef(unsafe {
+            AXValueCreate(K_AX_VALUE_CG_POINT_TYPE, &point as *const CgPoint as *const c_void)
+        });
+        if size_val.0.is_null() || pos_val.0.is_null() {
+            return Err(WindowOpError::Unsupported);
+        }
+        let _ = unsafe { AXUIElementSetAttributeValue(window, pos_key.0, pos_val.0) };
+        let size_status = unsafe { AXUIElementSetAttributeValue(window, size_key.0, size_val.0) };
+        let mut final_point = CgPoint {
+            x: point.x,
+            y: point.y,
+        };
+        let actual_size = read_ax_size(window, &size_key);
+        if let Some(actual) = &actual_size {
+            let disp_right = f64::from(display_bounds.x) + f64::from(display_bounds.width);
+            let disp_bottom = f64::from(display_bounds.y) + f64::from(display_bounds.height);
+            let target_right = point.x + size.width;
+            let target_bottom = point.y + size.height;
+            if actual.width > size.width && target_right >= disp_right - 2.0 {
+                final_point.x = (target_right - actual.width).max(f64::from(display_bounds.x));
+            }
+            if actual.height > size.height && target_bottom >= disp_bottom - 2.0 {
+                final_point.y = (target_bottom - actual.height).max(f64::from(display_bounds.y));
+            }
+        }
+        let final_pos_val = CfRef(unsafe {
+            AXValueCreate(
+                K_AX_VALUE_CG_POINT_TYPE,
+                &final_point as *const CgPoint as *const c_void,
+            )
+        });
+        let pos_status = if final_pos_val.0.is_null() {
+            unsafe { AXUIElementSetAttributeValue(window, pos_key.0, pos_val.0) }
+        } else {
+            unsafe { AXUIElementSetAttributeValue(window, pos_key.0, final_pos_val.0) }
+        };
+        eprintln!(
+            "flickdash: ax_set_bounds target=({}, {}, {}x{}) actual={} final_pos=({}, {}) status=(size:{size_status}, pos:{pos_status})",
+            target.x,
+            target.y,
+            target.width,
+            target.height,
+            actual_size
+                .as_ref()
+                .map(|sz| format!("{}x{}", sz.width.round(), sz.height.round()))
+                .unwrap_or_else(|| "none".to_string()),
+            final_point.x.round(),
+            final_point.y.round()
+        );
+        if pos_status == 0 && size_status == 0 {
+            Ok(())
+        } else if pos_status == -25211 || size_status == -25211 {
+            Err(WindowOpError::PermissionDenied)
+        } else {
+            Err(WindowOpError::Unsupported)
+        }
+    }
+
+    /// Temporarily disables `AXEnhancedUserInterface` on Chromium/Electron apps
+    /// so macOS does not hijack or stall `AXPosition` / `AXSize` updates.
+    struct EnhancedUiGuard {
+        app: CfTypeRef,
+        key: Key,
+        restore: bool,
+    }
+
+    impl EnhancedUiGuard {
+        fn disable_if_enabled(app: CfTypeRef) -> Option<Self> {
+            let key = Key::new("AXEnhancedUserInterface")?;
+            let mut raw: CfTypeRef = std::ptr::null_mut();
+            let status = unsafe { AXUIElementCopyAttributeValue(app, key.0, &mut raw) };
+            if status != 0 || raw.is_null() {
+                return None;
+            }
+            let raw_ref = CfRef(raw);
+            let is_bool = unsafe { CFGetTypeID(raw_ref.0) == CFBooleanGetTypeID() };
+            if !is_bool || unsafe { CFBooleanGetValue(raw_ref.0) } == 0 {
+                return None;
+            }
+            let off = unsafe { kCFBooleanFalse };
+            let set_status = unsafe { AXUIElementSetAttributeValue(app, key.0, off) };
+            if set_status == 0 {
+                Some(Self {
+                    app,
+                    key,
+                    restore: true,
+                })
+            } else {
+                None
+            }
+        }
+    }
+
+    impl Drop for EnhancedUiGuard {
+        fn drop(&mut self) {
+            if self.restore {
+                let on = unsafe { kCFBooleanTrue };
+                let _ = unsafe { AXUIElementSetAttributeValue(self.app, self.key.0, on) };
+            }
+        }
+    }
+
     pub fn set_window_bounds(
         window_id: u64,
         clamped: &WindowRect,
+        display_bounds: &WindowRect,
     ) -> Result<WindowOpResult, WindowOpError> {
         ensure_accessibility_trusted()?;
         if window_id == 0 {
             return Err(WindowOpError::EmptyRect);
         }
+        let pid = collect_windows()
+            .into_iter()
+            .find(|(_, info)| info.id == window_id)
+            .map(|(_, info)| info.pid)
+            .filter(|pid| *pid > 0)
+            .ok_or(WindowOpError::Unsupported)?;
+        let app = CfRef(unsafe { AXUIElementCreateApplication(pid as i32) });
+        let _enhanced_guard = if !app.0.is_null() {
+            unsafe { AXUIElementSetMessagingTimeout(app.0, 0.5) };
+            EnhancedUiGuard::disable_if_enabled(app.0)
+        } else {
+            None
+        };
+        let ax_window = copy_ax_window_for_pid(pid as i32).ok_or(WindowOpError::Unsupported)?;
+        ax_set_bounds(ax_window.0, clamped, display_bounds)?;
         Ok(WindowOpResult {
-            applied: false,
-            dry_run: true,
+            applied: true,
+            dry_run: false,
             target: *clamped,
         })
     }
@@ -682,6 +929,7 @@ mod native {
     pub fn set_window_bounds(
         window_id: u64,
         clamped: &WindowRect,
+        _display_bounds: &WindowRect,
     ) -> Result<WindowOpResult, WindowOpError> {
         if window_id == 0 {
             return Err(WindowOpError::EmptyRect);
@@ -726,6 +974,7 @@ mod native {
     pub fn set_window_bounds(
         _window_id: u64,
         _clamped: &WindowRect,
+        _display_bounds: &WindowRect,
     ) -> Result<WindowOpResult, WindowOpError> {
         Err(WindowOpError::Unsupported)
     }

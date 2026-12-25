@@ -1,5 +1,8 @@
+import { Globe } from "lucide-react";
 import type { BookmarkMatchItem } from "../lib/bookmarks";
 import { useI18n } from "../i18n/i18n";
+import { EmptyState } from "./ui/EmptyState";
+import { LoadingState } from "./ui/LoadingState";
 
 export interface BookmarksViewProps {
   items: BookmarkMatchItem[];
@@ -20,20 +23,16 @@ export function BookmarksView({
 }: BookmarksViewProps) {
   const { t } = useI18n();
   if (loading) {
-    return <div className="empty">{t("bookmarks.loading")}</div>;
+    return <LoadingState label={t("bookmarks.loading")} />;
   }
   if (error) {
     return (
-      <div className="empty">
-        <div className="empty-title">{error}</div>
-      </div>
+      <EmptyState artwork="bookmarks" title={error} />
     );
   }
   if (items.length === 0) {
     return (
-      <div className="empty">
-        <div className="empty-title">{t("bookmarks.empty")}</div>
-      </div>
+      <EmptyState artwork="bookmarks" title={t("bookmarks.empty")} />
     );
   }
   return (
@@ -51,7 +50,7 @@ export function BookmarksView({
             onClick={() => onOpen(item)}
           >
             <span className="row-icon kind-link" aria-hidden="true">
-              ↗
+              <Globe size={13} strokeWidth={1.9} />
             </span>
             <div className="row-main">
               <span className="row-title">{item.bookmark.title}</span>

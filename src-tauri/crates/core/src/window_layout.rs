@@ -164,6 +164,14 @@ pub enum LayoutCommand {
     BottomRightQuarter,
     /// Fill the work area.
     Maximize,
+    /// Fill 90% of the work area, centered.
+    AlmostMaximize,
+    /// Keep horizontal position and width, fill the work area height.
+    MaximizeHeight,
+    /// Scale the window up by 10% around its center, clamped to the work area.
+    Larger,
+    /// Scale the window down by 10% around its center.
+    Smaller,
     /// Restore the window to its previous frame before tiling/maximizing.
     Restore,
     /// Keep the size, put the centre on the centre of the screen.
@@ -199,6 +207,10 @@ pub const HOTKEY_COMMAND_IDS: &[&str] = &[
     "window.bottom-left-quarter",
     "window.bottom-right-quarter",
     "window.maximize",
+    "window.almost-maximize",
+    "window.maximize-height",
+    "window.larger",
+    "window.smaller",
     "window.restore",
     "window.center",
     "window.left-third",
@@ -223,6 +235,10 @@ impl LayoutCommand {
             LayoutCommand::BottomLeftQuarter => "window.bottom-left-quarter",
             LayoutCommand::BottomRightQuarter => "window.bottom-right-quarter",
             LayoutCommand::Maximize => "window.maximize",
+            LayoutCommand::AlmostMaximize => "window.almost-maximize",
+            LayoutCommand::MaximizeHeight => "window.maximize-height",
+            LayoutCommand::Larger => "window.larger",
+            LayoutCommand::Smaller => "window.smaller",
             LayoutCommand::Restore => "window.restore",
             LayoutCommand::Center => "window.center",
             LayoutCommand::LeftThird => "window.left-third",
@@ -247,6 +263,10 @@ impl LayoutCommand {
             "window.bottom-left-quarter" => Some(LayoutCommand::BottomLeftQuarter),
             "window.bottom-right-quarter" => Some(LayoutCommand::BottomRightQuarter),
             "window.maximize" => Some(LayoutCommand::Maximize),
+            "window.almost-maximize" => Some(LayoutCommand::AlmostMaximize),
+            "window.maximize-height" => Some(LayoutCommand::MaximizeHeight),
+            "window.larger" => Some(LayoutCommand::Larger),
+            "window.smaller" => Some(LayoutCommand::Smaller),
             "window.restore" => Some(LayoutCommand::Restore),
             "window.center" => Some(LayoutCommand::Center),
             "window.left-third" => Some(LayoutCommand::LeftThird),
@@ -272,6 +292,10 @@ impl LayoutCommand {
             LayoutCommand::BottomLeftQuarter,
             LayoutCommand::BottomRightQuarter,
             LayoutCommand::Maximize,
+            LayoutCommand::AlmostMaximize,
+            LayoutCommand::MaximizeHeight,
+            LayoutCommand::Larger,
+            LayoutCommand::Smaller,
             LayoutCommand::Restore,
             LayoutCommand::Center,
             LayoutCommand::LeftThird,
@@ -431,6 +455,8 @@ pub fn tile(area: Rect, command: LayoutCommand, insets: Insets) -> Rect {
             Rect::new(right_x, bottom_y, right_width, bottom_height)
         }
         LayoutCommand::Maximize => area,
+        LayoutCommand::AlmostMaximize => almost_maximized(area),
+        LayoutCommand::MaximizeHeight => Rect::new(area.x, area.y, area.width, area.height),
         LayoutCommand::LeftThird => Rect::new(area.x, area.y, third_left, area.height),
         LayoutCommand::CenterThird => Rect::new(third_mid_x, area.y, third_mid, area.height),
         LayoutCommand::RightThird => Rect::new(third_right_x, area.y, third_right, area.height),
@@ -444,6 +470,8 @@ pub fn tile(area: Rect, command: LayoutCommand, insets: Insets) -> Rect {
         // thing to centre.
         LayoutCommand::Restore
         | LayoutCommand::Center
+        | LayoutCommand::Larger
+        | LayoutCommand::Smaller
         | LayoutCommand::NextScreen
         | LayoutCommand::PreviousScreen
         | LayoutCommand::MoveToScreen { .. } => area,
@@ -455,12 +483,47 @@ pub fn layout_on(screen: &Screen, window: &Rect, command: LayoutCommand, insets:
     let area = screen.usable_area();
     match command {
         LayoutCommand::Center => centered(area, window),
+        LayoutCommand::AlmostMaximize => almost_maximized(insets.apply(area)),
+        LayoutCommand::MaximizeHeight => maximized_height(insets.apply(area), window),
+        LayoutCommand::Larger => scaled_around_center(area, window, 1.1),
+        LayoutCommand::Smaller => scaled_around_center(area, window, 0.9),
         LayoutCommand::Restore
         | LayoutCommand::NextScreen
         | LayoutCommand::PreviousScreen
         | LayoutCommand::MoveToScreen { .. } => *window,
         tiling => tile(area, tiling, insets),
     }
+}
+
+/// Centered 90% of the usable area.
+pub fn almost_maximized(area: Rect) -> Rect {
+    let width = (f64::from(area.width) * 0.9).round().max(1.0) as i32;
+    let height = (f64::from(area.height) * 0.9).round().max(1.0) as i32;
+    centered(area, &Rect::new(area.x, area.y, width, height))
+}
+
+/// Keeps the window's horizontal position/width and fills the vertical area.
+pub fn maximized_height(area: Rect, window: &Rect) -> Rect {
+    let width = window.width.min(area.width).max(1);
+    let max_x = area.right().saturating_sub(width);
+    let x = window.x.clamp(area.x, max_x.max(area.x));
+    Rect::new(x, area.y, width, area.height)
+}
+
+/// Scales a window around its center and keeps it clamped to `area`.
+pub fn scaled_around_center(area: Rect, window: &Rect, factor: f64) -> Rect {
+    let min_w = 200.min(area.width).max(1);
+    let min_h = 150.min(area.height).max(1);
+    let width = (f64::from(window.width) * factor)
+        .round()
+        .clamp(f64::from(min_w), f64::from(area.width.max(1))) as i32;
+    let height = (f64::from(window.height) * factor)
+        .round()
+        .clamp(f64::from(min_h), f64::from(area.height.max(1))) as i32;
+    let (cx, cy) = window.center();
+    let x = cx.saturating_sub(width / 2);
+    let y = cy.saturating_sub(height / 2);
+    clamp(Rect::new(x, y, width, height), &area)
 }
 
 /// Centres a window inside an area, clamped so a window bigger than the area
@@ -1105,5 +1168,25 @@ mod tests {
             apply(&single(), &window(), LayoutCommand::Restore, Insets::zero()),
             window()
         );
+    }
+
+    #[test]
+    fn rectangle_commands_almost_max_height_and_resize() {
+        let screen = Screen::without_insets(1, Rect::new(0, 0, 1000, 800), 1.0, true);
+        let window = Rect::new(200, 200, 500, 400);
+
+        let almost = layout_on(&screen, &window, LayoutCommand::AlmostMaximize, Insets::zero());
+        assert_eq!(almost, Rect::new(50, 40, 900, 720));
+
+        let tall = layout_on(&screen, &window, LayoutCommand::MaximizeHeight, Insets::zero());
+        assert_eq!(tall, Rect::new(200, 0, 500, 800));
+
+        let bigger = layout_on(&screen, &window, LayoutCommand::Larger, Insets::zero());
+        assert_eq!(bigger.width, 550);
+        assert_eq!(bigger.height, 440);
+
+        let smaller = layout_on(&screen, &window, LayoutCommand::Smaller, Insets::zero());
+        assert_eq!(smaller.width, 450);
+        assert_eq!(smaller.height, 360);
     }
 }

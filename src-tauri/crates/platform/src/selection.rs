@@ -117,12 +117,71 @@ pub fn selected_finder_items() -> Result<Vec<SelectedItem>, SelectionError> {
     imp::selected_finder_items()
 }
 
+/// Decides whether a macOS Accessibility element accepts text input.
+///
+/// Kept pure so the rules can be unit-tested without a window server.
+pub fn is_editable_macos_element(
+    role: Option<&str>,
+    subrole: Option<&str>,
+    editable: Option<bool>,
+    value_settable: Option<bool>,
+    selected_text_settable: Option<bool>,
+) -> bool {
+    if subrole == Some("AXSecureTextField") {
+        return false;
+    }
+    if editable == Some(true) {
+        return true;
+    }
+    if editable == Some(false) {
+        return false;
+    }
+    match role {
+        Some("AXTextField" | "AXSearchField" | "AXComboBox") => value_settable != Some(false),
+        Some("AXTextArea") => {
+            value_settable == Some(true) || selected_text_settable == Some(true)
+        }
+        _ => false,
+    }
+}
+
+/// Recognizes common Windows Win32 editable control class names.
+pub fn is_windows_edit_class_name(class_name: &str) -> bool {
+    let lower = class_name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "edit" | "richedit" | "richedit20a" | "richedit20w" | "richedit50w" | "scintilla"
+    ) || lower.starts_with("richedit")
+}
+
+/// Returns whether an external application currently has keyboard focus inside
+/// an editable text input, so activating a calculator result can paste directly
+/// instead of only copying to the clipboard.
+pub fn has_focused_text_input() -> bool {
+    imp::has_focused_text_input()
+}
+
+/// Returns whether the given external application process currently has
+/// keyboard focus inside an editable text input.
+///
+/// On macOS this queries the target process directly via
+/// `AXUIElementCreateApplication(pid)` rather than `AXFocusedApplication`, so
+/// calling it from a background thread while our own non-activating panel is
+/// key never re-enters AppKit/WebKit accessibility on this process.
+pub fn has_focused_text_input_for_pid(pid: u32) -> bool {
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+    imp::has_focused_text_input_for_pid(pid)
+}
+
 #[cfg(target_os = "macos")]
 mod imp {
     use std::ffi::{c_void, CString};
 
     use super::{
-        dedupe_items, selected_item_from_path, SelectedItem, SelectionError, MAX_SELECTED_ITEMS,
+        dedupe_items, is_editable_macos_element, selected_item_from_path, SelectedItem,
+        SelectionError, MAX_SELECTED_ITEMS,
     };
 
     type CfTypeRef = *mut c_void;
@@ -139,12 +198,19 @@ mod imp {
     extern "C" {
         fn AXIsProcessTrusted() -> bool;
         fn AXUIElementCreateSystemWide() -> AxUiElementRef;
+        fn AXUIElementCreateApplication(pid: i32) -> AxUiElementRef;
+        fn AXUIElementGetPid(element: AxUiElementRef, pid: *mut i32) -> AxError;
         fn AXUIElementCopyAttributeValue(
             element: AxUiElementRef,
             attribute: CfStringRef,
             value: *mut CfTypeRef,
         ) -> AxError;
-        fn AXUIElementSetMessagingTimeout(element: AxUiElementRef, timeout: f64) -> AxError;
+        fn AXUIElementIsAttributeSettable(
+            element: AxUiElementRef,
+            attribute: CfStringRef,
+            settable: *mut u8,
+        ) -> AxError;
+        fn AXUIElementSetMessagingTimeout(element: AxUiElementRef, timeout: f32) -> AxError;
     }
 
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -165,6 +231,8 @@ mod imp {
         fn CFArrayGetTypeID() -> usize;
         fn CFArrayGetCount(the_array: CfTypeRef) -> CfIndex;
         fn CFArrayGetValueAtIndex(the_array: CfTypeRef, index: CfIndex) -> *const c_void;
+        fn CFBooleanGetTypeID() -> usize;
+        fn CFBooleanGetValue(boolean: CfTypeRef) -> u8;
         fn CFGetTypeID(cf: CfTypeRef) -> usize;
         fn CFURLCopyFileSystemPath(url: CfTypeRef, style: u32) -> CfStringRef;
         fn CFRelease(cf: *const c_void);
@@ -362,9 +430,152 @@ mod imp {
         unsafe { CFRelease(children) };
         Ok(dedupe_items(items))
     }
+
+    fn string_attribute(element: AxUiElementRef, name: &str) -> Option<String> {
+        let attribute = Attribute::new(name)?;
+        let value = attribute_value(element, &attribute).ok()??;
+        let text = cf_string_to_rust(value);
+        unsafe { CFRelease(value) };
+        text
+    }
+
+    fn bool_attribute(element: AxUiElementRef, name: &str) -> Option<bool> {
+        let attribute = Attribute::new(name)?;
+        let value = attribute_value(element, &attribute).ok()??;
+        let result = if unsafe { CFGetTypeID(value) } == unsafe { CFBooleanGetTypeID() } {
+            Some(unsafe { CFBooleanGetValue(value) } != 0)
+        } else {
+            None
+        };
+        unsafe { CFRelease(value) };
+        result
+    }
+
+    fn attribute_settable(element: AxUiElementRef, name: &str) -> Option<bool> {
+        let attribute = Attribute::new(name)?;
+        let mut settable: u8 = 0;
+        let status =
+            unsafe { AXUIElementIsAttributeSettable(element, attribute.0, &mut settable) };
+        if status == AX_ERROR_SUCCESS {
+            Some(settable != 0)
+        } else {
+            None
+        }
+    }
+
+    fn inspect_application_focused_input(application: AxUiElementRef) -> bool {
+        if application.is_null() {
+            return false;
+        }
+        unsafe { AXUIElementSetMessagingTimeout(application, 0.25) };
+        let Some(focus_attr) = Attribute::new("AXFocusedUIElement") else {
+            unsafe { CFRelease(application) };
+            return false;
+        };
+        let element = attribute_value(application, &focus_attr).ok().flatten();
+        unsafe { CFRelease(application) };
+        let Some(element) = element else {
+            return false;
+        };
+        let role = string_attribute(element, "AXRole");
+        let subrole = string_attribute(element, "AXSubrole");
+        let editable = bool_attribute(element, "AXEditable");
+        let value_settable = attribute_settable(element, "AXValue");
+        let selected_text_settable = attribute_settable(element, "AXSelectedText");
+        unsafe { CFRelease(element) };
+        is_editable_macos_element(
+            role.as_deref(),
+            subrole.as_deref(),
+            editable,
+            value_settable,
+            selected_text_settable,
+        )
+    }
+
+    pub fn has_focused_text_input_for_pid(pid: u32) -> bool {
+        if ensure_trusted().is_err() {
+            return false;
+        }
+        let Ok(pid_i32) = i32::try_from(pid) else {
+            return false;
+        };
+        if pid_i32 <= 0 || pid_i32 == std::process::id() as i32 {
+            return false;
+        }
+        let application = unsafe { AXUIElementCreateApplication(pid_i32) };
+        inspect_application_focused_input(application)
+    }
+
+    pub fn has_focused_text_input() -> bool {
+        let Ok(Some(application)) = focused_application() else {
+            return false;
+        };
+        let mut pid: i32 = 0;
+        let pid_status = unsafe { AXUIElementGetPid(application, &mut pid) };
+        if pid_status == AX_ERROR_SUCCESS && pid == std::process::id() as i32 {
+            unsafe { CFRelease(application) };
+            return false;
+        }
+        inspect_application_focused_input(application)
+    }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+mod imp {
+    use super::{is_windows_edit_class_name, SelectedItem, SelectionError};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
+        GUITHREADINFO,
+    };
+
+    pub fn selected_text() -> Result<Option<String>, SelectionError> {
+        Err(SelectionError::Unsupported)
+    }
+
+    pub fn selected_finder_items() -> Result<Vec<SelectedItem>, SelectionError> {
+        Err(SelectionError::Unsupported)
+    }
+
+    pub fn has_focused_text_input() -> bool {
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.0.is_null() {
+                return false;
+            }
+            let mut pid: u32 = 0;
+            let thread_id = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if thread_id == 0 || pid == 0 || pid == std::process::id() {
+                return false;
+            }
+            let mut info = GUITHREADINFO {
+                cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            if GetGUIThreadInfo(thread_id, &mut info).is_err() {
+                return false;
+            }
+            if !info.hwndCaret.0.is_null() {
+                return true;
+            }
+            if info.hwndFocus.0.is_null() {
+                return false;
+            }
+            let mut buf = [0u16; 64];
+            let len = GetClassNameW(info.hwndFocus, &mut buf);
+            if len <= 0 {
+                return false;
+            }
+            let class_name = String::from_utf16_lossy(&buf[..len as usize]);
+            is_windows_edit_class_name(&class_name)
+        }
+    }
+
+    pub fn has_focused_text_input_for_pid(_pid: u32) -> bool {
+        has_focused_text_input()
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod imp {
     use super::{SelectedItem, SelectionError};
 
@@ -374,6 +585,14 @@ mod imp {
 
     pub fn selected_finder_items() -> Result<Vec<SelectedItem>, SelectionError> {
         Err(SelectionError::Unsupported)
+    }
+
+    pub fn has_focused_text_input() -> bool {
+        false
+    }
+
+    pub fn has_focused_text_input_for_pid(_pid: u32) -> bool {
+        false
     }
 }
 
@@ -506,5 +725,75 @@ mod tests {
             deduped[MAX_SELECTED_ITEMS - 1].path,
             format!("/unique/item-{}.txt", MAX_SELECTED_ITEMS - 2)
         );
+    }
+
+    #[test]
+    fn detects_editable_macos_elements_conservatively() {
+        assert!(is_editable_macos_element(
+            Some("AXTextField"),
+            None,
+            None,
+            Some(true),
+            None,
+        ));
+        assert!(is_editable_macos_element(
+            Some("AXTextArea"),
+            None,
+            None,
+            Some(true),
+            None,
+        ));
+        assert!(is_editable_macos_element(
+            Some("AXWebArea"),
+            None,
+            Some(true),
+            None,
+            None,
+        ));
+        assert!(!is_editable_macos_element(
+            Some("AXTextField"),
+            Some("AXSecureTextField"),
+            Some(true),
+            Some(true),
+            Some(true),
+        ));
+        assert!(!is_editable_macos_element(
+            Some("AXTextField"),
+            None,
+            None,
+            Some(false),
+            None,
+        ));
+        assert!(!is_editable_macos_element(
+            Some("AXTextArea"),
+            None,
+            Some(false),
+            Some(true),
+            None,
+        ));
+        assert!(!is_editable_macos_element(
+            Some("AXTextArea"),
+            None,
+            None,
+            Some(false),
+            Some(false),
+        ));
+        assert!(!is_editable_macos_element(
+            Some("AXOutline"),
+            None,
+            None,
+            None,
+            None,
+        ));
+    }
+
+    #[test]
+    fn detects_windows_edit_class_names() {
+        assert!(is_windows_edit_class_name("Edit"));
+        assert!(is_windows_edit_class_name("RICHEDIT50W"));
+        assert!(is_windows_edit_class_name("RichEditD2DPT"));
+        assert!(is_windows_edit_class_name("Scintilla"));
+        assert!(!is_windows_edit_class_name("SysListView32"));
+        assert!(!is_windows_edit_class_name("Button"));
     }
 }

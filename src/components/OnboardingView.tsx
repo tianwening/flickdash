@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from "react";
+import flickdashMark from "../assets/flickdash-mark.svg";
 import { errorMessage, useI18n } from "../i18n/i18n";
+import type { ToastStyle } from "../launcher/toasts";
 import {
   raycastImportCommit,
   raycastImportPickFile,
@@ -39,7 +41,7 @@ function summarizeByCategory(report: ImportReport) {
 interface OnboardingViewProps {
   onDone: () => void;
   onImported: () => void;
-  notify: (message: string, style?: "info" | "error" | "warning") => void;
+  notify: (message: string, style?: ToastStyle) => void;
 }
 
 export function OnboardingView({ onDone, onImported, notify }: OnboardingViewProps) {
@@ -79,7 +81,7 @@ export function OnboardingView({ onDone, onImported, notify }: OnboardingViewPro
         }
         notify(
           t("settings.import.importedCount", { count: answer.created + answer.updated }),
-          "info",
+          "success",
         );
         setStep("done");
       } catch (failure) {
@@ -121,6 +123,12 @@ export function OnboardingView({ onDone, onImported, notify }: OnboardingViewPro
         {step === "welcome" ? (
           <>
             <div className="space-y-2 text-center">
+              <img
+                src={flickdashMark}
+                alt=""
+                aria-hidden="true"
+                className="mx-auto mb-3 size-14 select-none rounded-[14px] [box-shadow:0_6px_18px_rgba(var(--c-shadow),0.14)]"
+              />
               <h1 className="text-[20px] font-semibold tracking-tight text-foreground">
                 {t("onboarding.welcome.title")}
               </h1>

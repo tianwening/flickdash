@@ -21,7 +21,7 @@ use crate::state::AppState;
 
 /// The corner radius of the panel. It is also the radius of the system
 /// material, so the blur ends where the panel ends.
-pub const PANEL_RADIUS: f64 = 14.0;
+pub const PANEL_RADIUS: f64 = 20.0;
 
 /// The material of the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -70,12 +70,44 @@ pub fn supported() -> bool {
     cfg!(any(target_os = "macos", target_os = "windows"))
 }
 
+/// Returns the explicit native window theme override (`Light` / `Dark`), or
+/// `None` when the user chose `auto` (follow the OS appearance).
+pub fn stored_window_theme(app: &AppHandle) -> Option<tauri::Theme> {
+    let state = app.state::<AppState>();
+    let theme = state
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| {
+            store
+                .get_setting(crate::state::THEME_SETTING)
+                .ok()
+                .flatten()
+        })
+        .unwrap_or_else(|| "auto".to_string());
+    match theme.as_str() {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    }
+}
+
+/// Synchronizes every open webview window's native appearance with the stored
+/// theme so macOS `NSVisualEffectView` vibrancy matches Light/Dark mode.
+pub fn sync_window_themes(app: &AppHandle) {
+    let theme = stored_window_theme(app);
+    for window in app.webview_windows().values() {
+        let _ = window.set_theme(theme);
+    }
+}
+
 /// Applies the material to a single webview window.
 pub fn apply_to_window(
     window: &tauri::WebviewWindow,
     requested: Material,
     solid_color: Option<Color>,
 ) -> MaterialStatus {
+    let _ = window.set_theme(stored_window_theme(window.app_handle()));
     if !supported() {
         set_solid_background(window, solid_color);
         return MaterialStatus {
@@ -89,13 +121,21 @@ pub fn apply_to_window(
     let is_settings = window.label() == crate::settings_window::SETTINGS_LABEL;
     let effects = match requested {
         Material::Glass => {
+            #[cfg(target_os = "windows")]
+            let effect = Effect::Acrylic;
+            #[cfg(not(target_os = "windows"))]
+            let effect = if is_settings {
+                Effect::Sidebar
+            } else {
+                Effect::Popover
+            };
             let mut builder = EffectsBuilder::new()
-                .effect(if is_settings {
-                    Effect::Sidebar
+                .effect(effect)
+                .state(if is_settings {
+                    EffectState::FollowsWindowActiveState
                 } else {
-                    Effect::UnderWindowBackground
-                })
-                .state(EffectState::FollowsWindowActiveState);
+                    EffectState::Active
+                });
             if !is_settings {
                 builder = builder.radius(PANEL_RADIUS);
             }
@@ -112,11 +152,11 @@ pub fn apply_to_window(
             reason: Some(format!("the system material could not be applied: {error}")),
         };
     }
-    if requested == Material::Solid {
+    if requested == Material::Solid && (is_settings || !cfg!(target_os = "macos")) {
         set_solid_background(window, solid_color);
     } else {
-        // The glass panel needs a transparent window, otherwise the blur is
-        // covered by the window background.
+        // Keep the launcher window transparent on macOS so the rounded CSS
+        // corners are never framed by an opaque square window background.
         let _ = window.set_background_color(None);
     }
     MaterialStatus {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Blocks, ChevronRight, ShieldCheck } from "lucide-react";
 import { errorMessage, useI18n } from "../../i18n/i18n";
+import type { ToastStyle } from "../../launcher/toasts";
 import * as ipc from "../../ipc";
 import type { StoreExtensionView } from "../../ipc";
 import type { LocalPlugin } from "../../types";
@@ -18,6 +19,11 @@ import {
   SettingsRowC,
   SettingsSwitch,
 } from "./Controls";
+import {
+  SET_CONFLICT,
+  SET_ICON_AFFORDANCE,
+  SET_MUTED,
+} from "./styles";
 
 interface ExtensionDetailPageProps {
   plugin: LocalPlugin;
@@ -36,7 +42,7 @@ interface ExtensionDetailPageProps {
   onClearAlias: (commandId: string) => void;
   onSaveHotkey: (commandId: string, shortcut: string) => void;
   onClearHotkey: (commandId: string) => void;
-  notify: (message: string, style?: "info" | "error" | "warning") => void;
+  notify: (message: string, style?: ToastStyle) => void;
 }
 
 export function ExtensionDetailPage({
@@ -177,7 +183,7 @@ export function ExtensionDetailPage({
 
       {error ? (
         <SettingsFootnote>
-          <span className="sc-conflict-text" role="alert">{error}</span>
+          <span className={SET_CONFLICT} role="alert">{error}</span>
         </SettingsFootnote>
       ) : null}
 
@@ -209,7 +215,7 @@ export function ExtensionDetailPage({
               try {
                 await ipc.pluginPreferences(plugin.id, values);
                 setSavedValues(values);
-                notify(t("settings.autoSaved"));
+                notify(t("settings.autoSaved"), "success");
               } catch (failure) {
                 setError(errorMessage(failure));
               } finally {
@@ -226,7 +232,7 @@ export function ExtensionDetailPage({
           label={t("settings.page.extension.isolationTitle")}
           sub={t("settings.page.extension.permissionsEmpty")}
         >
-          <span className="sc-muted inline-flex items-center gap-1">
+          <span className={`${SET_MUTED} inline-flex items-center gap-1`}>
             <ShieldCheck size={14} aria-hidden="true" />
             {t("settings.page.extension.localBadge")}
           </span>
@@ -241,7 +247,7 @@ export function ExtensionDetailPage({
             clickable
             onClick={onOpenStore}
           >
-            <span className="sc-icon-btn ghost">
+            <span className={SET_ICON_AFFORDANCE}>
               <ChevronRight size={13} aria-hidden="true" />
             </span>
           </SettingsRowC>

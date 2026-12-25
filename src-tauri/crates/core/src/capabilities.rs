@@ -16,6 +16,7 @@ pub enum Capability {
     ShowHud,
     ConfirmAlert,
     CloseWindow,
+    PopToRoot,
     StorageGet,
     StorageSet,
     StorageRemove,
@@ -97,6 +98,7 @@ pub fn resolve(api: &str, method: &str) -> Result<Capability, CapabilityError> {
         ("System", "showHud") => Capability::ShowHud,
         ("System", "confirmAlert") => Capability::ConfirmAlert,
         ("System", "closeMainWindow") => Capability::CloseWindow,
+        ("System", "popToRoot") => Capability::PopToRoot,
         ("Storage", "getItem") => Capability::StorageGet,
         ("Storage", "setItem") => Capability::StorageSet,
         ("Storage", "removeItem") => Capability::StorageRemove,
@@ -142,6 +144,7 @@ fn invalid(capability: Capability, reason: &str) -> CapabilityError {
         Capability::ShowHud => ("System", "showHud"),
         Capability::ConfirmAlert => ("System", "confirmAlert"),
         Capability::CloseWindow => ("System", "closeMainWindow"),
+        Capability::PopToRoot => ("System", "popToRoot"),
         Capability::StorageGet => ("Storage", "getItem"),
         Capability::StorageSet => ("Storage", "setItem"),
         Capability::StorageRemove => ("Storage", "removeItem"),
@@ -273,6 +276,7 @@ pub fn validate_args(capability: Capability, args: &[Value]) -> Result<(), Capab
         Capability::ClipboardRead
         | Capability::ClipboardClear
         | Capability::CloseWindow
+        | Capability::PopToRoot
         | Capability::StorageAll => Ok(()),
         Capability::ClipboardCopy => {
             let map = object_arg(capability, args)?;

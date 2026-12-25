@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 
 import { pluginDispatch } from "../ipc";
+import { EmptyState } from "./ui/EmptyState";
 import { isComposing, keyAction } from "../launcher/keyboard";
 import {
   buildActionPanel,
@@ -389,9 +390,15 @@ function Markdown({ blocks, onOpen }: { blocks: readonly MarkdownNode[]; onOpen:
           case "divider":
             return <hr key={key} className="md-divider" style={mdDividerStyle} />;
           case "list": {
-            const items = (block.items ?? []).map((item, position) => (
-              <li key={`li-${position}`}>{inlineNodes(item.children ?? [], onOpen)}</li>
-            ));
+            const seen = new Map<string, number>();
+            const items = (block.items ?? []).map((item) => {
+              const signature = (item.children ?? [])
+                .map((child) => child.text ?? child.href ?? child.type)
+                .join("");
+              const count = seen.get(signature) ?? 0;
+              seen.set(signature, count + 1);
+              return <li key={`li-${signature}-${count}`}>{inlineNodes(item.children ?? [], onOpen)}</li>;
+            });
             return block.ordered ? <ol key={key} className="md-list">{items}</ol> : <ul key={key} className="md-list">{items}</ul>;
           }
           default:
@@ -572,6 +579,7 @@ function PluginScreen({
     }
     return fieldValue(field, draft);
   };
+  const composingRef = useRef(false);
   const control = (field: RenderNode) => field.type === "Form.LinkAccessory" ?
     renderLink(field) : fieldControl(field, controlValue(field), (next) => {
     setDraft((previous) => ({ ...previous, [field.id]: next }));
@@ -606,7 +614,6 @@ function PluginScreen({
   const sourceRef = useRef<RenderNode | null>(null);
   const filterRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
-  const composingRef = useRef(false);
   const restoreFocus = useRef<Element | null>(null);
   const runAction = useRef(onRunAction);
   runAction.current = onRunAction;
@@ -879,14 +886,15 @@ function PluginScreen({
       </div>
       <div style={listStyle} ref={listRef}>
         {rows.length === 0 ? (
-          <div className="empty">
-            <div className="empty-title">{t("plugin.action.noMatch")}</div>
-            <div className="empty-hint">{t("plugin.action.escHint")}</div>
-          </div>
+          <EmptyState
+            artwork="plugins"
+            title={t("plugin.action.noMatch")}
+            hint={t("plugin.action.escHint")}
+          />
         ) : (
           <ul className="results" role="listbox" aria-label={t("plugin.action.heading")}>
-            {groupsOf(rows).map((group, groupIndex) => (
-              <li key={`${groupIndex}-${group.title}`} style={groupItemStyle}>
+            {groupsOf(rows).map((group) => (
+              <li key={`${group.title}:${group.actions[0]?.id ?? "empty"}`} style={groupItemStyle}>
                 {group.title ? <div style={groupStyle}>{group.title}</div> : null}
                 {group.actions.map((action) => {
                   const index = rowIndex.get(action.id) ?? 0;
@@ -1017,10 +1025,11 @@ function PluginScreen({
     // the plugin is told that its view is not supported, so nothing of it
     // can be run by accident.
     body = (
-      <div className="empty">
-        <div className="empty-title">{t("plugin.view.unsupported")}</div>
-        <div className="empty-hint">{root.type}</div>
-      </div>
+      <EmptyState
+        artwork="plugins"
+        title={t("plugin.view.unsupported")}
+        hint={root.type}
+      />
     );
   } else if (items.length === 0) {
     body = <div className="empty">{empty ? <div>{itemTitle(empty)} {itemSubtitle(empty)}</div> : emptyText}</div>;

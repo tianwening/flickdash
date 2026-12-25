@@ -1,11 +1,12 @@
-import { useState } from "react";
-import { Link2, X } from "lucide-react";
+import { Link2, MoreHorizontal } from "lucide-react";
+import { useFavicon } from "../../hooks/useFavicon";
 import { useI18n } from "../../i18n/i18n";
+import { normalizeHost } from "../../lib/favicon";
 import type { LinkView } from "../../types";
+import { QuicklinkFormDialog } from "../QuicklinkFormDialog";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
 import {
   SettingsAddRow,
-  SettingsButton,
   SettingsCard,
   SettingsFootnote,
   SettingsGroupTitle,
@@ -13,6 +14,25 @@ import {
   SettingsIconButton,
   SettingsIconTile,
 } from "./Controls";
+
+function QuicklinkIcon({ target }: { target: string }) {
+  const favicon = useFavicon(normalizeHost(target));
+  if (favicon) {
+    return (
+      <img
+        src={favicon}
+        alt=""
+        aria-hidden="true"
+        className="size-6 shrink-0 rounded-[6px] object-contain"
+      />
+    );
+  }
+  return (
+    <SettingsIconTile color="purple" size="md">
+      <Link2 size={14} aria-hidden="true" />
+    </SettingsIconTile>
+  );
+}
 
 interface QuicklinksSettingsPageProps {
   links: LinkView[];
@@ -24,13 +44,18 @@ interface QuicklinksSettingsPageProps {
   linkTitle: string;
   linkTarget: string;
   editingLink: LinkView | null;
+  addingLink: boolean;
+  duplicatingLink?: boolean;
   savingLink: boolean;
+  formError?: string;
   onSelect: (id: string) => void;
+  onOpenActions: (id: string) => void;
+  setAddingLink: (adding: boolean) => void;
   setLinkTitle: (value: string) => void;
   setLinkTarget: (value: string) => void;
-  saveLink: () => void;
+  saveLink: (title?: string, target?: string) => void;
   editLink: (entry: LinkView | null) => void;
-  dropLink: (entry: LinkView) => void;
+  cancelForm?: () => void;
   onSaveAlias: (commandId: string, alias: string) => void;
   onClearAlias: (commandId: string) => void;
   onSaveHotkey: (commandId: string, shortcut: string) => void;
@@ -47,21 +72,34 @@ export function QuicklinksSettingsPage({
   linkTitle,
   linkTarget,
   editingLink,
+  addingLink,
+  duplicatingLink = false,
   savingLink,
+  formError = "",
   onSelect,
+  onOpenActions,
+  setAddingLink,
   setLinkTitle,
   setLinkTarget,
   saveLink,
   editLink,
-  dropLink,
+  cancelForm,
   onSaveAlias,
   onClearAlias,
   onSaveHotkey,
   onClearHotkey,
 }: QuicklinksSettingsPageProps) {
   const { t } = useI18n();
-  const [adding, setAdding] = useState(false);
-  const showForm = adding || Boolean(editingLink);
+  const showForm = addingLink || Boolean(editingLink);
+  const formMode = editingLink ? "edit" : duplicatingLink ? "duplicate" : "create";
+  const closeForm = () => {
+    if (cancelForm) {
+      cancelForm();
+      return;
+    }
+    editLink(null);
+    setAddingLink(false);
+  };
 
   const rows: CommandRowData[] = links.map((link) => {
     const commandId = link.id.startsWith("link:") ? link.id : `link:${link.id}`;
@@ -69,23 +107,18 @@ export function QuicklinksSettingsPage({
       id: commandId,
       title: link.title,
       subtitle: link.valid ? link.target : `${link.target} · ${link.error ?? t("settings.links.invalidUrl")}`,
-      icon: (
-        <SettingsIconTile color="sc-c-purple" size="md">
-          <Link2 size={14} aria-hidden="true" />
-        </SettingsIconTile>
-      ),
+      icon: <QuicklinkIcon target={link.target} />,
       alias: aliasMap.get(commandId) ?? null,
       shortcut: hotkeyMap.get(commandId) ?? null,
       conflict: conflictMap.get(commandId) ?? null,
       badge: (
         <SettingsIconButton
           ghost
-          className="sc-hide-hover"
-          title={t("common.delete")}
-          ariaLabel={t("common.delete")}
-          onClick={() => dropLink(link)}
+          title={t("settings.links.action.menuAria")}
+          ariaLabel={t("settings.links.action.menuAria")}
+          onClick={() => onOpenActions(commandId)}
         >
-          <X size={13} aria-hidden="true" />
+          <MoreHorizontal size={14} aria-hidden="true" />
         </SettingsIconButton>
       ),
     };
@@ -95,7 +128,7 @@ export function QuicklinksSettingsPage({
     <>
       <SettingsHeroCard
         icon={
-          <SettingsIconTile color="sc-c-purple" size="lg">
+          <SettingsIconTile color="purple" size="lg">
             <Link2 size={24} aria-hidden="true" />
           </SettingsIconTile>
         }
@@ -116,66 +149,34 @@ export function QuicklinksSettingsPage({
           onSaveHotkey={onSaveHotkey}
           onClearHotkey={onClearHotkey}
         />
-        {showForm ? (
-          <div className="sc-inline-form" style={{ borderTop: "0.5px solid var(--sc-sep)" }}>
-            <input
-              className="sc-inline-input"
-              style={{ width: 150 }}
-              value={linkTitle}
-              autoFocus
-              onChange={(event) => setLinkTitle(event.target.value)}
-              aria-label={t("settings.links.titleAria")}
-              placeholder={t("settings.links.titlePlaceholder")}
-            />
-            <input
-              className="sc-inline-input"
-              style={{ flex: 1, minWidth: 180 }}
-              value={linkTarget}
-              onChange={(event) => setLinkTarget(event.target.value)}
-              aria-label={t("settings.links.targetAria")}
-              placeholder={t("settings.links.targetPlaceholder")}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  saveLink();
-                  setAdding(false);
-                } else if (event.key === "Escape") {
-                  editLink(null);
-                  setAdding(false);
-                }
-              }}
-            />
-            <SettingsButton
-              variant="primary"
-              disabled={savingLink}
-              onClick={() => {
-                saveLink();
-                setAdding(false);
-              }}
-            >
-              {editingLink ? t("common.save") : t("common.add")}
-            </SettingsButton>
-            <SettingsButton
-              onClick={() => {
-                editLink(null);
-                setAdding(false);
-              }}
-            >
-              {t("common.cancel")}
-            </SettingsButton>
-          </div>
-        ) : (
-          <SettingsAddRow
-            label={t("settings.quicklinks.addRow")}
-            onClick={() => {
-              editLink(null);
-              setAdding(true);
-            }}
-          />
-        )}
+        <SettingsAddRow
+          label={t("settings.quicklinks.addRow")}
+          onClick={() => {
+            editLink(null);
+            setLinkTitle("");
+            setLinkTarget("");
+            setAddingLink(true);
+          }}
+        />
       </SettingsCard>
 
       <SettingsFootnote>{t("settings.links.note")}</SettingsFootnote>
+
+      <QuicklinkFormDialog
+        open={showForm}
+        mode={formMode}
+        initialTitle={linkTitle}
+        initialTarget={linkTarget}
+        platform={platform}
+        saving={savingLink}
+        error={formError}
+        onSave={(nextTitle, nextTarget) => {
+          setLinkTitle(nextTitle);
+          setLinkTarget(nextTarget);
+          saveLink(nextTitle, nextTarget);
+        }}
+        onClose={closeForm}
+      />
     </>
   );
 }

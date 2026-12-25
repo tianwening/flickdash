@@ -18,7 +18,181 @@ use crate::fuzzy::{self, MatchScore, Sensitivity};
 pub const DEFAULT_MAX_DEPTH: usize = 6;
 /// How many entries one scan collects at most. A user directory can hold far
 /// more, and the panel never shows more than a screenful.
-pub const DEFAULT_MAX_ENTRIES: usize = 20_000;
+pub const DEFAULT_MAX_ENTRIES: usize = 100_000;
+/// Name of the per-directory ignore file (analogous to `.gitignore` / `.rayignore`).
+pub const IGNORE_FILE_NAME: &str = ".flickignore";
+const MAX_IGNORE_FILE_BYTES: u64 = 64 * 1024;
+
+/// Directory bundle suffixes whose internal files are opaque implementation
+/// details. The bundle itself is indexed, but we do not recurse inside it.
+const OPAQUE_BUNDLE_SUFFIXES: &[&str] = &[
+    ".app",
+    ".photoslibrary",
+    ".photolibrary",
+    ".framework",
+    ".xcarchive",
+    ".xcodeproj",
+    ".xcworkspace",
+    ".musiclibrary",
+    ".tvlibrary",
+];
+
+fn is_opaque_bundle_dir(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    OPAQUE_BUNDLE_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix))
+}
+
+/// Returns the user's home directory from standard environment variables.
+pub fn default_home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn is_windows_drive_path(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
+fn expand_direct_path(query: &str) -> Option<PathBuf> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidate = if trimmed == "~" {
+        default_home_dir()?
+    } else if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+        default_home_dir()?.join(rest)
+    } else if trimmed.starts_with('/') || is_windows_drive_path(trimmed) || trimmed.starts_with("\\\\") {
+        PathBuf::from(trimmed)
+    } else {
+        return None;
+    };
+    if has_parent_traversal(&candidate) {
+        return None;
+    }
+    Some(candidate)
+}
+
+fn file_entry_from_fs(path: PathBuf, meta: &std::fs::Metadata, depth: usize) -> FileEntry {
+    let name = path
+        .file_name()
+        .map(|part| part.to_string_lossy().to_string())
+        .filter(|part| !part.is_empty())
+        .unwrap_or_else(|| path.to_string_lossy().to_string());
+    let is_dir = meta.is_dir();
+    let size = if is_dir { None } else { Some(meta.len()) };
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64);
+    FileEntry {
+        name,
+        path,
+        is_dir,
+        size,
+        modified,
+        depth,
+    }
+}
+
+/// Resolves an explicit absolute or home-relative (`~/`) path directly against
+/// the filesystem without requiring the path to be inside the prebuilt index.
+///
+/// Returns `None` when `query` is not a direct path query (or contains `..`).
+/// Returns `Some(entries)` when the query is a path: the exact file, a
+/// directory's direct children, or matching siblings for a partial prefix.
+pub fn resolve_direct_path(query: &str, max_children: usize) -> Option<Vec<FileEntry>> {
+    let target = expand_direct_path(query)?;
+    if max_children == 0 {
+        return Some(Vec::new());
+    }
+    if let Ok(meta) = std::fs::metadata(&target) {
+        if !meta.is_dir() {
+            let mut results = vec![file_entry_from_fs(target.clone(), &meta, 0)];
+            if let (Some(parent), Some(stem)) = (
+                target.parent(),
+                target
+                    .file_stem()
+                    .map(|part| part.to_string_lossy().to_lowercase())
+                    .filter(|part| !part.is_empty()),
+            ) {
+                if let Ok(read_dir) = std::fs::read_dir(parent) {
+                    let mut children: Vec<_> = read_dir.flatten().collect();
+                    children.sort_by_key(|entry| entry.file_name());
+                    for child in children {
+                        if results.len() >= max_children {
+                            break;
+                        }
+                        let child_path = child.path();
+                        if child_path == target {
+                            continue;
+                        }
+                        let name = child.file_name().to_string_lossy().to_lowercase();
+                        if !name.starts_with(&stem) {
+                            continue;
+                        }
+                        if let Ok(child_meta) = std::fs::metadata(&child_path) {
+                            results.push(file_entry_from_fs(child_path, &child_meta, 0));
+                        }
+                    }
+                }
+            }
+            return Some(results);
+        }
+        let mut results = Vec::new();
+        if let Ok(read_dir) = std::fs::read_dir(&target) {
+            let mut children: Vec<_> = read_dir.flatten().collect();
+            children.sort_by_key(|entry| entry.file_name());
+            for child in children {
+                if results.len() >= max_children {
+                    break;
+                }
+                let child_path = child.path();
+                if let Ok(child_meta) = std::fs::metadata(&child_path) {
+                    results.push(file_entry_from_fs(child_path, &child_meta, 1));
+                }
+            }
+        }
+        if results.is_empty() {
+            results.push(file_entry_from_fs(target, &meta, 0));
+        }
+        return Some(results);
+    }
+
+    let parent = target.parent()?;
+    let prefix = target
+        .file_name()
+        .map(|part| part.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if prefix.is_empty() || !parent.is_dir() {
+        return Some(Vec::new());
+    }
+    let mut results = Vec::new();
+    if let Ok(read_dir) = std::fs::read_dir(parent) {
+        let mut children: Vec<_> = read_dir.flatten().collect();
+        children.sort_by_key(|entry| entry.file_name());
+        for child in children {
+            if results.len() >= max_children {
+                break;
+            }
+            let name = child.file_name().to_string_lossy().to_lowercase();
+            if !name.starts_with(&prefix) && !name.contains(&prefix) {
+                continue;
+            }
+            let child_path = child.path();
+            if let Ok(child_meta) = std::fs::metadata(&child_path) {
+                results.push(file_entry_from_fs(child_path, &child_meta, 1));
+            }
+        }
+    }
+    Some(results)
+}
 /// Directory names that are never worth walking into: they are build output or
 /// caches, huge, and full of files nobody launches.
 pub const IGNORED_DIRECTORY_NAMES: &[&str] = &[
@@ -434,7 +608,9 @@ pub fn scan_authorized_dirs(
         return FileIndex::default();
     }
     let mut entries = Vec::new();
-    let mut stack: Vec<(PathBuf, PathBuf, usize)> = Vec::new();
+    let mut truncated = false;
+    let mut queue: std::collections::VecDeque<(PathBuf, PathBuf, usize, IgnoreRules)> =
+        std::collections::VecDeque::new();
     for root in roots.roots() {
         if has_parent_traversal(root) {
             continue;
@@ -445,15 +621,23 @@ pub fn scan_authorized_dirs(
         if !canonical_root.is_dir() {
             continue;
         }
-        stack.push((canonical_root.clone(), canonical_root, 0));
+        queue.push_back((canonical_root.clone(), canonical_root, 0, rules.clone()));
     }
-    while let Some((canonical_root, dir, depth)) = stack.pop() {
+    // Breadth-first traversal indexes shallow files across every top-level
+    // folder before descending deeply into any single huge subdirectory.
+    while let Some((canonical_root, dir, depth, base_rules)) = queue.pop_front() {
         if entries.len() >= options.max_entries {
+            truncated = true;
             break;
         }
         if depth > options.max_depth {
+            truncated = true;
             continue;
         }
+        let dir_rules = match load_flickignore(&dir, 1_000 + (depth as i32).saturating_mul(1_000)) {
+            Some(extra) if !extra.is_empty() => base_rules.merged_with(&extra),
+            _ => base_rules,
+        };
         let Ok(read_dir) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -461,6 +645,7 @@ pub fn scan_authorized_dirs(
         children.sort_by_key(|entry| entry.file_name());
         for child in children {
             if entries.len() >= options.max_entries {
+                truncated = true;
                 break;
             }
             let path = child.path();
@@ -476,8 +661,11 @@ pub fn scan_authorized_dirs(
                 _ => continue,
             };
             let name = child.file_name().to_string_lossy().to_string();
+            if !options.include_hidden && is_hidden(&name) {
+                continue;
+            }
             let is_dir = canonical_path.is_dir();
-            if rules.is_ignored(&name, is_dir) {
+            if dir_rules.is_ignored(&name, is_dir) {
                 continue;
             }
             let entry_meta = if is_symlink {
@@ -495,19 +683,28 @@ pub fn scan_authorized_dirs(
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs() as i64);
             entries.push(FileEntry {
-                name,
+                name: name.clone(),
                 path: canonical_path.clone(),
                 is_dir,
                 size,
                 modified,
                 depth: depth + 1,
             });
-            if is_dir && depth + 1 < options.max_depth && !is_symlink {
-                stack.push((canonical_root.clone(), canonical_path, depth + 1));
+            if is_dir && !is_symlink && !is_opaque_bundle_dir(&name) {
+                if depth + 1 < options.max_depth {
+                    queue.push_back((
+                        canonical_root.clone(),
+                        canonical_path,
+                        depth + 1,
+                        dir_rules.clone(),
+                    ));
+                } else {
+                    truncated = true;
+                }
             }
         }
     }
-    FileIndex::new(entries)
+    FileIndex::with_truncated(entries, truncated)
 }
 
 /// A whitelist of authorized directories.
@@ -705,6 +902,12 @@ impl IgnoreRules {
         sort_ignore_rules(&mut self.rules);
     }
 
+    pub fn merged_with(&self, extra: &[IgnoreRule]) -> Self {
+        let mut combined = self.rules.clone();
+        combined.extend(extra.iter().cloned());
+        IgnoreRules::new(combined)
+    }
+
     pub fn rules(&self) -> &[IgnoreRule] {
         &self.rules
     }
@@ -719,6 +922,52 @@ impl IgnoreRules {
         }
         false
     }
+}
+
+/// Parses `.flickignore` lines into ordered [`IgnoreRule`] values.
+///
+/// Supports blank lines, `#` comments, leading `!` negations, and trailing `/`
+/// for directory-only rules. Later rules inside the same file receive slightly
+/// higher priority so last-match-wins behaves like `.gitignore`.
+pub fn parse_flickignore(content: &str, base_priority: i32) -> Vec<IgnoreRule> {
+    let mut rules = Vec::new();
+    for (idx, raw_line) in content.lines().enumerate() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let (negate, rest) = match trimmed.strip_prefix('!') {
+            Some(after) => (true, after.trim()),
+            None => (false, trimmed),
+        };
+        if rest.is_empty() {
+            continue;
+        }
+        let (target, pattern) = match rest.strip_suffix('/') {
+            Some(dir_pat) => (IgnoreTarget::DirOnly, dir_pat.trim()),
+            None => (IgnoreTarget::Both, rest),
+        };
+        if pattern.is_empty() {
+            continue;
+        }
+        let priority = base_priority.saturating_add(idx.min(999) as i32);
+        rules.push(if negate {
+            IgnoreRule::allow(pattern, target, priority)
+        } else {
+            IgnoreRule::ignore(pattern, target, priority)
+        });
+    }
+    rules
+}
+
+fn load_flickignore(dir: &Path, base_priority: i32) -> Option<Vec<IgnoreRule>> {
+    let path = dir.join(IGNORE_FILE_NAME);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_IGNORE_FILE_BYTES {
+        return None;
+    }
+    let content = std::fs::read_to_string(&path).ok()?;
+    Some(parse_flickignore(&content, base_priority))
 }
 
 fn sort_ignore_rules(rules: &mut [IgnoreRule]) {
@@ -855,7 +1104,7 @@ fn cannot_match(prepared: &[char], text: &str) -> bool {
 /// The path text is kept next to the entries so a search does not have to
 /// rebuild it for every entry; matching a long list has to stay inside the
 /// latency budget.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct FileIndex {
     entries: Vec<FileEntry>,
     paths: Vec<String>,
@@ -863,11 +1112,31 @@ pub struct FileIndex {
     /// the folded name are prepared once here so a search does not rebuild them
     /// per entry; matching a long list has to stay inside the latency budget.
     keys: Vec<String>,
+    /// Sorted ascending document IDs for each lowercase 3-char trigram of the
+    /// entry's path (which includes its name). Accelerates substring lookups
+    /// without losing fuzzy recall on small/medium indexes.
+    trigrams: std::collections::HashMap<[char; 3], Vec<u32>>,
+    truncated: bool,
 }
+
+impl PartialEq for FileIndex {
+    fn eq(&self, other: &Self) -> bool {
+        self.truncated == other.truncated
+            && self.entries == other.entries
+            && self.paths == other.paths
+            && self.keys == other.keys
+    }
+}
+
+impl Eq for FileIndex {}
 
 impl FileIndex {
     pub fn new(entries: Vec<FileEntry>) -> Self {
-        let paths = entries
+        Self::with_truncated(entries, false)
+    }
+
+    pub fn with_truncated(entries: Vec<FileEntry>, truncated: bool) -> Self {
+        let paths: Vec<String> = entries
             .iter()
             .map(|entry| entry.path.to_string_lossy().to_string())
             .collect();
@@ -875,11 +1144,18 @@ impl FileIndex {
             .iter()
             .map(|entry| entry.name.to_lowercase())
             .collect();
+        let trigrams = build_trigram_index(&paths);
         FileIndex {
             entries,
             paths,
             keys,
+            trigrams,
+            truncated,
         }
+    }
+
+    pub fn is_truncated(&self) -> bool {
+        self.truncated
     }
 
     pub fn len(&self) -> usize {
@@ -950,44 +1226,41 @@ impl FileIndex {
         if limit == 0 {
             return Vec::new();
         }
-        // Hits are collected by index and score only; the entries of the
-        // winners are copied out after the ranking. Copying every match first
-        // is what pushes a long list past the latency budget.
-        let mut hits: Vec<Hit> = Vec::new();
-        for (index, (entry, path_text)) in self.entries.iter().zip(self.paths.iter()).enumerate() {
-            let name_match = fuzzy::matches_prepared(&prepared, &entry.name, sensitivity);
-            let (best, positions) = match name_match {
-                Some(name) => {
-                    let positions = name.positions.clone();
-                    (Some(name), positions)
-                }
-                None => {
-                    if trimmed.is_empty() {
-                        (
-                            Some(MatchScore {
-                                score: 0,
-                                exact: false,
-                                positions: Vec::new(),
-                            }),
-                            Vec::new(),
-                        )
-                    } else if cannot_match(&prepared, path_text) {
-                        (None, Vec::new())
-                    } else {
-                        match fuzzy::matches_prepared(&prepared, path_text, sensitivity) {
-                            Some(path) => (Some(path), Vec::new()),
-                            None => (None, Vec::new()),
-                        }
+        // Fast path: intersect trigram postings for queries of length >= 3.
+        let query_chars: Vec<char> = trimmed.to_lowercase().chars().collect();
+        if query_chars.len() >= 3 {
+            if let Some(candidates) = self.trigram_candidates(&query_chars) {
+                let mut hits: Vec<Hit> = Vec::with_capacity(candidates.len().min(limit * 4));
+                for doc_id in candidates {
+                    let index = doc_id as usize;
+                    if let Some(hit) = self.score_entry(index, trimmed, &prepared, sensitivity) {
+                        hits.push(hit);
                     }
                 }
-            };
-            let Some(best) = best else { continue };
-            hits.push(Hit {
-                index,
-                positions,
-                score: best.score,
-                exact: best.exact,
-            });
+                if hits.len() >= limit || self.entries.len() > 50_000 {
+                    sort_hits(&mut hits, &self.entries, &self.keys);
+                    hits.truncate(limit);
+                    return hits
+                        .into_iter()
+                        .map(|hit| RankedFile {
+                            entry: self.entries[hit.index].clone(),
+                            score: hit.score,
+                            exact: hit.exact,
+                            positions: hit.positions,
+                        })
+                        .collect();
+                }
+            } else if self.entries.len() > 50_000 {
+                return Vec::new();
+            }
+        }
+        // Full scan fallback keeps fuzzy subsequence recall complete on
+        // short queries and small/medium corpora.
+        let mut hits: Vec<Hit> = Vec::new();
+        for index in 0..self.entries.len() {
+            if let Some(hit) = self.score_entry(index, trimmed, &prepared, sensitivity) {
+                hits.push(hit);
+            }
         }
         sort_hits(&mut hits, &self.entries, &self.keys);
         hits.truncate(limit);
@@ -1000,6 +1273,112 @@ impl FileIndex {
             })
             .collect()
     }
+
+    fn score_entry(
+        &self,
+        index: usize,
+        trimmed: &str,
+        prepared: &[char],
+        sensitivity: Sensitivity,
+    ) -> Option<Hit> {
+        let entry = &self.entries[index];
+        let path_text = &self.paths[index];
+        let name_match = fuzzy::matches_prepared(prepared, &entry.name, sensitivity);
+        let (best, positions) = match name_match {
+            Some(name) => {
+                let positions = name.positions.clone();
+                (Some(name), positions)
+            }
+            None => {
+                if trimmed.is_empty() {
+                    (
+                        Some(MatchScore {
+                            score: 0,
+                            exact: false,
+                            positions: Vec::new(),
+                        }),
+                        Vec::new(),
+                    )
+                } else if cannot_match(prepared, path_text) {
+                    (None, Vec::new())
+                } else {
+                    match fuzzy::matches_prepared(prepared, path_text, sensitivity) {
+                        Some(path) => (Some(path), Vec::new()),
+                        None => (None, Vec::new()),
+                    }
+                }
+            }
+        };
+        let best = best?;
+        Some(Hit {
+            index,
+            positions,
+            score: best.score,
+            exact: best.exact,
+        })
+    }
+
+    fn trigram_candidates(&self, query_chars: &[char]) -> Option<Vec<u32>> {
+        if query_chars.len() < 3 {
+            return None;
+        }
+        let mut lists: Vec<&[u32]> = Vec::with_capacity(query_chars.len() - 2);
+        for window in query_chars.windows(3) {
+            let key = [window[0], window[1], window[2]];
+            let posting = self.trigrams.get(&key)?;
+            lists.push(posting.as_slice());
+        }
+        lists.sort_by_key(|list| list.len());
+        let mut acc = lists[0].to_vec();
+        for list in &lists[1..] {
+            if acc.is_empty() {
+                break;
+            }
+            acc = intersect_sorted(&acc, list);
+        }
+        Some(acc)
+    }
+}
+
+fn build_trigram_index(paths: &[String]) -> std::collections::HashMap<[char; 3], Vec<u32>> {
+    let mut map: std::collections::HashMap<[char; 3], Vec<u32>> = std::collections::HashMap::new();
+    let mut doc_grams: Vec<[char; 3]> = Vec::new();
+    for (doc_id, path_text) in paths.iter().enumerate() {
+        let Ok(id) = u32::try_from(doc_id) else {
+            break;
+        };
+        let chars: Vec<char> = path_text.to_lowercase().chars().collect();
+        if chars.len() < 3 {
+            continue;
+        }
+        doc_grams.clear();
+        for window in chars.windows(3) {
+            doc_grams.push([window[0], window[1], window[2]]);
+        }
+        doc_grams.sort_unstable();
+        doc_grams.dedup();
+        for gram in &doc_grams {
+            map.entry(*gram).or_default().push(id);
+        }
+    }
+    map
+}
+
+fn intersect_sorted(left: &[u32], right: &[u32]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(left.len().min(right.len()));
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < left.len() && j < right.len() {
+        match left[i].cmp(&right[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                out.push(left[i]);
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    out
 }
 
 /// Orders hits by the same rules as [`sort_ranked`], using the folded name of
@@ -1682,5 +2061,69 @@ mod security_tests {
         let empty_roots = AuthorizedRoots::new();
         let empty = scan_authorized_dirs(&empty_roots, &rules, &options);
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn scan_respects_flickignore_and_truncation_flag() {
+        let temp = tempfile::tempdir().unwrap();
+        let root_dir = temp.path().join("root");
+        std::fs::create_dir_all(root_dir.join("sub")).unwrap();
+        std::fs::create_dir_all(root_dir.join("skipdir")).unwrap();
+        std::fs::write(root_dir.join(".flickignore"), "# comment\n*.bak\nskipdir/\n!keep.bak\n").unwrap();
+        std::fs::write(root_dir.join("a.bak"), "ignore").unwrap();
+        std::fs::write(root_dir.join("keep.bak"), "keep").unwrap();
+        std::fs::write(root_dir.join("sub/b.txt"), "ok").unwrap();
+        std::fs::write(root_dir.join("skipdir/c.txt"), "ignore").unwrap();
+
+        let mut roots = AuthorizedRoots::new();
+        roots.add_root(&root_dir).unwrap();
+        let rules = IgnoreRules::default_rules();
+        let index = scan_authorized_dirs(&roots, &rules, &ScanOptions::with_roots(roots.roots().to_vec()));
+        let names: Vec<&str> = index.entries().iter().map(|e| e.name.as_str()).collect();
+        assert!(names.contains(&"keep.bak"), "negation must keep keep.bak: {names:?}");
+        assert!(!names.contains(&"a.bak"), "*.bak must be ignored: {names:?}");
+        assert!(!names.contains(&"skipdir"), "skipdir/ must be ignored: {names:?}");
+        assert!(!names.contains(&"c.txt"), "children of skipdir/ must be ignored: {names:?}");
+        assert!(names.contains(&"b.txt"));
+        assert!(!index.is_truncated());
+
+        let capped = scan_authorized_dirs(
+            &roots,
+            &rules,
+            &ScanOptions {
+                max_entries: 1,
+                ..ScanOptions::with_roots(roots.roots().to_vec())
+            },
+        );
+        assert_eq!(capped.len(), 1);
+        assert!(capped.is_truncated());
+    }
+
+    #[test]
+    fn resolve_direct_path_handles_file_dir_prefix_and_rejects_traversal() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("sample");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file_a = dir.join("footer-icon.png");
+        let file_b = dir.join("other.txt");
+        std::fs::write(&file_a, "png").unwrap();
+        std::fs::write(&file_b, "txt").unwrap();
+
+        assert!(resolve_direct_path("footer", 10).is_none());
+        assert!(resolve_direct_path("/tmp/../etc/passwd", 10).is_none());
+
+        let exact = resolve_direct_path(file_a.to_str().unwrap(), 10).unwrap();
+        assert_eq!(exact.len(), 1);
+        assert_eq!(exact[0].name, "footer-icon.png");
+        assert!(!exact[0].is_dir);
+
+        let listed = resolve_direct_path(dir.to_str().unwrap(), 10).unwrap();
+        let listed_names: Vec<&str> = listed.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(listed_names, vec!["footer-icon.png", "other.txt"]);
+
+        let prefix_query = format!("{}/footer-", dir.to_string_lossy());
+        let matched = resolve_direct_path(&prefix_query, 10).unwrap();
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].name, "footer-icon.png");
     }
 }

@@ -370,7 +370,8 @@ pub fn preview_for(
 
 /// `raycast_import_pick_file`: opens a native file dialog for `.rayconfig` or `.json`.
 #[tauri::command]
-pub async fn raycast_import_pick_file() -> Option<String> {
+pub async fn raycast_import_pick_file(app: AppHandle) -> Option<String> {
+    let _dialog_guard = crate::state::NativeDialogGuard::acquire(&app);
     rfd::AsyncFileDialog::new()
         .add_filter("Raycast", &["rayconfig", "json"])
         .pick_file()

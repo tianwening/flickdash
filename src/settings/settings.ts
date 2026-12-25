@@ -2,15 +2,29 @@ import { t } from "../i18n/i18n.ts";
 import type { Sensitivity } from "../types";
 
 export const SENSITIVITY_SETTING = "search.sensitivity";
+export const ESCAPE_BEHAVIOR_SETTING = "search.escape_behavior";
 export const HOTKEY_SETTING = "hotkey";
 export const THEME_SETTING = "appearance";
 export const HISTORY_SETTING = "history.enabled";
+/** The package manager the packages page is locked to, `auto` or an id. */
+export const PACKAGES_PROVIDER_SETTING = "packages.provider";
 export const MATERIAL_SETTING = "appearance.material";
 export const LOCALE_SETTING = "appearance.locale";
 /** The directories the file index is allowed to look at. */
 export const AUTHORIZED_ROOTS_SETTING = "files.authorized_roots";
 
 export type Theme = "auto" | "light" | "dark";
+
+export type EscapeBehavior = "clear-or-back" | "navigate-back" | "close-window";
+
+export const DEFAULT_ESCAPE_BEHAVIOR: EscapeBehavior = "clear-or-back";
+
+export function parseEscapeBehavior(value: string | null | undefined): EscapeBehavior {
+  if (value === "navigate-back" || value === "close-window" || value === "clear-or-back") {
+    return value;
+  }
+  return DEFAULT_ESCAPE_BEHAVIOR;
+}
 
 /**
  * The material of the panel. It is independent of the light and dark theme:
@@ -56,6 +70,7 @@ export function validateLinkTarget(target: string): ValidationResult {
   const value = target.trim();
   if (!value) return { ok: false, message: t("validation.link.urlEmpty") };
   if (value.length > 2048) return { ok: false, message: t("validation.link.urlTooLong") };
+  // eslint-disable-next-line no-control-regex
   if (/[\s\u0000-\u001f\u007f]/.test(value)) {
     return { ok: false, message: t("validation.link.urlNoSpaces") };
   }

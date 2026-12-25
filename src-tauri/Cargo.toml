@@ -19,6 +19,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 flickdash-core = { path = "crates/core" }
+flickdash-packages = { path = "crates/packages" }
 flickdash-platform = { path = "crates/platform" }
 tauri = { version = "2", features = ["macos-private-api"] }
 tauri-nspanel = "2.1"
@@ -44,7 +45,7 @@ objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
 
 [workspace]
-members = ["crates/geom", "crates/core", "crates/platform"]
+members = ["crates/geom", "crates/packages", "crates/core", "crates/platform"]
 
 [profile.release]
 opt-level = "z"

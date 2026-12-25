@@ -1,0 +1,1073 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flickdash 设置 · 方案 D（设计稿 C 补充）</title>
+<style>
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --accent: #0a84ff;
+  --danger: #ff453a;
+  --ok: #30d158;
+}
+[data-theme="dark"] {
+  --desk: radial-gradient(1200px 700px at 20% 10%, #3a2f5e 0%, transparent 60%), radial-gradient(900px 600px at 90% 90%, #1f4b5a 0%, transparent 60%), #111216;
+  --win: #1c1c1e;
+  --side: rgba(38, 38, 41, 0.86);
+  --card: rgba(255, 255, 255, 0.045);
+  --sep: rgba(255, 255, 255, 0.07);
+  --text: #f2f2f4;
+  --text-2: #9b9ba1;
+  --text-3: #6f6f76;
+  --hover: rgba(255, 255, 255, 0.05);
+  --selected: rgba(255, 255, 255, 0.09);
+  --ctrl: rgba(255, 255, 255, 0.08);
+  --ctrl-hover: rgba(255, 255, 255, 0.12);
+  --ctrl-on: rgba(255, 255, 255, 0.16);
+  --field: rgba(255, 255, 255, 0.06);
+  --kbd: rgba(255, 255, 255, 0.10);
+  --switch-off: rgba(255, 255, 255, 0.16);
+  --shadow: 0 30px 80px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  --mono-icon: linear-gradient(180deg, #8e8e93, #636366);
+  --dim: rgba(0, 0, 0, .46);
+}
+[data-theme="light"] {
+  --desk: radial-gradient(1200px 700px at 20% 10%, #d9cff7 0%, transparent 60%), radial-gradient(900px 600px at 90% 90%, #c3e6ee 0%, transparent 60%), #eceef3;
+  --win: #f6f6f8;
+  --side: rgba(232, 232, 236, 0.88);
+  --card: #ffffff;
+  --sep: rgba(0, 0, 0, 0.07);
+  --text: #1d1d1f;
+  --text-2: #6e6e73;
+  --text-3: #8e8e93;
+  --hover: rgba(0, 0, 0, 0.04);
+  --selected: rgba(0, 0, 0, 0.07);
+  --ctrl: rgba(0, 0, 0, 0.05);
+  --ctrl-hover: rgba(0, 0, 0, 0.08);
+  --ctrl-on: #ffffff;
+  --field: rgba(0, 0, 0, 0.05);
+  --kbd: rgba(0, 0, 0, 0.06);
+  --switch-off: rgba(0, 0, 0, 0.14);
+  --shadow: 0 30px 80px rgba(40, 40, 70, 0.25), 0 0 0 0.5px rgba(0, 0, 0, 0.16);
+  --mono-icon: linear-gradient(180deg, #9a9aa0, #6e6e74);
+  --accent: #007aff;
+  --dim: rgba(20, 20, 30, .30);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  font: 13px/1.4 var(--font);
+  color: var(--text);
+  background: var(--desk);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 16px;
+  -webkit-font-smoothing: antialiased;
+  transition: background .3s;
+}
+button { font: inherit; color: inherit; border: 0; background: none; cursor: default; padding: 0; }
+input, select, textarea { font: inherit; color: inherit; }
+svg { display: block; }
+
+.mock-bar {
+  position: static; flex: none;
+  display: flex; gap: 4px; align-items: center;
+  padding: 5px 6px 5px 12px; border-radius: 999px;
+  background: rgba(0,0,0,.35); color: #fff; font-size: 12px;
+  backdrop-filter: blur(12px); white-space: nowrap; z-index: 10;
+}
+.mock-bar button { padding: 4px 9px; border-radius: 999px; color: #fff; opacity: .7; }
+.mock-bar button.on { background: rgba(255,255,255,.2); opacity: 1; }
+.mock-bar .sep { width: 1px; height: 14px; background: rgba(255,255,255,.25); margin: 0 4px; }
+
+.window {
+  width: 920px; height: 640px; position: relative;
+  display: grid; grid-template-columns: 232px 1fr; grid-template-areas: "side main";
+  border-radius: 12px; overflow: hidden;
+  background: var(--win);
+  box-shadow: var(--shadow);
+  transition: width .18s, height .18s;
+}
+.window.min { width: 820px; height: 560px; }
+.window > .side { grid-area: side; }
+.window > .main { grid-area: main; }
+.winbar { display: none; grid-area: bar; }
+.window.win { grid-template-rows: 32px 1fr; grid-template-areas: "bar bar" "side main"; }
+.window.win .winbar { display: flex; }
+.window.win .traffic { display: none; }
+.winbar {
+  align-items: center; padding: 0 0 0 14px; font-size: 12px; color: var(--text-2);
+  border-bottom: 0.5px solid var(--sep); background: var(--side);
+}
+.winbar .grow { flex: 1; }
+.winbar .wc { display: flex; height: 100%; }
+.winbar .wc i { width: 46px; height: 100%; display: grid; place-items: center; color: var(--text-2); font-style: normal; font-size: 11px; }
+.winbar .wc i:hover { background: var(--hover); }
+.winbar .wc i.close:hover { background: #e81123; color: #fff; }
+
+.side {
+  background: var(--side);
+  backdrop-filter: blur(30px) saturate(1.4);
+  border-right: 0.5px solid var(--sep);
+  display: flex; flex-direction: column; min-height: 0;
+}
+.traffic { display: flex; gap: 8px; padding: 18px 18px 14px; }
+.traffic i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+.traffic i:nth-child(1) { background: #ff5f57; }
+.traffic i:nth-child(2) { background: #febc2e; }
+.traffic i:nth-child(3) { background: #28c840; }
+.side-search {
+  margin: 0 12px 10px; height: 30px; border-radius: 8px;
+  background: var(--field); display: flex; align-items: center; gap: 6px; padding: 0 9px;
+  color: var(--text-3);
+}
+.side-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 13px; }
+.side-search input::placeholder { color: var(--text-3); }
+.side-search kbd { font: 11px var(--font); color: var(--text-3); }
+.nav { flex: 1; overflow-y: auto; padding: 2px 10px 12px; scrollbar-width: none; }
+.nav::-webkit-scrollbar { display: none; }
+.nav-label {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 16px 8px 6px; font-size: 11px; font-weight: 600; color: var(--text-3);
+}
+.nav-label button { color: var(--text-3); border-radius: 4px; padding: 1px; }
+.nav-label button:hover { background: var(--hover); color: var(--text-2); }
+.nav-item {
+  width: 100%; height: 30px; display: flex; align-items: center; gap: 9px;
+  padding: 0 8px; border-radius: 6px; font-size: 13px; text-align: left;
+}
+.nav-item:hover { background: var(--hover); }
+.nav-item.on { background: var(--selected); }
+.nav-item .grow { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-item .badge { font-size: 10.5px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); padding: 1px 6px; border-radius: 4px; }
+.nav-item .tag { font-size: 9.5px; color: var(--text-3); border: 0.5px solid var(--sep); border-radius: 4px; padding: 0 4px; line-height: 14px; }
+.nav-more { color: var(--text-3); }
+.nav-more:hover { color: var(--text-2); }
+
+.ico {
+  width: 20px; height: 20px; border-radius: 5px; flex: none;
+  display: grid; place-items: center; color: #fff;
+  box-shadow: inset 0 0 0 0.5px rgba(255,255,255,.18);
+}
+.ico svg { width: 13px; height: 13px; }
+.ico.lg { width: 44px; height: 44px; border-radius: 11px; }
+.ico.lg svg { width: 24px; height: 24px; }
+.ico.md { width: 24px; height: 24px; border-radius: 6px; }
+.ico.md svg { width: 14px; height: 14px; }
+.mono { background: var(--mono-icon); }
+.c-blue { background: linear-gradient(180deg, #4ea1ff, #1f6fe5); }
+.c-orange { background: linear-gradient(180deg, #ffa53d, #f0761b); }
+.c-purple { background: linear-gradient(180deg, #b67cff, #8148ea); }
+.c-pink { background: linear-gradient(180deg, #ff6b8f, #e8365f); }
+.c-cyan { background: linear-gradient(180deg, #45c8f0, #1497d0); }
+.c-indigo { background: linear-gradient(180deg, #7f86ff, #4e52e0); }
+.c-teal { background: linear-gradient(180deg, #3fd6b5, #12a888); }
+.c-yellow { background: linear-gradient(180deg, #ffd54a, #f2a90f); }
+.c-green { background: linear-gradient(180deg, #5fdc7a, #27b04a); }
+.c-gray { background: linear-gradient(180deg, #7c7c84, #505057); }
+
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+.toolbar { height: 52px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 20px; }
+.navbtns { display: flex; border-radius: 7px; background: var(--ctrl); }
+.navbtns button { width: 28px; height: 26px; display: grid; place-items: center; color: var(--text-2); }
+.navbtns button:first-child { border-right: 0.5px solid var(--sep); }
+.navbtns button:disabled { color: var(--text-3); opacity: .5; }
+.toolbar-title { font-size: 13px; font-weight: 600; }
+.tbr { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.scroll { flex: 1; overflow-y: auto; padding: 4px 28px 40px; }
+.page { max-width: 640px; margin: 0 auto; }
+.page.wide { max-width: none; }
+
+.group-title { font-size: 13px; font-weight: 600; margin: 26px 4px 8px; min-height: 1px; }
+.group-title:first-child { margin-top: 6px; }
+.card { background: var(--card); border-radius: 10px; overflow: hidden; }
+.card + .card { margin-top: 12px; }
+.foot { font-size: 11.5px; color: var(--text-3); margin: 8px 4px 0; line-height: 1.5; }
+
+.row { min-height: 44px; display: flex; align-items: center; gap: 12px; padding: 8px 14px; position: relative; }
+.row + .row::before { content: ""; position: absolute; top: 0; left: 14px; right: 14px; height: 0.5px; background: var(--sep); }
+.row.indent + .row.indent::before { left: 50px; }
+.row .lbl { flex: 1; min-width: 0; }
+.row .lbl b { font-weight: 400; display: block; }
+.row .lbl small { display: block; font-size: 11.5px; color: var(--text-2); margin-top: 1px; }
+.row .muted { color: var(--text-2); }
+.row.tall { align-items: flex-start; padding-top: 12px; padding-bottom: 14px; }
+.row.click:hover { background: var(--hover); }
+.row .hide-hover { opacity: 0; transition: opacity .12s; }
+.row:hover .hide-hover { opacity: 1; }
+
+.switch { width: 32px; height: 19px; border-radius: 999px; background: var(--switch-off); position: relative; transition: background .18s; flex: none; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .18s; }
+.switch.on { background: var(--accent); }
+.switch.on::after { transform: translateX(13px); }
+
+.seg { display: inline-flex; padding: 2px; border-radius: 7px; background: var(--ctrl); }
+.seg button { height: 22px; padding: 0 11px; border-radius: 5px; font-size: 12px; color: var(--text-2); }
+.seg button.on { background: var(--ctrl-on); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.18); }
+
+.select { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px 0 10px; border-radius: 6px; color: var(--text); }
+.select:hover { background: var(--ctrl); }
+.select svg { color: var(--text-3); }
+
+.btn { height: 26px; padding: 0 12px; border-radius: 6px; background: var(--ctrl); font-size: 12.5px; white-space: nowrap; }
+.btn:hover { background: var(--ctrl-hover); }
+.btn.danger { color: var(--danger); }
+.btn.solid { background: var(--danger); color: #fff; }
+.btn.primary { background: var(--accent); color: #fff; }
+.btn:disabled { opacity: .45; }
+.icon-btn { width: 26px; height: 26px; border-radius: 6px; display: grid; place-items: center; color: var(--text-2); background: var(--ctrl); }
+.icon-btn:hover { background: var(--ctrl-hover); color: var(--text); }
+.icon-btn.ghost { background: transparent; }
+.icon-btn.ghost:hover { background: var(--ctrl); }
+
+.hotkey { display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 6px; border-radius: 6px; background: var(--ctrl); min-width: 26px; }
+.hotkey:hover { background: var(--ctrl-hover); }
+.hotkey kbd { font: 500 12px var(--font); min-width: 18px; padding: 0 4px; text-align: center; }
+.hotkey.empty, .alias.empty { background: transparent; color: var(--text-3); padding: 0 8px; font-size: 12px; font-family: var(--font); }
+.hotkey.empty:hover, .alias.empty:hover { background: var(--ctrl); color: var(--text-2); }
+.hotkey.rec { box-shadow: 0 0 0 1.5px var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); padding: 0 8px; font-size: 12px; }
+.hotkey.conflict { box-shadow: 0 0 0 1px var(--danger); }
+.alias { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--kbd); font-size: 12px; font-family: ui-monospace, "SF Mono", monospace; }
+.alias input { width: 70px; border: 0; outline: 0; background: transparent; font-size: 12px; font-family: ui-monospace, "SF Mono", monospace; }
+.cmd-cols { display: flex; align-items: center; gap: 6px; }
+.cmd-cols > * { flex: none; }
+.col-alias { width: 92px; display: flex; justify-content: flex-end; }
+.col-hotkey { width: 118px; display: flex; justify-content: flex-end; }
+
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; margin-right: 6px; }
+.dot.warn { background: var(--danger); }
+.path { font-family: ui-monospace, "SF Mono", monospace; font-size: 12px; color: var(--text-2); }
+.conflict-text { color: var(--danger) !important; }
+
+.hero { display: flex; align-items: center; gap: 14px; padding: 16px; }
+.hero .lbl b { font-size: 15px; font-weight: 600; display: block; }
+.hero .lbl small { font-size: 12px; color: var(--text-2); margin-top: 2px; display: block; }
+.meta { display: flex; gap: 6px; color: var(--text-3); font-size: 11.5px; margin-top: 4px; flex-wrap: wrap; }
+
+.list-search { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; margin-bottom: 12px; border-radius: 8px; background: var(--field); color: var(--text-3); }
+.list-search input { flex: 1; border: 0; outline: 0; background: transparent; }
+.list-head { display: flex; align-items: center; padding: 0 14px 6px; font-size: 11px; color: var(--text-3); font-weight: 600; }
+.list-head .grow { flex: 1; }
+
+.empty-hint { color: var(--text-3); text-align: center; padding: 40px 0; }
+mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; border-radius: 2px; }
+
+/* —— 方案 D 新增 —— */
+.pill { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+.pill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.pill.accent { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.pill.muted { color: var(--text-2); background: var(--ctrl); }
+.pill.danger { color: var(--danger); background: color-mix(in srgb, var(--danger) 16%, transparent); }
+
+.field { height: 28px; min-width: 190px; padding: 0 9px; border-radius: 7px; background: var(--field); display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); }
+.field input { border: 0; outline: 0; background: transparent; color: var(--text); width: 100%; min-width: 0; }
+.field input::placeholder { color: var(--text-3); }
+.field.mono input { font-family: ui-monospace, "SF Mono", monospace; font-size: 12px; }
+.field.num { min-width: 96px; }
+.field.num input { text-align: right; font-variant-numeric: tabular-nums; }
+.field.focus { box-shadow: 0 0 0 1.5px var(--accent); }
+.field.err { box-shadow: 0 0 0 1px var(--danger); }
+.textarea { width: 100%; min-height: 62px; padding: 8px 9px; border-radius: 7px; background: var(--field); border: 0; outline: 0; color: var(--text); resize: vertical; line-height: 1.5; }
+.checks { display: flex; flex-direction: column; gap: 7px; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.check i { width: 14px; height: 14px; border-radius: 4px; background: var(--ctrl); display: grid; place-items: center; flex: none; color: transparent; }
+.check.on i { background: var(--accent); color: #fff; }
+.hint { font-size: 11.5px; color: var(--text-3); }
+.err-text { color: var(--danger); font-size: 11.5px; }
+.stack { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+
+.note { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 10%, transparent); font-size: 12px; color: var(--text-2); line-height: 1.55; }
+.note svg { color: var(--accent); flex: none; margin-top: 1px; }
+.note.warn { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.note.warn svg { color: var(--danger); }
+.note + .card, .card + .note, .note + .note { margin-top: 12px; }
+
+.spec { font-size: 12px; color: var(--text-2); line-height: 1.75; padding: 12px 14px; }
+.spec b { color: var(--text); font-weight: 600; }
+.spec ol, .spec ul { margin: 0; padding-left: 18px; }
+.spec li { margin: 2px 0; }
+
+.split { display: grid; grid-template-columns: 292px 1fr; gap: 14px; align-items: start; }
+.window.min .split { grid-template-columns: 1fr; }
+.srow { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 12px; text-align: left; position: relative; }
+.srow + .srow::before { content: ""; position: absolute; top: 0; left: 12px; right: 12px; height: .5px; background: var(--sep); }
+.srow:hover { background: var(--hover); }
+.srow.on { background: var(--selected); }
+.srow .lbl { flex: 1; min-width: 0; }
+.srow .lbl b { display: block; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srow .lbl small { display: block; font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.detail { padding: 16px; }
+.detail h3 { margin: 0 0 2px; font-size: 15px; font-weight: 600; }
+.detail .sub { color: var(--text-3); font-size: 11.5px; margin-bottom: 10px; }
+.detail p { margin: 0 0 12px; color: var(--text-2); font-size: 12.5px; line-height: 1.6; }
+.detail .sec { font-size: 11px; font-weight: 600; color: var(--text-3); margin: 14px 0 6px; }
+.perm { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; padding: 5px 0; color: var(--text); }
+.perm svg { color: var(--text-3); flex: none; margin-top: 1px; }
+.perm small { display: block; font-size: 11px; color: var(--text-2); }
+.kv { display: grid; grid-template-columns: 72px 1fr; gap: 5px 12px; font-size: 12px; }
+.kv dt { color: var(--text-3); }
+.kv dd { margin: 0; color: var(--text-2); }
+.bar { height: 4px; border-radius: 2px; background: var(--ctrl); overflow: hidden; width: 140px; }
+.bar i { display: block; height: 100%; width: 42%; background: var(--accent); border-radius: 2px; }
+
+.drop { border: 1px dashed var(--sep); border-radius: 10px; padding: 20px 16px; text-align: center; color: var(--text-2); font-size: 12px; }
+.drop b { display: block; color: var(--text); font-weight: 500; margin-bottom: 4px; }
+.drop .big { width: 34px; height: 34px; border-radius: 10px; background: var(--ctrl); display: grid; place-items: center; margin: 0 auto 10px; color: var(--text-3); }
+.steps { display: flex; gap: 8px; align-items: center; font-size: 11.5px; color: var(--text-3); margin: 0 4px 12px; }
+.steps b { color: var(--text); font-weight: 600; }
+.steps .on { color: var(--accent); font-weight: 600; }
+.report { padding: 8px 14px; }
+.report .line { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 12.5px; }
+.report .line + .line { border-top: .5px solid var(--sep); }
+.report .line .grow { flex: 1; }
+.report .line .n { font-variant-numeric: tabular-nums; color: var(--text-2); }
+
+.float { position: absolute; inset: 0; pointer-events: none; }
+.float > * { pointer-events: auto; }
+.dim { position: absolute; inset: 0; background: var(--dim); display: grid; place-items: center; }
+.stage { border-radius: 10px; background: var(--dim); padding: 22px 0; display: grid; place-items: center; }
+.dialog { width: 372px; border-radius: 12px; background: var(--win); box-shadow: 0 24px 60px rgba(0,0,0,.5), 0 0 0 .5px var(--sep); padding: 18px 18px 14px; }
+.dialog h4 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.dialog p { margin: 0 0 10px; font-size: 12.5px; color: var(--text-2); line-height: 1.6; }
+.dialog ul { margin: 0 0 10px; padding-left: 18px; font-size: 12px; color: var(--text-2); line-height: 1.75; }
+.dialog .keep { font-size: 11.5px; color: var(--text-3); margin: 0 0 12px; }
+.dialog .acts { display: flex; justify-content: flex-end; gap: 8px; }
+
+.filter-pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px 0 10px; border-radius: 7px; background: var(--ctrl); font-size: 12px; color: var(--text-2); }
+.filter-pill:hover { background: var(--ctrl-hover); }
+.filter-pill kbd { font: 500 11px var(--font); color: var(--text-3); }
+.filter-pill.on { background: var(--ctrl-hover); color: var(--text); }
+.dropdown { position: absolute; top: 46px; right: 20px; width: 236px; border-radius: 10px; background: var(--win); box-shadow: 0 18px 44px rgba(0,0,0,.45), 0 0 0 .5px var(--sep); padding: 6px; z-index: 2; }
+.dropdown .dd-label { font-size: 10.5px; font-weight: 600; color: var(--text-3); padding: 6px 8px 4px; }
+.dropdown .dd-item { width: 100%; height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 6px; font-size: 12.5px; text-align: left; }
+.dropdown .dd-item:hover { background: var(--hover); }
+.dropdown .dd-item.on { background: var(--selected); }
+.dropdown .dd-item .grow { flex: 1; }
+.dropdown .dd-item .n { color: var(--text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.dropdown .dd-item .ck { width: 12px; color: var(--accent); }
+.dropdown .dd-foot { border-top: .5px solid var(--sep); margin-top: 4px; padding: 6px 8px 2px; font-size: 11px; color: var(--text-3); display: flex; gap: 12px; }
+
+.state-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.window.min .state-grid { grid-template-columns: 1fr; }
+.state-box { padding: 20px 14px; text-align: center; color: var(--text-2); font-size: 12px; line-height: 1.6; }
+.state-box .big { width: 34px; height: 34px; border-radius: 10px; background: var(--ctrl); display: grid; place-items: center; margin: 0 auto 10px; color: var(--text-3); }
+.state-box b { display: block; color: var(--text); font-weight: 500; margin-bottom: 3px; }
+.state-box .acts { display: flex; gap: 8px; justify-content: center; margin-top: 10px; }
+.skel { height: 10px; border-radius: 5px; background: var(--ctrl); animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: .5 } 50% { opacity: 1 } }
+.scrollbox { max-height: 168px; overflow-y: auto; scrollbar-width: thin; }
+
+table.map { width: 100%; border-collapse: collapse; font-size: 12px; }
+table.map th { text-align: left; font-weight: 600; color: var(--text-3); font-size: 11px; padding: 0 14px 6px; }
+table.map td { padding: 7px 14px; border-top: .5px solid var(--sep); vertical-align: top; }
+table.map td:first-child { color: var(--text-3); white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="mock-bar">
+  设计稿 D ·
+  <button data-theme-btn="dark" class="on">深色</button>
+  <button data-theme-btn="light">浅色</button>
+  <span class="sep"></span>
+  <button data-platform-btn="mac" class="on">macOS</button>
+  <button data-platform-btn="win">Windows</button>
+  <span class="sep"></span>
+  <button data-size-btn="std" class="on">920×640</button>
+  <button data-size-btn="min">820×560</button>
+  <span class="sep"></span>
+  <button data-head-btn="on" class="on">表头 开</button>
+  <button data-head-btn="off">表头 关</button>
+</div>
+
+<div class="window" id="window">
+  <div class="winbar"><span id="wintitle">Flickdash 设置</span><span class="grow"></span><span class="wc"><i>─</i><i>□</i><i class="close">✕</i></span></div>
+  <aside class="side">
+    <div class="traffic"><i></i><i></i><i></i></div>
+    <label class="side-search">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="search" placeholder="搜索设置">
+      <kbd id="searchkbd">⌘F</kbd>
+    </label>
+    <nav class="nav" id="nav"></nav>
+  </aside>
+  <section class="main">
+    <div class="toolbar">
+      <div class="navbtns">
+        <button id="back" disabled><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>
+        <button id="fwd" disabled><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></button>
+      </div>
+      <div class="toolbar-title" id="title"></div>
+      <div class="tbr" id="tbr"></div>
+    </div>
+    <div class="scroll"><div class="page" id="page"></div></div>
+    <div class="float" id="float"></div>
+  </section>
+</div>
+
+<script>
+const I = {
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
+  keyboard: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 16h8M10 13h4"/>',
+  sliders: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+  apps: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  clipboard: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M9 12h6M9 16h4"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  text: '<path d="M4 7V4h16v3M9 20h6M12 4v16"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><circle cx="11.5" cy="14.5" r="2.5"/><path d="m13.3 16.3 1.7 1.7"/>',
+  layout: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M12 12h9"/>',
+  bookmark: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
+  hash: '<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/>',
+  smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  chev: '<path d="m7 10 5 5 5-5"/>',
+  right: '<path d="m9 18 6-6-6-6"/>',
+  reset: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  folder: '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  store: '<path d="M3 9 4.5 4h15L21 9M3 9v11h18V9M3 9h18M9 13h6"/>',
+  bolt: '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
+  download: '<path d="M12 3v12M7 11l5 5 5-5M4 20h16"/>',
+  alert: '<path d="M12 3 2 20h20L12 3Z"/><path d="M12 10v4M12 17h.01"/>',
+  check: '<path d="m5 12 5 5 9-10"/>',
+  lock: '<rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+  shield: '<path d="M12 3 4 6v6c0 4.5 3.2 7.9 8 9 4.8-1.1 8-4.5 8-9V6l-8-3Z"/>',
+  eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
+  external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  package: '<path d="M12 3 3 8v8l9 5 9-5V8l-9-5Z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+  doc: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+  key: '<circle cx="8" cy="14" r="4"/><path d="m11 11 9-9M17 5l3 3"/>',
+};
+const svg = (name, size = 13, sw = 2) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${I[name]}</svg>`;
+const ico = (name, color, cls = '') => `<span class="ico ${color} ${cls}">${svg(name)}</span>`;
+
+const NAV = [
+  { group: null, items: [
+    { id: 'general', title: '通用', icon: 'gear', color: 'mono' },
+    { id: 'shortcuts', title: '快捷键', icon: 'keyboard', color: 'mono' },
+    { id: 'advanced', title: '进阶', icon: 'sliders', color: 'mono' },
+    { id: 'about', title: '关于', icon: 'info', color: 'mono' },
+  ]},
+  { group: '功能', items: [
+    { id: 'apps', title: '应用', icon: 'apps', color: 'c-blue' },
+    { id: 'clipboard', title: '剪贴板历史', icon: 'clipboard', color: 'c-orange' },
+    { id: 'quicklinks', title: '快捷链接', icon: 'link', color: 'c-purple' },
+    { id: 'snippets', title: '文本片段', icon: 'text', color: 'c-pink' },
+    { id: 'files', title: '文件搜索', icon: 'file', color: 'c-cyan' },
+    { id: 'window', title: '窗口布局', icon: 'layout', color: 'c-indigo' },
+    { id: 'bookmarks', title: '书签', icon: 'bookmark', color: 'c-teal' },
+  ]},
+  { group: '扩展', add: true, items: [
+    { id: 'ext-base64', title: 'Base64', icon: 'hash', color: 'c-gray' },
+    { id: 'ext-emoji', title: 'Emoji 搜索', icon: 'smile', color: 'c-yellow', badge: '更新' },
+    { id: 'ext-date', title: '日期转换', icon: 'calendar', color: 'c-green' },
+  ]},
+  { group: '补充稿 D', items: [
+    { id: 'store', title: '扩展商店', icon: 'store', color: 'mono' },
+    { id: 'import', title: '导入 Raycast 配置', icon: 'download', color: 'mono' },
+    { id: 'dialogs', title: '确认弹窗', icon: 'alert', color: 'mono', tag: 'D' },
+    { id: 'filter', title: '⌘P 筛选下拉', icon: 'sliders', color: 'mono', tag: 'D' },
+    { id: 'states', title: '空态 / 加载 / 错误 / 冲突', icon: 'info', color: 'mono', tag: 'D' },
+    { id: 'windows', title: 'Windows 形态', icon: 'package', color: 'mono', tag: 'D' },
+    { id: 'minwin', title: '最小窗口与滚动', icon: 'layout', color: 'mono', tag: 'D' },
+  ]},
+];
+const ALL = NAV.flatMap(g => g.items);
+const byId = id => ALL.find(i => i.id === id);
+
+const state = {
+  page: 'store', hist: ['store'], pos: 0, q: '', listQ: '',
+  platform: 'mac', size: 'std', head: 'on',
+  storeSel: 'emoji', storeFilter: '全部', filterKey: '全部', dialog: '卸载扩展', resetVar: 'A',
+  toggles: { login: true, history: true, b64paste: false, extEnabled: true, emojiEnabled: true, b64clip: true, b64net: false },
+  checks: { enc: true, dec: true, batch: false },
+};
+
+const isWin = () => state.platform === 'win';
+const KEYMAP_WIN = { '⌘': 'Ctrl', '⌥': 'Alt', '⌃': 'Ctrl', '⇧': 'Shift', '←': 'Left', '→': 'Right', '↑': 'Up', '↓': 'Down', '↩': 'Enter' };
+const keyLabel = k => isWin() ? (KEYMAP_WIN[k] || k) : k;
+const keys = arr => [...new Set(arr.map(keyLabel))].map(k => `<kbd>${k}</kbd>`).join('');
+const mod = () => isWin() ? 'Ctrl' : '⌘';
+const revealLabel = () => isWin() ? '在资源管理器中显示' : '在访达中显示';
+const sysSettings = () => isWin() ? '打开设置…' : '打开系统设置…';
+const pluginDir = () => isWin() ? 'C:\\Users\\jerry\\AppData\\Roaming\\Flickdash\\plugins' : '~/Library/Application Support/Flickdash/plugins';
+
+const sw = key => `<button class="switch ${state.toggles[key] ? 'on' : ''}" data-toggle="${key}"></button>`;
+const seg = (key, opts) => `<div class="seg">${opts.map(o => `<button class="${state[key] === o ? 'on' : ''}" data-seg="${key}" data-val="${o}">${o}</button>`).join('')}</div>`;
+const select = val => `<button class="select">${val}${svg('chev', 12)}</button>`;
+const hotkey = (arr, id, extra = '') => arr && arr.length
+  ? `<button class="hotkey ${extra}" data-hotkey="${id}">${keys(arr)}</button>`
+  : `<button class="hotkey empty" data-hotkey="${id}">录制快捷键</button>`;
+const alias = (val, id) => val
+  ? `<button class="alias" data-alias="${id}">${val}</button>`
+  : `<button class="alias empty" data-alias="${id}">添加别名</button>`;
+const row = (label, right = '', sub = '', cls = '') => `<div class="row ${cls}"><div class="lbl"><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</div>${right}</div>`;
+const card = rows => `<div class="card">${rows.join('')}</div>`;
+const title = t => `<div class="group-title">${t}</div>`;
+const foot = t => `<div class="foot">${t}</div>`;
+const note = (t, kind = '') => `<div class="note ${kind}">${svg(kind === 'warn' ? 'alert' : 'info', 14)}<div>${t}</div></div>`;
+const pill = (t, kind = 'muted') => `<span class="pill ${kind}">${t}</span>`;
+const field = (val, cls = '', placeholder = '') => `<span class="field ${cls}"><input value="${val}" placeholder="${placeholder}"></span>`;
+const chevron = `<button class="icon-btn ghost">${svg('right', 13)}</button>`;
+const perm = (icon, label, sub = '') => `<div class="perm">${svg(icon, 14)}<div>${label}${sub ? `<small>${sub}</small>` : ''}</div></div>`;
+
+const hotkeys = {
+  toggle: ['⌘', 'Space'], clip: ['⌥', '⌘', 'V'], snip: ['⌥', '⌘', 'S'],
+  'win-left': ['⌃', '⌥', '←'], 'win-right': ['⌃', '⌥', '→'], 'win-max': ['⌃', '⌥', '↩'], 'win-center': ['⌃', '⌥', 'C'],
+  emoji: ['⌃', '⌘', 'Space'], b64e: [], b64d: [], date: [], files: [],
+};
+const aliases = { clip: 'cb', snip: 'sn', emoji: 'em', b64e: 'b64', 'win-left': 'wl' };
+const conflicts = { emoji: isWin() ? '与 Windows「表情符号面板」快捷键冲突' : '与 macOS「表情与符号」快捷键冲突' };
+
+const cmdRow = (icon, color, name, sub, id) => `
+  <div class="row indent">
+    ${ico(icon, color, 'md')}
+    <div class="lbl"><b>${name}</b>${conflicts[id] ? `<small class="conflict-text">${conflicts[id]}</small>` : sub ? `<small>${sub}</small>` : ''}</div>
+    <div class="cmd-cols">
+      <div class="col-alias">${alias(aliases[id], id)}</div>
+      <div class="col-hotkey">${hotkey(hotkeys[id], id, conflicts[id] ? 'conflict' : '')}</div>
+    </div>
+  </div>`;
+
+const hero = (item, desc, toggleKey, meta = '') => card([`
+  <div class="hero">
+    ${ico(item.icon, item.color, 'lg')}
+    <div class="lbl" style="flex:1"><b>${item.title}</b><small>${desc}</small>${meta}</div>
+    ${toggleKey ? sw(toggleKey) : ''}
+  </div>`]);
+
+const pointer = (id, extra = []) => {
+  const it = byId(id);
+  return {
+    title: it.title,
+    body: [
+      card([
+        `<div class="row tall"><div class="lbl"><b>${it.title} · 已在设计稿 C 定稿</b><small>本稿不重复绘制。打开 <span class="path">docs/design/mockups/flickdash-settings-c.html#${id}</span> 查看定稿形态。</small></div>${chevron}</div>`,
+        ...extra,
+      ]),
+    ],
+  };
+};
+
+const check = (key, label) => `<button class="check ${state.checks[key] ? 'on' : ''}" data-check="${key}"><i>${svg('check', 10, 3)}</i>${label}</button>`;
+const stage = html => `<div class="stage">${html}</div>`;
+const stateBox = (icon, b, text, acts = '') => `<div class="card"><div class="state-box"><span class="big">${svg(icon, 16)}</span><b>${b}</b>${text}${acts ? `<div class="acts">${acts}</div>` : ''}</div></div>`;
+const dataDir = () => isWin() ? 'C:\\Users\\jerry\\AppData\\Roaming\\Flickdash' : '~/Library/Application Support/Flickdash';
+
+const PAGES = {
+  general: () => pointer('general'),
+  shortcuts: () => pointer('shortcuts'),
+  advanced: () => pointer('advanced', [
+    row('导入 Raycast 配置', `<button class="btn" data-nav="import">选择文件…</button>`, '入口打开本稿的导入页', 'click'),
+  ]),
+  about: () => pointer('about'),
+  apps: () => pointer('apps'),
+  clipboard: () => pointer('clipboard'),
+  quicklinks: () => pointer('quicklinks'),
+  snippets: () => pointer('snippets'),
+  files: () => pointer('files'),
+  window: () => pointer('window'),
+  bookmarks: () => pointer('bookmarks'),
+  'ext-date': () => pointer('ext-date'),
+
+  'ext-base64': () => ({
+    title: '',
+    body: [
+      hero(byId('ext-base64'), '在文本和 Base64 之间互相转换', 'extEnabled',
+        `<div class="meta"><span>作者 raycast</span><span>·</span><span>v1.2.0</span><span>·</span><span>来源 扩展商店</span><span>·</span><span>2 天前更新</span></div>`),
+      title('命令'),
+      card([cmdRow('hash', 'c-gray', '编码', '', 'b64e'), cmdRow('hash', 'c-gray', '解码', '', 'b64d')]),
+      title('权限'),
+      card([
+        row('读取剪贴板', pill('已授予', 'ok'), '用于「转换后自动粘贴」'),
+        row('写入剪贴板', pill('已授予', 'ok'), '转换结果写入系统剪贴板'),
+        row('访问网络', pill('未声明', 'muted'), '该扩展没有声明网络权限'),
+        row('独立子进程运行', `<span class="muted"><span class="dot"></span>已启用</span>`, '扩展代码不进入主界面，宿主校验每一条消息'),
+      ]),
+      title('偏好设置'),
+      card([
+        row('输出格式', select('标准')),
+        row('转换后自动粘贴', sw('b64paste')),
+        row('自定义字母表', field('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/', 'mono'), '留空使用标准字母表'),
+        row('最大输入长度', field('4096', 'num'), '超出时拒绝转换并提示'),
+        row('API 密钥', `<span class="field"><input type="password" value="••••••••••••"><span style="display:grid;place-items:center">${svg('eye', 14)}</span></span>`, '存入系统凭证库，设置页只显示是否已配置'),
+        row('忽略的域名', `<div style="width:260px"><textarea class="textarea" placeholder="每行一个域名">example.com
+internal.local</textarea></div>`, '', 'tall'),
+        row('启用场景', `<div class="checks">${check('enc', '编码')}${check('dec', '解码')}${check('batch', '批量转换')}</div>`, '至少保留一项', 'tall'),
+        row('恢复默认偏好', `<button class="btn">重置…</button>`, '只重置该扩展的偏好，不影响别名与快捷键'),
+      ]),
+      title(''),
+      card([
+        row('在商店中查看', chevron, '', 'click'),
+        row('卸载扩展', `<button class="btn danger" data-nav="dialogs">卸载…</button>`, '会清除它的命令别名与快捷键'),
+      ]),
+      foot('偏好修改即时生效。密码类偏好只写入系统凭证库，不进 SQLite。'),
+    ],
+  }),
+
+  'ext-emoji': () => ({
+    title: '',
+    body: [
+      hero(byId('ext-emoji'), '按名称搜索并复制 Emoji', 'emojiEnabled',
+        `<div class="meta"><span>作者 raycast</span><span>·</span><span>v2.4.1</span><span>·</span><span>来源 扩展商店</span><span>·</span><span style="color:var(--accent)">有新版本 v2.5.0</span></div>`),
+      card([row('更新到 v2.5.0', `<button class="btn primary">更新</button>`, '修复了肤色选择的问题；更新期间该扩展会短暂不可用')]),
+      title('命令'),
+      card([cmdRow('smile', 'c-yellow', '搜索 Emoji', '', 'emoji')]),
+      title('权限'),
+      card([
+        row('读取剪贴板', pill('已授予', 'ok'), '用于把选中的 Emoji 写回剪贴板'),
+        row('写入剪贴板', pill('已授予', 'ok')),
+        row('访问网络', pill('未声明', 'muted')),
+        row('独立子进程运行', `<span class="muted"><span class="dot"></span>已启用</span>`),
+      ]),
+      title('偏好设置'),
+      card([
+        row('默认肤色', select('跟随系统')),
+        row('复制后自动粘贴', sw('b64paste')),
+      ]),
+      title(''),
+      card([
+        row('在商店中查看', chevron, '', 'click'),
+        row('卸载扩展', `<button class="btn danger" data-nav="dialogs">卸载…</button>`),
+      ]),
+      foot('侧边栏的「更新」徽标与本页的更新卡片来自同一份版本检查结果。'),
+    ],
+  }),
+
+  store: () => {
+    const items = [
+      { id: 'emoji', name: 'Emoji 搜索', author: 'raycast', ver: 'v2.5.0', icon: 'smile', color: 'c-yellow', status: 'update', desc: '按名称搜索并复制 Emoji，支持肤色与最近使用。', cmd: '搜索 Emoji', perm: '读取剪贴板' },
+      { id: 'base64', name: 'Base64', author: 'raycast', ver: 'v1.2.0', icon: 'hash', color: 'c-gray', status: 'installed', desc: '在文本和 Base64 之间互相转换。', cmd: '编码 / 解码', perm: '读写剪贴板' },
+      { id: 'date', name: '日期转换', author: 'raycast', ver: 'v1.0.3', icon: 'calendar', color: 'c-green', status: 'installed', desc: '在时间戳和日期之间转换。', cmd: '转换日期', perm: '无额外权限' },
+      { id: 'github', name: 'GitHub', author: 'raycast', ver: 'v3.1.0', icon: 'package', color: 'c-purple', status: 'new', desc: '搜索仓库、Issue 与 Pull Request。', cmd: '搜索 GitHub', perm: '访问网络' },
+      { id: 'fx', name: '汇率换算', author: 'community', ver: 'v0.9.2', icon: 'refresh', color: 'c-teal', status: 'new', desc: '离线汇率表，支持常用货币互转。', cmd: '换算汇率', perm: '无额外权限' },
+      { id: 'shot', name: '窗口截图', author: 'community', ver: 'v1.4.0', icon: 'layout', color: 'c-indigo', status: 'failed', desc: '截取当前窗口或选区并复制到剪贴板。', cmd: '截图当前窗口', perm: '屏幕录制' },
+    ];
+    const statusPill = s => s === 'update' ? pill('可更新', 'accent') : s === 'installed' ? pill('已安装', 'ok') : s === 'failed' ? pill('安装失败', 'danger') : pill('未安装', 'muted');
+    const filtered = items.filter(i => state.storeFilter === '全部' ? true : state.storeFilter === '已安装' ? i.status !== 'new' : state.storeFilter === '可更新' ? i.status === 'update' : i.status === 'new');
+    const sel = items.find(i => i.id === state.storeSel) || items[0];
+    const list = filtered.map(i => `
+      <button class="srow ${i.id === sel.id ? 'on' : ''}" data-store="${i.id}">
+        ${ico(i.icon, i.color, 'md')}
+        <span class="lbl"><b>${i.name}</b><small>${i.author} · ${i.ver}</small></span>
+        ${statusPill(i.status)}
+      </button>`).join('');
+    const acts = sel.status === 'update' ? `<button class="btn primary">更新到 ${sel.ver}</button><button class="btn danger" data-nav="dialogs">卸载…</button>`
+      : sel.status === 'installed' ? `<button class="btn" data-nav="ext-base64">打开扩展详情</button><button class="btn danger" data-nav="dialogs">卸载…</button>`
+      : sel.status === 'failed' ? `<button class="btn primary">重试安装</button><button class="btn">查看日志</button>`
+      : `<button class="btn primary">安装</button>`;
+    const changelog = sel.status === 'update' ? `<div class="sec">更新日志</div><p>${sel.ver} · 修复了肤色选择的问题；更新期间该扩展会短暂不可用。</p>` : '';
+    return {
+      title: '',
+      wide: true,
+      tbr: `<button class="filter-pill">${state.storeFilter}<kbd>${mod()}P</kbd></button>`,
+      body: [
+        note(`入口：侧边栏「浏览扩展商店…」。筛选统一走右上角 <b>${mod()}P</b> 下拉，不在列表上方加横向标签栏。`),
+        `<div class="split" style="margin-top:12px">
+          <div class="card">${list || '<div class="state-box"><b>没有匹配的扩展</b>换个筛选条件或关键词。</div>'}</div>
+          <div class="card detail">
+            <div style="display:flex;gap:12px;align-items:flex-start">
+              ${ico(sel.icon, sel.color, 'lg')}
+              <div style="flex:1;min-width:0">
+                <h3>${sel.name}</h3>
+                <div class="sub">${sel.author} · ${sel.ver} · 来源 扩展商店</div>
+              </div>
+              ${statusPill(sel.status)}
+            </div>
+            <p style="margin-top:12px">${sel.desc}</p>
+            <div style="display:flex;gap:8px">${acts}</div>
+            ${changelog}
+            <div class="sec">权限</div>
+            ${perm('shield', sel.perm, sel.perm === '无额外权限' ? '该扩展没有声明任何系统权限' : '由宿主校验，每次调用都会记录')}
+            ${perm('lock', '独立子进程运行', '扩展代码不进入主界面')}
+            <div class="sec">命令（只读）</div>
+            ${perm('hash', sel.cmd, '别名与快捷键在扩展详情页管理')}
+            <div class="sec">信息</div>
+            <dl class="kv">
+              <dt>作者</dt><dd>${sel.author}</dd>
+              <dt>版本</dt><dd>${sel.ver}</dd>
+              <dt>大小</dt><dd>1.8 MB</dd>
+              <dt>许可</dt><dd>MIT</dd>
+              <dt>最近更新</dt><dd>2 天前</dd>
+            </dl>
+            <div class="sec">操作</div>
+            <div class="row click" style="padding:8px 0;min-height:0"><div class="lbl">在浏览器中打开商店页面</div>${svg('external', 13)}</div>
+          </div>
+        </div>`,
+        title('安装过程状态'),
+        card([
+          row('安装中', `<div class="cmd-cols"><span class="bar"><i></i></span><span class="muted">42%</span><button class="btn">取消</button></div>`, '下载完成后自动校验并安装；期间可以继续使用其他扩展'),
+          row('安装失败', `<div class="cmd-cols"><span class="err-text">校验失败：下载内容与清单不一致</span><button class="btn">重试</button><button class="btn">查看日志</button></div>`, '不会留下半安装的扩展；已安装的同名扩展不受影响'),
+          row('已安装但被禁用', `<div class="cmd-cols">${pill('已禁用', 'muted')}<button class="btn" data-nav="ext-base64">打开扩展详情</button></div>`, '在扩展详情页打开开关后才会启动子进程'),
+        ]),
+        foot('安装来源、版本与更新由 Rust 统一管理；商店接口可能变化，接入前核对使用条款与插件许可证。'),
+      ],
+    };
+  },
+
+  import: () => ({
+    title: '导入 Raycast 配置',
+    body: [
+      `<div class="steps"><span class="on">1 选择文件</span><span>›</span><span>2 核对内容</span><span>›</span><span>3 导入</span></div>`,
+      card([
+        row('Raycast 配置文件', `<button class="btn">选择文件…</button>`, '支持 .rayconfig（加密导出）与 .json（明文导出）'),
+      ]),
+      `<div class="drop" style="margin-top:12px"><div class="big">${svg('download', 16)}</div><b>把文件拖到这里，或点击选择</b>单个文件，最大 32 MB</div>`,
+      card([
+        row('解密密码', `<span class="field"><input type="password" placeholder="仅加密文件需要">${svg('lock', 13)}</span>`, '密码只在本机用于解密，不会保存，也不会上传'),
+      ]),
+      note('文件只在本机解析，不会读取该文件以外的内容，也不会上传任何数据。'),
+      title('核对内容'),
+      card([`<div class="report">
+        <div class="line"><span class="grow">别名</span><span class="n">12 项</span>${pill('2 项冲突', 'danger')}</div>
+        <div class="line"><span class="grow">快捷键</span><span class="n">8 项</span>${pill('1 项冲突', 'danger')}</div>
+        <div class="line"><span class="grow">快捷链接</span><span class="n">5 项</span>${pill('全部新增', 'ok')}</div>
+        <div class="line"><span class="grow">文本片段</span><span class="n">3 项</span>${pill('全部新增', 'ok')}</div>
+        <div class="line"><span class="grow">不支持的命令</span><span class="n">2 项</span>${pill('将跳过', 'muted')}</div>
+      </div>`]),
+      card([
+        row('冲突处理', select('保留现有值'), '冲突项不会静默覆盖；也可以选择「覆盖为导入值」或「逐项询问」'),
+        row('导入前备份', sw('backup'), '把当前别名与快捷键导出为一份 JSON'),
+      ]),
+      `<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn">取消</button><button class="btn primary">导入 26 项</button></div>`,
+      title('导入结果'),
+      card([
+        row('成功', `<span class="muted">24 项</span>`),
+        row('冲突保留现有值', `<span class="muted">2 项</span>`, '可在快捷键总览页逐项处理'),
+        row('失败', `<span class="muted">0 项</span>`),
+        row('查看导入报告', chevron, '列出每一项的来源与结果，不含文件内容', 'click'),
+      ]),
+      title('错误态'),
+      card([
+        row('密码错误', `<div class="stack"><span class="field err"><input type="password" value="••••••"></span><span class="err-text">密码不正确，请重试</span></div>`, '连续失败 5 次后暂停 30 秒'),
+        row('文件格式不支持', `<button class="btn">重新选择</button>`, '不是有效的 .rayconfig 或 Raycast JSON 导出'),
+        row('文件过大', `<button class="btn">重新选择</button>`, '超过 32 MB 上限'),
+      ]),
+      foot('导入只写入别名、快捷键、快捷链接与文本片段；不会导入剪贴板历史、凭证与插件。'),
+    ],
+  }),
+
+    dialogs: () => ({
+    title: '确认弹窗',
+    body: [
+      card([`<div class="spec"><b>弹窗规则</b><ol>
+        <li>标题一句话说明动作，正文说明后果与是否可撤销；受影响范围用列表，不用长段落。</li>
+        <li>主按钮用危险色实心，次按钮为中性「取消」。</li>
+        <li>默认焦点在「取消」，<span class="path">Esc</span> 等同取消；确认前不写库、不发 IPC。</li>
+        <li>不使用浏览器原生 <span class="path">confirm()</span>；独立设置窗口与主面板共用同一组件。</li>
+        <li>文案全部来自词典，不出现原始异常字符串。</li>
+      </ol></div>`]),
+      title('卸载扩展'),
+      stage(`<div class="dialog">
+        <h4>卸载 Base64？</h4>
+        <p>将删除扩展文件与它的 2 项命令偏好。已设置的别名 <span class="alias">b64</span> 和相关快捷键会一并清除。</p>
+        <p class="keep">已安装的其他扩展与剪贴板历史不受影响。</p>
+        <div class="acts"><button class="btn">取消</button><button class="btn solid">卸载</button></div>
+      </div>`),
+      title('清除搜索历史'),
+      stage(`<div class="dialog">
+        <h4>清除搜索历史？</h4>
+        <p>将删除本机保存的 1,284 条搜索记录，用于排序的频率统计会一并清空。</p>
+        <p class="keep">此操作无法撤销。剪贴板历史不受影响。</p>
+        <div class="acts"><button class="btn">取消</button><button class="btn solid">清除</button></div>
+      </div>`),
+      title('重置 · 方案 A（改名并收窄范围）'),
+      stage(`<div class="dialog">
+        <h4>重置界面与搜索设置？</h4>
+        <p>只重置下列设置，其余保持不变：</p>
+        <ul><li>主题与窗口材质</li><li>匹配灵敏度</li><li>搜索历史开关</li><li>全局呼出热键</li></ul>
+        <p class="keep">不会删除剪贴板历史和已安装扩展，也不会改动语言、剪贴板策略、书签、别名与授权目录。</p>
+        <div class="acts"><button class="btn">取消</button><button class="btn solid">重置</button></div>
+      </div>`),
+      title('重置 · 方案 B（扩大到全部设置）'),
+      stage(`<div class="dialog">
+        <h4>重置所有设置？</h4>
+        <p>将重置下列全部设置：</p>
+        <ul><li>主题、材质与界面语言</li><li>匹配灵敏度与搜索历史开关</li><li>全局呼出热键</li><li>剪贴板策略与排除应用</li><li>书签浏览器开关</li><li>全部别名与单命令快捷键</li><li>文件授权目录</li><li>扩展启用状态</li></ul>
+        <p class="keep">不会删除剪贴板历史和已安装扩展及其偏好。</p>
+        <div class="acts"><button class="btn">取消</button><button class="btn solid">重置</button></div>
+      </div>`),
+      note('待拍板：重置范围选 A 还是 B。当前实现只重置主题、材质、灵敏度、搜索历史开关与全局热键，文案却写「重置所有设置」。'),
+      foot('当前实现里这三个操作都是点击即执行，尚无确认步骤。'),
+    ],
+  }),
+
+  filter: () => {
+    const opts = [['全部', 14], ['有别名', 6], ['有快捷键', 5], ['冲突', 1]];
+    const groups = [
+      ['剪贴板历史', [['clipboard', 'c-orange', '剪贴板历史', 'clip']]],
+      ['文本片段', [['text', 'c-pink', '搜索文本片段', 'snip']]],
+      ['窗口布局', [['layout', 'c-indigo', '左半屏', 'win-left'], ['layout', 'c-indigo', '右半屏', 'win-right']]],
+      ['Emoji 搜索', [['smile', 'c-yellow', '搜索 Emoji', 'emoji']]],
+      ['Base64', [['hash', 'c-gray', '编码', 'b64e']]],
+    ];
+    const pass = id => state.filterKey === '全部' ? true
+      : state.filterKey === '有别名' ? !!aliases[id]
+      : state.filterKey === '有快捷键' ? !!(hotkeys[id] && hotkeys[id].length)
+      : !!conflicts[id];
+    const q = state.listQ.trim().toLowerCase();
+    const out = [
+      `<label class="list-search">${svg('search', 14)}<input id="listq" placeholder="搜索命令、别名或快捷键" value="${state.listQ}"></label>`,
+      state.head === 'on' ? `<div class="list-head"><span class="grow">命令</span><span style="width:92px;text-align:right">别名</span><span style="width:124px;text-align:right">快捷键</span></div>` : '',
+    ];
+    let any = false;
+    for (const [g, cmds] of groups) {
+      const hit = cmds.filter(c => pass(c[3]) && (!q || (c[2] + g + (aliases[c[3]] || '') + (hotkeys[c[3]] || []).join('')).toLowerCase().includes(q)));
+      if (!hit.length) continue;
+      any = true;
+      out.push(`<div class="group-title" style="margin-top:14px">${g}</div>`, card(hit.map(c => cmdRow(c[0], c[1], c[2], '', c[3]))));
+    }
+    if (!any) out.push(`<div class="empty-hint">没有匹配的命令</div>`);
+    out.push(foot('这里汇总所有命令的别名与快捷键，修改会同步到各功能页。红框表示与系统或其他命令冲突。'));
+    out.push(title('下拉规则'), card([`<div class="spec"><ol>
+      <li>只有声明筛选的页面才出现：快捷键总览、应用、扩展商店。</li>
+      <li>下拉贴工具栏右侧，与页面标题同一行；打开时按钮保持按下态。</li>
+      <li>当前项打勾，右侧显示命中条数；<span class="path">↵</span> 选择、<span class="path">esc</span> 关闭。</li>
+      <li>选中后下拉关闭，按钮显示当前筛选名，不额外加横向标签栏。</li>
+      <li>Windows 显示 <span class="path">Ctrl P</span>。</li>
+      <li>表头去留待拍板：设计稿 C 画了表头，B 稿 §9.3 要求全页无表头。用顶部「表头 开 / 关」切换对比。</li>
+    </ol></div>`]));
+    out.push(title('应用页 · 同一组件的选项'), card([
+      row('最近使用', `<span class="muted">24 个</span>`),
+      row('全部应用', `<span class="muted">312 个</span>`),
+      row('未设别名', `<span class="muted">287 个</span>`),
+    ]));
+    return {
+      title: '⌘P 筛选下拉',
+      tbr: `<button class="filter-pill on">${state.filterKey}<kbd>${mod()}P</kbd></button>`,
+      body: out,
+      float: `<div class="dropdown">
+        <div class="dd-label">筛选</div>
+        ${opts.map(([name, n]) => `<button class="dd-item ${state.filterKey === name ? 'on' : ''}" data-filter="${name}"><span class="ck">${state.filterKey === name ? svg('check', 12, 3) : ''}</span><span class="grow">${name}</span><span class="n">${n}</span></button>`).join('')}
+        <div class="dd-foot"><span>↵ 选择</span><span>esc 关闭</span></div>
+      </div>`,
+    };
+  },
+
+  states: () => ({
+    title: '空态 / 加载 / 错误 / 冲突',
+    body: [
+      title('空态'),
+      `<div class="state-grid">
+        ${stateBox('store', '还没有安装扩展', '从扩展商店安装，或导入本地扩展。', `<button class="btn primary" data-nav="store">浏览扩展商店…</button>`)}
+        ${stateBox('link', '还没有快捷链接', '用关键词打开常用网址。', `<button class="btn">新建快捷链接…</button>`)}
+        ${stateBox('search', '没有匹配「主题」的设置项', `试试更短的关键词，或按 ${mod()}F 搜索具体设置项。`)}
+        ${stateBox('bookmark', '没有发现可读取书签的浏览器', '安装 Chrome、Edge、Arc 等浏览器后会自动出现。')}
+      </div>`,
+      title('加载态'),
+      card([
+        `<div class="row"><span class="ico md mono">${svg('clipboard')}</span><div class="lbl"><div class="skel" style="width:42%"></div><div class="skel" style="width:26%;margin-top:7px;height:8px"></div></div></div>`,
+        `<div class="row"><span class="ico md mono">${svg('file')}</span><div class="lbl"><div class="skel" style="width:55%"></div><div class="skel" style="width:32%;margin-top:7px;height:8px"></div></div></div>`,
+        `<div class="row"><span class="ico md mono">${svg('layout')}</span><div class="lbl"><div class="skel" style="width:36%"></div><div class="skel" style="width:22%;margin-top:7px;height:8px"></div></div></div>`,
+      ]),
+      note('骨架屏行高与真实行一致，避免布局跳动；请求超过 300 ms 才显示，失败时直接进入错误态。'),
+      title('错误态'),
+      `<div class="state-grid">
+        ${stateBox('alert', '无法读取浏览器书签', '需要「完全磁盘访问权限」才能读取 Chrome 书签目录。', `<button class="btn primary">${sysSettings()}</button><button class="btn">重试</button>`)}
+        ${stateBox('alert', '设置没有加载成功', '本地服务暂时没有响应，可以重试。', `<button class="btn primary">重试</button>`)}
+      </div>`,
+      note('错误文案一律来自词典错误码（<span class="path">error.&lt;域&gt;.&lt;原因&gt;</span>），不显示原始异常字符串；详情只进控制台。', 'warn'),
+      title('冲突态'),
+      card([cmdRow('smile', 'c-yellow', '搜索 Emoji', '', 'emoji')]),
+      note('录制到冲突快捷键时不写库，保留原值；冲突说明用红色小字，冲突键帽加红框。按 <span class="path">Delete</span> 清除后恢复可录制。', 'warn'),
+      foot('设计稿 C 只画了「无匹配设置项」与「没有匹配的命令」两处，其余状态在本稿补齐。'),
+    ],
+  }),
+
+  windows: () => ({
+    title: 'Windows 形态',
+    body: [
+      note('切换顶部「平台」开关可在任意页面查看 Windows 形态：键帽、快捷键提示、路径与动作文案同步变化，窗口装饰切换为系统标题栏。'),
+      card([`<table class="map">
+        <tr><th>项目</th><th>macOS</th><th>Windows</th></tr>
+        <tr><td>窗口装饰</td><td>侧边栏延伸至顶部，红黄绿在左上</td><td>保留系统标题栏（右上 − □ ✕），侧边栏从标题栏下方开始，标题栏高 32px</td></tr>
+        <tr><td>修饰键</td><td>⌘ ⌥ ⌃ ⇧</td><td>Ctrl Alt Ctrl Shift</td></tr>
+        <tr><td>方向键</td><td>← → ↑ ↓ ↩</td><td>Left Right Up Down Enter</td></tr>
+        <tr><td>快捷键提示</td><td>⌘F · ⌘P · ⌘K</td><td>Ctrl F · Ctrl P · Ctrl K</td></tr>
+        <tr><td>路径</td><td>~/Library/Application Support/Flickdash</td><td>C:\\Users\\&lt;用户&gt;\\AppData\\Roaming\\Flickdash</td></tr>
+        <tr><td>动作文案</td><td>在访达中显示 · 打开系统设置…</td><td>在资源管理器中显示 · 打开设置…</td></tr>
+        <tr><td>材质</td><td>毛玻璃（NSVisualEffectView）</td><td>Acrylic（待验）；不支持时回退实色</td></tr>
+        <tr><td>滚动条</td><td>按需显示</td><td>跟随系统（常显）</td></tr>
+      </table>`]),
+      title('当前平台下的键帽示例'),
+      card([
+        row('呼出 Flickdash', hotkey(hotkeys.toggle, 'toggle')),
+        row('剪贴板历史', hotkey(hotkeys.clip, 'clip')),
+        row('左半屏', hotkey(hotkeys['win-left'], 'win-left')),
+        row('搜索 Emoji', hotkey(hotkeys.emoji, 'emoji', 'conflict'), conflicts.emoji),
+      ]),
+      title('待验'),
+      card([`<div class="spec"><ul>
+        <li>透明标题栏与侧边栏留白在 Windows 上的实际表现。</li>
+        <li>WebView2 下的毛玻璃 / Acrylic 材质与圆角裁切。</li>
+        <li>高 DPI 下键帽与 0.5px 分隔线的渲染。</li>
+        <li>系统标题栏与设置窗口最小尺寸 820×560 的组合。</li>
+      </ul></div>`]),
+    ],
+  }),
+
+  minwin: () => ({
+    title: '最小窗口与滚动',
+    body: [
+      note('切换顶部「尺寸」开关查看 820×560 最小窗口：商店的分栏会退化为单栏，状态卡改为单列。'),
+      card([`<div class="spec"><b>最小窗口规则</b><ol>
+        <li>最小 820×560，默认 920×640，可自由缩放；工具栏固定不滚动。</li>
+        <li>内容列最大 640px 并居中；窗口变窄时自适应，不出现横向滚动。</li>
+        <li>分栏视图（商店）在宽度不足 900 时退化为单栏：列表在上、详情在下。</li>
+        <li>长路径中间省略，保留盘符与末级目录，<span class="path">title</span> 提示完整路径。</li>
+        <li>列表滚动区域独立，滚动条细且不遮挡右侧键帽列。</li>
+        <li>hero 卡与分组标题不折叠；最小高度下只压缩上下留白。</li>
+      </ol></div>`]),
+      title('长路径'),
+      card([
+        row('插件目录', `<div class="cmd-cols"><span class="path" title="${pluginDir()}">${isWin() ? 'C:\\Users\\…\\Flickdash\\plugins' : '~/Library/…/Flickdash/plugins'}</span><button class="btn">${revealLabel()}</button></div>`),
+        row('数据位置', `<div class="cmd-cols"><span class="path" title="${dataDir()}">${isWin() ? 'C:\\Users\\…\\Flickdash' : '~/Library/…/Flickdash'}</span>${chevron}</div>`),
+      ]),
+      title('列表滚动'),
+      `<div class="card scrollbox">${Array.from({ length: 10 }, (_, i) => cmdRow('apps', 'c-blue', `应用 ${i + 1}`, '', `app-${i}`)).join('')}</div>`,
+      foot('滚动区域高度随窗口变化；最小窗口下仍保留至少 6 行可见。'),
+    ],
+  }),
+};
+
+function applyChrome() {
+  const w = document.getElementById('window');
+  w.classList.toggle('win', isWin());
+  w.classList.toggle('min', state.size === 'min');
+  document.getElementById('searchkbd').textContent = isWin() ? 'Ctrl F' : '⌘F';
+  conflicts.emoji = isWin() ? '与 Windows「表情符号面板」快捷键冲突' : '与 macOS「表情与符号」快捷键冲突';
+  document.querySelectorAll('[data-platform-btn]').forEach(b => b.classList.toggle('on', b.dataset.platformBtn === state.platform));
+  document.querySelectorAll('[data-size-btn]').forEach(b => b.classList.toggle('on', b.dataset.sizeBtn === state.size));
+  document.querySelectorAll('[data-head-btn]').forEach(b => b.classList.toggle('on', b.dataset.headBtn === state.head));
+}
+
+function renderNav() {
+  const q = state.q.trim();
+  const esc = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const html = NAV.map(g => {
+    const items = g.items.filter(i => !q || i.title.toLowerCase().includes(q.toLowerCase()));
+    if (!items.length) return '';
+    const label = g.group ? `<div class="nav-label">${g.group}${g.add ? `<button title="导入本地扩展" data-nav="import">${svg('plus', 13)}</button>` : ''}</div>` : '';
+    const list = items.map(i => {
+      const name = q ? i.title.replace(new RegExp(esc, 'i'), m => `<mark>${m}</mark>`) : i.title;
+      const tag = i.tag ? `<span class="tag">${i.tag}</span>` : '';
+      const badge = i.badge ? `<span class="badge">${i.badge}</span>` : '';
+      return `<button class="nav-item ${state.page === i.id ? 'on' : ''}" data-nav="${i.id}">${ico(i.icon, i.color)}<span class="grow">${name}</span>${tag}${badge}</button>`;
+    }).join('');
+    const more = g.add && !q ? `<button class="nav-item nav-more ${state.page === 'store' ? 'on' : ''}" data-nav="store">${ico('store', 'mono')}<span class="grow">浏览扩展商店…</span></button>` : '';
+    return label + list + more;
+  }).join('');
+  document.getElementById('nav').innerHTML = html || `<div class="empty-hint">无匹配设置项</div>`;
+}
+
+function renderPage(focusList = false) {
+  const p = PAGES[state.page]();
+  document.getElementById('title').textContent = p.title ?? '';
+  const page = document.getElementById('page');
+  page.className = 'page' + (p.wide ? ' wide' : '');
+  page.innerHTML = p.body.join('');
+  document.getElementById('tbr').innerHTML = p.tbr ?? '';
+  document.getElementById('float').innerHTML = p.float ?? '';
+  document.getElementById('back').disabled = state.pos === 0;
+  document.getElementById('fwd').disabled = state.pos >= state.hist.length - 1;
+  const lq = document.getElementById('listq');
+  if (lq && focusList) { lq.focus(); lq.setSelectionRange(lq.value.length, lq.value.length); }
+}
+
+function go(id, push = true) {
+  if (!PAGES[id]) return;
+  state.page = id;
+  if (push && state.hist[state.pos] !== id) { state.hist = state.hist.slice(0, state.pos + 1); state.hist.push(id); state.pos++; }
+  renderNav(); renderPage();
+  document.querySelector('.scroll').scrollTop = 0;
+}
+
+function setTheme(th) {
+  document.documentElement.dataset.theme = th;
+  document.querySelectorAll('[data-theme-btn]').forEach(b => b.classList.toggle('on', b.dataset.themeBtn === th));
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-nav],[data-toggle],[data-seg],[data-check],[data-hotkey],[data-alias],[data-store],[data-filter],[data-theme-btn],[data-platform-btn],[data-size-btn],[data-head-btn],#back,#fwd');
+  if (!t) return;
+  if (t.dataset.nav) return go(t.dataset.nav);
+  if (t.id === 'back') { state.pos--; return go(state.hist[state.pos], false); }
+  if (t.id === 'fwd') { state.pos++; return go(state.hist[state.pos], false); }
+  if (t.dataset.themeBtn) return setTheme(t.dataset.themeBtn);
+  if (t.dataset.platformBtn) { state.platform = t.dataset.platformBtn; applyChrome(); return renderPage(); }
+  if (t.dataset.sizeBtn) { state.size = t.dataset.sizeBtn; applyChrome(); return renderPage(); }
+  if (t.dataset.headBtn) { state.head = t.dataset.headBtn; applyChrome(); return renderPage(); }
+  if (t.dataset.toggle) { state.toggles[t.dataset.toggle] = !state.toggles[t.dataset.toggle]; return renderPage(); }
+  if (t.dataset.check) { state.checks[t.dataset.check] = !state.checks[t.dataset.check]; return renderPage(); }
+  if (t.dataset.seg) { state[t.dataset.seg] = t.dataset.val; return renderPage(); }
+  if (t.dataset.store) { state.storeSel = t.dataset.store; return renderPage(); }
+  if (t.dataset.filter) { state.filterKey = t.dataset.filter; return renderPage(); }
+  if (t.dataset.hotkey) return startRecording(t);
+  if (t.dataset.alias) return editAlias(t);
+});
+
+let recording = null;
+function startRecording(el) {
+  recording = el.dataset.hotkey;
+  el.className = 'hotkey rec';
+  el.textContent = '按下快捷键…';
+}
+function editAlias(el) {
+  const id = el.dataset.alias;
+  el.className = 'alias';
+  el.innerHTML = `<input value="${aliases[id] || ''}" maxlength="10">`;
+  const input = el.querySelector('input');
+  input.focus(); input.select();
+  let closed = false;
+  const done = save => { if (closed) return; closed = true; if (save) aliases[id] = input.value.trim(); renderPage(); };
+  input.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Enter') done(true); if (ev.key === 'Escape') done(false); });
+  input.addEventListener('blur', () => done(true));
+}
+
+const MODS = ['Meta', 'Control', 'Alt', 'Shift'];
+const KEYNAME = { ' ': 'Space', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Enter: '↩' };
+document.addEventListener('keydown', e => {
+  if (recording) {
+    e.preventDefault();
+    if (e.key === 'Escape') { recording = null; return renderPage(); }
+    if (e.key === 'Backspace' || e.key === 'Delete') { hotkeys[recording] = []; delete conflicts[recording]; recording = null; return renderPage(); }
+    if (MODS.includes(e.key)) return;
+    const mods = [e.ctrlKey && '⌃', e.altKey && '⌥', e.shiftKey && '⇧', e.metaKey && '⌘'].filter(Boolean);
+    if (!mods.length) return;
+    const key = KEYNAME[e.key] || (e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : e.key.toUpperCase());
+    hotkeys[recording] = [...mods, key];
+    delete conflicts[recording];
+    recording = null;
+    return renderPage();
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); document.getElementById('search').focus(); }
+});
+
+const search = document.getElementById('search');
+search.addEventListener('input', e => { state.q = e.target.value; renderNav(); });
+search.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { const first = document.querySelector('[data-nav]'); if (first) go(first.dataset.nav); }
+  if (e.key === 'Escape') { search.value = ''; state.q = ''; renderNav(); search.blur(); }
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'listq') { state.listQ = e.target.value; renderPage(true); }
+});
+
+const [hashPage, hashTheme, hashPlatform, hashSize] = location.hash.slice(1).split(',');
+if (hashTheme === 'light') setTheme('light');
+if (hashPlatform === 'win') state.platform = 'win';
+if (hashSize === 'min') state.size = 'min';
+if (PAGES[hashPage]) { state.page = hashPage; state.hist = [hashPage]; }
+applyChrome(); renderNav(); renderPage();
+</script>
+</body>
+</html>

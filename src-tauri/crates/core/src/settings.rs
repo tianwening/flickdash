@@ -4,9 +4,21 @@ pub fn validate(key: &str, value: &str) -> Result<(), &'static str> {
             "low" | "medium" | "high" => Ok(()),
             _ => Err("error.setting.invalid_sensitivity"),
         },
+        "search.escape_behavior" => match value {
+            "clear-or-back" | "navigate-back" | "close-window" => Ok(()),
+            _ => Err("error.setting.invalid_escape_behavior"),
+        },
         "appearance" => match value {
             "auto" | "light" | "dark" => Ok(()),
             _ => Err("error.setting.invalid_theme"),
+        },
+        "appearance.light_theme" => match value {
+            "default" | "sage" | "dawn" | "mist" | "sand" => Ok(()),
+            _ => Err("error.setting.invalid_theme_preset"),
+        },
+        "appearance.dark_theme" => match value {
+            "default" | "midnight" | "forest" | "ocean" | "ember" => Ok(()),
+            _ => Err("error.setting.invalid_theme_preset"),
         },
         "history.enabled" => match value {
             "true" | "false" => Ok(()),
@@ -19,6 +31,10 @@ pub fn validate(key: &str, value: &str) -> Result<(), &'static str> {
         "apps.enabled" | "apps.include_system_settings" => match value {
             "true" | "false" => Ok(()),
             _ => Err("error.setting.invalid_apps_flag"),
+        },
+        "packages.provider" => match value {
+            "auto" | "brew" | "winget" | "scoop" | "choco" => Ok(()),
+            _ => Err("error.setting.invalid_packages_provider"),
         },
         "hotkey" => Err("error.setting.hotkey_read_only"),
         "appearance.material" => Err("error.setting.material_read_only"),
@@ -90,11 +106,24 @@ mod tests {
     fn accepts_only_values_for_their_own_key() {
         let domains: &[(&str, &[&str])] = &[
             ("search.sensitivity", &["low", "medium", "high"]),
+            (
+                "search.escape_behavior",
+                &["clear-or-back", "navigate-back", "close-window"],
+            ),
             ("appearance", &["auto", "light", "dark"]),
+            (
+                "appearance.light_theme",
+                &["default", "sage", "dawn", "mist", "sand"],
+            ),
+            (
+                "appearance.dark_theme",
+                &["default", "midnight", "forest", "ocean", "ember"],
+            ),
             ("history.enabled", &["true", "false"]),
             ("tray.enabled", &["true", "false"]),
             ("apps.enabled", &["true", "false"]),
             ("apps.include_system_settings", &["true", "false"]),
+            ("packages.provider", &["auto", "brew", "winget", "scoop", "choco"]),
         ];
         for &(key, allowed) in domains {
             for &(_, values) in domains {

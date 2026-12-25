@@ -1,13 +1,23 @@
-import { ChevronRight, Zap } from "lucide-react";
+import { ChevronRight } from "lucide-react";
+import flickdashMark from "../../assets/flickdash-mark.svg";
 import { useI18n } from "../../i18n/i18n";
 import type { Diagnostics } from "../../types";
 import {
   SettingsButton,
   SettingsCard,
   SettingsFootnote,
-  SettingsIconButton,
   SettingsRowC,
 } from "./Controls";
+import {
+  SET_ABOUT,
+  SET_ABOUT_TEXT,
+  SET_ABOUT_TITLE,
+  SET_APPICON,
+  SET_CMD_COLS,
+  SET_ICON_AFFORDANCE,
+  SET_MUTED,
+  SET_PATH,
+} from "./styles";
 
 interface Props {
   platform: string;
@@ -42,12 +52,15 @@ export function AboutPage({
         : arch;
   return (
     <>
-      <div className="sc-about">
-        <div className="sc-appicon">
-          <Zap size={40} strokeWidth={2.2} aria-hidden="true" />
-        </div>
-        <h1>Flickdash</h1>
-        <p>
+      <div className={SET_ABOUT}>
+        <img
+          src={flickdashMark}
+          alt=""
+          aria-hidden="true"
+          className={SET_APPICON}
+        />
+        <h1 className={SET_ABOUT_TITLE}>Flickdash</h1>
+        <p className={SET_ABOUT_TEXT}>
           {t("settings.about.version")} {diagnosticsInfo?.version ?? "0.1.0"}
         </p>
         <SettingsButton onClick={onCheckUpdates}>
@@ -57,7 +70,7 @@ export function AboutPage({
 
       <SettingsCard>
         <SettingsRowC label={t("settings.about.platform")}>
-          <span className="sc-muted">
+          <span className={SET_MUTED}>
             {[osLabel, archLabel].filter(Boolean).join(" · ")}
           </span>
         </SettingsRowC>
@@ -67,22 +80,18 @@ export function AboutPage({
           clickable={Boolean(onRevealDataDir)}
           onClick={onRevealDataDir}
         >
-          <div className="sc-cmd-cols">
-            <span className="sc-path" title={diagnosticsInfo?.dataDir ?? undefined}>
+          <div className={SET_CMD_COLS}>
+            <span className={SET_PATH} title={diagnosticsInfo?.dataDir ?? undefined}>
               {diagnosticsInfo?.dataDir ?? "—"}
             </span>
-            <SettingsIconButton
-              ghost
-              ariaLabel={t("settings.about.dataDir")}
-              onClick={onRevealDataDir}
-            >
+            <span className={SET_ICON_AFFORDANCE} aria-hidden="true">
               <ChevronRight size={13} aria-hidden="true" />
-            </SettingsIconButton>
+            </span>
           </div>
         </SettingsRowC>
 
         <SettingsRowC label={t("settings.about.licenses")}>
-          <span className="sc-icon-btn ghost">
+          <span className={SET_ICON_AFFORDANCE}>
             <ChevronRight size={13} aria-hidden="true" />
           </span>
         </SettingsRowC>

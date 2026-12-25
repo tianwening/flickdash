@@ -2,6 +2,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import App from "./App";
+import NoteWindowApp from "./NoteWindowApp";
+import PreviewWindowApp from "./PreviewWindowApp";
 import SettingsWindowApp from "./SettingsWindowApp";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { initLocale, watchLocale } from "./i18n/locale";
@@ -10,12 +12,20 @@ import "./styles.css";
 const container = document.getElementById("root");
 if (!container) throw new Error("missing #root container");
 
-const isSettingsWindow =
-  typeof window !== "undefined" &&
-  new URLSearchParams(window.location.search).get("window") === "settings";
+const windowParam =
+  typeof window !== "undefined"
+    ? new URLSearchParams(window.location.search).get("window")
+    : null;
+const isSettingsWindow = windowParam === "settings";
+const isNoteWindow = windowParam === "note";
+const isPreviewWindow = windowParam === "preview";
 
 if (isSettingsWindow) {
   document.documentElement.dataset.window = "settings";
+} else if (isNoteWindow) {
+  document.documentElement.dataset.window = "note";
+} else if (isPreviewWindow) {
+  document.documentElement.dataset.window = "preview";
 }
 
 /**
@@ -33,7 +43,15 @@ void ready.finally(() => {
   createRoot(container).render(
     <StrictMode>
       <ErrorBoundary scope="root">
-        {isSettingsWindow ? <SettingsWindowApp /> : <App />}
+        {isSettingsWindow ? (
+          <SettingsWindowApp />
+        ) : isNoteWindow ? (
+          <NoteWindowApp />
+        ) : isPreviewWindow ? (
+          <PreviewWindowApp />
+        ) : (
+          <App />
+        )}
       </ErrorBoundary>
     </StrictMode>,
   );

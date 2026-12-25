@@ -13,12 +13,20 @@ test("detects {Query} and {argument} case-insensitively", () => {
   assert.equal(hasQuickLinkPlaceholder("https://www.baidu.com/s?wd={query}"), true);
   assert.equal(hasQuickLinkPlaceholder("https://www.zhihu.com/search?q={argument}"), true);
   assert.equal(hasQuickLinkPlaceholder("https://www.youtube.com/results?search_query={Argument}"), true);
+  assert.equal(
+    hasQuickLinkPlaceholder('https://www.baidu.com/s?wd={argument name="搜索词"}'),
+    true,
+  );
   assert.equal(hasQuickLinkPlaceholder("https://example.com/docs"), false);
 });
 
 test("extracts placeholder label preserving original casing", () => {
   assert.equal(getQuickLinkPlaceholderLabel("https://search.bilibili.com/all?keyword={Query}"), "Query");
   assert.equal(getQuickLinkPlaceholderLabel("https://www.baidu.com/s?wd={argument}"), "argument");
+  assert.equal(
+    getQuickLinkPlaceholderLabel('https://www.baidu.com/s?wd={argument name="搜索词"}'),
+    "搜索词",
+  );
   assert.equal(getQuickLinkPlaceholderLabel("https://example.com/docs"), null);
 });
 
@@ -63,5 +71,12 @@ test("replaces placeholders with encodeURIComponent and trims whitespace", () =>
   assert.equal(
     applyQuickLinkPlaceholder("https://example.com?a={Query}&b={ARGUMENT}", "a&b=c"),
     "https://example.com?a=a%26b%3Dc&b=a%26b%3Dc",
+  );
+  assert.equal(
+    applyQuickLinkPlaceholder(
+      'https://example.com/{argument name="path" percent-encoded="false"}?q={argument name="Query"}',
+      "a/b",
+    ),
+    "https://example.com/a/b?q=a%2Fb",
   );
 });

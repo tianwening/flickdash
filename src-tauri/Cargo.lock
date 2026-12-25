@@ -1113,6 +1113,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "flickdash-core",
+ "flickdash-packages",
  "flickdash-platform",
  "objc2",
  "objc2-app-kit",
@@ -1149,10 +1150,20 @@ name = "flickdash-geom"
 version = "0.1.0"
 
 [[package]]
+name = "flickdash-packages"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "flickdash-platform"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "flickdash-geom",
+ "flickdash-packages",
+ "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

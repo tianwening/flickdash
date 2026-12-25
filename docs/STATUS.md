@@ -1,8 +1,658 @@
 # 开发进度
 
-最后更新于 2026-12-25 第三十四批（ClipboardHistory 并轨根级 ActionPanel 与 ImportPage 视觉对齐）之后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
+最后更新于 2026-12-25 白天 / 夜间多套配色预设（含浅苔淡绿与林雾深绿）落地之后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
 
 ## 迭代记录
+
+### 2026-12-25 · 白天 / 夜间多套配色预设（5 浅 + 5 深，含淡绿主题）
+
+**目标**：参考 Raycast 的「白天/夜间独立配色」思路，为 Flickdash 提供可独立配置、同时兼容毛玻璃与纯色材质的自创配色预设，并加入用户偏爱的淡绿色主题。
+
+- **已完成**
+  - `src/settings/themes.ts`：新增 5 套浅色预设（纸白默认 / 浅苔淡绿 / 晨曦 / 薄雾 / 暖砂）与 5 套深色预设（岩灰默认 / 午夜紫 / 林雾深绿 / 深海 / 余烬）；运行时直接覆盖 `:root` 上的 `--c-*` 变量，不新增 CSS 行数（`src/styles.css` 保持 333/350 行），`"default"` 预设自动回退到样式表默认值。
+  - `src-tauri/crates/core/src/settings.rs`：新增 `appearance.light_theme` 与 `appearance.dark_theme` 校验规则及单元测试。
+  - `src/hooks/useLauncher.ts`、`src/SettingsWindowApp.tsx`：启动读取、监听 `settings://changed` 跨窗实时同步，并将当前预设底色传给 `panelMaterialApply` / `panelMaterialSet` 以保持纯色模式圆角背景一致。
+  - `src/components/SettingsView.tsx`、`src/components/settings/GeneralPage.tsx`：在「设置 → 通用 → 外观」下新增「白天配色」和「夜间配色」两个带色块预览的下拉选择器；重置设置时同步还原为默认预设。
+  - `src/locales/zh-CN.json`、`src/locales/en-US.json`：补齐预设名称与 Rust 错误码 `error.setting.invalid_theme_preset` 双语条目。
+- **验证结果**
+  - `cargo test -p flickdash-core --lib settings::`：已通过（4/4）。
+  - `cargo clippy -p flickdash-core --all-targets -- -D warnings`：已通过（0 warnings）。
+  - `npm run check:all`：已通过（`lint` 0 warnings、`check:css` 333/350 行、`npm test` 356/356、`typecheck`、`check:ipc` 118/118、`check:i18n` 1374 keys / 281 backend / 16 runtime、`check:contrast` 550 graded + 270 Tailwind utilities）。
+  - `npm run build`：已通过。
+- **待验项**
+  - macOS / Windows 实机在「设置 → 通用 → 外观」逐一预览 5 浅 + 5 深预设在 `glass` 与 `solid` 材质下的观感（重点关注「浅苔」与「林雾」「午夜」）。
+  - 独立设置窗与主面板切换配色时的实时同步表现。
+
+### 2026-12-25 · 毛玻璃材质与通透度调优（macOS `Effect::Popover` + 轻遮罩 + 内高光）
+
+**目标**：改善主面板在毛玻璃模式（`glass`）下偏闷、透光感弱的问题，让系统底层模糊画面更自然透出，并补上玻璃边缘高光层次。
+
+- **已完成**
+  - `src-tauri/src/material.rs`：主面板 macOS 原生材质从 `Effect::HudWindow` 调整为更通透、雾面更轻的 `Effect::Popover`。
+  - `src/styles.css`：在 `:root[data-material="glass"]` 中降低遮罩不透明度（`--bg` `68% → 36%`、`--bg-elevated` `62% → 40%`、`--bg-sunken` `52% → 34%`、`--selected` `82% → 62%`、`--border` `58% → 48%`、`--border-strong` `76% → 64%`）。
+  - `src/App.tsx`：主面板外框补充微弱内高光描边（亮色 `rgba(255,255,255,0.45)` / 暗色 `rgba(255,255,255,0.16)`），保持纯 Tailwind 实现且不增加 CSS 预算行数。
+- **验证结果**
+  - `npm run check:all`：已通过（`lint` 0 warnings、`check:css` 333/350 行、`npm test` 356/356、`typecheck`、`check:ipc` 117/117、`check:i18n` 1354 keys、`check:contrast` 550 graded + 270 Tailwind utilities）。
+  - `npm run build`：已通过。
+  - `cargo check --tests` 与 `cargo clippy -- -D warnings`：已通过（0 warnings）。
+- **实测记录**
+  - macOS 实机（`npm run app:dev`）：排查确认本机 `flickdash.sqlite3` 中原先存的是 `appearance.material = solid`；切换为 `glass` 后新效果已通过用户确认好看。
+- **待验项**
+  - Windows 实机（Acrylic 材质下降低 CSS 遮罩后的通透度与可读性）。
+  - 浅色主题 `glass` 模式在深色/彩色壁纸上的实机可读性复核。
+
+### 2026-12-25 · 文件搜索全自建链路 P0–P3（状态门禁、Home 默认作用域、跨平台监控、trigram 索引与 SQLite 缓存）
+
+**目标**：按全自建跨平台 Rust 路线打通文件搜索：先修复状态计数与三态空态、默认忽略规则与越权口子（P0），再补齐 Home 默认作用域与 `.flickignore`（P1）、递归目录变更监控（P2）、trigram 倒排索引与 SQLite 索引持久化（P3）。
+
+- **已完成**
+  - **真机反馈根因修复（BFS、隐藏文件过滤、后台非阻塞重扫与直接路径解析）**
+    - `src-tauri/crates/core/src/files.rs`：扫描器从 DFS 改为 BFS、尊重 `include_hidden: false` 跳过点文件/点目录、不再递归进 `.app` / `.photoslibrary` / `.framework` 等不透明包、`DEFAULT_MAX_ENTRIES` 提至 `100,000`；新增跨平台通用 `resolve_direct_path()`（支持 `/`、`~/`、Windows 盘符与 UNC 路径，支持精确文件、目录子项与父目录前缀匹配，拒绝 `..` 穿越）。
+    - `src-tauri/src/tools.rs`：`file_search` 优先走 `resolve_direct_path()`；空查询改走 `index.recent(50)` 展示最近修改文件；watcher 触发的重扫改为后台线程非阻塞执行；新增 `file.index_version = "2"` 自动重建旧脏缓存。
+    - `src/components/FileSearch.tsx`：`~/` 路径查询透传后端解析结果；截断提示条改为列表底部的低调次要文字。
+  - **Raycast 对齐体验升级（主搜索直达 Files 分组、图片预览与无边框信息栏）**
+    - `src-tauri/crates/core/src/files.rs`：`resolve_direct_path()` 在精确命中文件后同步返回同目录前缀匹配的相邻文件（精确命中置顶）。
+    - `src-tauri/src/tools.rs`、`src-tauri/src/lib.rs`、`src/ipc.ts`：新增并注册 `file_preview_image` 命令，返回有上限（8 MB）的 base64 图片预览 data URL（支持 png/jpg/jpeg/gif/webp/svg/bmp/ico）。
+    - `src/components/FileSearch.tsx`：接入图片缩略图预览与右侧无边框信息栏（`border-l` 分隔，展示 Name / Where / Kind / Size / Modified）；直接路径查询时隐藏截断提示条。
+    - `src/types.ts`、`src/components/ResultRow.tsx`、`src/components/ResultList.tsx`、`src/hooks/useLauncher.ts`、`src/actions/registry.ts`：新增 `"file"` 结果类型与 `Files` / `Results` 分区标题；主搜索输入直接路径时自动在顶部展示最多 8 条文件结果，回车直达 `files` 子视图并保留路径查询；`ROOT_PROVIDER_REGISTRY` 补齐 `file: []`。
+    - `src/locales/zh-CN.json`、`src/locales/en-US.json`、`src/__tests__/fileSearch.test.mjs`：补齐预览与分区文案键并更新测试 mock。
+  - **应用内快速预览浮层（`⌘Y` / `Ctrl+Y`，支持图片与文本文件）**
+    - `src-tauri/src/tools.rs`、`src-tauri/src/lib.rs`、`src/ipc.ts`：新增并注册 `file_preview_text` 命令（上限 128 KB，检测并拒绝含 NUL 字节的二进制文件与 `..` 路径穿越，超长返回 `truncated: true`）。
+    - `src/components/FilePreviewOverlay.tsx`：新增 Tailwind 快速预览浮层，图片复用 `filePreviewImage`（`object-contain` 无多余滚动条）、文本/代码复用 `filePreviewText`；浮层扩大至 `h-[96vh] max-w-[96vw]`，支持 `↑`/`↓`/`PageUp`/`PageDown`/`Home`/`End` 键盘滚动、`Space`/`Esc`/`⌘Y` 关闭、`Enter` 打开、`⌘↩` 在访达中显示。
+    - `src/App.tsx`、`src/actions/registry.ts`：在 `files` 子视图与主搜索 `Files` 行接入 `⌘Y` / `Ctrl+Y` 全局触发，并在 `⌘K` 动作面板挂载「快速预览」；所有文案同步至 `src/locales/zh-CN.json` 与 `src/locales/en-US.json`。
+  - **失焦隐藏后短期保留当前视图（对齐 Raycast 90 秒记忆）**
+    - `src/hooks/useLauncher.ts`：`launcher://hidden` 不再无条件 `backToRoot()`；对非敏感视图（`files`、书签、片段、包管理等及带查询的主搜索）保留 90 秒状态，重新唤醒时恢复光标焦点与原列表，可直接继续操作或按 `Esc` 返回；`clipboard` 内容与 `plugin` 会话仍立即清空。
+  - **跨平台独立预览窗（`⌘Y` / `Ctrl+Y` 打开可缩放大窗）**
+    - `src-tauri/src/preview_window.rs`：新增独立预览窗口模块，沿用便签/设置窗口的既有范式（`WebviewWindowBuilder` + `index.html?window=preview&path=…`），默认 `960×720`、最小 `480×360`、可缩放、带原生标题栏（macOS 为 Overlay 隐藏标题）；窗口已存在时复用并通过 `preview://open` 事件推送新路径。
+    - `src-tauri/src/preview_window.rs`、`src/PreviewWindowApp.tsx`：修复预览窗键盘失焦——打开前先 `hide_window(app, false, true)` 收起启动器面板（与便签/设置窗一致），让预览窗真正成为 key 窗口并置顶常驻；前端挂载时主动 `window.focus()`，确保 `Esc` 等按键能被 WebView 接收。
+    - `src-tauri/src/preview_window.rs`、`src/PreviewWindowApp.tsx`：进一步修复 macOS 下预览窗未切到前台（`activate_self()` 需主线程调用，`on_page_load` 之前未重新激活进程）的问题——将 `show`/`unminimize`/`set_always_on_top`/`activate_self`/`set_focus` 统一放进 `run_on_main_thread` 并在 `on_page_load` 完成后重跑；同时补齐 `Space` / `⌘Y` / `Ctrl+Y` 关闭预览窗快捷键。
+    - `src-tauri/src/commands.rs`、`src-tauri/src/lib.rs`、`src/ipc.ts`：新增并注册 `preview_open` / `preview_close` 命令与前端绑定。
+    - `src/PreviewWindowApp.tsx`、`src/main.tsx`：新增独立预览窗前端（图片 `object-contain` 自适应、文本等宽只读预览、顶部文件名与路径、打开/在访达中显示按钮）；支持 `↑`/`↓`/`PageUp`/`PageDown`/`Home`/`End` 滚动、`Enter` 打开、`Esc` 关窗。
+    - `src/App.tsx`、`src/actions/registry.ts`：`⌘Y` 与 `⌘K` 动作面板的「快速预览」统一改为拉起独立预览窗，移除面板内的浮层预览实现。
+    - `src/locales/zh-CN.json`、`src/locales/en-US.json`：新增 `error.preview.open_failed` 错误码文案。
+  - **P0（状态门禁 / 三态空态 / 安全与截断提示）**
+    - `src-tauri/crates/core/src/files.rs`：`FileIndex` 新增 `truncated: bool` 标记；`scan_authorized_dirs` 在命中 `max_entries` 或 `max_depth` 时显式置位，不再静默截断。
+    - `src-tauri/src/tools.rs`：`tools_status` 返回真实索引条数、授权目录数与 `truncated`；`ensure_authorized_file` 修复授权目录为空时放行任意绝对路径的漏洞。
+    - `src/types.ts`、`src/hooks/useLauncher.ts`、`src/components/FileSearch.tsx`、`src/App.tsx`、`src/locales/zh-CN.json`、`src/locales/en-US.json`、`src/__tests__/fileSearch.test.mjs`：接入 `authorizedRoots` / `truncated`，空态拆分为未授权目录 / 索引为空 / 暂无文件索引三态，并展示截断提示。
+  - **P1（Home 默认作用域与 `.flickignore`）**
+    - `src-tauri/crates/core/src/files.rs`：新增 `default_home_dir()`、`IGNORE_FILE_NAME`（`.flickignore`）、`parse_flickignore()`、`IgnoreRules::merged_with()`；扫描时按目录深度累加优先级合并 `.flickignore`（支持 `#` 注释、`!` 取反、末尾 `/` 仅目录）。
+    - `src-tauri/src/tools.rs`：`Tools` 实现手动 `Default`，默认启用 `IgnoreRules::default_rules()`；首次无配置（`Ok(None)`）时默认索引并持久化 Home 目录，用户显式清空后（`Ok(Some("[]"))`）尊重空列表。
+  - **P2（跨平台递归目录变更监控）**
+    - `src-tauri/crates/platform/src/fs_watch.rs`、`lib.rs`：新增零外部依赖 `FsWatcher`（后台线程递归追踪非忽略目录 `mtime`，提供 `is_ready` / `take_dirty` / `drain_changed_dirs` / `stop` 接口，后续可无缝替换为 FSEvents / ReadDirectoryChangesW）。
+    - `src-tauri/src/tools.rs`：替换原本仅比对根目录 `mtime` 的 `root_mtimes`，改为由 `FsWatcher` 检测深层目录变更并按需重建索引。
+  - **P3（trigram 倒排索引与 SQLite 持久化）**
+    - `src-tauri/crates/core/src/files.rs`：`FileIndex` 构建小写 3 字符 trigram 倒排表，长度 ≥ 3 查询先走倒排交集（小/中规模或命中不足时回退模糊扫描保留召回率）。
+    - `src-tauri/crates/core/src/store.rs`：新增 `file_index` 懒建表及 `save_file_index` / `load_file_index`（事务批量写入）。
+    - `src-tauri/src/tools.rs`：启动优先加载 SQLite 缓存实现秒开，重建索引后同步回写 SQLite。
+- **验证结果**
+  - 快速预览浮层复测：
+    - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash --lib tools::tests --offline`：已通过（10/10，含文本读取、128 KB 截断、二进制拒绝与路径穿越拒绝）。
+    - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`：已通过（0 warnings）。
+    - `npm run check:all`：已通过（`lint` 0 warnings、`check:css` 333/350 行、`npm test` 356/356、`fileSearch` 10k 前端 p50 `1.79 ms` / p95 `15.81 ms`、`typecheck`、`check:ipc` 118/118、`check:i18n` 1361 keys / 280 backend / 16 runtime、`check:contrast` 550 graded + 270 Tailwind utilities）。
+    - `npm run build`：已通过（280 ms）。
+  - 最新批次（主搜索 `Files` 分组 + 图片预览 + 无边框信息栏）复测：
+    - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-core --lib files:: --offline`：已通过（29/29）。
+    - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash --lib tools::tests --offline`：已通过（9/9）。
+    - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`：已通过（0 warnings）。
+    - `npm run check:all`：已通过（`lint` 0 warnings、`check:css` 333/350 行、`npm test` 356/356、`fileSearch` 10k 前端 p50 `1.28 ms` / p95 `7.21 ms`、`typecheck`、`check:ipc` 117/117、`check:i18n` 1354 keys / 280 backend / 16 runtime、`check:contrast` 550 graded + 270 Tailwind utilities）。
+    - `npm run build`：已通过（270 ms）。
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-core --lib files:: --offline`：已通过（28/28，含 `.flickignore`、截断标记与 10k 延迟预算）。
+  - 追加直接路径与 BFS 修复后复测：`files::` `29/29`、`tools::tests` `9/9`、`cargo clippy --workspace --all-targets --offline -- -D warnings` 零警告、`npm run check:all` 全绿（`356/356`，`fileSearch` 10k p50 `1.18 ms` / p95 `5.03 ms`）。
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-core --lib store::tests::file_index_round_trips_through_sqlite --offline`：已通过（1/1）。
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-platform --lib fs_watch:: --offline`：已通过（2/2）。
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash --lib tools::tests --offline`：已通过（9/9，含空授权拒绝用例）。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`：已通过（0 warnings）。
+  - `npm run check:all`：已通过（`lint` 0 warnings、`check:css` 333/350 行、`npm test` 356/356、`fileSearch` 10k 前端 p50 `1.19 ms` / p95 `4.06 ms`、`typecheck`、`check:ipc` 116/116、`check:i18n` 1349 keys / 280 backend / 16 runtime、`check:contrast` 550 graded + 270 Tailwind utilities）。
+  - `npm run build`：已通过（335 ms）。
+  - 合成基准对比（Release，`fd-searchbench`）：
+    - 10k：`3.1–3.5 ms` → `0.09–0.73 ms`（`screenshot-9` p50 `0.09 ms` / p95 `0.10 ms`）。
+    - 100k：`30–34 ms` → `0.93–5.63 ms`（`screenshot-9` p50 `0.93 ms` / p95 `1.01 ms`）。
+    - 500k：`150–165 ms` → `1.25–28.72 ms`（`screenshot-9` p50 `1.25 ms` / p95 `1.38 ms`，132× 加速；10% 高命中词 `report`/`invoice` 为 `22–29 ms`）。
+- **待验项**
+  - macOS / Windows 实机（`npm run app:dev`）：首次无配置启动默认索引 Home 目录、SQLite 缓存二次冷启动、设置页手动移除/添加目录、深层目录增删文件自动刷新与截断提示条视觉效果。
+  - 后续演进：若需要在 Windows/macOS 实现毫秒级原生事件通知，可将 `FsWatcher` 内部实现替换为 `FSEvents` / `ReadDirectoryChangesW`（外部 API 保持不变）。
+
+### 2026-12-25 · 主搜索栏硬分割线移除
+
+**目标**：实机截屏显示玻璃材质下搜索栏底部的 1px 实线（`border-b border-border/80`）在透明面板中显得突兀，与「搜索区 / 列表 / 底部融为一体」的既定方向相悖，去掉这条面板内最后一条硬分割线。
+
+- **已完成**
+  - `src/components/SearchBar.tsx`：移除主搜索栏容器的 `border-b border-border/80`。层级改由搜索栏自身 52px 高度与 Logo + 占位文字承担，列表内部层级仍由「收藏 / 建议」分组标题承担；底栏此前已是右下角悬浮胶囊，无其他硬分割线残留。
+- **验证结果**
+  - `npm run check:all`：已通过（`lint` 0 warnings、`check:css`、`npm test` `355/355`、`typecheck`、`check:ipc` `116/116`、`check:i18n` `1346` keys、`check:contrast` `550/550`）。
+  - `npm run build`：已通过。
+- **待验项**
+  - macOS / Windows 实机（`npm run app:dev`）目视确认浅色/深色与玻璃/实色四种组合下，移除分割线后搜索栏与列表是否仍层次清晰。
+
+### 2026-12-25 · 主面板失焦收起状态机重构（对齐 Raycast）与系统/三方截屏保活
+
+**目标**：根治主搜索框在点击外部、桌面、菜单栏工具或独立设置窗后偶发卡死不消失、快捷键在半失焦状态下关不掉、失焦隐藏误抢回旧应用焦点等问题，同时保证系统自带截屏与各类第三方截屏工具唤起期间主面板稳稳留在前台不消失，且截屏完成后不卡死在屏幕上。
+
+- **已完成**
+  - **平台层精准识别截屏遮罩与专用截屏工具（`src-tauri/crates/platform/src/blur.rs`、`macos.rs`、`windows.rs`、`unsupported.rs`、`Cargo.toml`、`lib.rs`）**：
+    - 抽出跨平台纯函数模块 `blur.rs` 并新增 5 组单测覆盖双端场景：macOS 经 `CGGetActiveDisplayList` + `CGDisplayBounds` + `CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements)` 在同一 Quartz 坐标系下识别高屏层（`layer >= 24`）覆盖任一显示器面积 ≥ 80% 的全屏截屏遮罩（自动覆盖微信、飞书、QQ、Bob 及未知三方截屏工具，同时排除本进程窗口与 `Window Server` / `Dock` / `Finder` / `Wallpaper` / `ControlCenter` / `NotificationCenter` / `Spotlight` 等系统元素），并辅以专用截屏工具清单（`screencaptureui`、PixPin、Snipaste、CleanShot X、Shottr、Xnip、iShot、Flameshot、Lightshot、Kap、Screen Studio 等，严格不将聊天软件加入进程白名单；忽略菜单栏小图标与已贴图小窗）；Windows 识别专用截屏进程（`ScreenClippingHost.exe`、`SnippingTool.exe`、`Snipaste.exe`、`PixPin.exe`、`ShareX.exe` 等）与覆盖显示器 ≥ 80% 的 `WS_EX_TOPMOST` 全屏遮罩。
+    - 新增轻量化「截屏保活后收尾监听」`start_outside_dismiss_monitor` / `stop_outside_dismiss_monitor`：macOS 仅在因截屏/宽限期保留主面板时临时挂载 `NSEvent` 全局鼠标按下监听（无需辅助功能权限）与 `NSWorkspaceDidActivateApplicationNotification`（忽略截屏结束后系统自动切回旧应用，仅响应手动切去其他应用），点击面板外且截屏已结束时立即收起；Windows 同步提供同语义轻量监听线程；隐藏或重新聚焦时立即卸载、零常驻开销。
+  - **主窗口状态机与原生弹窗保活（`src-tauri/src/lib.rs`、`state.rs`、`plugin.rs`、`import.rs`、`tools.rs`）**：
+    - 修复 `focused_since_show` 在宽限期或截屏保活分支被提前清零导致后续永久“失聪”的根因，仅在真正 `hide_window`（及下一次 `show_window` 起始）重置。
+    - `WindowEvent::Focused(false)` 触发的失焦收起改用 `hide_window(app, false, true)`，不再把焦点抢回旧应用；`Esc` 与有焦点时的热键收起保持归还焦点。
+    - `toggle_window` 改为面板只要可见即隐藏（`hide_window(app, focused, true)`），修复半失焦状态下按快捷键关不掉的问题；缩短 `BLUR_GRACE` 至 `150ms` 并在宽限期保活时挂接外部收尾监听。
+    - 独立设置窗 / 便签窗获得焦点时若无原生文件弹窗则自动收起主面板；移除 `lib.rs` 对 `plugin::session_active` 的无条件失焦拦截（使插件视图与主面板一致支持点外部收起）；新增 `AppState::native_dialog_depth` + `NativeDialogGuard` RAII 守卫包住 `pick_plugin_source`、`raycast_import_pick_file`、`file_roots_pick` 三处原生 `rfd` 选择框。
+    - 收紧 macOS `focus_webview_with_retry`，重试前校验 `show_generation` 与窗口可见/键窗状态，避免隐藏或截屏后误抢回第一响应者。
+- **已通过（自动化）**
+  - `cargo test --manifest-path src-tauri/Cargo.toml --workspace --offline`：全部通过（`737` 项：主包 `99/99`、`flickdash-core` `430/430` + 集成测试 `12/12`、`flickdash-geom` `10/10`、`flickdash-packages` `10/10`、`flickdash-platform` `186/186` 含 `blur::tests` `5/5`）。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`：通过（0 warnings）。
+  - `npm run check:all && npm run build`：全绿（`eslint` 0 warnings、`check:css` `333/350`、`npm test` `355/355`、`typecheck`、`check:ipc` `116/116`、`check:i18n` `1346` keys 对齐、`check:contrast` `550/550` 通过）。
+- **待验（真机）**
+  - macOS（含 Rust 变更需重启外部终端 `npm run app:dev`）与 Windows：
+    1. 唤起主面板后分别点击桌面、其他应用（Chrome/微信聊天窗）、菜单栏工具（如控制中心/Bob）、独立设置窗，确认主面板立刻收起且不把焦点抢回旧应用；
+    2. 唤起主面板（及插件子视图）后分别触发系统截屏（`⌘⇧4`/`⌘⇧5`、`Win+Shift+S`）与第三方截屏（PixPin / Snipaste / CleanShot / 微信截屏等），确认主面板稳稳留在前台不消失；
+    3. 截屏完成后，点击主面板外任意位置、按 `⌘Tab` 切去其他应用、或直接按唤起快捷键，确认主面板立刻收起不卡死；点击主面板内部则恢复正常聚焦交互；
+    4. 在导入页/文件搜索根路径/本地插件选择时打开系统原生文件选择框，确认弹窗期间主面板不误消失。
+
+### 2026-12-25 · 轻提示自适应磨砂改版、计算器智能自动填入与主面板细节打磨
+
+**目标**：优化全局轻提示在浅色/深色主题下的自然质感与成功语义，支持计算器回车按当前焦点自动填入目标输入框（无焦点则复制），并同步完成主面板子视图间距统一、返回按钮重做、设置搜索自动选中、计算器卡片/历史与空状态升级。
+
+- **已完成**
+  - **轻提示视觉与动效（`ToastStack`）**：`src/components/ToastStack.tsx` 改为随主题自适应的清透磨砂胶囊（浅色模式浅色磨砂玻璃配细高光描边与深色文字、深色模式深灰磨砂；单行 32px 圆胶囊呼应底栏、带副标题自适应圆角卡片；与底栏右侧 16px 严格对齐；线性语义图标替代厚重底块）。独立设置窗 `src/SettingsWindowApp.tsx` 增加相对定位、`corner` 落位并修复文案重复写入标题与副标题的问题。
+  - **样式预算说明**：`src/styles.css` 仅新增 `@keyframes toast-in`（9 行，总计 `333/350` 行，仍在预算内）；原因：Tailwind 内置工具类无法直接声明自定义关键帧入场曲线，组件侧配合 `motion-reduce:animate-none` 尊重系统减弱动效偏好。
+  - **提示语义校准**：`src/launcher/toasts.ts` 导出 `ToastStyle`（含 `success`），并在 `src/hooks/useLauncher.ts`、`src/App.tsx`、`src/SettingsWindowApp.tsx`、`src/components/SettingsView.tsx`、`src/components/ExtensionStoreView.tsx`、`src/components/OnboardingView.tsx`、`src/components/settings/ImportPage.tsx`、`src/components/settings/ExtensionDetailPage.tsx` 中将「已复制 / 已保存 / 已添加 / 已删除 / 已安装 / 已卸载」等完成反馈统一改为 `"success"`（绿色微勾）。
+  - **计算器智能填入聚焦输入框**：`src-tauri/crates/platform/src/lib.rs` / `macos.rs` / `windows.rs` 新增 `frontmost_application_pid()`，`src-tauri/crates/platform/src/selection.rs` 新增 `has_focused_text_input_for_pid()`（macOS 直接以目标外部应用 PID 调用 `AXUIElementCreateApplication(pid)`，避免后台线程访问系统级 `AXFocusedApplication` 时反调本进程 WebView 触发 macOS 主线程断言闪退，并顺手将 `selection.rs` 与 `window_ops.rs` 中 `AXUIElementSetMessagingTimeout` 签名统一修正为 `f32`；Windows 经 `GetGUIThreadInfo` 识别活动光标与编辑控件类）及纯函数单测；`src-tauri/src/state.rs` 与 `src-tauri/src/lib.rs` 在唤起面板时记录焦点状态（macOS 走后台线程探测并推送 `launcher://input-focus`，不增加唤起延迟）；`src-tauri/src/commands.rs`（主计算结果）与 `src-tauri/src/tools.rs`（新增 `clip_write_and_paste_if_focused`，供最近计算历史复用）在存在聚焦输入框时写入剪贴板、隐藏面板并自动粘贴填入，无聚焦输入框时留在面板并提示「已复制结果」；`src/components/Footer.tsx` 与 `src/App.tsx` 按焦点状态动态显示「粘贴结果 ↵ / 复制结果 ↵」，并同步补充中英文文案。
+  - **剪贴板历史右侧「信息」属性栏与双栏高度修复**：`src/App.tsx` 在剪贴板视图锁定容器为一屏高度并交给左右双栏独立滚动，彻底修复右侧属性区被左侧长列表撑出窗口底边看不见的问题；`src/components/ClipboardHistory.tsx` 去掉右侧冗余内联操作按钮，重构底部「信息」交替底纹属性表（来源、类型、字符数、词数、多行时的行数、文件条目的文件数、图片条目的尺寸与大小、复制时间），并同步补齐中英文文案（1328 键对齐）。
+  - **剪贴板历史预览区自适应与滚动条收口**：`src/components/ClipboardHistory.tsx` 与 `src/components/OverlayScrollbar.tsx` 隐藏左侧列表、右侧长文本预览与底部「信息」区的原生粗灰滚动条并统一改用悬停/滚动时浮现的 `OverlayScrollbar`；右侧图片预览区取消滚动条并改为绝对定位居中 + `max-h-full max-w-full object-contain` 自适应完整显示；右侧文本预览仅在长文本溢出时滚动并呈现底部渐隐遮罩；底部「信息」区限制 `max-h-[46%]` 并在溢出时支持独立滚动，切换条目时自动回顶；同步补齐 `src/__tests__/subviewFlow.test.mjs` 的 `OverlayScrollbar` 测试桩。
+  - **主搜索框随选中快捷链接实时联动（Raycast 风格内联参数栏）**：`src/App.tsx`、`src/components/SearchBar.tsx`、`src/hooks/useLauncher.ts` 在主列表选中带参数的快捷链接时即时在顶栏联动展示「快捷链接标题占位 + 网站图标 + 内联参数框」，无需先按回车，且保持主输入框不卸载、无布局跳动；支持按 `Tab`、回车或直接点击参数框切入输入，空框按 `Backspace` / `Shift+Tab` / `Esc` 或空框按上下键平滑退回主列表，输入参数期间锁定列表悬停避免误切；`src/lib/quicklink.ts` 与 `src/__tests__/quicklink.test.mjs` 同步兼容 `{argument name="..."}` 与 `percent-encoded="false"` 占位符语法。
+  - **同轮前期界面打磨**：统一剪贴板/文件/进程/卸载/监控/包管理/表情/笔记等子视图左右内边距对齐主列表；重做 `src/components/SearchBar.tsx` 次级页返回按钮；`src/components/SettingsView.tsx` 侧栏搜索自动切换并高亮首条匹配；新增 `src/components/CalculatorCard.tsx`、`src/lib/calculatorDisplay.ts`、`src/lib/calculatorHistory.ts` 支持双栏渐变计算卡片、可点击复制的数值速览芯片、键盘可选最近计算历史与 `⌘K` 等式复制/继续计算；新增 `src/components/ui/EmptyState.tsx` 统一主搜索空状态图标与诗意文案。
+- **已通过（自动化）**
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-platform selection::tests`（9/9）与 `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings` 通过（0 warnings）。
+  - `npm run check:all` 全绿：`eslint --max-warnings=0`、`check:css`（333/350 行）、`npm test`（355/355，10k 文件搜索 P95 `8.02 ms`）、`typecheck`、`check:ipc`（112/112）、`check:i18n`（1328 keys 对齐 / 278 backend / 16 runtime）、`check:contrast`（550 graded pairs + 270 Tailwind utilities 通过）。
+  - `npm run build` 成功。
+- **待验（真机）**
+  - macOS Dev 模式与 Windows（含 Rust 变更需重启 `npm run app:dev`）：
+    1. 浅色与深色模式下分别触发提示，确认浅色下为清透浅色磨砂胶囊、深色下为深灰磨砂；
+    2. 先把光标点进备忘录/浏览器/聊天输入框再唤起计算器，确认底栏显示「粘贴结果 ↵」且按回车直接填入输入框（macOS 需已授予「辅助功能」权限）；再点桌面/空白处唤起计算器，确认底栏显示「复制结果 ↵」且按回车仅复制并弹出「已复制结果」。
+    3. 打开剪贴板历史分别选中图片、短文本、长文本条目，确认图片自适应完整显示且无滚动条、长文本底部有柔和渐隐且可滚动、底部「信息」区在溢出时可轻盈滚动、原生粗灰滚动条已全部隐藏。
+    4. 主列表上下切换不同带参数快捷链接与应用，确认顶栏即时跟随显示「标题占位 + 网站图标 + 内联参数框」，且 `Tab`/回车/点击切入输入、`Backspace`/`Shift+Tab`/`Esc` 退回流畅。
+
+### 2026-12-25 · 修复剪贴板历史回车未自动粘贴到目标输入框
+
+**目标**：修复在剪贴板历史视图按回车（或点击条目、`⌘K` 主操作）时，只写回剪贴板并提示「已复制到剪贴板」、未隐藏面板并粘贴进当前目标输入框的问题。
+
+- **已完成**
+  - **前端主操作**：`src/hooks/useLauncher.ts` 的 `restoreClipAt` 在非内存模拟模式下改为调用 `clipRestoreAndPaste(clip.id)`，内存模拟模式（`tools?.memory`）保持仅调用 `clip_history({ op: "restore" })` 并提示 `launcher.clipRestored`；捕获异常并通过 `setSubviewError(errorMessage(error))` 反馈。
+  - **后端隐藏与粘贴时序**：`src-tauri/src/tools.rs` 的 `clip_restore_and_paste` 在 `simulated_clipboard` 下直接返回 `error.clipboard.memory_only`；写回剪贴板后改用 `crate::hide_window(&app, true, true)`（正确隐藏 macOS `NSPanel`、清理状态并将焦点归还上一个应用），再在后台线程延迟 `80ms` 调用 `flickdash_platform::paste::paste_into_frontmost_app()`；失败时输出错误日志（不记录剪贴板内容）。
+  - **macOS 唤起不抢焦点**：`src-tauri/src/lib.rs` 的 `show_window` 移除了 `NSPanel` 分支里紧跟 `panel.show_and_make_key()` 的 `window.set_focus()`（`tao` 会激活整个应用并抢走原输入框焦点），保留 `show_and_make_key()` + `focus_webview_with_retry(app)` 维持非激活面板接收键盘输入与中文输入法。
+- **已通过（自动化）**
+  - `npm run check:all` 全绿：`eslint --max-warnings=0`、`check:css`（322/350 行）、`npm test`（355/355）、`typecheck`、`check:ipc`（111/111）、`check:i18n`（1319 keys 对齐 / 278 backend / 16 runtime）、`check:contrast`（550 graded pairs 通过）。
+  - `npm run build` 成功（396 ms）。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings` 通过（0 warnings）。
+- **未通过 / 无关项**
+  - `cargo test --manifest-path src-tauri/Cargo.toml`：98/99 通过（`tools::tests::*` 全过）；无关用例 `oauth_host::tests::the_full_flow_works_against_a_fake_authorization_server` 返回状态码 `0`（期望 `302`），本次未改动。
+- **待验（真机）**
+  - macOS Dev 模式与 Windows：在目标输入框打开剪贴板历史并按回车，确认面板隐藏、焦点回到原应用且内容正确粘贴（macOS 需已授予「辅助功能」权限）；同时确认图片条目和文本条目都能正常粘贴。
+
+### 2026-12-25 · 收藏 / 建议分组与双模排序（`⌘K` + 拖拽手柄）
+
+**目标**：重构主面板结果分组逻辑，将空查询时的「最佳匹配」调整为「收藏（空时隐藏）→ 建议（有使用频次）→ 更多结果」，并支持 `⌘K` 动作面板与鼠标拖拽手柄两种不冲突的收藏排序方式。
+
+- **已完成**
+  - **存储与后端**：`src-tauri/crates/core/src/store.rs` 升至 `SCHEMA_VERSION = 8`，新增 `favorites` 表与 `favorites_order` 索引，实现 `favorites()`、`favorite_toggle()`、`favorites_reorder()` 及单测 `favorites_toggle_reorder_and_persist`；`src-tauri/src/commands.rs` 为 `SearchResult` 增加 `favorite` / `use_count`，空查询时前置收藏项并去重，新增 `favorites_list`、`favorite_toggle`、`favorites_reorder` 三个 Tauri 命令并在 `src-tauri/src/lib.rs` 注册。
+  - **前端状态与 IPC**：`src/types.ts`、`src/ipc.ts` 接入收藏字段与接口；`src/hooks/useLauncher.ts` 维护 `favoriteIds` 并暴露 `toggleFavorite`、`reorderFavorites`（操作后刷新结果列表并提示）。
+  - **动作面板（`⌘K`）**：`src/actions/registry.ts` 在 `app` / `link` / `builtin` / `plugin` 注册 `rootFavoriteProvider`，提供加入/取消收藏、上移、置顶、下移（按位置动态显示）。
+  - **分组与拖拽手柄**：`src/components/ResultList.tsx` 实现空查询「收藏 → 建议 → 更多结果」分组（无收藏不显示收藏组，仅计算器等精确命中在非空查询显示「最佳匹配」），并在多项收藏时启用拖拽重排；`src/components/ResultRow.tsx` 为收藏行增加悬停可见的拖拽手柄与上下插入指示线。
+  - **i18n 与测试**：同步补齐 `src/locales/zh-CN.json`、`src/locales/en-US.json` 中 10 个收藏相关键；`src/__tests__/actionRegistry.test.mjs` 新增 `rootFavoriteProvider` 单测并更新 `ROOT_PROVIDER_REGISTRY.link` 计数断言。
+- **已通过（自动化）**
+  - `cargo test --manifest-path src-tauri/Cargo.toml --workspace --offline` 全绿（`flickdash` 99 / `flickdash-core` 430 / `flickdash-platform` 177 / `flickdash-geom` 10 / `flickdash-packages` 10 / 集成 12）。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings` 通过（0 warnings）。
+  - `npm run check:all` 全绿：`eslint --max-warnings=0`、`check:css`（322/350 行）、`npm test`（355/355，10k 文件搜索 P95 `7.53 ms`）、`typecheck`、`check:ipc`（111/111）、`check:i18n`（1297 keys 对齐 / 278 backend / 16 runtime）、`check:contrast`（550 graded pairs 通过）。
+  - `npm run build` 成功（311 ms）。
+- **待验（真机）**
+  - macOS Dev 模式与 Windows：重启 `npm run app:dev`（含 Rust 变更）后，验收空查询分组显示、通过 `⌘K` 加入/取消/上移/下移/置顶收藏、通过拖拽手柄排序、以及重启后顺序持久化。
+
+### 2026-12-25 · 可自定义的 Esc 键行为（默认先清空搜索）
+
+**目标**：解决在主搜索框或内置子视图输入关键词后按 `Esc` 直接关闭窗口或退出视图的问题，支持自定义 `Esc` 键行为。
+
+- **已完成**
+  - **设置项与校验**：新增 `search.escape_behavior` 设置项，支持三种模式：`clear-or-back`（默认，有搜索词时先清空并保持窗口/子视图打开，为空再返回或关闭）、`navigate-back`（直接返回上一级或关闭窗口）、`close-window`（直接关闭窗口）。同步在 `src-tauri/crates/core/src/settings.rs` 增加白名单校验与单测。
+  - **键盘解析与状态接入**：在 `src/launcher/keyboard.ts` 抽离纯函数 `resolveEscapeAction()` 并在 `src/__tests__/keyboard.test.mjs` 补充单测；`src/hooks/useLauncher.ts` 读取并监听 `settings://changed` 同步更新，在 `escape()` 中按策略处理（输入法组合态、快捷链接参数取消、回退设置页保持原有优先级）。
+  - **设置页与重置**：在 `src/components/settings/GeneralPage.tsx` 的「搜索」分组下新增「Esc 键行为」下拉选择器，并在 `src/components/SettingsView.tsx` 接入读取、保存与重置默认。
+  - **i18n**：同步补齐 `src/locales/zh-CN.json` 与 `src/locales/en-US.json` 中的 `error.setting.invalid_escape_behavior` 及 `settings.escapeBehavior.*`。
+- **已通过（自动化）**
+  - `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash-core settings::tests`（4/4）与 `cargo clippy --manifest-path src-tauri/Cargo.toml -p flickdash-core -- -D warnings` 通过。
+  - `npm run check:all` 全绿：`eslint --max-warnings=0`、`check:css`（322/350 行）、`npm test`（354/354）、`typecheck`、`check:ipc`（108/108）、`check:i18n`（1287 keys 对齐 / 278 backend / 16 runtime）、`check:contrast` 通过。
+  - `npm run build` 成功（303 ms）。
+- **待验（真机）**
+  - macOS Dev 模式与 Windows：在主搜索框及剪贴板/文件等子视图中输入文本后分别按 `Esc`，并在设置页「通用 → 搜索 → Esc 键行为」切换三种模式确认即时生效。
+
+### 2026-12-25 · 全局加载态组件 `LoadingState` 与诗意文案
+
+**目标**：统一各子视图加载与后台刷新态，用三点交错呼吸波浪动效与诗意中文/英文文案（统一末尾省略号 `…`）替代生硬的 "Loading…" / 转圈图标，并加入 150ms 防闪烁延迟。
+
+- **已完成**
+  - **通用组件**：新增 `src/components/ui/LoadingState.tsx`，支持 `panel`（空列表居中）与 `inline`（后台刷新紧凑横排）两种变体、`delayMs` 防闪烁延迟（默认 `150ms`，慢操作可传 `0`）以及 `role="status"` / `aria-live="polite"` 无障碍属性。
+  - **样式与动效**：在 `src/styles.css` 新增 `.loading-dot` 与 `@keyframes loading-dot`（6px 圆点、6px 间距、`0ms / 120ms / 240ms` 交错上浮 2px 与透明度呼吸），并适配 `prefers-reduced-motion: reduce` 与 `--c-*` 浅深色令牌。
+  - **诗意词典**：更新/新增 `src/locales/zh-CN.json` 与 `src/locales/en-US.json` 中 12 组加载文案（其中常用词句采用「重拾留存片语…」），全部统一以 `…` 结尾。
+  - **视图接入**：已接入 `BookmarksView`、`UninstallView`、`KillProcessView`、`SystemMonitorView`、`PackagesView`（移除 `Loader2` 改用 `inline` + `delayMs={0}`）、`ExtensionStoreView`、`FileSearch`、`ClipboardHistory` 与 `SnippetsView`。
+  - **单元测试**：新增 `src/__tests__/loadingState.test.mjs`，并同步更新 `bookmarksView.test.mjs`、`fileSearch.test.mjs`、`subviewFlow.test.mjs` 的加载态 mock 与断言。
+- **已通过（自动化）**
+  - `npm run check:all` 全绿：`eslint --max-warnings=0`、`check:css`（322/350 行）、`npm test`（352/352）、`typecheck`、`check:ipc`（108/108）、`check:i18n`（1281 keys 对齐 / 277 backend / 16 runtime）、`check:contrast`（550 graded pairs 通过）。
+  - `npm run build` 成功（271 ms）。
+- **待验（真机）**
+  - macOS Dev 模式（Ghostty）与 Windows：在 Packages、Extension Store、书签/文件搜索等慢读取场景下确认三点呼吸动效、浅深色对比度及 `150ms` 防闪烁观感。
+
+### 2026-12-25 · 设置页与扩展商店切换为纯 SVG 双轨微缩图标（替换 3Dicons）
+
+**目标**：用仿 Raycast 双轨风格的纯 SVG 微缩图标替代此前引入的 3Dicons 位图（20 px 下无统一底座、边缘发糊且个别图标偏暗），实现任意尺寸锐利缩放并消除 368 KB 位图资源。
+
+- **已完成**
+  - **纯 SVG 图标库**：重写 `src/components/icons/Artwork.tsx`，保留 `ArtName`、`artOfBuiltin`、`Artwork` 对外接口；内置 25 枚 `viewBox="0 0 24 24"` 纯矢量微缩图标，使用 `useId()` 生成独立渐变 ID 避免多实例冲突。
+  - **双轨视觉规范**：系统组（`general` / `shortcuts` / `advanced` / `about` / `import`）采用冷灰与石墨双色微缩道具；功能组与内置命令采用统一圆角方底渐变 + 微缩物体。同时精修 `about`（菱形徽章 `i`）、`plugins`（标准双凸一凹拼图）、`files`（右下角放大镜加粗）。
+  - **移除 3Dicons 引用与登记**：代码已不再引用 `src/assets/icons/3dicons/*.png`；`docs/THIRD_PARTY.md` 已移除 3Dicons 条目。
+  - **待用户手动清理**：受仓库禁止批量删除与删除目录规则限制，`src/assets/icons/3dicons/`（25 张 PNG）与 `scripts/fetch-3dicons.mjs` 尚未从磁盘移除，请用户手动删除。
+- **已通过（自动化）**
+  - `npm run check:all` 全绿：`eslint --max-warnings=0`、`check:css`（298/350 行）、`npm test`（349/349）、`typecheck`、`check:ipc`（108/108）、`check:i18n`（1276 keys 对齐）、`check:contrast` 通过。
+  - `npm run build` 成功（354 ms，`dist/assets/` 不再包含任何 3Dicons PNG）。
+  - `rg -n "3dicons|fetch-3dicons" src` 无残留引用。
+- **待验（真机）**
+  - macOS Dev 模式（热更新生效）：浅色与深色主题下设置页侧边栏、各分页页头与扩展商店卡片的 20/30/34 px 锐利度与配色观感。
+  - Windows：同款 SVG 图标在各尺寸与高 DPI 下的表现。
+
+### 2026-12-25 · 快捷链接弹窗表单（方案 A）与主窗口创建/编辑/复制
+
+**目标**：设置页快捷链接的单行内联表单把标题、URL 和两个按钮挤在同一行，长链接（如 `{argument}`）被截断且无法用方向键在控件间直观切换。按方案 A 改为可复用的窗口内居中弹窗 `QuicklinkFormDialog`，并在主窗口补齐「新建快捷链接」内置命令与原位编辑（`⌘E`）/ 复制（`⌘D`）动作。
+
+- **已完成**
+  - **可复用弹窗组件**：新增 `src/components/QuicklinkFormDialog.tsx`，两行全宽输入（名称 + URL，不再截断），自动聚焦标题框，`↑`/`↓` 在两个输入框间切换，`Tab`/`Shift+Tab` 正常循环，`⌘↵`（Windows `Ctrl+↵`）保存，`Esc` 取消且不关闭外层窗口；打开时接入 `openEditor()` 防止外层接管按键。
+  - **设置页替换**：`src/components/settings/QuicklinksSettingsPage.tsx` 移除原单行内联表单，改用 `QuicklinkFormDialog`；`src/components/SettingsView.tsx` 补齐 `duplicatingLink` 状态、`saveLink(nextTitle?, nextTarget?)` 直传参数与 `⌘K` 菜单「复制快速链接（`⌘D`）」动作。
+  - **主窗口命令与原位动作**：`src-tauri/src/state.rs` 注册内置命令 `create-quicklink`，`src-tauri/src/commands.rs` 发射 `launcher://create-quicklink`；`src/actions/registry.ts` 将 `link-edit`（`⌘E`）改为原位弹窗编辑并新增 `link-duplicate`（`⌘D`）；`src/App.tsx` 监听事件并挂载 `QuicklinkFormDialog`，打开时拦截外层 `launcherOnKeyDown`。
+  - **i18n**：`src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步补齐 `action.duplicateLink`、`builtin.create-quicklink.title`、`builtin.create-quicklink.description`。
+- **已通过（自动化）**
+  - `cargo check --manifest-path src-tauri/Cargo.toml --offline` 通过。
+  - `npm run check:all` 全绿：`eslint --max-warnings=0`、`check:css`（298/350 行）、`npm test`（349/349，含 `actionRegistry.test.mjs` 新增原位编辑与复制用例）、`typecheck`、`check:ipc`（108/108）、`check:i18n`（1276 keys 对齐，277 backend keys）、`check:contrast`。
+  - `npm run build` 构建成功。
+- **待验（真机）**
+  - macOS / Windows（Ghostty Dev 模式）：在设置页点击「新建 / 编辑 / 复制快捷链接」验证弹窗布局、长 URL 完整显示、`↑`/`↓`/`Tab` 切焦点、`Esc` 取消、`⌘↵` 保存；在主面板搜索「新建快捷链接」打开弹窗创建，对已有快捷链接按 `⌘E` 编辑、`⌘D` 复制并确认列表刷新。
+- **后续可选**
+  - 「用其他浏览器打开（`Open With... ⇧⌘O`）」待后端补齐指定应用打开 URL 的 IPC 后接入。
+
+### 2026-12-25 · 设置页改用 3Dicons 立体图标（第一版）
+
+**目标**：把设置窗口的图标换成带质感的彩色立体图标（对齐 macOS「系统设置」侧边栏的观感），取代原来线性描边的 `lucide` 图形。
+
+- **已完成**
+  - **素材来源**：确认 3Dicons 免费集（`3dicons.co`，`3dicons.org` 已不可达）采用 CC0 1.0，可商用、可修改、无需署名；免费可用规格为 60/400 px 的 `clay` / `gradient` / `color` 三种风格，`premium` 与 800 px 以上属付费内容，未使用。
+  - **抓取脚本**：新增 `scripts/fetch-3dicons.mjs`，从站点公共存储桶下载 25 个图标（`color` 风格、400 px），用 ffmpeg 抠掉白底并缩放为 128 px 透明 PNG，输出到 `src/assets/icons/3dicons/`（合计约 368 KB）。脚本自带图标清单表，可重复执行。
+  - **前端接线**：新增 `src/components/icons/Artwork.tsx`（`Artwork` 组件 + `artOfBuiltin` 映射）；`src/components/SettingsView.tsx` 的侧边导航改用立体图标（20 px，替换原先的彩色底块 + `lucide` 图形），`sectionArt()` 负责分区到图标的映射，删除随之失效的 `SectionIcon` / `sectionIconColor`；`src/components/settings/Controls.tsx` 的 `SettingsArtTile` 改用立体图标（24/28/34 px），影响文件、书签、片段、包、导入、剪贴板、窗口布局等分页页头。
+  - **扩展商店**：`src/components/ExtensionStoreView.tsx` 的卡片补齐 Tailwind 样式（此前 `store-card` / `store-icon` 等 class 在 `src/styles.css` 中并无定义，列表实际是裸排版），图标位由扩展名首字母换成立体图标；扩展自带 artwork 的支持留待后续。
+  - **许可登记**：`docs/THIRD_PARTY.md` 的「随包数据」表登记 3Dicons 的来源、版本、许可与处理方式。
+- **已通过（自动化）**
+  - `npm run typecheck`、`npm run lint`（`eslint --max-warnings=0`）、`npm run check:css`（298/350 行）、`npm run check:all` 全绿（`npm test` 338/338、`check:ipc` 108/108、`check:i18n` 1273 keys 对齐、`check:contrast` 通过）、`npm run build`（`dist` 约 1.2 MB）。
+  - 本批未改动 Rust 代码，`cargo test` / `cargo clippy` 结果沿用上一批记录。
+- **待验（真机）**
+  - macOS Dev 模式（`npm run app:dev`）：设置窗口侧边栏与各分页页头的图标观感、深色主题下的白边/暗边表现、20 px 小尺寸下的辨识度。
+  - Windows：设置窗口与扩展商店的同款表现。
+- **后续可选**
+  - 结果行（24 px）当前仍沿用自绘的彩色块 `BuiltinIcon`，是否也换成立体图标待定（需先解决与行内其它小图标的风格统一）。
+  - 扩展 artwork：给扩展清单加可选 `icon` 字段，由扩展自带图标（对齐 Raycast 做法），商店卡片优先使用。
+
+### 2026-12-25 · 设置页内联编辑器的键盘链路（ESC 取消 / ⌘↵ 保存）
+
+**目标**：设置页的行内编辑（快捷链接标题与地址、剪贴板排除应用、行内别名、快捷键录制）此前只能靠鼠标点「取消」退出，且全局 ESC 处理器会先一步吞掉 ESC，导致编辑器无法用键盘退出。改为「ESC 取消编辑并回到该行 → 继续用上下键浏览列表 → ⌘↵ 保存」的键盘链路。
+
+- **方案取舍**：不采用 Raycast 那种「另开一个大窗口编辑」的形态。Flickdash 设置页是稠密的原生列表，且已统一遵循 `⌘K` 动作面板规范；为每类编辑再开窗口会引入多窗口焦点与生命周期成本，也打断「一页一键盘」的流。改为沿用行内表单，但补齐 Raycast 的两处键盘约定：`ESC` 取消、`⌘↵` 确认（Windows 为 `Ctrl+↵`），并在按钮上直接显示按键提示。若日后要做图标 / 标签 / 打开方式这类多字段表单，再单独升级为大窗口。
+- **已完成**
+  - **编辑器占用键盘**：新增 `src/settings/editorFocus.ts`（`openEditor()` / `isEditorOpen()` / `subscribeEditorFocus()`，带引用计数的开关函数，重复释放安全），供深处树里的编辑器（行内别名、快捷键录制）向页面汇报状态。
+  - **ESC 优先级链**：设置页全局按键处理新增 `editorOpen` 分支——编辑器打开时全局不再接管 ESC 与方向键，ESC 由编辑器自己取消；编辑器关闭后键盘自动回到右侧列表（`focusZone` 复位为 `content`）。完整链路为「行内编辑器 → 右侧列表 → 左侧导航 → 关闭窗口」。
+  - **行内表单补键盘**：`QuicklinksSettingsPage`（标题 + 地址）与 `ClipboardSettingsPage`（排除应用）把 `ESC` / `Enter` 处理从单个输入框上移到表单容器，两个字段都能取消与保存；`Enter` 与 `⌘↵` 均触发保存。
+  - **行内触发器**：`AliasTrigger` 与 `HotkeyTrigger` 登记为编辑器，`ESC` 取消编辑 / 停止录制；两者的按钮不再 `stopPropagation`，点击行内「添加别名 / 录制快捷键」也会选中所在行。
+  - **按键提示可见**：保存按钮旁显示 `⌘↵`（Windows `Ctrl+↵`）、取消按钮旁显示 `Esc`（`fd-kbd` 样式，无新增 i18n 文案，词典零改动）。
+- **已通过**
+  - `npm run check:all` 全绿：`eslint --max-warnings=0`、`check:css`、`npm test`（348/348，含新增 `src/__tests__/editorFocus.test.mjs` 4 项）、`typecheck`、`check:ipc`、`check:i18n`（1273 keys 对齐）、`check:contrast`。
+  - `npm run build` 构建成功。
+- **待验**
+  - macOS 实机（Ghostty Dev 模式）：快捷链接行内编辑中按 `ESC` 取消后，行选中仍在且 `↑`/`↓` 继续在列表内移动；`⌘↵` 保存生效；行内别名编辑 ESC 取消不落库；快捷键录制 ESC 退出录制。Dev 窗口当时正被并行的图标改造占用，需在改动收敛后复测。
+  - Windows 端：`Ctrl+↵` 保存与 `Esc` 取消。
+
+### 2026-12-25 · 设置页左右分栏键盘接力（点右侧条目 → 上下键滚动右侧 → ESC 回到左侧）
+
+**目标**：设置页此前右侧内容只能靠鼠标点选，选中左侧导航后上下键仍然只作用于左侧。改为「点右侧某一项 → 上下键在右侧内容里上下移动 → ESC 退回左侧导航」的接力式键盘操作。
+
+- **已完成**
+  - **焦点归属显式化**：新增 `src/settings/contentNavigation.ts`，定义 `SettingsFocusZone`（`nav` / `content`）、`nextContentRowId()`（按 `data-row-id` 行序求下一行，首尾不循环）与 `isTextEntryTarget()`（输入框 / 下拉 / 可编辑区自行保留键盘）。
+  - **设置页接管键盘**：`src/components/SettingsView.tsx` 新增 `focusZone` 状态与 `pageRef`；点击任意命令行（`CommandListCard` 行）即 `handleRowSelect()` 选中该行并把焦点交给右侧；`↑` / `↓` 在右侧按行移动选中并 `scrollIntoView`；`ESC` 把焦点交还左侧导航（并 `stopPropagation`，避免被设置窗口 / 面板的「ESC 关闭」逻辑吞掉）。
+  - **不越界规则**：文本框、下拉框、可编辑区内的按键不劫持；快捷键录制中（`HotkeyTrigger` 已 `preventDefault`）的按键不劫持；动作面板 / 筛选下拉打开时不接管；左侧导航用方向键换页时自动回到 `nav` 焦点并清空行选中。
+  - **视觉提示**：新增 `SET_NAV_ITEM_FOCUSED`（`ring-1 ring-inset ring-primary/45`），键盘在左侧时给当前导航项描一圈细环；右侧选中行沿用既有 `bg-accent` 高亮。未新增任何用户可见文案，i18n 词典零改动。
+- **已通过**
+  - `npm run check:all` 全绿：`eslint --max-warnings=0`、`check:css`（298/350 行）、`npm test`（344/344，含新增 `src/__tests__/contentNavigation.test.mjs` 6 项）、`typecheck`、`check:ipc`（108/108）、`check:i18n`（1273 keys 对齐）、`check:contrast`。
+  - `npm run build` 构建成功。
+  - macOS 实机（Ghostty Dev 模式，独立设置窗口）：点击右侧 `FSNotes` 行 → `↓` 选中移动到 `Raycast`（左侧导航细环消失）→ `ESC` 回到左侧（细环回到「应用」项，窗口未关闭）→ `↓` 切到「剪贴板历史」→ 再按 `ESC` 关闭窗口（保持原有关闭行为）。
+- **待验**
+  - Windows 端实机走查同一套接力操作（含 `ESC` 与设置窗口关闭的先后关系）。
+  - 其余列表页（快捷键 / 剪贴板历史 / 快捷链接 / 文本片段 / 文件搜索 / 窗口布局 / 书签 / 扩展详情）在右侧方向键下的逐页手感。
+
+### 2026-12-25 · 列表密度、Raycast 风格图标与真实窗口分屏接线
+
+**目标**：按 Raycast 新版对齐列表密度与图标质量，并把「窗口分屏」从模拟预览接到真实系统窗口操作。
+
+- **已完成**
+  - **列表密度收紧**：主面板行高 `46px → 38px`、图标 `30px → 24px`、搜索栏 `58px → 52px`、底栏 `52px → 46px`，同一屏可显示的行数由 6 行提升到约 8 行（含 2 个分组标题）。改动落在 `src/components/ResultRow.tsx`、`src/components/ResultList.tsx`、`src/components/SearchBar.tsx`、`src/components/Footer.tsx`、`src/App.tsx` 与 `src/styles.css` 的 `.row` / `.row-icon` 共享样式上，所有子视图同步生效。
+  - **内置命令图标重做**：新增 `src/components/icons/BuiltinIcons.tsx`，为 18 个内置命令手绘应用级 SVG 图标（圆角彩色底板 + 专属图形 + 高光描边），替换原先「Lucide 细线图标压在渐变方块上」的占位感做法；`src/components/ResultRow.tsx` 的内置命令行与设置页（剪贴板 / 书签 / 文件 / 片段 / 窗口布局 / 包管理 / 导入）均改用该图标。
+  - **子视图图标清理**：剪贴板历史的 `T` / `↗` / `@` / `</>` / `📄` / `▣` 换为 Lucide 线性图标（`FileText`、`Link2`、`Mail`、`Code2`、`File`、`Image`）；书签、片段、文件、窗口布局预览、进程、监控、卸载页的 `↗` / `✂` / `/` / `PID` / `↓` / `⇄` / `◫` 同步替换。
+  - **设置页图标风格**：去掉厚重高饱和渐变底板，改为柔和浅底 + 细描边 + 语义色线性图标（`src/components/settings/styles.ts`），分屏命令另按语义匹配 `PanelLeft` / `PanelRight` / `Maximize2` / `Columns3` 等图标。
+  - **真实窗口分屏接线**：`src-tauri/crates/platform/src/window_ops.rs` 在 macOS 侧补齐 `kCGWindowOwnerPID` 采集与 `AXUIElementSetAttributeValue` 实现（按 size → position → size 顺序落位，CoreFoundation 引用用 RAII 释放），保留 `AXIsProcessTrusted` 权限校验；`src-tauri/src/window_bridge.rs` 新增 `apply_active_layout_command`；`src-tauri/src/commands.rs` 的 `window_layout_apply` 在 `dry_run: false` 时对前台窗口真实执行，不传或 `dry_run: true` 时维持原有安全预览。覆盖左右/上下半屏、四角四分屏、最大化、还原、居中、三分屏与三分之二、上下屏等 18 个预设。
+- **已通过（自动化）**
+  - `cargo test --manifest-path src-tauri/Cargo.toml --workspace`：`flickdash` 99、`flickdash-core` 429 + 7 + 5、`flickdash-geom` 10、`flickdash-packages` 10、`flickdash-platform` 177 全绿。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings`（0 warnings）。
+  - `npm run check:all` 全绿：`eslint --max-warnings=0`、`check:css`（298/350 行）、`npm test`（338/338）、`typecheck`、`check:ipc`（108/108）、`check:i18n`（1273 keys 对齐）、`check:contrast`。
+  - `npm run build` 构建成功。
+  - 内置图标在 24px 实际行高下逐个渲染核对（Playwright 截图），无糊边、无裁切。
+- **待验（真机）**
+  - macOS：需在「系统设置 → 隐私与安全性 → 辅助功能」授权后，实测 `window.left-half` 等命令真实移动/缩放前台窗口（含跨屏与非整数缩放显示器）。
+  - Windows：`SetWindowPos` 适配已存在但未在真机验证；Windows 端真实分屏入口仍需接入。
+  - 图标在浅色 / 深色两套主题下的观感需真机确认。
+- **后续可选**
+  - 面板内执行 `window.*` 命令时把 `dry_run` 切到 `false`，实现按回车 / 快捷键直接分屏。
+  - 应用类结果的真实 `.icns` 图标已由后端提取，若个别应用仍回退为字母块，可再补抽取兜底。
+
+### 2026-12-25 · 桌面悬浮便签一期 MVP（`Notes`）
+
+**目标**：实现类似 Raycast Notes 的桌面置顶悬浮便签一期功能，含独立悬浮窗、SQLite 持久化、主面板双栏搜索视图与 4 个内置命令。
+
+- **已完成**
+  - **核心层与存储**：新增 `src-tauri/crates/core/src/notes.rs`（`Note`、日期校验 `validate_daily_date`、首行标题派生 `derive_note_title`、大小写无关检索 `search_notes` 及 4 条单测）；`src-tauri/crates/core/src/store.rs` 升至 `SCHEMA_VERSION = 7`，新增 `notes` 表（含 `pinned DESC, updated_at DESC` 索引及 `daily_date` 唯一部分索引）及 CRUD/每日便签接口。
+  - **悬浮窗口与 IPC**：新增 `src-tauri/src/note_window.rs`（无边框透明置顶可拖动窗口，macOS 启用 `set_visible_on_all_workspaces(true)`，复用 `material::apply_to_window`）；`src-tauri/capabilities/default.json` 授权 `"note"` 窗口；`src-tauri/src/state.rs` 与 `src-tauri/src/commands.rs` 新增 4 个内置命令（`notes`、`search-notes`、`create-note`、`create-daily-note`）与 9 个 IPC 命令（`notes_list`、`note_get`、`note_create`、`note_create_daily`、`note_update`、`note_set_pinned`、`note_delete`、`note_open`、`note_close`），变更广播 `notes://changed`。
+  - **前端界面与 i18n**：新增 `src/lib/notes.ts`、`src/NoteWindowApp.tsx`（顶部拖动、关闭/最小化/置顶开关、标题、右上角 `⌘` 动作菜单 / 列表切换 / `+` 新建、300ms 防抖自动保存、底部字符/词数点击切换、`T` 字号循环）与 `src/components/NotesView.tsx`（`已置顶 / 今天 / 更早` 分组 + 右侧预览与信息栏）；`src/main.tsx` 接入 `?window=note` 路由；`src/launcher/subviews.ts`、`src/hooks/useLauncher.ts`、`src/App.tsx` 接入 `notes` 子视图及根级 `⌘K` 动作面板；`src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步补齐全部词条。
+- **已通过（自动化）**
+  - `cargo test --manifest-path src-tauri/Cargo.toml --workspace --offline --no-fail-fast`：`flickdash` 99、`flickdash-core` 429 + 7 + 5、`flickdash-geom` 10、`flickdash-packages` 10、`flickdash-platform` 177 全绿。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`（0 warnings）。
+  - `npm run check:all` 全绿：`eslint --max-warnings=0`、`check:css`（298/350 行）、`npm test`（338/338）、`typecheck`、`check:ipc`（108/108）、`check:i18n`（1273 keys 对齐）、`check:contrast`。
+  - `npm run build`（`dist` 构建成功，311ms）。
+- **待验（真机）**
+  - macOS Dev 模式（`npm run app:dev`）：悬浮便签跨 Space 置顶观感、顶部拖动、中文输入法 IME、300ms 自动保存、字符/词数切换、`Search Notes` 双栏预览与 `⌘K` 动作。
+  - Windows：置顶悬浮窗、`skipTaskbar`、透明度/材质与全部交互待真机验证。
+- **后续可选（二期）**
+  - Markdown / 富文本编辑器、`note-<id>` 多窗口同时贴桌面、独立全局快捷键、窗口位置持久化及屏外坐标回落。
+
+### 2026-12-25 · 彻底拆离 `flickdash-core` 与 `flickdash-platform`（新增 `flickdash-packages`）
+
+**目标**：消除 `flickdash-platform` 对 `flickdash-core` 的唯一反向依赖，让 `core` 与 `platform` 保持零直接依赖、平级独立，并恢复 macOS 本机对 `flickdash-platform` 的 Windows 跨目标检查。
+
+- **已完成**
+  - 新增零 C 依赖共享 crate `src-tauri/crates/packages/`（`flickdash-packages`，仅依赖 `serde_json`），将原 `src-tauri/crates/core/src/packages.rs` 的纯数据模型与输出解析函数迁入 `src-tauri/crates/packages/src/lib.rs`。
+  - `src-tauri/Cargo.toml` 注册 workspace 成员 `crates/packages` 并供宿主依赖；`src-tauri/crates/core/src/lib.rs` 移除 `pub mod packages;` 并删除旧文件 `src-tauri/crates/core/src/packages.rs`。
+  - `src-tauri/crates/platform/Cargo.toml` 将依赖从 `flickdash-core` 改为 `flickdash-packages`；同步更新 `src-tauri/crates/platform/src/packages.rs` 与 `src-tauri/src/packages.rs` 的导入路径。
+  - 依赖图：`flickdash-geom` / `flickdash-packages`（纯 Rust、无 C 库）← `flickdash-core` 与 `flickdash-platform`（零互依赖）← `flickdash`（Tauri 宿主）。
+- **已通过（自动化）**
+  - `cargo test -p flickdash-packages -p flickdash-platform --lib --offline`：`flickdash-packages` 10 passed、`flickdash-platform` 177 passed。
+  - `cargo clippy -p flickdash-packages -p flickdash-platform -p flickdash --all-targets --offline -- -D warnings`（0 warnings）。
+  - `~/.cargo/bin/rustup run stable cargo check -p flickdash-platform --target x86_64-pc-windows-msvc --offline`（3.05s 全绿，不再被 `libsqlite3-sys` 拦住）。
+- **待验（真机 / CI）**
+  - Windows CI / 真机完整编译与 `app_control` / `packages` 联调。
+
+### 2026-12-25 · 应用生命周期动作与注册阶段类型隔离（第三批）
+
+**目标**：补齐 `app` 的运行状态探测及 Hide / Quit / Force Quit / Restart 动作，并将 `src/actions/registry.ts` 升级为注册阶段按类型分桶隔离（`ROOT_PROVIDER_REGISTRY`）。
+
+- **已完成**
+  - **平台层生命周期 API**：`src-tauri/crates/platform/src/lib.rs` 导出 `is_application_running`、`hide_application`、`quit_application`、`restart_application`；`macos.rs` 基于 `NSWorkspace::runningApplications` 实现（匹配 `bundleIdentifier` 或 `bundleURL.path`）；`windows.rs` 基于 `processes::list_processes` / `kill_process` 按进程名主干实现（`hide_application` 返回 `Unsupported`）；`unsupported.rs` 补齐占位。
+  - **Tauri 命令与详情**：`src-tauri/src/commands.rs` 的 `CommandDetails` 新增 `isRunning`，并新增 `app_control(id, action)`（按索引校验 ID，不接受前端传入任意路径），已在 `src-tauri/src/lib.rs` 注册。
+  - **注册阶段类型隔离**：`src/actions/registry.ts` 将原本的扁平 `ROOT_PROVIDERS` 改为 `ROOT_PROVIDER_REGISTRY: Record<CommandKind, Array<ActionProvider<RootContext>>>`；`app` 独享 `[rootAppProvider, rootAppLifecycleProvider, rootPackageLinkProvider]`，`link` / `snippet` / `calculator` / `builtin` / `plugin` 各用独立桶，添加或修改某类动作不会串到其他类型。
+  - **前端接线与国际化**：`src/ipc.ts` 新增 `AppControlAction` / `appControl`；`src/App.tsx` 接入 `controlApp`；`src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步补齐 `action.hideApp` / `quitApp` / `forceQuitApp` / `restartApp` 等文案与 `error.app.*` 错误码；`src/__tests__/actionRegistry.test.mjs` 新增运行中/未运行差异与分桶隔离断言（共 7 条）。
+- **已通过（自动化）**
+  - `cargo check -p flickdash --offline`、`cargo clippy -p flickdash -p flickdash-platform --all-targets --offline -- -D warnings`（0 warnings）。
+  - `npm run typecheck`、`npm test`（338/338，注：`fileSearch.test.mjs` 在与 Rust 编译并行时曾偶发超限，单独复跑 P95 17.13 ms 通过）。
+  - `npm run check:i18n`（2 locales, 1219 keys aligned, 260 backend keys, 16 runtime keys resolved）。
+  - `npm run check:ipc`（98 invoked / 98 registered / 26 imported types）。
+- **待验（真机 / CI）**
+  - macOS（Ghostty Dev 模式重启后）：对正在运行的应用按 `⌘K` 验证显示 `隐藏应用` / `重启应用` / `退出应用` / `强制退出应用` 并实测行为；对未运行的应用验证这 4 项不出现。
+  - Windows：本机跨目标检查 `~/.cargo/bin/rustup run stable cargo check -p flickdash-platform --target x86_64-pc-windows-msvc --offline` 因 `flickdash-platform` 依赖 `flickdash-core` -> `libsqlite3-sys` 在 macOS 缺少 MSVC `stdlib.h` 而停在第三方 C 编译阶段（与此前 `ring` 环境限制一致），需在 Windows CI / 真机编译并验证 `app_control`（`quit` / `forceQuit` / `restart`）。
+- **下一步**
+  - 一并真机验收第一、二、三批 `⌘K` 动作面板体验。
+
+### 2026-12-25 · 通用按类型动态动作注册表（第一批 + 第二批）
+
+**目标**：重构 `⌘K` 动作面板，按条目类型动态显示不同动作、支持快捷键派发与关键词过滤，并打通根列表 `app` ↔ 包管理更新联动。
+
+- **已完成**
+  - **后端懒加载元数据**：`src-tauri/src/commands.rs` 新增 `CommandDetails` 与 `command_details(id)` 只读命令（已在 `src-tauri/src/lib.rs` 注册），仅在打开 `⌘K` 时查询 `path` / `bundleId` / `target` / `action` / `extension` / `command` / `uninstallId`，不触碰主搜索 `search` 路径与 1 万条延迟预算。
+  - **通用动作注册表**：新增纯逻辑模块 `src/actions/registry.ts`，实现 `ActionContext` 判别联合、`buildActionsForContext`、`ROOT_PROVIDERS`（含叠加式 `rootPackageLinkProvider`）、`normalizeAppToken`、`findMatchingPackage`（含 macOS cask 双向包含匹配，如 `Downie 4` ↔ `downie`）与 `formatPackageUpgradeCommand`。
+  - **动作面板与契约**：`src/interaction/contract.ts` 扩展 `ActionSection`（`primary` / `item` / `copy` / `manage` / `page` / `app` / `destructive` / `danger`）；`src/components/ActionPanel.tsx` 新增 `ActionHotkey`、`keywords`、`matchesActionHotkey`，支持面板打开时直接触发带修饰键的动作快捷键（忽略 IME 组合输入）。
+  - **前后端联动与视图收口**：`src/ipc.ts` 新增 `CommandDetails` / `commandDetails`；`src/hooks/useLauncher.ts` 暴露 `allPackageRows` 与 `openPackagesView`；`src/App.tsx` 移除大段 `if/else` 改为调用注册表，复用 `ConfirmDialog` 做根列表卸载应用 / 删除快速链接二次确认，并补齐 `uninstall` / `processes` / `packages` 面板标题；`packages` 视图新增「复制升级命令」与「复制包 ID」。未改动 `src/styles.css`。
+  - **国际化与测试**：`src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步补齐 `action.*` 与 `packages.action.copyCommand` / `copyId` 等 30 个键；新增 `src/__tests__/actionRegistry.test.mjs`（6 条用例）。
+- **已通过（自动化）**
+  - `cargo check -p flickdash --offline`、`cargo clippy -p flickdash --all-targets --offline -- -D warnings`（0 warnings）。
+  - `npm run typecheck`、`npm test`（337/337）。
+  - `npm run check:i18n`（2 locales, 1206 keys aligned, 255 backend keys, 16 runtime keys resolved）。
+  - `npm run check:ipc`（97 invoked / 97 registered / 26 imported types）。
+  - `npm run build`（CSS 79.45 kB / gzip 13.41 kB，JS 697.32 kB / gzip 203.58 kB）。
+- **待验（真机）**
+  - macOS（Ghostty Dev 模式重启后）：在根列表分别选中应用（如 Downie 4）、Quicklink、片段、计算器、内置命令按 `⌘K` 验证动作差异、快捷键触发（`⌘↵` / `⌘⇧C` / `⌘⌥C` / `⌘E` / `⌘,`）与删除/卸载二次确认；先打开一次「包管理」缓存快照后，回到根列表对可更新应用按 `⌘K` 验证「通过 Homebrew 更新」与「在包管理中查看」联动。
+  - Windows：验证 `action.revealInExplorer`、快捷键提示与 `winget`/`scoop`/`choco` 命令复制。
+- **下一步**
+  - 第三批：在 `src-tauri/crates/platform/` 补双端应用运行状态探测及 Hide / Quit / Force Quit / Restart 动作。
+
+### 2026-12-25 · 内置包管理器视图（Homebrew / winget / scoop / Chocolatey）
+
+**目标**：按 `docs/PACKAGES_PLAN.md` 落地内置包管理器视图（只读采集 + 终端执行写操作），支持多 provider 并存、疑似重复标记与设置页锁定单一 provider。
+
+- **加载性能与视觉优化（同日追加）**
+  - 实测本机 `brew` 耗时：`brew --version` 0.06s、`brew outdated --json=v2`（加 `HOMEBREW_NO_AUTO_UPDATE=1`）1.09s、`brew missing` 0.62s、`brew cleanup -n` 1.65s。此前未禁自动更新且串行执行，首次加载易卡顿。
+  - `src-tauri/crates/platform/src/packages.rs`：新增 `run_with_timeout_env`，对 `brew` 传入 `HOMEBREW_NO_AUTO_UPDATE=1` 与 `HOMEBREW_NO_ENV_HINTS=1`，并用 `std::thread::scope` 并行执行 `outdated` / `missing` / `cleanup -n`。
+  - `src/hooks/useLauncher.ts`：再次打开「包管理」时不清空已有快照，改为先展示缓存并在后台静默刷新。
+  - `src/components/PackagesView.tsx`：重做为 3 张概览卡（可更新 / 依赖缺失 / 可清理空间）+ 首次加载骨架屏与旋转加载指示 + 分类图标徽标与状态胶囊（formula / cask / program、疑似重复）；未改动 `src/styles.css`。
+  - `src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步补齐 `packages.summary.*`、`packages.refreshing`、`packages.loadingHint`、`packages.emptyHint`、`packages.listHeading`。
+  - 已通过：`cargo test -p flickdash-platform --lib --offline packages`（4/4）、`cargo clippy -p flickdash-platform --all-targets --offline -- -D warnings`、`npm run typecheck`、`npm run check:i18n`（1176 keys aligned）、`npm run check:contrast`（0 below AA）、`npm run build`。
+
+- **已完成**
+  - **Core 纯逻辑**：新增 `src-tauri/crates/core/src/packages.rs`（已在 `src-tauri/crates/core/src/lib.rs` 导出），实现 `Provider`、`PackageKind`、`PackageState`、`PackageRow`、`select_providers`、`package_id_is_safe`、`normalize_identity`、`mark_duplicates` 及 `brew outdated --json=v2`、`brew missing`、`brew cleanup -n`、`winget list --upgrade-available`、`scoop status`、`choco outdated --limit-output` 的纯函数解析器与单测。同时修复 `parse_brew_cleanup` 中 2 处 clippy 告警（`match_single_binding`、`unnecessary_min_or_max`）。
+  - **设置校验**：`src-tauri/crates/core/src/settings.rs` 新增 `packages.provider`（`auto` / `brew` / `winget` / `scoop` / `choco`）校验与错误码 `error.setting.invalid_packages_provider`。
+  - **平台层**：新增 `src-tauri/crates/platform/src/packages.rs`（已在 `src-tauri/crates/platform/src/lib.rs` 导出；`flickdash-platform` 新增依赖 `flickdash-core`），实现带超时的 `detect_providers`、`collect`、`provider_command`（ID 白名单防注入）与 `run_action`（macOS 通过 `osascript` 调用 Terminal，Windows 优先 `wt.exe` 回退 `cmd.exe`）。
+  - **Tauri 命令与入口**：新增 `src-tauri/src/packages.rs`（`packages_snapshot`、`packages_providers`、`packages_action`），在 `src-tauri/src/lib.rs` 注册；`src-tauri/src/state.rs` 新增 `PACKAGES_PROVIDER_SETTING` 与内置命令 `packages`；`src-tauri/src/commands.rs` 接入 `launcher://packages` 分发。
+  - **前端视图与筛选**：`src/ipc.ts`、`src/launcher/subviews.ts`、`src/hooks/useLauncher.ts`、`src/components/PackagesView.tsx`、`src/App.tsx`、`src/components/Footer.tsx` 接入 `packages` 子视图、搜索过滤、回车终端升级、`⌘K` 动作（升级 / 全部升级 / 健康检查）以及右上角 `⌘P` 下拉筛选（全部 / 各已装 provider / 疑似重复）。未新增 `src/styles.css` 规则。
+  - **设置页**：`src/settings/settings.ts`、`src/components/settings/PackagesSettingsPage.tsx`、`src/components/SettingsView.tsx` 新增「包管理」设置页，支持锁定单一 provider（默认「全部」= 自动扫描）并展示本机已检测到的包管理器与版本。
+  - **国际化**：`src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步补齐 `builtin.packages.*`、`launcher.placeholder.packages`、`footer.upgrade`、`packages.*`、`error.packages.*`、`error.setting.invalid_packages_provider`、`settings.nav.packages`、`settings.page.packages.*`。
+- **已通过（自动化）**
+  - `cargo test -p flickdash-core --lib --offline packages`（10 passed，0 failed）。
+  - `cargo test -p flickdash-platform --lib --offline packages`（4 passed，0 failed）。
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings`（0 warnings）。
+  - `npm run typecheck`、`npm run build`（CSS 78.10 kB / gzip 13.22 kB，JS 682.24 kB / gzip 200.81 kB）。
+  - `npm test`（330/330）。
+  - `npm run check:i18n`（2 locales, 1167 keys aligned, 255 backend keys, 16 runtime keys resolved）。
+  - `npm run check:ipc`（96 invoked / 96 registered / 26 imported types）。
+  - `npm run check:contrast`（550 graded pairs, 0 below AA；Tailwind 270 对全部通过）。
+- **待验（真机）**
+  - macOS（Ghostty Dev 模式重启后）：搜索「包管理 / brew」进入视图，核对 Homebrew 版本、可更新 formula/cask、`brew missing` 依赖缺失条目与 `brew cleanup -n` 空间汇总；测试回车与 `⌘K` 在 Terminal 中打开 `brew upgrade` / `brew reinstall` / `brew doctor`；测试 `⌘P` 筛选与设置页「包管理」切换锁定模式。
+  - Windows：真机验证 `winget`、`scoop`、`choco` 探测、本地化表格解析、多 provider 疑似重复标记、`wt.exe` / `cmd.exe` 打开终端执行，以及设置页锁定单一 provider。
+- **下一步**
+  - 按 `docs/PACKAGES_PLAN.md` 后续批次评估：后台轮询 + 主搜索列表可更新徽标。
+
+### 2026-12-25 · 主搜索框内联文本片段展开
+
+**目标**：在主搜索框输入完整片段关键词（如 `::docs`）时，直接展开为片段正文并定位光标，回车复制搜索框中的当前文本。
+
+- **已完成**
+  - 后端新增 `clip_write` 命令（`src-tauri/src/commands.rs` 并在 `src-tauri/src/lib.rs` 注册），支持将搜索框当前文本写入系统剪贴板（含 1 MiB 长度上限校验与 `error.clipboard.*` 错误码）。
+  - `src/ipc.ts` 新增 `clipWrite`；`src/lib/snippetSearch.ts` 新增纯函数 `exactSnippetTrigger`（仅完整关键词命中，忽略大小写与首尾空白）与 `caretOffset`（按字符计算光标偏移并转为 UTF-16 索引）。
+  - `src/hooks/useLauncher.ts` 接入内联展开逻辑：根视图非组合输入状态下命中完整关键词时调用 `snippetExpand(keyword, false)` 将展开正文写入搜索框并定位光标；按 Enter 时直接复制搜索框当前内容。
+  - `src/locales/zh-CN.json`、`src/locales/en-US.json` 同步补齐 `launcher.snippetExpanded`。
+  - `src/__tests__/snippetSearch.test.mjs` 新增 2 条用例，覆盖完整关键词触发与字符级光标偏移（含 emoji 与中文）。
+- **已通过（自动化）**
+  - `npm test`：330/330 通过（首次运行 `src/__tests__/fileSearch.test.mjs` 性能阈值偶发超限 25.02 ms / 20 ms，重跑通过）。
+  - `npm run typecheck`、`npm run build`。
+  - `npm run check:i18n`（2 locales, 1167 keys aligned, 255 backend keys, 16 runtime keys resolved）。
+  - `npm run check:ipc`（96 invoked / 96 registered / 26 imported types）。
+- **未通过 / 与本批无关**
+  - `cargo test --workspace --offline --no-fail-fast`：`flickdash-core` 有 2 条既有延迟预算用例未过（`file_search_latency_over_ten_thousand_entries`、`generic_pinyin_search_budget`），其余 433 条通过。
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings`：`src-tauri/crates/core/src/packages.rs:265` 存在 2 处既有告警（`unnecessary_min_or_max`）。
+- **待验（真机）**
+  - 在主搜索框输入完整关键词 `::docs`（注意不是 `::doc`）验证是否自动替换为 `docs: 📚 `、光标位置是否正确、按 Enter 是否复制搜索框中的最终文本。
+
+### 2026-12-25 第四十一批 · 内置 `Uninstall App` 卸载应用（附：修复 Windows 端编译中断）
+
+**目标**：像 Raycast 的「Uninstall App」那样，内置卸载应用的能力；同时在核对 Windows 端时发现仓库的 Windows 目标**当前编译不过**，一并修好，并给 Windows 端建立本地的类型检查手段。
+
+- **已完成**
+  - **平台层卸载模块**：新增 `src-tauri/crates/platform/src/uninstall.rs`（已在 `src-tauri/crates/platform/src/lib.rs` 导出）。`UninstallEntry` 携带应用 id、名称、版本与安装位置；`list_applications()` 列出可卸载的应用，`uninstall(id)` 按 id 卸载——**只认 id，不接受前端传来的路径**，避免前端指到任意文件。
+  - **macOS 卸载路径**：只扫描 `/Applications` 与 `~/Applications`（系统应用与其它位置一律不出现），用 `Info.plist` 读 `CFBundleIdentifier` / `CFBundleShortVersionString`；卸载时用 `NSFileManager.trashItemAtURL` 把整个 bundle **移到废纸篓**（不弹权限、不静默删除，误操作可撤销），并拒绝卸载正在运行的 Flickdash 自身。新增 `objc2-foundation` 的 `NSError` / `NSFileManager` 特性。
+  - **Windows 卸载路径**：新增 `src-tauri/crates/platform/src/windows_uninstall.rs`，读 `HKLM64` / `HKLM32` / `HKCU` 三处 `CurrentVersion\Uninstall` 注册表项，跳过 `SystemComponent=1` 与没有卸载命令的条目；卸载时优先用 `QuietUninstallString`，其次把 `MsiExec.exe /I{GUID}` 改写成 `msiexec.exe /x{GUID} /qn`（由 Windows Installer 静默卸载），最后按原样运行安装器自己写的卸载命令。`windows` crate 新增 `Win32_System_Registry` 特性。
+  - **命令与内置入口**：`src-tauri/src/commands.rs` 新增 `uninstall_list`、`uninstall_run` 与 `UninstallRow`；`src-tauri/src/lib.rs` 注册两条命令；`src-tauri/src/state.rs` 注册 `uninstall-app` 内置命令（关键词含「卸载 / 卸载应用 / 移到废纸篓」）；`launcher://uninstall-app` 事件分发到新的 `uninstall` 子视图。
+  - **前端**：新增 `src/components/UninstallView.tsx`（应用名 + 版本 + 安装位置，回车卸载）；`src/ipc.ts` 新增 `UninstallRow` / `uninstallList` / `uninstallRun`；`src/launcher/subviews.ts` 增加 `"uninstall"` 子视图；`src/hooks/useLauncher.ts`、`src/App.tsx`、`src/components/Footer.tsx` 接入页面、搜索过滤、回车卸载与 `⌘K` 的「卸载」动作；`src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步补齐 `builtin.uninstall-app.*`、`uninstall.*`、`footer.uninstall`、`launcher.placeholder.uninstall`、`error.uninstall.*`。
+  - **修复 Windows 端编译中断（既有缺陷，与本批功能无关）**：`src-tauri/crates/platform/src/windows_clipboard.rs` 用的是旧版 windows-rs 的调用方式（`GetClipboardOwner()` 直接返回句柄、`GetWindowThreadProcessId` 传引用、`QueryFullProcessImageNameW` 传 `&mut [u16; 260]`），而依赖已是 `windows 0.101`，签名全部不同，导致 `cargo check --target x86_64-pc-windows-msvc` 报 3 个 E0308/E0609 错误——**Windows 端此前根本编译不过**。已改为 0.101 的写法（`Result` 解包、`Option<*mut u32>`、`PWSTR`）。
+  - **Windows 端本地类型检查**：本机 rustup 工具链带有 `x86_64-pc-windows-msvc` 标准库，可用 `~/.cargo/bin/rustup run stable cargo check -p flickdash-platform --target x86_64-pc-windows-msvc --offline` 在本机检查 Windows 平台层代码（整仓检查会在第三方 `ring` crate 处停下——本机没有 MSVC 的 C 头文件，属环境限制）。
+- **已通过（自动化）**
+  - `cargo test --workspace --offline --no-fail-fast`：`flickdash` 99、`flickdash-core` 425 + 7 + 5、`flickdash-geom` 10、`flickdash-platform` 173 全绿（新增 `uninstall` 与 `windows_uninstall` 的 10 条用例，含 macOS 真机「能列出本机应用」与「每个列出的应用都能按 id 找回来」）。
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings`（macOS，0 warnings）；`cargo clippy -p flickdash-platform --all-targets --target x86_64-pc-windows-msvc -- -D warnings`（Windows，0 warnings）。
+  - `npm test`（328/328，含新增 `src/__tests__/uninstallView.test.mjs` 3 条渲染用例）、`npm run typecheck`、`npm run build`。
+  - `npm run check:ipc`（92 invoked / 92 registered / 26 imported types）。
+  - `npm run check:i18n`（2 locales, 1117 keys aligned, 245 backend keys, 16 runtime keys resolved）。
+  - `npm run check:contrast`（550 graded pairs, 0 below AA）。
+- **待验（真机）**
+  - macOS（Ghostty Dev 模式已重新编译）：呼出「卸载应用」查看列表、搜索过滤、回车后应用是否真的进了废纸篓、通知文案是否正确；卸载正在运行的 Flickdash 是否被拒绝。
+  - Windows：真机验证注册表三项读取（64 位 / 32 位 / 当前用户）、`msiexec /x /qn` 静默卸载是否成功、`QuietUninstallString` 分支、以及非 MSI 安装器带界面卸载时的表现。
+
+### 2026-12-25 · 包管理器视图方案提案（仅设计，未实现）
+
+**结论**：包管理器视图（Homebrew / winget / scoop / choco）**内置**为 Rust 命令，不做成插件。
+
+- 理由：插件依赖本机 Node（`src-tauri/src/node.rs` 只做本地查找，主包不捆绑 Node），
+  而"看哪些包能升级"是启动器级基础能力；插件跑在 Node 子进程里、开销更大；
+  只有内置才能把"N 个包可更新"并进主搜索列表做常驻徽标。
+- 写操作（升级 / 重装 / 清理）一律开终端执行，不在主进程内跑；
+  `brew doctor` 这类自由文本不解析。
+- Windows 侧自动探测 winget（首选）、scoop、choco 三个 provider，分别用
+  `winget list --upgrade-available`、`scoop status` / `scoop checkup`、
+  `choco outdated --limit-output --ignore-unfound`。
+- 详细设计见 `docs/PACKAGES_PLAN.md`。
+
+**待拍板**：是否按该方案开工（A 批 = macOS brew 适配器 + 只读视图）。
+
+### 2026-12-25 第四十批 · 内置 `System Monitor` 系统监控
+
+**目标**：像 Raycast 的系统监控那样，点开就能看到整机的 CPU、内存与磁盘占用；同时在「结束进程」页顶部也带一条实时占用条。开销必须可忽略——只在页面打开时采样，页面关闭即停止。
+
+- **已完成**
+  - **平台层指标模块**：新增 `src-tauri/crates/platform/src/metrics.rs`（已在 `src-tauri/crates/platform/src/lib.rs` 导出）。`SystemMetrics` 携带 CPU 占用、核心数、内存与磁盘的已用 / 总量；`cpu_usage`、`memory_percent`、`disk_percent`、`core_count` 为纯函数，可在任意平台单测。
+  - **macOS 取数**：`host_statistics(HOST_CPU_LOAD_INFO)` 取 CPU ticks，与上一次采样做差得到瞬时占用（首次取开机以来的均值）；`host_statistics64(HOST_VM_INFO64)` 取 active / wired / compressor 页数算内存已用；`sysctlbyname("hw.memsize")` 取内存总量；`statfs("/")` 取磁盘；核心数用 `available_parallelism`。仅新增 `libc` 依赖（macOS 目标）。
+  - **Windows 取数**：`GetSystemTimes` 取 CPU ticks（kernel 时间减去 idle 时间，语义与 macOS 对齐）；`GlobalMemoryStatusEx` 取内存；`GetDiskFreeSpaceExW` 取系统盘；核心数同样用 `available_parallelism`。`windows` crate 新增 `Win32_System_SystemInformation` 特性。
+  - **命令与内置入口**：`src-tauri/src/commands.rs` 新增 `system_metrics` 命令与 `SystemMetricsView`；`src-tauri/src/lib.rs` 注册该命令；`src-tauri/src/state.rs` 注册 `system-monitor` 内置命令（关键词含「系统监控 / 活动监视器 / cpu / memory」）；`launcher://system-monitor` 事件分发到新的 `monitor` 子视图。
+  - **前端**：`src/ipc.ts` 新增 `SystemMetrics` 与 `systemMetrics()`；`src/launcher/subviews.ts` 增加 `"monitor"` 子视图；新增 `src/components/SystemMonitorView.tsx`（CPU / 内存 / 磁盘三张仪表 + 占用最高的进程列表，可直接结束进程）；`src/components/KillProcessView.tsx` 顶部新增一条实时占用条；`src/hooks/useLauncher.ts` 在 `monitor` / `processes` 两种模式下每 2 秒采样一次指标，关闭页面即停止采样（不常驻、不占后台资源），`monitor` 模式的进程列表每 2 秒刷新，`processes` 模式的列表保持稳定以免选中行跳动；`src/App.tsx` 与 `src/components/Footer.tsx` 接入新的页面与 `⌘K` 动作。
+  - **样式**：全部走 Tailwind 原子类，未新增 CSS 规则，`src/styles.css` 仍为 325 行（预算 350 行内）。
+  - **国际化**：`src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步补齐 `builtin.system-monitor.*`、`launcher.placeholder.monitor`、`monitor.*`、`error.metrics.*`。
+- **已通过（自动化）**
+  - `cargo test --workspace --offline --no-fail-fast`：`flickdash` 99、`flickdash-core` 425 + 7 + 5、`flickdash-geom` 10、`flickdash-platform` 163+5 全绿。
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings`（0 warnings）。
+  - `npm test`（325/325，含新增 `src/__tests__/systemMonitorView.test.mjs` 4 条渲染用例）、`npm run typecheck`、`npm run build`（CSS 76.98 kB / gzip 13.04 kB，JS 662.46 kB / gzip 196.33 kB）。
+  - `npm run check:ipc`（90 invoked / 90 registered / 26 imported types）。
+  - `npm run check:i18n`（2 locales, 1106 keys aligned, 240 backend keys, 16 runtime keys resolved）。
+  - `npm run check:contrast`（550 graded pairs, 0 below AA；Tailwind 270 对全部通过）。
+  - macOS 真机取数核对（Rust 单测 `the_sample_of_this_machine_is_plausible` 通过）：CPU 21.7%（8 核）、内存 13.0 GB / 16 GB（与 `vm_stat` 的 active+wired+compressor 一致）、磁盘 407.9 GB / 482.8 GB（与 `df -k /` 完全一致）。
+- **待验（真机）**
+  - macOS（Ghostty Dev 模式已启动）：呼出「系统监控」查看三张仪表与进程列表的实时刷新（2 秒）、搜索过滤、回车结束进程、「结束进程」页顶部的占用条。
+  - Windows：真机验证 `GetSystemTimes` 两次采样差值、`GlobalMemoryStatusEx`、`GetDiskFreeSpaceExW` 的数值与本地化输出，以及 `taskkill` 与监控页联动的错误码映射。
+
+### 2026-12-25 第三十九批 · 内置 `Kill Process` 进程管理
+
+**目标**：补齐 Raycast 核心功能 `Kill Process`，支持按内存排序列出进程、过滤、优雅结束（Terminate）与强制结束（Force Kill），双端实现共用同一套命令与前端视图。
+
+- **已完成**
+  - **平台层进程模块**：新增 `src-tauri/crates/platform/src/processes.rs`（已在 `src-tauri/crates/platform/src/lib.rs` 导出），纯 Rust 实现 `parse_ps_output`、`parse_tasklist_csv`、`list_processes` 与 `kill_process`；按内存降序排列、跳过自身 PID，并拒绝结束 PID `0` 或自身进程。macOS 使用 `/bin/ps` 与 `/bin/kill`（SIGTERM / SIGKILL），Windows 使用 `tasklist.exe` 与 `taskkill.exe`（默认 / `/F`）。
+  - **Tauri 命令与内置入口**：`src-tauri/src/state.rs` 注册 `kill-process` 内置命令；`src-tauri/src/commands.rs` 新增 `ProcessRow`、`process_list`、`process_kill` 以及 `launcher://kill-process` 事件分发，`src-tauri/src/lib.rs` 注册两条新命令。
+  - **前端子视图与操作**：`src/ipc.ts` 新增 `ProcessRow`、`processList`、`processKill`；`src/launcher/subviews.ts` 增加 `"processes"` 子视图；新增 `src/components/KillProcessView.tsx`；在 `src/hooks/useLauncher.ts`、`src/components/Footer.tsx` 与 `src/App.tsx` 接入搜索过滤、回车结束、Esc 返回以及 `⌘K` 菜单中的 Terminate / Force Kill 操作。
+  - **国际化**：在 `src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步补齐 `builtin.kill-process.*`、`error.process.*`、`process.*`、`footer.terminate`、`launcher.placeholder.processes`。
+- **已通过（自动化）**
+  - `cargo test -p flickdash-platform processes --offline`（4 passed，0 failed：覆盖 `ps` 解析、Windows `tasklist` CSV 解析、拒绝 PID `0` 与自身 PID）。
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings`（0 warnings）。
+  - `npm test`（321/321）、`npm run typecheck`、`npm run build`（CSS 76.98 kB / gzip 13.04 kB，JS 656.64 kB / gzip 195.18 kB）。
+  - `npm run check:ipc`（89 invoked / 89 registered / 26 imported types）。
+  - `npm run check:i18n`（2 locales, 1093 keys aligned, 236 backend keys, 16 runtime keys resolved）。
+  - `npm run check:contrast`（550 graded pairs, 0 below AA）。
+- **待验（真机）**
+  - macOS（Ghostty Dev 模式重启后）：呼出 `Kill Process` 验证进程列表加载、按名称/PID 搜索过滤、Terminate 与 Force Kill 实际结束进程后的刷新行为。
+  - Windows：真机验证 `tasklist.exe` CSV 解析（含本地化输出与内存单位）、`taskkill.exe` 常规/强制结束与错误码映射。
+
+### 2026-12-25 第三十八批 · 主面板居中与拖动、favicon 磁盘缓存、设置侧栏选中态修复
+
+**目标**：修复主面板呼出不在当前屏居中、无法拖动、快捷链接图标加载慢，以及第三十七批引入的设置侧栏选中无高亮回归。
+
+- **已完成**
+  - **设置侧栏选中态**：`src/components/settings/styles.ts` 将 `bg-transparent` 从 `SET_NAV_ITEM` 拆出为 `SET_NAV_ITEM_IDLE`，选中态单独使用 `SET_NAV_ITEM_ACTIVE`（`bg-accent hover:bg-accent`），`src/components/SettingsView.tsx` 三处导航按钮改用互斥切换，避免 `bg-transparent` 覆盖 `bg-accent`。
+  - **主面板居中**：`src-tauri/crates/platform/src/macos.rs` 新增 `center_on_pointer`（在 `src-tauri/crates/platform/src/lib.rs` 导出），`src-tauri/src/lib.rs` 呼出主面板时若不在鼠标所在屏可见区域内则居中到该屏（已在该屏内则保留用户拖动位置）；非 macOS 首次呼出调用 `window.center()`。
+  - **主面板拖动**：`src/App.tsx` 为主容器添加 `startPanelDrag`（左键按非交互区域调用 `getCurrentWindow().startDragging()`），`src-tauri/capabilities/default.json` 补充 `core:window:allow-start-dragging`。
+  - **favicon 缓存与直连抓取**：此前 `src/lib/favicon.ts` 仅拼接 `https://www.google.com/s2/favicons` 且无本地缓存。现新增 `src-tauri/src/favicon.rs`（`favicon_fetch` 命令，已在 `src-tauri/src/lib.rs` 注册）：内存缓存 + `<data_dir>/favicons/<host>.icon` 磁盘缓存，优先直连站点自身 `/favicon.ico` 与 `/apple-touch-icon.png`，最后才回退 Google；返回 `data:` URL。前端新增 `faviconFetch`（`src/ipc.ts`）、`faviconDataUrl`（`src/lib/favicon.ts`，内存缓存与并发去重）、`useFavicon`（`src/hooks/useFavicon.ts`），接入 `src/components/ResultRow.tsx` 与 `src/components/SearchBar.tsx`。
+- **已通过（自动化）**
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`（0 warnings）。
+  - `cargo test --manifest-path src-tauri/Cargo.toml --workspace --offline`：`flickdash` 96（含新增 3 条 `favicon::tests::*`）、`flickdash-core` 425+7+5、`flickdash-geom` 10、`flickdash-platform` 152，全绿。
+  - `npm run typecheck`、`npm run build`（CSS 72.48 kB / gzip 12.52 kB，JS 649.64 kB / gzip 191.74 kB）、`npm run check:i18n`（2 locales, 1056 keys aligned, 217 backend keys, 16 runtime keys resolved）、`npm run check:ipc`（86 invoked / 86 registered）、`npm test`（318/318）。
+  - Playwright 浏览器检查设置侧栏选中项：`bg` 已恢复为 `rgb(228, 231, 236)`。
+- **待验（真机）**
+  - macOS（Ghostty Dev 模式，需重启以编译新 Rust 代码）：呼出主面板是否落在鼠标所在屏居中、背景拖动是否跟手、B站/百度等快捷链接首次加载及二次呼出的命中速度、设置侧栏选中态观感。
+  - Windows：首次居中、背景拖动、favicon 磁盘缓存与选中态待实机验证。
+
+### 2026-12-25 第三十七批 · 设置页样式收敛到 Tailwind 单一体系
+
+**目标**：把 `src/styles.css` 收回约定的「两三百行核心样式」预算，不再为设置页养第二套样式体系。
+
+- **背景（违反约定的来龙去脉）**
+  - `src/styles.css` 在 Settings B/C 之前是 **307–324 行**（`25497db` / `032a2b3^`）。
+  - `032a2b3`（Settings Layout B）与 `fe6087b`（Settings C）另起了一套 `.sc-*` 样式族（**770 行**）与 `--sc-*` 令牌族（**约 45 行**），文件涨到 **1155 行**。
+  - 这条预算当时只存在于口头约定，`AGENTS.md` 里没有写，所以没有任何自动检查拦得住；本批已把它写进 `AGENTS.md`。
+- **已完成**
+  - 新增 `src/components/settings/styles.ts`：设置页基础样式改为 Tailwind 原子类常量（行、卡片、导航项、输入框、别名 / 键帽、图标磁贴、主题缩略图、冲突文案等），跨组件复用的字符串集中在此文件，不再落成 CSS。
+  - `src/styles.css`：删除 Settings C 设计系统整块与 `--sc-*` 令牌族，**1155 行 → 326 行**；设计令牌统一使用主应用 `--c-*`，设置窗口与主面板共用一套配色与对比度基线。
+  - 20 个设置相关组件改为 Tailwind 原子类：`src/components/SettingsView.tsx`（窗口外壳、侧栏、导航、工具栏）、`src/components/settings/` 下的 `Controls.tsx`、`CommandListCard.tsx`、`InlineTriggers.tsx` 与各设置页、`src/components/ExtensionStoreView.tsx`；图标色名语义化（`sc-c-blue` → `blue`）。
+  - 侧栏毛玻璃不再依赖 `:root[data-material="glass"]` 选择器，改为按 material 状态给侧栏加类（`bg-elevated/85 backdrop-blur-[30px] backdrop-saturate-[1.4]`）。
+- **已通过（自动化）**
+  - `npm run typecheck`、`npm run build`（CSS 72.48 kB / gzip 12.52 kB）、`npm run check:i18n`（2 locales, 1056 keys aligned, 217 backend keys, 16 runtime keys resolved）、`npm run check:contrast`（270 对全部 AA）、`npm run check:ipc`（85 invoked / 85 registered）、`npm test`（318/318）。
+- **已通过（目视比对）**
+  - 用 Vite dev + Playwright 在 920×640 下逐页截图，与改造前基线对照：通用、快捷键、剪贴板历史、进阶、关于页在浅色与深色下版式、卡片、行分隔线、开关、分段控件、主题缩略图、图标磁贴一致。
+- **待验（真机）**
+  - macOS：独立设置窗口的毛玻璃侧栏与 vibrancy、真 NSPanel 下的行分隔线与焦点态。
+  - Windows：系统标题栏、`Ctrl` 键帽、窗口材质（玻璃 / 实色）下的设置窗口。
+- **下一步**
+  - 后续任何设置页改动继续走 Tailwind 原子类；若确实需要新的共享样式，先在 `docs/STATUS.md` 说明原因。
+
+### 2026-12-25 第三十六批 · 设置页私有样式回收（`.sc-inline-*` 下线）
+
+**目标**：回收此前为设置页 C 新增的私有样式类，改为复用已有基础类，落实「不再新增页面私有样式」的约定。
+
+- **已完成**
+  - `src/styles.css`：删除 `.sc-inline-form`、`.sc-inline-input`、`.sc-inline-input:focus` 三条规则，设置页样式表不再为单个控件新增私有类。
+  - `src/components/settings/QuicklinksSettingsPage.tsx`：快捷链接新增 / 编辑行由 `.sc-inline-form` 改为既有 `.sc-row`（自带 0.5px 分隔线），标题与目标两个输入框改用既有 `.sc-list-search` 字段样式 + Tailwind 几何类（`w-[150px] shrink-0`、`min-w-[180px] flex-1`），删除行内 `borderTop` 硬编码。
+  - `src/components/settings/ClipboardSettingsPage.tsx`：「排除的应用」新增行同样改为 `.sc-row` + `.sc-list-search`，不再使用私有类与行内样式。
+  - `AGENTS.md`：新增「禁止新增页面私有样式类」条目——新 UI 复用 `.sc-row` / `.sc-card` / `.sc-list-search` / `.sc-btn` 等既有类、`src/components/ui/` 原语与 Tailwind 原子类；禁止新增私有 CSS 类与行内硬编码颜色 / 边框。
+- **已通过（自动化）**：`npm run typecheck`、`npm run build`（CSS 73.99 kB / gzip 13.39 kB）、`npm run check:i18n`（2 locales, 1056 keys aligned, 217 backend keys, 16 runtime keys resolved）。
+- **待验**：macOS / Windows Dev 模式下，快捷链接新增行与「排除的应用」新增行的实际观感、聚焦态与回车 / Esc 行为。
+- **待拍板（已决）**：`.sc-*` 样式族与 `--c-*` 体系并存的问题已在第三十七批收敛为一套（全部改走 Tailwind + `--c-*`）。
+
+### 2026-12-25 · 设置页设计稿 D（设计稿 C 补充稿）
+
+**目标**：补齐设计稿 C 未覆盖的设置页形态，不改动 C，也不改任何实现代码。
+
+- 新增 `docs/design/mockups/flickdash-settings-d.html`：自包含 HTML，浏览器直接打开；沿用 C 的 token、组件与导航结构，C 已定稿的 11 页在 D 中只放指引卡。
+- 覆盖内容：扩展商店页（列表 + 详情、安装中 / 安装失败 / 已禁用、`⌘P` 筛选）、导入 Raycast 配置页（三步流程、核对报告、冲突处理、导入结果、错误态）、扩展详情完整形态（作者 / 来源 meta、权限分组、偏好控件全集、更新卡片）、危险操作确认弹窗（卸载 / 清除搜索历史 / 重置 A·B 两方案）、`⌘P` 筛选下拉展开态（含表头开 / 关对比）、状态类（空态 / 骨架屏 / 错误态 / 冲突态）、Windows 形态（系统标题栏、`Ctrl` / `Alt` 键帽、路径与文案映射表）、最小窗口 820×560 与滚动规则。
+- 顶部开关：深色 / 浅色、macOS / Windows、920×640 / 820×560、表头 开 / 关；URL hash 支持 `#页面,主题,平台,尺寸`（如 `#windows,light,win`）。
+- **已通过**：内联脚本语法检查；在 Vite dev（1421 端口）用浏览器逐页走查深色 / 浅色 / Windows 形态 / 最小窗口，控制台无错误。
+- **未做**：不改动 `flickdash-settings-c.html` 与实现代码；设计稿未与真实设置窗口并排对照。
+- **待拍板**：重置范围选 A（改名并收窄）还是 B（扩大到全部设置）；快捷键总览表头去留；「读取的浏览器」分组放书签页还是进阶页。
+- **待验**：Windows 形态仍无真机；设计稿中的交互（安装、导入、弹窗）尚未实现。
+
+### 2026-12-25 第三十五批 · 插件 `popToRoot` 宿主链路与 `environment` 上下文同步
+
+**目标**：核对并补齐插件运行时最关键的两个行为缺口，同时修正此前对已实现能力的过时描述。
+
+- **已完成**
+  - **`popToRoot()` 宿主链路**：`src-tauri/crates/core/src/capabilities.rs` 新增 `Capability::PopToRoot`（`System.popToRoot`）；`src-tauri/src/plugin.rs` 发射 `launcher://pop-to-root`（携带 `sessionId` 与 `clearSearchBar`）；`plugin-runtime/src/api.js` 改用 `hostCall("System", "popToRoot", ...)`；`src/hooks/useLauncher.ts` 监听该事件停止会话、回到根视图并按需清空查询词。
+  - **`environment` 上下文同步**：`src-tauri/src/state.rs` 在 `IndexedHost::start_session` 统一注入 `appearance`（读 `THEME_SETTING`）、`commandMode`、`commandName`、`extension`、`locale`；`plugin-runtime/src/api.js` 新增 `setEnvironmentContext()` 同步 `theme` / `appearance` / `textColor` / `commandName` / `commandMode` / `launchType` / `extensionName` / `locale`；`plugin-runtime/src/main.js` 在 `startSession` 时应用。
+  - **运行时回归**：`plugin-runtime/test/host-api.test.mjs` 新增 `popToRoot` 与 `environment` 上下文测试，并支持 `runFixture` 传入 `extraContext`；重新构建 `plugin-runtime/dist/runtime.cjs`（`461.1kb`）。
+  - **现状核对（修正旧描述）**：`src-tauri/crates/core/src/raycast_import.rs` 已内置 `decrypt_raycfg3` 并有合成 `RAYCFG3` 单测；`src-tauri/crates/platform/src/keyring.rs` 已在 `FLICKDASH_SECRET_STORE=system|keychain` 下接入 macOS `security_framework` 与 Windows `windows_keyring`（macOS 的 `list_keys` / `list_namespaces` / `delete_by_namespace` 仍返回 `NotSupported`）。
+- **已通过（自动化）**
+  - `npm run runtime:build`（`461.1kb`）、`node --test plugin-runtime/test/*.test.mjs`（`101/101`，修复 `runFixture` 返回值解构后 `host-api.test.mjs` `3/3` 全绿）。
+  - `npm run typecheck`、`npm run check:i18n`（`2 locales, 1056 keys aligned, 217 backend keys, 16 runtime keys resolved`）、`npm run check:ipc`（`85 invoked, 85 registered, 26 imported types`）、`npm run check:contrast`（`0 below AA`）、`npm test`（`318/318`）、`npm run build`（`260ms`）。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`（0 warnings）。
+  - `cargo test --manifest-path src-tauri/Cargo.toml --workspace --offline`：`flickdash` 93、`flickdash-core` 425+7+5、`flickdash-geom` 10、`flickdash-platform` 152，全绿。
+- **待验（真机）**
+  - macOS（Ghostty Dev 模式）：安装插件后实测 `popToRoot({ clearSearchBar: true })` 是否回到主搜索并清空输入；切换浅/深色主题后新启动插件是否拿到对应 `environment.theme` / `appearance`。
+  - Windows：全部运行时表现与真实凭证库存取仍待实机验证。
 
 ### 2026-12-25 第三十四批 · ClipboardHistory 并轨根级 ActionPanel 与 ImportPage 视觉对齐
 
@@ -1523,3 +2173,211 @@ window_count=30（无窗口覆盖整屏 → 主屏当前没有全屏窗口）
   - 全量 `npm test` 备注：有 4 个既有无关用例失败（工作区既有改动导致）：`src/clipboardHistory.test.mjs`、`src/viewsRender.test.mjs`、`src/subviewFlow.test.mjs` 因 `ClipboardHistory.tsx` 引入 `../ipc` 后在 CJS 测试壳下遇到 `import.meta.env?.DEV` / 缺 mock；`src/importView.test.mjs:517` 因 `ImportView.tsx` 既有报表分隔符改动导致文案断言不匹配。
 - **待验项**：
   - macOS / Windows 实机在 Ghostty 中启动 `npm run app:dev` 验收主面板、剪贴板/文件/片段双栏预览、以及 8 栏设置页在浅色/深色/毛玻璃/实色下的真实渲染与键盘导航。
+
+### 2026-12-25 · 拖动主面板居中虚线辅助线（Raycast 风格）
+
+- **平台层（`src-tauri/crates/platform/src/drag_guides.rs`）**：
+  - 新增纯 Rust 几何与对齐判断（`compute_guide_layout`、`has_moved_enough`）：基于屏幕 `visibleFrame` 计算主面板居中框，设置 `1.5 pt` 移动阈值避免普通点击误闪，以及 `2.5 pt` 居中对齐容差。
+  - macOS 使用单个可复用的原生无边框透明点击穿透 `NSWindow`（`setIgnoresMouseEvents(true)`，`orderWindow(Below, launcher)`），零额外 WebView 开销；在主面板正后方绘制左右两条全高竖向虚线与上下两条全宽横向虚线（双层半透明描边兼顾深浅壁纸，居中对齐时对应轴线提亮）。
+  - 非 macOS 平台保留无操作桩函数以保证跨平台编译通过。
+  - `src-tauri/crates/platform/Cargo.toml` 启用 `objc2-app-kit` 的 `NSBezierPath`、`NSColor`、`NSGraphics`、`NSResponder`、`NSView` 特性；`lib.rs` 导出 `drag_guides_begin`、`drag_guides_update`、`drag_guides_end`。
+- **Tauri 与前端接入**：
+  - `src-tauri/src/commands.rs` 合并为原子命令 `panel_start_drag`（主线程内调用 `drag_guides_begin` 与 `window.start_dragging()`）；因 macOS `start_dragging()` 启动 WindowServer 拖动后会立即返回，改由 `drag_guides.rs` 内的短生命周期 `CGEventSourceButtonState` 监听线程（带代数计数 `WATCH_GEN` 防串会话）在松开鼠标左键后派发 `drag_guides_end`。
+  - `src-tauri/src/lib.rs` 注册该命令，在 `WindowEvent::Moved` 中调用 `drag_guides_update`，并在 `hide_window` 中调用 `drag_guides_end` 兜底隐藏。
+  - `src/ipc.ts` 新增 `panelStartDrag`，`src/App.tsx` 的 `startPanelDrag` 直接调用 `panelStartDrag()`。
+  - 强化浅色/纯白背景虚线对比度（未对齐时深色底描边 `0.42` + 浅色虚线 `0.72`；居中对齐时靛蓝高亮 `0.90` + 白色虚线 `0.95`），并在 `orderWindow_relativeTo` 后调用 `displayIfNeeded()`。
+- **验证结果**：
+  - `cargo test -p flickdash-platform drag_guides --offline`：已通过（`3/3`）
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings`：已通过（0 warnings）
+  - `npm run typecheck && npm run build && npm run check:ipc && npm run check:i18n`：已通过（`87` IPC 命令对齐，`1060` i18n 键对齐）
+- **待验项**：
+  - macOS 实机在 Ghostty 的 `npm run app:dev` 中拖动主面板，确认虚线在面板背后显示、普通点击不闪现、跨屏跟随、居中对齐轴线提亮及松手/隐藏后立即消失。
+  - Windows 原生透明分层窗口虚线覆盖层尚未实现（当前为 no-op 桩）。
+
+### 2026-12-25 · 修复主面板四角毛刺 / 直角底色外露
+
+- **原因**：
+  - `src/App.tsx` 的根容器贴满无边框窗口（`h-full`），`shadow-[var(--shadow)]` 无法向外扩散，只能在 `14px` 圆角与窗口 `90°` 直角之间的 4 个三角缝隙里形成深色毛刺。
+  - `src-tauri/src/material.rs` 在 `Solid` 模式下调用 `window.set_background_color(Some(color))` 填满了整个矩形 `NSWindow`，导致圆角外侧露出直角纯色底块。
+- **改动**：
+  - `src/App.tsx`：移除主面板贴边根容器上的 `shadow-[var(--shadow)]`。
+  - `src-tauri/src/material.rs`：macOS 主面板在 `Solid` 模式下保持窗口背景透明（`set_background_color(None)`），独立设置窗口与其他平台保持原逻辑。
+- **验证结果**：
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings`：已通过（0 warnings）
+  - `npm run typecheck && npm run build`：已通过
+- **待验项**：
+  - macOS 实机确认 `Glass` 与 `Solid` 两种材质下主面板四角平滑无直角/毛刺。
+
+### 2026-12-25 · 主面板视觉精修（对齐 Raycast 观感）
+
+- **改动**：
+  - **更大圆角**：`src/styles.css` 的 `--radius` 与 `src-tauri/src/material.rs` 的 `PANEL_RADIUS` 同步从 `14` 调整为 `20`。
+  - **去掉硬分割线**：移除 `src/components/SearchBar.tsx` 的 `border-b border-border` 与 `src/components/Footer.tsx` 的 `border-t border-border bg-elevated`，让搜索区、列表和底部融为一体。
+  - **通透玻璃与柔和选中态**：`src/styles.css` 的 `:root[data-material="glass"]` 将 `--bg` 调为 `72%`、`--selected` 调为 `64%`；`.row.selected` 去掉内描边。`src/styles.css` 仍保持 `325` 行（预算 ≤ `350` 行）。
+  - **右下角悬浮动作胶囊**：`src/components/Footer.tsx` 将主动作（`打开 ↵` 等）与 `操作 ⌘ K` 收纳进右下角圆角半透明胶囊（`rounded-full border-border-strong/70 bg-elevated/85 backdrop-blur-md`）。
+- **验证结果**：
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings`：已通过（0 warnings）
+  - `npm run typecheck && npm run build && npm run check:ipc && npm run check:i18n`：已通过（`87` IPC 命令对齐、`1060` i18n 键对齐）
+  - `npm run check:contrast` 备注：报出 58 项 `accent-text/*` 低于 AA，经 `git diff src/styles.css` 确认来源于工作区既有未提交的 `--c-accent` 改动（`#0055cc` → `#007aff`、`#4aa3ff` → `#0a84ff`），未在本轮覆盖。
+
+### 2026-12-25 · 质量门禁全绿、拖动辅助线跨平台几何抽取与 Windows 验收清单
+
+- **1. 质量门禁收口**：
+  - `src/styles.css` 恢复符合 WCAG AA 的 `--c-accent`（浅色 `#0055cc`、深色 `#4aa3ff`）。
+  - `npm run check:contrast`：已通过（`550/550` graded pairs 通过、`270/270` Tailwind 工具类通过、`D4 77/77` 已解决）。
+  - `npm test`：已通过（`318/318`）。
+  - `npm run typecheck && npm run build && npm run check:ipc && npm run check:i18n`：全部通过（`87` IPC 命令对齐、`1060` i18n 键对齐）。
+- **2. 拖动辅助线跨平台几何抽取**：
+  - `src-tauri/crates/platform/src/drag_guides.rs` 抽取纯 Rust `GuideSegment` 与 `guide_segments(layout)`，macOS `draw_rect` 改为复用共享线段计算，新增 `guide_segments_snap_to_half_pixels_with_screen_offset` 单测（本机无 Windows `rustup` 交叉目标，暂保留 Windows no-op 桩，避免写入未经编译器验证的 `unsafe` Win32 代码破坏 CI）。
+  - `cargo test -p flickdash-platform drag_guides --offline`：已通过（`4/4`）。
+  - `cargo test --workspace --offline --no-fail-fast -- --test-threads=1`：已通过（`699/699`：`97` app + `425` core + `7` fuzz_and_chaos + `5` oauth_offline_fixture + `10` geom + `155` platform）。
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings`：已通过（0 warnings）。
+- **3. 插件运行时与产物核查**：
+  - `node --test plugin-runtime/test/*.test.mjs`：已通过（`101/101`）。
+  - `node --test plugin-runtime/src/browserExtension.test.mjs`：已通过（`2/2`，且源码已纳入 Git 跟踪）。
+  - `npm run runtime:build`：已通过（`plugin-runtime/dist/runtime.cjs` `461.1kb`）。
+- **4. Windows 交接与仓库状态**：
+  - 新增 `docs/WINDOWS_CHECKLIST.md`，列出 Windows 云端打包、启动热键、托盘语言、剪贴板/文件/窗口管理、拖动虚线覆盖层与插件验收项。
+  - 核查 `git status -s` 无临时文件、构建产物、密钥或用户数据；本轮未执行 `git commit` 或推送，未在 `target/` 生成额外 `.app` 副本。
+- **待验项**：
+  - Windows 实机验收（按 `docs/WINDOWS_CHECKLIST.md` 逐项勾选）及 Windows 原生分层虚线覆盖层实现。
+  - macOS 实机复验主面板拖动虚线、圆角玻璃/实色效果及沙盒外真实 OAuth 交互。
+
+### 2026-12-25 · 内置 Emoji 选择器、扩展系统动作与本地 Script Commands
+
+- **1. 扩展内置系统命令**：
+  - `src-tauri/crates/platform/src/system.rs` 与 `src-tauri/src/state.rs` 新增 `system.restart`（重启电脑）、`system.shut-down`（关机）、`system.log-out`（退出登录）、`system.screensaver`（启动屏保），与既有的 `system.lock-screen`、`system.sleep`、`system.toggle-appearance`、`system.empty-trash` 一起构成完整内置系统动作集（macOS 与 Windows 双端实现；`screensaver` 在 Windows 暂报 `Unsupported`）。
+- **2. 本地 Script Commands（`src-tauri/src/scripts.rs`）**：
+  - 自动扫描 `~/.flickdash/scripts`（Windows 为 `%USERPROFILE%\.flickdash\scripts`），解析兼容 Raycast 的 `@raycast.title` / `@raycast.description` / `@raycast.packageName` 注释头，扫描期绝不执行脚本。
+  - 严格按已扫描文件名 ID 执行（拒绝路径穿越与非法扩展名），带 `15s` 超时回收；前端不拼接任何 Shell 字符串。
+  - 已注册到 `rebuild_index` / `commands::activate` 的 `script:<filename>` 分派分支。
+- **3. 内置 Emoji 选择器**：
+  - 新增 `src/lib/emojis.ts`（中英文双语关键词表情库 + `filterEmojis`）与 `src/components/EmojiPickerView.tsx`（8 列网格 Tailwind UI、实时名称/关键词预览栏）。
+  - 接入 `src/launcher/subviews.ts`、`src/hooks/useLauncher.ts`（支持 `ArrowLeft`/`ArrowRight`/`ArrowUp`/`ArrowDown`、`Enter` 复制并收起、`Esc` 返回）、`src/App.tsx`、`src/components/Footer.tsx`。
+  - `src/locales/zh-CN.json` 与 `src/locales/en-US.json` 同步补齐 20 个新键（现 `1080` 个对齐键）。
+- **验证结果**：
+  - `cargo test -p flickdash-platform system --offline`：已通过（`5/5`）
+  - `cargo test scripts --offline`：已通过（`2/2`）
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings`：已通过（0 warnings）
+  - `npm test`：已通过（`321/321`，含新增 `src/__tests__/emojis.test.mjs` 3 项用例）
+  - `npm run typecheck && npm run build && npm run check:ipc && npm run check:i18n && npm run check:contrast`：全部通过（`87` IPC 命令、`1080` i18n 键、`550/550` 对比度通过）
+- **待验项**：
+  - macOS / Windows 实机点验 Emoji 选择器键盘网格导航与复制、重启/关机/退出登录/屏保/清空废纸篓执行，以及在 `~/.flickdash/scripts` 放入测试脚本后重新扫描与运行。
+
+### 2026-12-25 · 极简新 Logo 与全局/设置页/主搜索栏 UI 样式优化
+
+- **1. 极简 Typeless 风格新 Logo**：
+  - 新增 `src-tauri/icons/app-icon.svg`（浅白圆角方砖 + 斜切深炭黑 `F` 折划）并通过 `npx tauri icon src-tauri/icons/app-icon.svg` 重新生成 `src-tauri/icons/*` 全套多端应用图标。
+  - `src/assets/flickdash-mark.svg` 改为同比例全出血无滤镜矢量稿，在主搜索栏（`src/components/SearchBar.tsx`）、关于页（`src/components/settings/AboutPage.tsx`）和引导页（`src/components/OnboardingView.tsx`）统一落地，去除旧紫红渐变与硬编码阴影。
+- **2. 全局样式与对比度层次（`src/styles.css`）**：
+  - 调整浅色主题 `--c-text-dim`（`#3f4552`）与 `--c-text-faint`（`#606775`），在严格满足 WCAG AA（≥ 4.5:1）前提下拉开两档次要文字层级。
+  - 列表行圆角 `.row` 与 `src/components/ResultRow.tsx` 调整为 `12px`，与外层 `20px` 面板 + `8px` 内边距同心。
+  - 清理未使用的 `.settings-content` / `.settings-nav` 滚动条死样式，`src/styles.css` 降至 `301` 行（≤ 350 行预算）。
+- **3. 设置页令牌化、键盘可达性与控件统一**：
+  - `src/components/settings/styles.ts` 去除侧栏硬编码色值（改用 `bg-sunken` / `border-border` / `bg-accent`）与硬编码告警色（改用 `bg-warning`），合并侧栏与页内搜索框基础样式，新增共享 `SET_FOCUS_RING` 焦点环。
+  - `src/components/settings/Controls.tsx` 为开关、分段控件、下拉、按钮、图标按钮、缩略图和新增行补齐 `focus-visible` 焦点环；`SettingsCard` 增加 `border-border/80` 细边框；`SettingsRowC` 改用语义 `<span>` 并支持键盘 `Enter`/`Space` 触发与悬停反馈；`EditorButtons`/`EntryActions` 统一改用 `SettingsButton`。
+  - `src/components/settings/AboutPage.tsx` 移除数据目录行嵌套重复点击按钮；`src/components/settings/ImportPage.tsx` 与 `src/components/PluginPreferences.tsx` 统一使用设置页控件与输入框样式；`src/components/SettingsView.tsx` 清理行内 `style`。
+- **4. 主搜索栏与结果列表体验**：
+  - `src/components/SearchBar.tsx` 与 `src/App.tsx`：将子视图返回按钮移至搜索栏左侧并展示当前视图图标与标题（剪贴板历史同样显示，不再与右侧 `⌘P` 筛选按钮冲突）；增加底部分隔线；快捷链接参数态同时展示网站图标与名称胶囊；输入框统一 `caret-primary`。
+  - `src/App.tsx` 移除结果容器 `scroll-smooth` 避免长按方向键拖滞；`src/components/ResultRow.tsx` 移除未选中 hover 背景消除鼠标静止与键盘选中并存时的双高亮。
+- **5. 修复剪贴板历史首次打开触发 ErrorBoundary 的 Hook 顺序异常**：
+  - `src/components/ClipboardHistory.tsx` 原在 `memoryOnly !== true` 时提前 `return`，导致首次进入剪贴板时跳过后续两个 `useEffect`，数据返回变为 `true` 后因 Hook 数量变化触发 React 异常；已将提前返回移至全部 Hook 之后，并在 `src/__tests__/clipboardHistory.test.mjs` 新增回归用例。
+- **6. 主搜索框错误隔离加固与 ESLint React 规范强校验**：
+  - `src/components/ErrorBoundary.tsx` 支持 `fallback` 属性并为 `root` 兜底补齐面板外框样式；`src/App.tsx` 对 `buildActionsForContext` 加 `try/catch` 兜底，并将 `SettingsView`、`Footer`、`ConfirmDialog`、`ActionPanel` 各自包进 `ErrorBoundary`，防止局部异常向上冒泡破坏主搜索框。
+  - 引入开发依赖 `eslint`、`@eslint/js`、`typescript-eslint`、`eslint-plugin-react-hooks`、`globals`（已登记 `docs/THIRD_PARTY.md`），新增 `eslint.config.mjs` 强制启用 `react-hooks/rules-of-hooks`、`react-hooks/exhaustive-deps` 与 `@typescript-eslint/no-use-before-define`（拦截条件 Hook 与变量提前引用 TDZ 崩溃），接入 `package.json` 的 `lint` / `check:all` 与 `AGENTS.md` 提交前必跑项。
+  - 按新规则修复存量提前引用与 Hook 依赖问题（`src/hooks/useLauncher.ts`、`src/App.tsx`、`src/components/ClipboardHistory.tsx`、`src/components/PluginView.tsx`、`src/components/PluginPreferences.tsx`、`src/components/ExtensionStoreView.tsx`、`src/components/SnippetsView.tsx`、`src/components/WindowLayoutView.tsx`、`src/plugin/pluginTree.ts`、`src/settings/settings.ts`）。
+- **7. 扩展 React/DOM 强校验规则、CSS 预算门禁与存量问题修复**：
+  - 增补开发依赖 `eslint-plugin-react-x`、`eslint-plugin-react-dom`、`eslint-plugin-react-refresh`（已登记 `docs/THIRD_PARTY.md`），更新 `eslint.config.mjs` 强制报错：`react-dom/no-missing-button-type`、`react-dom/no-dangerously-set-innerhtml`、`react-dom/no-dangerously-set-innerhtml-with-children`、`react-dom/no-script-url`、`react-dom/no-void-elements-with-children`、`react-x/no-missing-key`、`react-x/no-duplicate-key`、`react-x/no-array-index-key`、`react-x/no-nested-component-definitions`、`react-x/no-nested-lazy-component-declarations`、`react-x/set-state-in-render`、`react-x/no-direct-mutation-state`、`react-x/no-access-state-in-setstate`、`react-x/no-set-state-in-component-did-update`、`react-x/no-forward-ref`、`react-x/use-state`；并将 `package.json` 的 `lint` 升级为 `eslint src --max-warnings=0`。
+  - 去重关闭与 `eslint-plugin-react-hooks` 重叠的 `react-x/rules-of-hooks` / `react-x/exhaustive-deps`；关闭 `react-refresh/only-export-components`（`tsxHarness` 单测刻意直接从 `.tsx` 导入纯函数）与 `react-x/set-state-in-effect`（29 处存量 effect 同步逻辑留作后续按需重构）。
+  - 新增 `scripts/check-css-budget.mjs`（`npm run check:css` 自动校验 `src/styles.css <= 350` 行）并接入 `npm run check:all`；在 `AGENTS.md` 新增「前端与 React 强约定」章节，固化提交前 `npm run check:all && npm run build` 门禁与主搜索框错误隔离不变量。
+  - 修复新规则扫描出的全部存量问题：
+    - `src/components/ActionPanel.tsx`：`runAction` 改用 `useCallback` 并补齐 `useEffect` 依赖，快捷键标签去除下标 `key`。
+    - `src/SettingsWindowApp.tsx`：`readInitialParams()` 改由 `useState(readInitialParams)` 惰性初始化并补齐 `initial.extensionId` 依赖，移除 `eslint-disable`。
+    - `src/components/settings/FilesSettingsPage.tsx` 与 `src/components/settings/Controls.tsx`：消费 `busy` 状态防止重复唤起原生选目录弹窗并禁用添加行按钮。
+    - `src/i18n/i18n.ts`：`useI18n` 改为 `useSyncExternalStore(subscribeLocale, getLocaleSnapshot, getLocaleSnapshot)`（含 SSR 快照）。
+    - `src/components/ErrorBoundary.tsx`：用 `static getDerivedStateFromProps` 替代 `componentDidUpdate` 内的 `this.setState`。
+    - `src/components/ui/{button,card,input,separator,switch}.tsx`：迁移为 React 19 直接接收 `ref` 属性，移除 `React.forwardRef`。
+    - `src/components/ClipboardHistory.tsx`、`src/components/Highlighted.tsx`、`src/components/ImportView.tsx`、`src/components/PluginView.tsx`、`src/components/settings/CommandListCard.tsx`、`src/components/settings/InlineTriggers.tsx`：将 10 处数组下标 `key` 改为稳定内容/出现次数键。
+- **验证结果**：
+  - `npm run check:css`：已通过（`src/styles.css` `301/350` 行）
+  - `npm run lint`（`eslint src --max-warnings=0`）：已通过（`0 errors, 0 warnings`）
+  - `npm run check:contrast`：已通过（`550/550` graded pairs、`270/270` Tailwind pairs、`D4 77/77` 全部通过 WCAG AA）
+  - `npm run check:i18n`：已通过（`2` locales、`1219` keys 对齐）
+  - `npm run check:ipc`：已通过（`98` commands 对齐）
+  - `npm run typecheck && npm run build`：已通过
+  - `npm test`：已通过（`338/338`）
+- **待验项与下一步**：
+  - macOS / Windows 实机（`npm run app:dev`）目视验收新 Logo、浅色/深色毛玻璃下的设置卡片边框与侧栏层次、Tab 键盘焦点环以及子视图左侧返回胶囊表现。
+  - 未被引用的 `src/components/settings/SettingsGroup.tsx` 按删除规则暂未自动删除，待用户确认后可单独移除。
+
+## UI 对齐批改 — 批次 1（P0 · 焦点与颜色纪律）
+
+- **已完成**：
+  - `src/components/ResultRow.tsx`：选中态补齐三要素（`bg-accent` 底 + `1px` `color-mix(in srgb, var(--c-accent) 30%, transparent)` 主题色内描边 + 右侧强调色主动作文案，`↵` 键帽仅保留在底栏）；预留 `primaryActionLabel` 属性供批次 2 传入目标上下文文案。
+  - `src/styles.css`：新增固定中性占位色令牌 `--c-placeholder`（浅色 `#5e6165`、深色 `#9b9fa3`，不随预设变色相）；玻璃材质 `--bg` 提至 `68%`、`--bg-elevated` `74%`、`--bg-sunken` `62%`、`--border` `60%`、`--border-strong` `80%`、`--selected` `80%`；同步收敛基准浅/深 `--c-border` 与 `--c-border-strong` 以满足实色与玻璃材质分级对比度。
+  - `src/components/SearchBar.tsx`：主搜索框与快捷链接参数输入框占位符改用 `placeholder:text-placeholder`（固定中性灰）。
+  - `src/settings/themes.ts`：按 OKLCH 色度纪律收敛各预设文字色相（`--c-text` ≤ 0.015、`--c-text-dim`/`--c-text-faint` ≤ 0.03、`--c-accent` ≥ 0.10、`--c-selected` ≤ 0.08），并同步调整 `--c-border` / `--c-border-strong` 与 `light/dawn` `--c-danger`（`#b3293f`）以满足全部预设对比度门禁。
+  - `scripts/contrast-check.mjs`：直接解析 `src/settings/themes.ts` 全部 10 套预设，纳入 `solid` 与 `glass`（68% 混合）分级门禁（文字 ≥ 4.5:1、控件描边/焦点环 ≥ 3:1、分隔发丝线 ≥ 1.3:1）及 OKLCH 色度纪律检查；任意越界即返回非零退出码。
+- **门禁结果**：
+  - `npm run lint`（`eslint src --max-warnings=0`）：已通过（`0 errors, 0 warnings`）
+  - `npm run check:css`：已通过（`src/styles.css` `338/350` lines）
+  - `npm test`：已通过（`356/356`）
+  - `npm run typecheck`：已通过
+  - `npm run check:ipc`：已通过（`120/120` commands，`27` imported types）
+  - `npm run check:i18n`：已通过（`2` locales，`1375` keys aligned）
+  - `npm run check:contrast`：已通过（`550` graded、`270` Tailwind、`700/700` theme presets、`50/50` colour discipline、`D4 77/77`，中性灰桌面信息项从 `45` 降至 `12`）
+  - `npm run build`：已通过（`vite build` `419ms`）
+  - `cargo test` / `cargo clippy -- -D warnings`：待验（本批未修改 Rust 文件，且检测到 Ghostty 的 Dev 进程与后台 clippy 正在运行，避免并发负载影响性能预算用例）
+- **待验项**：
+  - macOS 实机（深/浅 × 玻璃/实色 4 组及各预设）目视截图验收。
+  - Windows 实机渲染与对比度验收。
+
+## UI 对齐批改 — 批次 2（P1 · 手感）
+
+- **已完成**：
+  - 主面板高度自适应：`src-tauri/src/commands.rs` 新增 `panel_set_height`（宽度固定 `720`，高度钳制 `[112, 520]`），在 `src-tauri/src/lib.rs` 注册并在 `src/ipc.ts` 导出；`src/App.tsx` 按当前视图与结果行数动态调整高度（`root` 空态/结果态上限 9 行约 `500px`，双栏子视图保持 `460px`，设置/引导 `480px`），不卸载主搜索框。
+  - 目标上下文底栏主动作：`src-tauri/src/lib.rs` 在 `launcher://shown` 透传 `previousAppName`；`src/hooks/useLauncher.ts` 维护该状态；`src/App.tsx` 生成带目标上下文的 `footerPrimaryLabel`（如 `打开 {name}`、`运行 {name}`、`粘贴到 {name}`），同步传给 `Footer`（支持截断）、当前选中 `ResultRow` 以及 `ActionPanel` 第一项，保持同名同键。
+  - 列表信息密度：新增 `src/lib/dateGroup.ts`；`ClipboardHistory.tsx`（已置顶 / 今天 / 昨天 / 更早）与 `FileSearch.tsx`（今天 / 昨天 / 更早或文件夹 / 文件）增加语义分组头；`ResultRow.tsx` 支持行内展示最多 3 个别名 chip（数据来自 `aliasList`）；`SearchBar` 在无筛选下拉的视图右侧常驻条数 accessory。
+  - 新增 `src/locales/zh-CN.json` 与 `src/locales/en-US.json` 对应键：`footer.openTarget`、`footer.runTarget`、`footer.pasteToApp`、`group.*`、`search.resultCount`。
+  - 同步更新 `src/__tests__/fileSearch.test.mjs` 与 `src/__tests__/subviewFlow.test.mjs` 的 `../lib/dateGroup` 模块映射。
+- **门禁结果**：
+  - `npm run lint`（`eslint src --max-warnings=0`）：已通过（`0 errors, 0 warnings`）
+  - `npm run check:css`：已通过（`src/styles.css` `338/350` lines）
+  - `npm test`：已通过（`356/356`）
+  - `npm run typecheck`：已通过
+  - `npm run check:ipc`：已通过（`121/121` commands，`27` imported types）
+  - `npm run check:i18n`：已通过（`2` locales，`1385` keys aligned）
+  - `npm run check:contrast`：已通过（`550` graded、`270` Tailwind、`700/700` theme presets、`50/50` colour discipline、`D4 77/77`）
+  - `npm run build`：已通过（`vite build` `277ms`）
+  - `cargo test` / `cargo clippy -- -D warnings`：待验（本批改动了 `src-tauri/src/commands.rs` 与 `src-tauri/src/lib.rs`，待 Dev 进程退出后统一复核）
+- **待验项**：
+  - macOS 实机验证高度自适应变化是否跟手、无输入框跳动、长名称底栏截断效果。
+  - Windows 实机验证 `set_size` 行为与 DPI 缩放。
+
+## UI 对齐批改 — 批次 3（P1 · 图标收敛）
+
+- **已回退**（按用户反馈）：
+  - 已将 `src/components/icons/BuiltinIcons.tsx`、`src/components/ResultRow.tsx`、`src/components/SearchBar.tsx` 恢复为原先的彩色圆角底板内置图标与彩色回退底托。
+  - 已从 `docs/design/UI_PARITY_STANDARD.md` 移除原「图标体系（I1 / I2）」与对应批次 3 要求。
+
+## UI 对齐批改 — 批次 4（P2 · 设置页与动效）
+
+- **已完成**：
+  - 新增独立一级设置页 `src/components/settings/PrivacyDataPage.tsx`（含本机存储说明、显式「导入数据」入口、剪贴板隐私与文件授权目录跳转、数据目录/清空历史/重置设置）。
+  - `src/components/SettingsView.tsx`：将 `"privacy"` 加入 `CanonicalSection` 与 `SYSTEM_SECTIONS`（`normalizeSection` 中 `"privacy"`/`"history"` 指向 `"privacy"`），并移除设置窗口底部复用的主面板「操作 ⌘K」底栏。
+  - `src/styles.css`：新增 `@keyframes panel-enter`（`120ms ease-out`，当前 `343/350` 行）；在 `ActionPanel.tsx` 与 `ResultList.tsx` 应用 `animate-[panel-enter_120ms_ease-out] motion-reduce:animate-none`；在 `ResultRow.tsx` 细化选中态过渡为 `100ms ease-out` 并尊重 `prefers-reduced-motion`。
+  - 同步补充 `src/locales/zh-CN.json` 与 `src/locales/en-US.json` 键：`settings.nav.privacy`、`settings.page.privacy.*`。
+- **门禁结果**：
+  - `npm run lint`（`eslint src --max-warnings=0`）：已通过（`0 errors, 0 warnings`）
+  - `npm run check:css`：已通过（`src/styles.css` `343/350` lines）
+  - `npm test`：已通过（`360/360`）
+  - `npm run typecheck`：已通过
+  - `npm run check:ipc`：已通过（`122/122` commands，`27` imported types）
+  - `npm run check:i18n`：已通过（`2` locales，`1413` keys aligned，`282` backend keys，`16` runtime keys）
+  - `npm run check:contrast`：已通过（`550` graded、`270` Tailwind、`700/700` theme presets、`50/50` colour discipline、`D4 77/77`）
+  - `npm run build`：已通过（`vite build` `298ms`）
+  - `cargo test`：已通过（`flickdash` 103、`flickdash-core` 434、`flickdash-geom` 10、`flickdash-packages` 10、`flickdash-platform` 188；注：并发跑测试时 10k 延迟断言偶发超出 80ms debug 预算，单跑均通过）
+  - `cargo clippy --workspace --all-targets -- -D warnings`：已通过
+- **待验项**：
+  - macOS 实机（深/浅 × 玻璃/实色 4 组，以及各主题预设）截图验收。
+  - Windows 实机验收（对比度、`panel_set_height` 缩放、隐私与数据页）。

@@ -1,8 +1,10 @@
+import { useEffect, useMemo, useState } from "react";
 import { t } from "../i18n/i18n";
-import { useEffect, useState } from "react";
 
 import { errorMessage as localizeError } from "../i18n/i18n";
 import { pluginPreferencesManifest } from "../ipc";
+import { SettingsButton, SettingsSwitch } from "./settings/Controls";
+import { EmptyState } from "./ui/EmptyState";
 import type {
   PluginPreferenceCommandDefinition,
   PluginPreferenceDefinition,
@@ -480,7 +482,7 @@ export function PluginPreferencesForm(props: PluginPreferencesFormProps) {
     onClose,
   } = props;
 
-  const fields = buildPreferenceFields(manifest);
+  const fields = useMemo(() => buildPreferenceFields(manifest), [manifest]);
   const [draft, setDraft] = useState<PreferenceDraftState>(() =>
     createPreferenceDraftState(extensionId, manifest, initialValues),
   );
@@ -502,7 +504,7 @@ export function PluginPreferencesForm(props: PluginPreferencesFormProps) {
         errors: {},
       };
     });
-  }, [extensionId, manifest, initialValues]);
+  }, [extensionId, fields, manifest, initialValues]);
 
   const activeDraft = draft.extensionId === extensionId
     ? draft
@@ -560,6 +562,10 @@ export function PluginPreferencesForm(props: PluginPreferencesFormProps) {
     const fieldError = activeDraft.errors[field.key];
     const rawValue = activeDraft.values[field.key];
     const isPassword = field.type === PASSWORD_TYPE;
+    const fieldControlClass =
+      "h-[30px] min-w-0 flex-1 rounded-[8px] border border-border bg-sunken px-2.5 text-[13px] " +
+      "text-foreground caret-primary outline-none transition-shadow placeholder:text-faint-foreground " +
+      "focus-visible:border-primary/60 focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50";
 
     return (
       <div key={field.key}>
@@ -578,12 +584,13 @@ export function PluginPreferencesForm(props: PluginPreferencesFormProps) {
               disabled={true}
               readOnly={true}
               aria-invalid={Boolean(fieldError)}
+              className={fieldControlClass}
             />
           ) : field.type === "checkbox" ? (
-            <Switch
+            <SettingsSwitch
               id={fieldId}
               checked={rawValue === true}
-              aria-label={field.label}
+              ariaLabel={field.label}
               disabled={running}
               onCheckedChange={(checked) =>
                 setDraft((current) =>
@@ -597,6 +604,7 @@ export function PluginPreferencesForm(props: PluginPreferencesFormProps) {
               aria-label={field.label}
               aria-invalid={Boolean(fieldError)}
               disabled={running}
+              className={fieldControlClass}
               value={typeof rawValue === "string" ? rawValue : ""}
               onChange={(event) =>
                 setDraft((current) =>
@@ -619,6 +627,7 @@ export function PluginPreferencesForm(props: PluginPreferencesFormProps) {
               aria-invalid={Boolean(fieldError)}
               placeholder={field.placeholder || t("prefs.appPlaceholder")}
               disabled={running}
+              className={fieldControlClass}
               value={formatAppPickerValue(rawValue)}
               onChange={(event) =>
                 setDraft((current) =>
@@ -634,6 +643,7 @@ export function PluginPreferencesForm(props: PluginPreferencesFormProps) {
               aria-invalid={Boolean(fieldError)}
               placeholder={field.placeholder}
               disabled={running}
+              className={fieldControlClass}
               value={typeof rawValue === "string" ? rawValue : ""}
               onChange={(event) =>
                 setDraft((current) =>
@@ -661,27 +671,32 @@ export function PluginPreferencesForm(props: PluginPreferencesFormProps) {
 
   return (
     <section
-      className="space-y-3 rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm"
+      className="space-y-3 rounded-[10px] border border-border/80 bg-elevated p-3.5"
       data-extension-id={extensionId}
       aria-busy={running}
       aria-label={t("prefs.heading", { title: title ?? manifest?.title ?? extensionId })}
     >
-      <h2>{t("prefs.heading", { title: title ?? manifest?.title ?? extensionId })}</h2>
+      <h2 className="text-[13px] font-semibold text-foreground">
+        {t("prefs.heading", { title: title ?? manifest?.title ?? extensionId })}
+      </h2>
       <p className="text-[12px] text-muted-foreground">
         {t("prefs.hint")}
       </p>
 
       {fields.length === 0 && loading ? null : fields.length === 0 ? (
-        <div className="empty">
-          <div className="empty-title">{t("prefs.emptyTitle")}</div>
-          <div className="empty-hint">{t("prefs.emptyHint")}</div>
-        </div>
+        <EmptyState
+          artwork="plugins"
+          title={t("prefs.emptyTitle")}
+          hint={t("prefs.emptyHint")}
+        />
       ) : (
         <>
           {extensionFields.map(renderField)}
           {Array.from(commandGroups.entries()).map(([commandName, group]) => (
             <div key={commandName} data-command-name={commandName}>
-              <h2>{t("prefs.commandHeading", { title: group.title })}</h2>
+              <h2 className="mt-2 mb-1 text-[12px] font-semibold text-muted-foreground">
+                {t("prefs.commandHeading", { title: group.title })}
+              </h2>
               {group.fields.map(renderField)}
             </div>
           ))}
@@ -695,32 +710,28 @@ export function PluginPreferencesForm(props: PluginPreferencesFormProps) {
       ) : null}
 
       <div className="flex items-center gap-2 pt-1">
-        <Button
+        <SettingsButton
           type="button"
-          variant="default"
-          size="sm"
+          variant="primary"
           disabled={running || fields.length === 0}
           onClick={() => void handleSave()}
         >
           {t("plugins.savePrefs")}
-        </Button>
-        <Button
+        </SettingsButton>
+        <SettingsButton
           type="button"
-          variant="secondary"
-          size="sm"
+          variant="default"
           disabled={running || fields.length === 0}
           onClick={handleReset}
         >
           {t("prefs.resetDefaults")}
-        </Button>
+        </SettingsButton>
         {onClose ? (
-          <Button type="button" variant="ghost" size="sm" disabled={running} onClick={onClose}>
+          <SettingsButton type="button" variant="ghost" disabled={running} onClick={onClose}>
             {t("plugins.close")}
-          </Button>
+          </SettingsButton>
         ) : null}
       </div>
     </section>
   );
 }
-import { Button } from "./ui/button";
-import { Switch } from "./ui/switch";

@@ -11,6 +11,7 @@ pub mod index;
 pub mod link;
 pub mod manifest;
 pub mod model;
+pub mod notes;
 pub mod oauth;
 pub mod open_target;
 pub mod protocol;

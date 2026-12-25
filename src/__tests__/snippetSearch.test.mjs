@@ -3,6 +3,8 @@ import test from "node:test";
 
 import {
   SNIPPET_RESULT_PREFIX,
+  caretOffset,
+  exactSnippetTrigger,
   isSnippetResultId,
   matchSnippets,
   mergeSnippetResults,
@@ -114,4 +116,28 @@ test("a query without a snippet leaves the rows of the backend alone", () => {
   const base = [result("app-1", "One")];
   const merged = mergeSnippetResults(base, [snippet()], "nothing");
   assert.deepEqual(merged, base);
+});
+
+test("only the whole keyword triggers a snippet", () => {
+  const items = [snippet({ keyword: "::docs", name: "docs" })];
+  assert.equal(exactSnippetTrigger(items, "::docs")?.keyword, "::docs");
+  assert.equal(exactSnippetTrigger(items, "::DOCS")?.keyword, "::docs");
+  assert.equal(exactSnippetTrigger(items, "  ::docs  ")?.keyword, "::docs");
+  // A word that is still being typed never fires.
+  assert.equal(exactSnippetTrigger(items, "::doc"), null);
+  assert.equal(exactSnippetTrigger(items, "::docsx"), null);
+  assert.equal(exactSnippetTrigger(items, ""), null);
+  assert.equal(exactSnippetTrigger(items, "   "), null);
+  // A snippet without a keyword never triggers.
+  assert.equal(exactSnippetTrigger([snippet({ keyword: "" })], ""), null);
+});
+
+test("the caret is counted over characters, not bytes", () => {
+  assert.equal(caretOffset("hello", 2), 2);
+  assert.equal(caretOffset("hello", null), 5);
+  assert.equal(caretOffset("hello", 99), 5);
+  assert.equal(caretOffset("hello", -3), 0);
+  // An emoji is one character but two units, so the offset moves with it.
+  assert.equal(caretOffset("🐛fix", 1), 2);
+  assert.equal(caretOffset("你好世界", 2), 2);
 });

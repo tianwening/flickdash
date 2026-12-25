@@ -6,6 +6,13 @@ import {
   SettingsGroupTitle,
   SettingsRowC,
 } from "./Controls";
+import {
+  SET_CMD_COLS,
+  SET_DOT,
+  SET_DOT_WARN,
+  SET_MUTED,
+  SET_PATH,
+} from "./styles";
 
 interface AdvancedPageProps {
   platform: string;
@@ -41,8 +48,8 @@ export function AdvancedPage({
           label={t("settings.about.runtime")}
           sub={t("settings.advanced.runtimeHint")}
         >
-          <span className="sc-muted">
-            <span className={`sc-dot${diagnosticsInfo?.runtimeExists ? "" : " warn"}`} />
+          <span className={SET_MUTED}>
+            <span className={`${SET_DOT}${diagnosticsInfo?.runtimeExists ? "" : ` ${SET_DOT_WARN}`}`} />
             {diagnosticsInfo?.runtimeExists
               ? t("settings.about.runtimeReady")
               : t("settings.about.runtimeMissing")}
@@ -50,8 +57,8 @@ export function AdvancedPage({
         </SettingsRowC>
 
         <SettingsRowC label={t("settings.about.pluginDir")}>
-          <div className="sc-cmd-cols">
-            <span className="sc-path" title={diagnosticsInfo?.pluginDir ?? undefined}>
+          <div className={SET_CMD_COLS}>
+            <span className={SET_PATH} title={diagnosticsInfo?.pluginDir ?? undefined}>
               {diagnosticsInfo?.pluginDir ?? "—"}
             </span>
             {onRevealPluginsDir ? (
@@ -64,7 +71,7 @@ export function AdvancedPage({
       <SettingsGroupTitle>{t("settings.advanced.indexGroup")}</SettingsGroupTitle>
       <SettingsCard>
         <SettingsRowC label={t("settings.about.indexSize")}>
-          <span className="sc-muted">
+          <span className={SET_MUTED}>
             {diagnosticsInfo?.indexSize != null
               ? diagnosticsInfo.indexSize.toLocaleString()
               : "—"}
@@ -75,7 +82,7 @@ export function AdvancedPage({
           label={t("settings.about.lastReady")}
           sub={t("settings.advanced.latencyHint")}
         >
-          <span className="sc-muted">
+          <span className={SET_MUTED}>
             {diagnosticsInfo?.lastReadyMs != null
               ? `${Math.round(diagnosticsInfo.lastReadyMs)} ms`
               : t("settings.about.noSamples")}

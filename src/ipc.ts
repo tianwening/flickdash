@@ -17,6 +17,7 @@ import type {
   ImportReport,
   ClipboardPolicy,
   ClipboardPrivacySnapshot,
+  Note,
   PluginPreferencesManifest,
 } from "./types";
 import type { BookmarkMatchItem } from "./lib/bookmarks";
@@ -32,6 +33,151 @@ export interface BookmarkBrowserInfo {
 
 export const bookmarkBrowsers = (): Promise<BookmarkBrowserInfo[]> =>
   invoke<BookmarkBrowserInfo[]>("bookmark_browsers");
+
+export interface ProcessRow {
+  pid: number;
+  name: string;
+  cpuPercent: string;
+  memory: string;
+}
+
+export const processList = (): Promise<ProcessRow[]> =>
+  invoke<ProcessRow[]>("process_list");
+
+export const processKill = (pid: number, force = false): Promise<void> =>
+  invoke<void>("process_kill", { pid, force });
+
+export interface SystemMetrics {
+  cpuPercent: number;
+  cpuUserPercent: number;
+  cpuSystemPercent: number;
+  cpuCores: number;
+  memoryUsed: string;
+  memoryTotal: string;
+  memoryPercent: number;
+  diskUsed: string;
+  diskTotal: string;
+  diskPercent: number;
+}
+
+export const systemMetrics = (): Promise<SystemMetrics> =>
+  invoke<SystemMetrics>("system_metrics");
+
+export interface UninstallRow {
+  id: string;
+  name: string;
+  version: string;
+  location: string;
+}
+
+export const uninstallList = (): Promise<UninstallRow[]> =>
+  invoke<UninstallRow[]>("uninstall_list");
+
+export const uninstallRun = (id: string): Promise<void> =>
+  invoke<void>("uninstall_run", { id });
+
+/** One package manager of the machine. */
+export interface PackageProvider {
+  id: string;
+  installed: boolean;
+  version: string;
+  /** The stable error code when the provider could not be read. */
+  error: string | null;
+  upgradable: number;
+  broken: number;
+}
+
+/** One package of one package manager. */
+export interface PackageRow {
+  provider: string;
+  kind: string;
+  id: string;
+  name: string;
+  installedVersion: string;
+  availableVersion: string;
+  state: string;
+  duplicate: boolean;
+}
+
+/** The packages of the machine. */
+export interface PackageSnapshot {
+  providers: PackageProvider[];
+  rows: PackageRow[];
+  cleanupBytes: number;
+  selection: string;
+}
+
+export const packagesSnapshot = (): Promise<PackageSnapshot> =>
+  invoke<PackageSnapshot>("packages_snapshot");
+
+export const packagesProviders = (): Promise<PackageProvider[]> =>
+  invoke<PackageProvider[]>("packages_providers");
+
+/** Localized notification strings passed to the Rust package task runner. */
+export interface PackageNotifyTemplates {
+  failedTitle: string;
+  failedBody: string;
+  interactiveBody: string;
+  batchDoneTitle: string;
+  batchDoneBody: string;
+  batchPartialBody: string;
+}
+
+/** Live state of one background package upgrade task. */
+export interface PackageTask {
+  taskId: number;
+  provider: string;
+  action: "upgrade" | "upgradeAll" | string;
+  id: string;
+  name: string;
+  kind: string;
+  packageState: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | string;
+  lastLine: string;
+  tailLines: string[];
+  error: string | null;
+  needsTerminal: boolean;
+}
+
+export const packagesTasks = (): Promise<PackageTask[]> =>
+  invoke<PackageTask[]>("packages_tasks");
+
+export const packagesStart = (
+  action: "upgrade" | "upgradeAll",
+  provider: string,
+  id?: string,
+  name?: string,
+  kind?: string,
+  packageState?: string,
+  notify?: PackageNotifyTemplates,
+): Promise<PackageTask> =>
+  invoke<PackageTask>("packages_start", {
+    action,
+    provider,
+    id,
+    name,
+    kind,
+    packageState,
+    notify,
+  });
+
+export const packagesCancel = (taskId: number): Promise<void> =>
+  invoke<void>("packages_cancel", { taskId });
+
+export const packagesDismissTask = (taskId: number): Promise<void> =>
+  invoke<void>("packages_dismiss_task", { taskId });
+
+/**
+ * Carries out a change of a package manager in a terminal window.
+ */
+export const packagesAction = (
+  action: "upgrade" | "upgradeAll" | "diagnostics",
+  provider: string,
+  id?: string,
+  kind?: string,
+  packageState?: string,
+): Promise<void> =>
+  invoke<void>("packages_action", { action, provider, id, kind, packageState });
 
 export const bookmarkOpen = (url: string) =>
   invoke<void>("bookmark_open", { url });
@@ -115,6 +261,11 @@ export const clipImagePreview = (id: string) =>
   invoke<string | null>("clip_image_preview", { id });
 export const clipRestoreAndPaste = (id: string) =>
   invoke<void>("clip_restore_and_paste", { id });
+/** Writes text to the clipboard and pastes it if the previous app had a focused text input. */
+export const clipWriteAndPasteIfFocused = (text: string) =>
+  invoke<boolean>("clip_write_and_paste_if_focused", { text });
+/** Writes text to the system clipboard. */
+export const clipWrite = (text: string) => invoke<void>("clip_write", { text });
 export const snippetList = () => invoke<Snippet[]>("snippet_list");
 export const snippetSave = (draft: Snippet) => invoke<void>("snippet_save", { ...draft });
 export const snippetRemove = (id: string) => invoke<boolean>("snippet_remove", { id });
@@ -167,6 +318,25 @@ export const fileOpen = (path: string): Promise<void> =>
 /** Reveals an authorized file in Finder or File Explorer. */
 export const fileReveal = (path: string): Promise<void> =>
   invoke<void>("file_reveal", { path });
+
+/** Loads a bounded data URL preview for a local image file. */
+export const filePreviewImage = (path: string): Promise<string | null> =>
+  invoke<string | null>("file_preview_image", { path });
+
+export interface FileTextPreview {
+  content: string;
+  truncated: boolean;
+}
+
+export const filePreviewText = (path: string): Promise<FileTextPreview | null> =>
+  invoke<FileTextPreview | null>("file_preview_text", { path });
+
+/** Opens (or focuses) the standalone preview window for a file. */
+export const previewOpen = (path: string, name?: string): Promise<void> =>
+  invoke<void>("preview_open", { path, name: name ?? null });
+
+/** Closes the standalone preview window. */
+export const previewClose = (): Promise<void> => invoke<void>("preview_close");
 
 /**
  * Runs one capture through the privacy engine without touching the real
@@ -241,6 +411,28 @@ import type {
 export const search = (query: string): Promise<SearchResult[]> =>
   invoke<SearchResult[]>("search", { query });
 
+export interface CommandDetails {
+  id: string;
+  kind: string;
+  title: string;
+  path: string | null;
+  bundleId: string | null;
+  target: string | null;
+  action: string | null;
+  extension: string | null;
+  command: string | null;
+  uninstallId: string | null;
+  isRunning: boolean;
+}
+
+export const commandDetails = (id: string): Promise<CommandDetails | null> =>
+  invoke<CommandDetails | null>("command_details", { id });
+
+export type AppControlAction = "hide" | "quit" | "forceQuit" | "restart";
+
+export const appControl = (id: string, action: AppControlAction): Promise<void> =>
+  invoke<void>("app_control", { id, action });
+
 /**
  * Runs a command. The query that produced the result travels with it, so
  * the backend decides whether the search belongs in the history.
@@ -261,12 +453,23 @@ export const hideWindow = (): Promise<void> => invoke<void>("hide");
 export const setKeepAlive = (enabled: boolean): Promise<void> =>
   invoke<void>("set_keep_alive", { enabled });
 
+/** Starts dragging the launcher panel with native dashed center-alignment guides. */
+export const panelStartDrag = (): Promise<void> =>
+  invoke<void>("panel_start_drag");
+
 export const rescan = (): Promise<number> => invoke<number>("rescan");
 
 export const diagnostics = (): Promise<Diagnostics> => invoke<Diagnostics>("diagnostics");
 
 export const commandIcon = (id: string): Promise<string | null> =>
   invoke<string | null>("command_icon", { id });
+
+/**
+ * The icon of a web host as a data URL, or null when the host has no icon.
+ * The backend caches the icon on disk, so only the first request downloads.
+ */
+export const faviconFetch = (host: string): Promise<string | null> =>
+  invoke<string | null>("favicon_fetch", { host });
 
 export const reportReady = (generation: number, ready = true): Promise<number | null> =>
   invoke<number | null>("report_ready", { generation, ready });
@@ -337,6 +540,8 @@ export const settingsOpen = (
     section: section ?? null,
     extensionId: extensionId ?? null,
   });
+
+export const settingsClose = (): Promise<void> => invoke<void>("settings_close");
 
 export const settingsRevealDir = (target: "plugins" | "data"): Promise<void> =>
   invoke<void>("settings_reveal_dir", { target });
@@ -482,6 +687,18 @@ export const windowLayoutCommands = (): Promise<
   Array<{ id: string; titleKey: string; descriptionKey: string }>
 > => invoke("window_layout_commands");
 
+/** Lists available displays in logical points for layout preview. */
+export const windowLayoutScreens = (): Promise<
+  Array<{
+    id: number;
+    name: string;
+    frame: { x: number; y: number; width: number; height: number };
+    workArea: { x: number; y: number; width: number; height: number };
+    scaleFactor: number;
+    isPrimary: boolean;
+  }>
+> => invoke("window_layout_screens");
+
 /** Plans or applies a window layout command. */
 export const windowLayoutApply = (params: {
   commandId: string;
@@ -489,17 +706,20 @@ export const windowLayoutApply = (params: {
   previousRect?: { x: number; y: number; width: number; height: number } | null;
   screens: Array<{
     id: number;
-    name: string;
     frame: { x: number; y: number; width: number; height: number };
-    workArea: { x: number; y: number; width: number; height: number };
-    scaleFactor: number;
-    isPrimary: boolean;
+    work_area: { x: number; y: number; width: number; height: number };
+    scale_factor: number;
+    is_primary: boolean;
   }>;
   insets?: { left: number; top: number; right: number; bottom: number } | null;
   dryRun?: boolean;
 }): Promise<{
-  rect: { x: number; y: number; width: number; height: number };
-  previousRect?: { x: number; y: number; width: number; height: number } | null;
+  applied: boolean;
+  dryRun: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }> => invoke("window_layout_apply", params);
 
 /** Reads whether Flickdash is configured to start when the user logs in. */
@@ -509,6 +729,55 @@ export const autostartStatus = (): Promise<{ enabled: boolean }> =>
 /** Enables or disables starting Flickdash when the user logs in. */
 export const autostartSet = (enabled: boolean): Promise<{ enabled: boolean }> =>
   invoke("autostart_set", { enabled });
+
+/** Reads every stored note ordered by pinned state and update time. */
+export const notesList = (): Promise<Note[]> => invoke("notes_list");
+
+/** Reads one stored note by id. */
+export const noteGet = (id: string): Promise<Note | null> =>
+  invoke("note_get", { id });
+
+/** Creates a new note and returns the saved row. */
+export const noteCreate = (content?: string): Promise<Note> =>
+  invoke("note_create", { content: content ?? null });
+
+/** Gets or creates the daily note for the given YYYY-MM-DD date. */
+export const noteCreateDaily = (date?: string): Promise<Note> =>
+  invoke("note_create_daily", { date: date ?? null });
+
+/** Updates a note's body and recomputes its title. */
+export const noteUpdate = (id: string, content: string): Promise<Note> =>
+  invoke("note_update", { id, content });
+
+/** Toggles whether a note is pinned to the top of the list. */
+export const noteSetPinned = (id: string, pinned: boolean): Promise<Note> =>
+  invoke("note_set_pinned", { id, pinned });
+
+/** Deletes a note by id. */
+export const noteDelete = (id: string): Promise<boolean> =>
+  invoke("note_delete", { id });
+
+/** Opens or focuses the floating Notes window for an optional note id. */
+export const noteOpen = (noteId?: string): Promise<void> =>
+  invoke("note_open", { noteId: noteId ?? null });
+
+/** Closes the floating Notes window if open. */
+export const noteClose = (): Promise<void> => invoke("note_close");
+
+/** Resizes the main launcher panel height while keeping width fixed at 720. */
+export const panelSetHeight = (height: number): Promise<void> =>
+  invoke("panel_set_height", { height });
+
+/** Lists favorited command IDs in user-defined sort order. */
+export const favoritesList = (): Promise<string[]> => invoke("favorites_list");
+
+/** Toggles whether a command is favorited and returns the updated ordered list. */
+export const favoriteToggle = (id: string): Promise<string[]> =>
+  invoke("favorite_toggle", { id });
+
+/** Persists a new order for favorited command IDs and returns the saved list. */
+export const favoritesReorder = (ids: string[]): Promise<string[]> =>
+  invoke("favorites_reorder", { ids });
 
 export const onEvent = <T>(
   name: string,

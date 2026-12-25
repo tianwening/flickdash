@@ -20,6 +20,12 @@ import {
   SettingsIconTile,
   type IconColorClass,
 } from "./Controls";
+import {
+  SET_EMPTY_HINT,
+  SET_GROW,
+  SET_LIST_HEAD,
+  SET_SEARCH_FIELD,
+} from "./styles";
 
 export type ShortcutsFilter = "all" | "alias" | "hotkey" | "conflict";
 
@@ -49,21 +55,21 @@ interface ShortcutsOverviewPageProps {
 function groupColor(group: OverviewCommandEntry["group"]): IconColorClass {
   switch (group) {
     case "app":
-      return "sc-c-blue";
+      return "blue";
     case "clipboard":
-      return "sc-c-orange";
+      return "orange";
     case "quicklinks":
-      return "sc-c-purple";
+      return "purple";
     case "snippets":
-      return "sc-c-pink";
+      return "pink";
     case "files":
-      return "sc-c-cyan";
+      return "cyan";
     case "window":
-      return "sc-c-indigo";
+      return "indigo";
     case "bookmarks":
-      return "sc-c-teal";
+      return "teal";
     default:
-      return "sc-c-gray";
+      return "gray";
   }
 }
 
@@ -182,7 +188,7 @@ export function ShortcutsOverviewPage({
 
   return (
     <>
-      <label className="sc-list-search">
+      <label className={SET_SEARCH_FIELD}>
         <Search size={14} aria-hidden="true" />
         <input
           type="text"
@@ -193,14 +199,14 @@ export function ShortcutsOverviewPage({
         />
       </label>
 
-      <div className="sc-list-head">
-        <span className="sc-grow">{t("settings.table.command")}</span>
+      <div className={SET_LIST_HEAD}>
+        <span className={SET_GROW}>{t("settings.table.command")}</span>
         <span style={{ width: 92, textAlign: "right" }}>{t("settings.trigger.aliasColumn")}</span>
         <span style={{ width: 124, textAlign: "right" }}>{t("settings.trigger.hotkeyColumn")}</span>
       </div>
 
       {grouped.size === 0 ? (
-        <div className="sc-empty-hint">{t("settings.page.shortcuts.empty")}</div>
+        <div className={SET_EMPTY_HINT}>{t("settings.page.shortcuts.empty")}</div>
       ) : (
         Array.from(grouped.entries()).map(([heading, entries]) => {
           const rows: CommandRowData[] = entries.map((entry) => ({

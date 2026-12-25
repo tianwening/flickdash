@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { ClipboardList } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useI18n } from "../../i18n/i18n";
+import { platformModifier } from "../../interaction/contract";
+import { openEditor } from "../../settings/editorFocus";
 import { addExcludedApp, clampRetention, type PrivacyPolicyConfig } from "../../settings/privacyPolicy";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
 import {
@@ -10,12 +11,21 @@ import {
   SettingsFootnote,
   SettingsGroupTitle,
   SettingsHeroCard,
-  SettingsIconTile,
+  SettingsArtTile,
   SettingsRemovableRow,
   SettingsRowC,
   SettingsSelect,
   SettingsSwitch,
 } from "./Controls";
+import {
+  SET_CONFLICT,
+  SET_ICON,
+  SET_ICON_GRADIENTS,
+  SET_ICON_SIZES,
+  SET_ROW,
+  SET_SEARCH_FIELD,
+  SET_SEARCH_INPUT,
+} from "./styles";
 
 interface ClipboardSettingsPageProps {
   value: PrivacyPolicyConfig;
@@ -68,6 +78,13 @@ export function ClipboardSettingsPage({
   const [appInput, setAppInput] = useState("");
   const [addingApp, setAddingApp] = useState(false);
 
+  // The field owns the keyboard while it is open: Escape cancels it and the
+  // arrow keys stay in the text.
+  useEffect(() => {
+    if (!addingApp) return;
+    return openEditor();
+  }, [addingApp]);
+
   const patch = (partial: Partial<PrivacyPolicyConfig>) => {
     onUpdate({ ...value, ...partial });
   };
@@ -95,9 +112,7 @@ export function ClipboardSettingsPage({
       id: "builtin:clipboard-history",
       title: t("builtin.clipboard-history.title"),
       icon: (
-        <SettingsIconTile color="sc-c-orange" size="md">
-          <ClipboardList size={14} aria-hidden="true" />
-        </SettingsIconTile>
+        <SettingsArtTile name="clipboard" size={24} />
       ),
       alias: aliasMap?.get("builtin:clipboard-history") ?? null,
       shortcut: hotkeyMap?.get("builtin:clipboard-history") ?? null,
@@ -109,9 +124,7 @@ export function ClipboardSettingsPage({
     <>
       <SettingsHeroCard
         icon={
-          <SettingsIconTile color="sc-c-orange" size="lg">
-            <ClipboardList size={24} aria-hidden="true" />
-          </SettingsIconTile>
+        <SettingsArtTile name="clipboard" size={34} />
         }
         title={t("settings.nav.clipboard")}
         description={t("settings.page.clipboard.subtitle")}
@@ -126,7 +139,7 @@ export function ClipboardSettingsPage({
 
       {error ? (
         <SettingsFootnote>
-          <span className="sc-conflict-text" role="alert">{error}</span>
+          <span className={SET_CONFLICT} role="alert">{error}</span>
         </SettingsFootnote>
       ) : null}
 
@@ -200,7 +213,7 @@ export function ClipboardSettingsPage({
             key={app}
             leading={
               <span
-                className="sc-ico md sc-c-gray"
+                className={`${SET_ICON} ${SET_ICON_SIZES.md} ${SET_ICON_GRADIENTS.gray}`}
                 style={{ fontSize: 11, fontWeight: 700 }}
               >
                 {app.slice(0, 2).toUpperCase()}
@@ -212,27 +225,36 @@ export function ClipboardSettingsPage({
           />
         ))}
         {addingApp ? (
-          <div className="sc-inline-form">
-            <input
-              type="text"
-              autoFocus
-              className="sc-inline-input"
-              style={{ flex: 1, minWidth: 160 }}
-              placeholder={t("settings.privacy.excludedPlaceholder")}
-              value={appInput}
-              onChange={(event) => setAppInput(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  handleAddApp();
-                } else if (event.key === "Escape") {
-                  setAddingApp(false);
-                  setAppInput("");
-                }
-              }}
-            />
+          <div
+            className={SET_ROW}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setAddingApp(false);
+                setAppInput("");
+                return;
+              }
+              if (event.key === "Enter") {
+                event.preventDefault();
+                handleAddApp();
+              }
+            }}
+          >
+            <label className={`${SET_SEARCH_FIELD} mb-0! min-w-[160px] flex-1`}>
+              <input
+                type="text"
+                className={SET_SEARCH_INPUT}
+                autoFocus
+                placeholder={t("settings.privacy.excludedPlaceholder")}
+                value={appInput}
+                onChange={(event) => setAppInput(event.target.value)}
+              />
+            </label>
             <SettingsButton variant="primary" onClick={handleAddApp}>
               {t("common.add")}
+              <kbd className="fd-kbd">{`${platformModifier(platform)}↵`}</kbd>
             </SettingsButton>
             <SettingsButton
               onClick={() => {
@@ -241,6 +263,7 @@ export function ClipboardSettingsPage({
               }}
             >
               {t("common.cancel")}
+              <kbd className="fd-kbd">Esc</kbd>
             </SettingsButton>
           </div>
         ) : (

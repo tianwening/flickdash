@@ -3,21 +3,33 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import SettingsView, { type Section } from "./components/SettingsView";
 import { ToastStack } from "./components/ToastStack";
 import type { Toast } from "./hooks/useLauncher";
+import type { ToastStyle } from "./launcher/toasts";
 import {
   diagnostics,
   onEvent,
   panelMaterial,
   panelMaterialSet,
+  settingsClose,
   settingsGet,
 } from "./ipc";
+import { keyAction } from "./launcher/keyboard";
 import { requestPluginPreferences } from "./plugin/pluginPreferencesTarget";
 import {
   MATERIAL_SETTING,
-  PANEL_BACKGROUND,
   THEME_SETTING,
   type Material,
   type Theme,
 } from "./settings/settings";
+import {
+  DARK_THEME_SETTING,
+  LIGHT_THEME_SETTING,
+  applyThemePreset,
+  parseDarkThemePreset,
+  parseLightThemePreset,
+  themeBackgroundColor,
+  type DarkThemePreset,
+  type LightThemePreset,
+} from "./settings/themes";
 import type { MaterialStatus } from "./types";
 
 function resolveTheme(theme: Theme): "light" | "dark" {
@@ -42,17 +54,19 @@ function readInitialParams(): { section: Section; extensionId: string | null } {
 }
 
 export default function SettingsWindowApp() {
-  const initial = readInitialParams();
+  const [initial] = useState(readInitialParams);
   const [platform, setPlatform] = useState("macos");
   const [section, setSection] = useState<Section>(initial.section);
   const [theme, setTheme] = useState<Theme>("auto");
+  const [lightThemePreset, setLightThemePreset] = useState<LightThemePreset>("default");
+  const [darkThemePreset, setDarkThemePreset] = useState<DarkThemePreset>("default");
   const [material, setMaterial] = useState<Material>("glass");
   const [materialStatus, setMaterialStatus] = useState<MaterialStatus | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  const notify = useCallback((message: string, style: "info" | "error" | "warning" = "info") => {
+  const notify = useCallback((message: string, style: ToastStyle = "info") => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
-    setToasts((prev) => [...prev.slice(-3), { id, title: message, message, style }]);
+    setToasts((prev) => [...prev.slice(-3), { id, title: message, message: "", style }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 3200);
@@ -62,22 +76,25 @@ export default function SettingsWindowApp() {
     if (initial.extensionId) {
       requestPluginPreferences(initial.extensionId);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [initial.extensionId]);
 
   useEffect(() => {
     let active = true;
     void Promise.all([
       diagnostics().catch(() => null),
       settingsGet(THEME_SETTING).catch(() => null),
+      settingsGet(LIGHT_THEME_SETTING).catch(() => null),
+      settingsGet(DARK_THEME_SETTING).catch(() => null),
       settingsGet(MATERIAL_SETTING).catch(() => null),
       panelMaterial().catch(() => null),
-    ]).then(([info, savedTheme, savedMaterial, status]) => {
+    ]).then(([info, savedTheme, savedLightPreset, savedDarkPreset, savedMaterial, status]) => {
       if (!active) return;
       if (info?.platform) setPlatform(info.platform);
       if (savedTheme === "light" || savedTheme === "dark" || savedTheme === "auto") {
         setTheme(savedTheme);
       }
+      setLightThemePreset(parseLightThemePreset(savedLightPreset));
+      setDarkThemePreset(parseDarkThemePreset(savedDarkPreset));
       if (savedMaterial === "glass" || savedMaterial === "solid") {
         setMaterial(savedMaterial);
       }
@@ -93,14 +110,16 @@ export default function SettingsWindowApp() {
 
   useEffect(() => {
     const apply = () => {
-      document.documentElement.dataset.theme = resolveTheme(theme);
+      const resolved = resolveTheme(theme);
+      document.documentElement.dataset.theme = resolved;
+      applyThemePreset(resolved, lightThemePreset, darkThemePreset);
     };
     apply();
     if (theme !== "auto" || typeof window === "undefined" || !window.matchMedia) return;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     mq.addEventListener("change", apply);
     return () => mq.removeEventListener("change", apply);
-  }, [theme]);
+  }, [theme, lightThemePreset, darkThemePreset]);
 
   useEffect(() => {
     document.documentElement.dataset.material = materialStatus?.effective ?? material;
@@ -145,6 +164,10 @@ export default function SettingsWindowApp() {
         (payload.value === "auto" || payload.value === "light" || payload.value === "dark")
       ) {
         setTheme(payload.value);
+      } else if (payload.key === LIGHT_THEME_SETTING) {
+        setLightThemePreset(parseLightThemePreset(payload.value));
+      } else if (payload.key === DARK_THEME_SETTING) {
+        setDarkThemePreset(parseDarkThemePreset(payload.value));
       }
     });
     subscribe<MaterialStatus>("settings://material-changed", (status) => {
@@ -168,17 +191,42 @@ export default function SettingsWindowApp() {
     (next: Material) => {
       setMaterial(next);
       const resolved = resolveTheme(theme);
-      void panelMaterialSet(next, PANEL_BACKGROUND[resolved])
+      void panelMaterialSet(
+        next,
+        themeBackgroundColor(resolved, lightThemePreset, darkThemePreset),
+      )
         .then((status) => {
           setMaterialStatus(status);
         })
         .catch(() => undefined);
     },
-    [theme],
+    [theme, lightThemePreset, darkThemePreset],
   );
 
+  const handleClose = useCallback(() => {
+    void settingsClose().catch(() => {
+      window.close();
+    });
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const action = keyAction({
+        key: event.key,
+        keyCode: event.keyCode,
+        nativeEvent: { isComposing: event.isComposing },
+      });
+      if (action !== "escape") return;
+      event.preventDefault();
+      handleClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleClose]);
+
   return (
-    <div className="settings-window-shell">
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-transparent text-foreground">
       <ErrorBoundary scope="settings">
         <SettingsView
           standalone
@@ -190,13 +238,11 @@ export default function SettingsWindowApp() {
           onThemeChange={setTheme}
           onMaterialChange={handleMaterialChange}
           onHistoryChange={() => undefined}
-          onClose={() => {
-            window.close();
-          }}
+          onClose={handleClose}
           notify={notify}
         />
       </ErrorBoundary>
-      <ToastStack toasts={toasts} />
+      <ToastStack toasts={toasts} placement="corner" />
     </div>
   );
 }

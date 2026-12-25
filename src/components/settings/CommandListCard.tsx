@@ -1,6 +1,24 @@
 import type { ReactNode } from "react";
 import { formatShortcutParts } from "../../settings/settings";
 import { AliasTrigger, HotkeyTrigger } from "./InlineTriggers";
+import {
+  SET_ALIAS,
+  SET_ALIAS_EMPTY,
+  SET_COL_ALIAS,
+  SET_COL_HOTKEY,
+  SET_CMD_COLS,
+  SET_CONFLICT,
+  SET_EMPTY_HINT,
+  SET_HOTKEY,
+  SET_HOTKEY_CONFLICT,
+  SET_HOTKEY_EMPTY,
+  SET_HOTKEY_KBD,
+  SET_LABEL,
+  SET_LABEL_SUB,
+  SET_LABEL_TITLE,
+  SET_ROW,
+  SET_ROW_INDENT,
+} from "./styles";
 
 export interface CommandRowData {
   id: string;
@@ -41,7 +59,7 @@ export function CommandListCard({
   onJump,
 }: CommandListCardProps) {
   if (items.length === 0) {
-    return <div className="sc-empty-hint">{emptyText}</div>;
+    return <div className={SET_EMPTY_HINT}>{emptyText}</div>;
   }
 
   return (
@@ -52,59 +70,71 @@ export function CommandListCard({
           <div
             key={item.id}
             data-row-id={item.id}
-            className={`sc-row indent${selected ? " selected" : ""}`}
-            style={selected ? { background: "var(--sc-selected)" } : undefined}
+            className={[SET_ROW, SET_ROW_INDENT, selected ? "bg-accent" : ""].join(" ")}
             onClick={() => onSelect?.(item.id)}
           >
             {item.icon}
-            <div className="sc-lbl">
-              <b>{item.title}</b>
+            <div className={SET_LABEL}>
+              <b className={SET_LABEL_TITLE}>{item.title}</b>
               {item.conflict ? (
-                <small className="sc-conflict-text" title={item.conflict}>
+                <small className={`${SET_LABEL_SUB} ${SET_CONFLICT}`} title={item.conflict}>
                   {item.conflict}
                 </small>
               ) : item.subtitle ? (
-                <small title={item.subtitle}>{item.subtitle}</small>
+                <small className={SET_LABEL_SUB} title={item.subtitle}>
+                  {item.subtitle}
+                </small>
               ) : null}
             </div>
             {item.badge ?? null}
-            <div className="sc-cmd-cols">
+            <div className={SET_CMD_COLS}>
               {readOnly ? (
                 <button
                   type="button"
-                  className="sc-cmd-cols border-0 bg-transparent p-0"
+                  className={`${SET_CMD_COLS} border-0 bg-transparent p-0`}
                   onClick={(event) => {
                     event.stopPropagation();
                     onJump?.(item.id);
                   }}
                 >
-                  <div className="sc-col-alias">
-                    <span className={item.alias ? "sc-alias" : "sc-alias empty"}>
+                  <div className={SET_COL_ALIAS}>
+                    <span className={item.alias ? SET_ALIAS : `${SET_ALIAS} ${SET_ALIAS_EMPTY}`}>
                       {item.alias ?? "—"}
                     </span>
                   </div>
-                  <div className="sc-col-hotkey">
+                  <div className={SET_COL_HOTKEY}>
                     {item.shortcut ? (
-                      <span className={`sc-hotkey${item.conflict ? " conflict" : ""}`}>
-                        {formatShortcutParts(item.shortcut, platform).map((tok, i) => (
-                          <kbd key={`${tok}-${i}`}>{tok}</kbd>
-                        ))}
+                      <span
+                        className={`${SET_HOTKEY}${item.conflict ? ` ${SET_HOTKEY_CONFLICT}` : ""}`}
+                      >
+                        {(() => {
+                          const seen = new Map<string, number>();
+                          return formatShortcutParts(item.shortcut, platform).map((tok) => {
+                            const count = seen.get(tok) ?? 0;
+                            seen.set(tok, count + 1);
+                            return (
+                              <kbd key={`${tok}-${count}`} className={SET_HOTKEY_KBD}>
+                                {tok}
+                              </kbd>
+                            );
+                          });
+                        })()}
                       </span>
                     ) : (
-                      <span className="sc-hotkey empty">—</span>
+                      <span className={`${SET_HOTKEY} ${SET_HOTKEY_EMPTY}`}>—</span>
                     )}
                   </div>
                 </button>
               ) : (
                 <>
-                  <div className="sc-col-alias">
+                  <div className={SET_COL_ALIAS}>
                     <AliasTrigger
                       value={item.alias}
                       onSave={(next) => onSaveAlias?.(item.id, next)}
                       onClear={() => onClearAlias?.(item.id)}
                     />
                   </div>
-                  <div className="sc-col-hotkey">
+                  <div className={SET_COL_HOTKEY}>
                     <HotkeyTrigger
                       value={item.shortcut}
                       platform={platform}

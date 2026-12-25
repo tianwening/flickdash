@@ -14,14 +14,32 @@
 //! a late answer may still land.
 
 /** The pages that are not the root list, a plugin or the settings. */
-export type Subview = "clipboard" | "files" | "snippets" | "window-layout" | "bookmarks" | "store";
+export type Subview =
+  | "clipboard"
+  | "files"
+  | "snippets"
+  | "notes"
+  | "window-layout"
+  | "bookmarks"
+  | "emoji"
+  | "processes"
+  | "monitor"
+  | "uninstall"
+  | "packages"
+  | "store";
 
 export const isSubview = (mode: string): mode is Subview =>
   mode === "clipboard" ||
   mode === "files" ||
   mode === "snippets" ||
+  mode === "notes" ||
   mode === "window-layout" ||
   mode === "bookmarks" ||
+  mode === "emoji" ||
+  mode === "processes" ||
+  mode === "monitor" ||
+  mode === "uninstall" ||
+  mode === "packages" ||
   mode === "store";
 
 /**

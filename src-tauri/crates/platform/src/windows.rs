@@ -1,11 +1,13 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use windows::core::{HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetObjectW,
-    SelectObject, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
-    HGDIOBJ,
+    GetMonitorInfoW, MonitorFromWindow, SelectObject, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows::Win32::System::Threading::{
@@ -17,12 +19,13 @@ use windows::Win32::UI::Shell::{
     SHGFI_LARGEICON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, DrawIconEx, EnumWindows, GetForegroundWindow, GetIconInfo, GetWindow,
-    GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
-    ShowWindow, DI_NORMAL, GWL_EXSTYLE, GW_OWNER, HICON, ICONINFO, SW_RESTORE, SW_SHOW,
-    SW_SHOWNORMAL, WS_EX_TOOLWINDOW,
+    DestroyIcon, DrawIconEx, EnumWindows, GetCursorPos, GetForegroundWindow, GetIconInfo,
+    GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, SetForegroundWindow, ShowWindow, DI_NORMAL, GWL_EXSTYLE, GW_OWNER, HICON,
+    ICONINFO, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
+use crate::blur::{should_dismiss_on_windows_blur, ScreenRect, WindowsForegroundCandidate};
 use crate::focus::{
     choose_own_window, focus_restore_window, friendly_process_name, needs_input_attach,
     process_display_name, show_action, window_handle_from_id, ShowAction, WindowInfo,
@@ -129,6 +132,19 @@ pub fn frontmost_application() -> Option<FrontmostApp> {
     }
 }
 
+pub fn frontmost_application_pid() -> Option<u32> {
+    unsafe {
+        let own_process_id = GetCurrentProcessId();
+        let chain = owner_chain(GetForegroundWindow());
+        let selected = focus_restore_window(chain.iter(), own_process_id)?;
+        if selected.process_id > 0 {
+            Some(selected.process_id)
+        } else {
+            None
+        }
+    }
+}
+
 /// The foreground window followed by its owner windows, bounded so a malformed
 /// chain cannot loop.
 unsafe fn owner_chain(mut window: HWND) -> Vec<WindowInfo> {
@@ -212,6 +228,71 @@ pub fn activate_application(id: &str) -> Result<(), PlatformError> {
             Err(PlatformError::LaunchFailed(id.to_string()))
         }
     }
+}
+
+fn windows_process_stem(value: &str) -> String {
+    let name = value
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(value)
+        .to_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name).to_string()
+}
+
+fn matching_windows_pids(id: &str) -> Vec<u32> {
+    let target = windows_process_stem(id);
+    if target.is_empty() {
+        return Vec::new();
+    }
+    let Ok(list) = crate::processes::list_processes() else {
+        return Vec::new();
+    };
+    list.into_iter()
+        .filter(|entry| windows_process_stem(&entry.name) == target)
+        .map(|entry| entry.pid)
+        .collect()
+}
+
+pub fn is_application_running(id: &str) -> bool {
+    !matching_windows_pids(id).is_empty()
+}
+
+pub fn hide_application(id: &str) -> Result<(), PlatformError> {
+    Err(PlatformError::Unsupported(id.to_string()))
+}
+
+pub fn quit_application(id: &str, force: bool) -> Result<(), PlatformError> {
+    let pids = matching_windows_pids(id);
+    if pids.is_empty() {
+        return Err(PlatformError::ApplicationNotRunning(id.to_string()));
+    }
+    let mut last_err = None;
+    let mut killed = false;
+    for pid in pids {
+        match crate::processes::kill_process(pid, force) {
+            Ok(()) => killed = true,
+            Err(err) => last_err = Some(err),
+        }
+    }
+    if killed {
+        Ok(())
+    } else {
+        Err(last_err.unwrap_or_else(|| PlatformError::OpenFailed(id.to_string())))
+    }
+}
+
+pub fn restart_application(id: &str, path: &str) -> Result<(), PlatformError> {
+    let key = if is_application_running(id) { id } else { path };
+    if is_application_running(key) {
+        quit_application(key, false)?;
+        for _ in 0..20 {
+            if !is_application_running(key) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    launch_application(path)
 }
 
 /// Brings the launcher's own window to the foreground.
@@ -502,33 +583,132 @@ unsafe fn bitmap_size(bitmap: HBITMAP) -> Option<(u32, u32)> {
     }
 }
 
+fn rect_to_screen_rect(rect: RECT) -> ScreenRect {
+    ScreenRect::new(
+        f64::from(rect.left),
+        f64::from(rect.top),
+        f64::from((rect.right - rect.left).max(0)),
+        f64::from((rect.bottom - rect.top).max(0)),
+    )
+}
+
+unsafe fn foreground_candidate() -> Option<WindowsForegroundCandidate> {
+    let foreground = GetForegroundWindow();
+    if foreground.0.is_null() {
+        return None;
+    }
+    let mut foreground_pid = 0u32;
+    GetWindowThreadProcessId(foreground, Some(&mut foreground_pid));
+    let ex_style = GetWindowLongPtrW(foreground, GWL_EXSTYLE) as u32;
+    let topmost = (ex_style & WS_EX_TOPMOST.0) != 0;
+    let mut window_rect = RECT::default();
+    let bounds = if GetWindowRect(foreground, &mut window_rect).is_ok() {
+        rect_to_screen_rect(window_rect)
+    } else {
+        ScreenRect::new(0.0, 0.0, 0.0, 0.0)
+    };
+    let monitor_handle = MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST);
+    let mut monitor_info = MONITORINFO {
+        cbSize: core::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let monitor = if !monitor_handle.0.is_null()
+        && GetMonitorInfoW(monitor_handle, &mut monitor_info).as_bool()
+    {
+        rect_to_screen_rect(monitor_info.rcMonitor)
+    } else {
+        bounds
+    };
+    Some(WindowsForegroundCandidate {
+        pid: foreground_pid,
+        process_name: process_name(foreground_pid),
+        topmost,
+        bounds,
+        monitor,
+    })
+}
+
 pub fn should_dismiss_on_blur(_own_id: &str) -> bool {
     unsafe {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{
-            GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON,
-        };
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetForegroundWindow, GetWindowLongW, GetWindowThreadProcessId, GWL_EXSTYLE,
-            WS_EX_TOOLWINDOW,
-        };
-
-        if (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
-            || (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0
-        {
-            return true;
-        }
-        let foreground = GetForegroundWindow();
-        if foreground.0.is_null() {
-            return false;
-        }
-        let mut foreground_pid = 0u32;
-        GetWindowThreadProcessId(foreground, Some(&mut foreground_pid));
-        if foreground_pid == GetCurrentProcessId() {
-            return false;
-        }
-        let ex_style = GetWindowLongW(foreground, GWL_EXSTYLE) as u32;
-        (ex_style & WS_EX_TOOLWINDOW.0) == 0
+        let own_pid = GetCurrentProcessId();
+        let candidate = foreground_candidate();
+        should_dismiss_on_windows_blur(own_pid, candidate.as_ref())
     }
+}
+
+static OUTSIDE_MONITOR_GEN: AtomicU64 = AtomicU64::new(0);
+
+pub fn stop_outside_dismiss_monitor() {
+    OUTSIDE_MONITOR_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
+pub fn start_outside_dismiss_monitor(
+    panel_window: *mut core::ffi::c_void,
+    own_id: String,
+    _previous_app_id: Option<String>,
+    on_dismiss: impl Fn() + Send + Sync + 'static,
+) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    };
+
+    let generation = OUTSIDE_MONITOR_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let panel_addr = panel_window as usize;
+    let _ = std::thread::Builder::new()
+        .name("flickdash-blur-watch".into())
+        .spawn(move || unsafe {
+            let panel_hwnd = HWND(panel_addr as *mut core::ffi::c_void);
+            let buttons_down = || {
+                let left = (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0;
+                let right = (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0;
+                let middle = (GetAsyncKeyState(VK_MBUTTON.0 as i32) as u16 & 0x8000) != 0;
+                left || right || middle
+            };
+            let mut prev_down = buttons_down();
+            while OUTSIDE_MONITOR_GEN.load(Ordering::SeqCst) == generation {
+                std::thread::sleep(Duration::from_millis(50));
+                if OUTSIDE_MONITOR_GEN.load(Ordering::SeqCst) != generation {
+                    break;
+                }
+                if !panel_hwnd.0.is_null() {
+                    if !IsWindowVisible(panel_hwnd).as_bool() {
+                        break;
+                    }
+                    if GetForegroundWindow() == panel_hwnd {
+                        break;
+                    }
+                }
+                let down = buttons_down();
+                let clicked = down && !prev_down;
+                prev_down = down;
+                if !clicked {
+                    continue;
+                }
+                if !should_dismiss_on_blur(&own_id) {
+                    continue;
+                }
+                if !panel_hwnd.0.is_null() {
+                    let mut cursor = POINT::default();
+                    let mut rect = RECT::default();
+                    if GetCursorPos(&mut cursor).is_ok()
+                        && GetWindowRect(panel_hwnd, &mut rect).is_ok()
+                        && cursor.x >= rect.left
+                        && cursor.x < rect.right
+                        && cursor.y >= rect.top
+                        && cursor.y < rect.bottom
+                    {
+                        continue;
+                    }
+                }
+                if OUTSIDE_MONITOR_GEN
+                    .compare_exchange(generation, generation + 1, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+                {
+                    on_dismiss();
+                }
+                break;
+            }
+        });
 }
 
 #[cfg(test)]

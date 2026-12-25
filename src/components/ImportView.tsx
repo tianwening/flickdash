@@ -2,6 +2,7 @@ import { t } from "../i18n/i18n";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Switch } from "./ui/switch";
+import { EmptyState } from "./ui/EmptyState";
 //! The Raycast import view: preview, confirm, report.
 //!
 //! The component is a pure function of its props. It never calls `invoke`, it
@@ -462,6 +463,24 @@ export function ImportView(props: ImportViewProps) {
   });
   const totals = reportTotals(report);
   const reportList = reportRows(report);
+  const keyedRows = (() => {
+    const counts = new Map<string, number>();
+    return rows.map((row) => {
+      const base = `${row.category}:${row.key}`;
+      const seen = counts.get(base) ?? 0;
+      counts.set(base, seen + 1);
+      return { row, reactKey: `${base}:${seen}` };
+    });
+  })();
+  const keyedReportRows = (() => {
+    const counts = new Map<string, number>();
+    return reportList.map((row) => {
+      const base = `${row.outcome}:${row.key}`;
+      const seen = counts.get(base) ?? 0;
+      counts.set(base, seen + 1);
+      return { row, reactKey: `${base}:${seen}` };
+    });
+  })();
   const hasSource = sourceLabel(sourceName) !== t("import.noFile");
   const activeStep = report ? 3 : preview ? 2 : 1;
   const steps = [
@@ -663,9 +682,9 @@ export function ImportView(props: ImportViewProps) {
             </div>
           ) : (
             <ul className="results" aria-label={t("import.previewAria")}>
-              {rows.map((row, index) => (
+              {keyedRows.map(({ row, reactKey }, index) => (
                 <li
-                  key={`${row.category}:${row.key}:${index}`}
+                  key={reactKey}
                   className={index === activeRow ? "row selected" : "row"}
                   data-index={index}
                   aria-current={index === activeRow ? "true" : undefined}
@@ -736,10 +755,11 @@ export function ImportView(props: ImportViewProps) {
           )}
         </>
       ) : (
-        <div className="empty">
-          <div className="empty-title">{t("import.emptyTitle")}</div>
-          <div className="empty-hint">{t("import.emptyHint")}</div>
-        </div>
+        <EmptyState
+          artwork="import"
+          title={t("import.emptyTitle")}
+          hint={t("import.emptyHint")}
+        />
       )}
 
       {report ? (
@@ -764,8 +784,8 @@ export function ImportView(props: ImportViewProps) {
             <div className="rounded-control border border-dashed border-border py-6 text-center text-[12px] text-muted-foreground">{t("import.reportEmpty")}</div>
           ) : (
             <ul className="divide-y divide-border overflow-hidden rounded-control border border-border" aria-label={t("import.reportAria")}>
-              {reportList.map((row, index) => (
-                <li className="flex items-center justify-between gap-2 px-3 py-1.5" key={`${row.outcome}:${row.key}:${index}`}>
+              {keyedReportRows.map(({ row, reactKey }) => (
+                <li className="flex items-center justify-between gap-2 px-3 py-1.5" key={reactKey}>
                   <span className="flex min-w-0 flex-col">
                     <span className="text-[13px] text-foreground">{row.key || t("import.reportNoKey")}</span>
                     <span className={row.failed ? "truncate text-[11px] text-destructive" : "truncate text-[11px] text-faint-foreground"}>

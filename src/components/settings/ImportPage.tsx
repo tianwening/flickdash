@@ -1,12 +1,12 @@
 import { useCallback, useRef, useState } from "react";
-import { Braces, Check, Download, Eye, EyeOff, Link2, Type } from "lucide-react";
+import { Braces, Check, Eye, EyeOff, Link2, Type } from "lucide-react";
 import { errorMessage, useI18n } from "../../i18n/i18n";
+import type { ToastStyle } from "../../launcher/toasts";
 import {
   raycastImportCommit,
   raycastImportPickFile,
   raycastImportPreview,
 } from "../../ipc";
-import { Input } from "../ui/input";
 import type { ImportCategory, ImportReport } from "../ImportView";
 import {
   SettingsButton,
@@ -14,10 +14,16 @@ import {
   SettingsFootnote,
   SettingsGroupTitle,
   SettingsHeroCard,
-  SettingsIconTile,
+  SettingsIconButton,
+  SettingsArtTile,
   SettingsRowC,
 } from "./Controls";
 import { loadLastImport, saveLastImport, type LastImportRecord } from "./importHistory";
+import {
+  SET_FOCUS_RING,
+  SET_SEARCH_FIELD,
+  SET_SEARCH_INPUT,
+} from "./styles";
 
 const DEFAULT_CATEGORIES: ImportCategory[] = ["snippets", "quicklinks", "aliases"];
 
@@ -26,7 +32,7 @@ type Step = "pick" | "passphrase" | "importing" | "done";
 interface Props {
   /** Refreshes the alias, link and snippet lists after a write. */
   onImported: () => void;
-  notify: (message: string, style?: "info" | "error" | "warning") => void;
+  notify: (message: string, style?: ToastStyle) => void;
 }
 
 /** The name of a path, without the directories in front of it. */
@@ -103,7 +109,7 @@ export function ImportPage({ onImported, notify }: Props) {
         }
         notify(
           t("settings.import.importedCount", { count: answer.created + answer.updated }),
-          "info",
+          "success",
         );
         setStep("done");
       } catch (failure) {
@@ -149,9 +155,7 @@ export function ImportPage({ onImported, notify }: Props) {
     <>
       <SettingsHeroCard
         icon={
-          <SettingsIconTile color="sc-c-indigo" size="lg">
-            <Download size={24} aria-hidden="true" />
-          </SettingsIconTile>
+          <SettingsArtTile name="import" size={34} />
         }
         title={t("settings.import.rowTitle")}
         description={t("settings.import.rowSubtitle")}
@@ -189,28 +193,29 @@ export function ImportPage({ onImported, notify }: Props) {
 
         <SettingsRowC label={t("import.passphraseLabel")}>
           <div className="flex items-center gap-1.5">
-            <Input
-              type={showPassphrase ? "text" : "password"}
-              name="raycast-settings-passphrase"
-              autoComplete="off"
-              autoFocus={step === "passphrase"}
-              className="h-8 w-52 text-[12px]"
-              placeholder={t("onboarding.passphrase.placeholder")}
-              aria-label={t("import.passphraseAria")}
-              onChange={(event) => {
-                passphraseRef.current = event.target.value;
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && filePath) {
-                  event.preventDefault();
-                  submitPassphrase();
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="sc-icon-btn ghost"
-              aria-label={
+            <label className={`${SET_SEARCH_FIELD} mb-0! w-52`}>
+              <input
+                type={showPassphrase ? "text" : "password"}
+                name="raycast-settings-passphrase"
+                autoComplete="off"
+                autoFocus={step === "passphrase"}
+                className={SET_SEARCH_INPUT}
+                placeholder={t("onboarding.passphrase.placeholder")}
+                aria-label={t("import.passphraseAria")}
+                onChange={(event) => {
+                  passphraseRef.current = event.target.value;
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && filePath) {
+                    event.preventDefault();
+                    submitPassphrase();
+                  }
+                }}
+              />
+            </label>
+            <SettingsIconButton
+              ghost
+              ariaLabel={
                 showPassphrase
                   ? t("settings.import.hidePassphrase")
                   : t("settings.import.showPassphrase")
@@ -218,7 +223,7 @@ export function ImportPage({ onImported, notify }: Props) {
               onClick={() => setShowPassphrase((v) => !v)}
             >
               {showPassphrase ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </button>
+            </SettingsIconButton>
           </div>
         </SettingsRowC>
 
@@ -231,7 +236,7 @@ export function ImportPage({ onImported, notify }: Props) {
                   key={id}
                   type="button"
                   onClick={() => toggleCategory(id)}
-                  className="flex items-center gap-2.5 text-left text-[13px] text-foreground"
+                  className={`flex cursor-pointer items-center gap-2.5 rounded-[6px] text-left text-[13px] text-foreground ${SET_FOCUS_RING}`}
                 >
                   <span
                     className={
@@ -253,7 +258,7 @@ export function ImportPage({ onImported, notify }: Props) {
           <button
             type="button"
             onClick={() => setSelected(allSelected ? [] : DEFAULT_CATEGORIES)}
-            className="text-[12px] font-medium text-[var(--c-accent)] hover:underline"
+            className={`cursor-pointer rounded px-0.5 text-[12px] font-medium text-primary hover:underline ${SET_FOCUS_RING}`}
           >
             {allSelected ? t("settings.import.deselectAll") : t("settings.import.selectAll")}
           </button>
@@ -272,7 +277,7 @@ export function ImportPage({ onImported, notify }: Props) {
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-sunken">
               <div
-                className="h-full rounded-full bg-[var(--sc-accent)] transition-all duration-300"
+                className="h-full rounded-full bg-primary transition-all duration-300"
                 style={{ width: `${progress}%` }}
               />
             </div>

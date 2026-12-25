@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react";
+import { ArrowRightLeft, PanelLeft } from "lucide-react";
 import { t } from "../i18n/i18n";
 import type { KeyboardEvent } from "react";
+import { Button } from "./ui/button";
+import { EmptyState } from "./ui/EmptyState";
 
 export interface LayoutRect {
   x: number;
@@ -668,12 +671,11 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
   if (!isPreviewEnabled(enabled)) {
     return (
       <section className={className ? `rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm ${className}` : "rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm"} aria-label={t("window.preview.aria")}>
-        <div className="empty">
-          <div className="empty-title">{t("window.preview.disabledTitle")}</div>
-          <div className="empty-hint">
-            {t("window.preview.disabledHint")}
-          </div>
-        </div>
+        <EmptyState
+          artwork="layout"
+          title={t("window.preview.disabledTitle")}
+          hint={t("window.preview.disabledHint")}
+        />
       </section>
     );
   }
@@ -736,11 +738,6 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
         <span className="text-[12px] text-muted-foreground">
           {t("window.preview.banner", { count: screens.length })}
         </span>
-        {onBack ? (
-          <Button variant="ghost" size="xs" type="button" onClick={onBack}>
-            {t("common.back")}
-          </Button>
-        ) : null}
       </div>
 
       <ul className="results" role="listbox" aria-label={t("window.preview.presetsAria")} tabIndex={0}>
@@ -764,7 +761,11 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
               }}
             >
               <span className="row-icon" aria-hidden="true">
-                {preset.group === "screen" ? "⇄" : "◫"}
+                {preset.group === "screen" ? (
+                  <ArrowRightLeft size={13} strokeWidth={1.9} />
+                ) : (
+                  <PanelLeft size={13} strokeWidth={1.9} />
+                )}
               </span>
               <div className="row-main">
                 <span className="row-title">{preset.title}</span>
@@ -849,4 +850,3 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
     </section>
   );
 }
-import { Button } from "./ui/button";

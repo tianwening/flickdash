@@ -1,4 +1,3 @@
-import { Bookmark } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../../i18n/i18n";
 import { bookmarkBrowsers, settingsGet, settingsSet } from "../../ipc";
@@ -8,7 +7,7 @@ import {
   SettingsFootnote,
   SettingsGroupTitle,
   SettingsHeroCard,
-  SettingsIconTile,
+  SettingsArtTile,
   SettingsRowC,
   SettingsSwitch,
 } from "./Controls";
@@ -92,9 +91,7 @@ export function BookmarksSettingsPage({
       id: "builtin:bookmarks",
       title: t("builtin.bookmarks.title"),
       icon: (
-        <SettingsIconTile color="sc-c-teal" size="md">
-          <Bookmark size={14} aria-hidden="true" />
-        </SettingsIconTile>
+        <SettingsArtTile name="bookmarks" size={24} />
       ),
       alias: aliasMap.get("builtin:bookmarks") ?? null,
       shortcut: hotkeyMap.get("builtin:bookmarks") ?? null,
@@ -106,9 +103,7 @@ export function BookmarksSettingsPage({
     <>
       <SettingsHeroCard
         icon={
-          <SettingsIconTile color="sc-c-teal" size="lg">
-            <Bookmark size={24} aria-hidden="true" />
-          </SettingsIconTile>
+        <SettingsArtTile name="bookmarks" size={34} />
         }
         title={t("settings.nav.bookmarks")}
         description={t("settings.page.bookmarks.subtitle")}

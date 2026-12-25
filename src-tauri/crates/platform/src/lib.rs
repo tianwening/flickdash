@@ -1,17 +1,25 @@
 pub mod autostart;
+pub mod blur;
 pub mod bookmarks;
 pub mod browser_host;
 pub mod clipboard;
+pub mod drag_guides;
+pub mod fs_watch;
 mod focus;
 mod icon;
 pub mod keyring;
 pub mod locale;
+pub mod metrics;
+pub mod packages;
 pub mod paste;
+pub mod processes;
 mod lnk;
 mod paths;
 mod png;
 pub mod selection;
 pub mod system;
+pub mod uninstall;
+pub mod windows_uninstall;
 mod windows_clipboard_logic;
 mod windows_keyring_logic;
 mod windows_logic;
@@ -20,7 +28,8 @@ pub mod window_ops;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{place_on_builtin, preview_builtin};
+pub use macos::{center_on_pointer, place_on_builtin, preview_builtin, set_panel_size_keep_top};
+pub use drag_guides::{drag_guides_begin, drag_guides_end, drag_guides_update};
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
@@ -159,6 +168,27 @@ pub fn frontmost_application() -> Option<FrontmostApp> {
     imp::frontmost_application()
 }
 
+/// Process identifier of the current frontmost application, when available.
+pub fn frontmost_application_pid() -> Option<u32> {
+    imp::frontmost_application_pid()
+}
+
+pub fn is_application_running(id: &str) -> bool {
+    imp::is_application_running(id)
+}
+
+pub fn hide_application(id: &str) -> Result<(), PlatformError> {
+    imp::hide_application(id)
+}
+
+pub fn quit_application(id: &str, force: bool) -> Result<(), PlatformError> {
+    imp::quit_application(id, force)
+}
+
+pub fn restart_application(id: &str, path: &str) -> Result<(), PlatformError> {
+    imp::restart_application(id, path)
+}
+
 pub fn activate_application(id: &str) -> Result<(), PlatformError> {
     imp::activate_application(id)
 }
@@ -171,11 +201,30 @@ pub fn activate_self() -> Result<(), PlatformError> {
 }
 
 /// Returns true when a focus-loss event should dismiss the launcher panel.
-/// On macOS, transient focus losses (such as screenshot overlays) keep the
-/// panel visible; only an outside mouse click or switching to another regular
-/// application dismisses it.
+/// Transient screenshot overlays (system or third-party) keep the panel
+/// visible; clicking another app, the desktop, menu bar utilities, or
+/// Flickdash's own secondary windows dismisses it.
 pub fn should_dismiss_on_blur(own_id: &str) -> bool {
     imp::should_dismiss_on_blur(own_id)
+}
+
+/// Starts a lightweight outside-click / app-switch monitor after a transient
+/// blur (such as a screenshot capture) kept the panel visible without focus.
+///
+/// Calling this again replaces any active monitor. The monitor stops itself
+/// before invoking `on_dismiss`.
+pub fn start_outside_dismiss_monitor(
+    panel_window: *mut core::ffi::c_void,
+    own_id: String,
+    previous_app_id: Option<String>,
+    on_dismiss: impl Fn() + Send + Sync + 'static,
+) {
+    imp::start_outside_dismiss_monitor(panel_window, own_id, previous_app_id, on_dismiss);
+}
+
+/// Stops any active outside-dismiss monitor. Safe to call from any thread.
+pub fn stop_outside_dismiss_monitor() {
+    imp::stop_outside_dismiss_monitor();
 }
 
 

@@ -1,4 +1,17 @@
-import { LayoutGrid } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Columns3,
+  LayoutGrid,
+  Maximize2,
+  Minimize2,
+  Move,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
+  PanelTop,
+  Square,
+} from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
 import {
@@ -6,6 +19,7 @@ import {
   SettingsFootnote,
   SettingsGroupTitle,
   SettingsHeroCard,
+  SettingsArtTile,
   SettingsIconTile,
 } from "./Controls";
 
@@ -29,6 +43,23 @@ interface WindowLayoutSettingsPageProps {
   onClearHotkey: (commandId: string) => void;
 }
 
+function layoutIconFor(id: string) {
+  if (id.includes("left-half")) return <PanelLeft size={14} aria-hidden="true" />;
+  if (id.includes("right-half")) return <PanelRight size={14} aria-hidden="true" />;
+  if (id.includes("top-half")) return <PanelTop size={14} aria-hidden="true" />;
+  if (id.includes("bottom-half")) return <PanelBottom size={14} aria-hidden="true" />;
+  if (id.includes("maximize")) return <Maximize2 size={14} aria-hidden="true" />;
+  if (id.includes("restore")) return <Minimize2 size={14} aria-hidden="true" />;
+  if (id.includes("center-third") || id.includes("left-third") || id.includes("right-third") || id.includes("two-thirds")) {
+    return <Columns3 size={14} aria-hidden="true" />;
+  }
+  if (id.includes("center")) return <Square size={13} aria-hidden="true" />;
+  if (id.includes("next-screen")) return <ArrowRight size={14} aria-hidden="true" />;
+  if (id.includes("previous-screen")) return <ArrowLeft size={14} aria-hidden="true" />;
+  if (id.includes("quarter")) return <LayoutGrid size={14} aria-hidden="true" />;
+  return <Move size={14} aria-hidden="true" />;
+}
+
 export function WindowLayoutSettingsPage({
   commands,
   platform,
@@ -49,9 +80,7 @@ export function WindowLayoutSettingsPage({
       id: "builtin:window-layout",
       title: t("builtin.window-layout.title"),
       icon: (
-        <SettingsIconTile color="sc-c-indigo" size="md">
-          <LayoutGrid size={14} aria-hidden="true" />
-        </SettingsIconTile>
+        <SettingsArtTile name="layout" size={24} />
       ),
       alias: aliasMap.get("builtin:window-layout") ?? null,
       shortcut: hotkeyMap.get("builtin:window-layout") ?? null,
@@ -61,8 +90,8 @@ export function WindowLayoutSettingsPage({
       id: cmd.id,
       title: cmd.title,
       icon: (
-        <SettingsIconTile color="sc-c-indigo" size="md">
-          <LayoutGrid size={14} aria-hidden="true" />
+        <SettingsIconTile color="indigo" size="md">
+          {layoutIconFor(cmd.id)}
         </SettingsIconTile>
       ),
       alias: aliasMap.get(cmd.id) ?? null,
@@ -75,9 +104,7 @@ export function WindowLayoutSettingsPage({
     <>
       <SettingsHeroCard
         icon={
-          <SettingsIconTile color="sc-c-indigo" size="lg">
-            <LayoutGrid size={24} aria-hidden="true" />
-          </SettingsIconTile>
+          <SettingsArtTile name="layout" size={34} />
         }
         title={t("settings.nav.window")}
         description={t("settings.page.window.subtitle")}

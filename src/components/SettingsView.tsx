@@ -1,24 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AppWindow,
-  Blocks,
-  Bookmark,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
   ChevronLeft,
   ChevronRight,
-  ClipboardList,
-  Download,
-  FileSearch,
-  Info,
-  Keyboard,
-  LayoutGrid,
-  Link2,
   Plus,
   Search,
-  Settings as SettingsIcon,
-  SlidersHorizontal,
-  Store,
-  Type,
 } from "lucide-react";
+import type { ToastStyle } from "../launcher/toasts";
 import {
   aliasApply,
   aliasList,
@@ -57,25 +51,45 @@ import {
 } from "../ipc";
 import {
   AUTHORIZED_ROOTS_SETTING,
+  DEFAULT_ESCAPE_BEHAVIOR,
+  ESCAPE_BEHAVIOR_SETTING,
   HISTORY_SETTING,
   HOTKEY_SETTING,
   LOCALE_SETTING,
+  PACKAGES_PROVIDER_SETTING,
   SENSITIVITY_SETTING,
   THEME_SETTING,
   formatShortcut,
+  parseEscapeBehavior,
   validateHotkey,
   validateLink,
+  type EscapeBehavior,
   type Material,
   type Theme,
 } from "../settings/settings";
+import {
+  DARK_THEME_SETTING,
+  LIGHT_THEME_SETTING,
+  parseDarkThemePreset,
+  parseLightThemePreset,
+  type DarkThemePreset,
+  type LightThemePreset,
+} from "../settings/themes";
 import {
   detectHotkeyConflict,
   normalizeShortcut,
   type CommandHotkeyBinding,
 } from "../settings/commandHotkeys";
 import {
+  isTextEntryTarget,
+  nextContentRowId,
+  type SettingsFocusZone,
+} from "../settings/contentNavigation";
+import { isEditorOpen, subscribeEditorFocus } from "../settings/editorFocus";
+import {
   isActionShortcut,
   isFilterShortcut,
+  platformModifier,
   sortActionsBySection,
 } from "../interaction/contract";
 import { errorMessage, translateText, useI18n, type LocalePreference } from "../i18n/i18n";
@@ -101,8 +115,41 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { ExtensionStoreView } from "./ExtensionStoreView";
 import { FilterDropdown, type FilterOption } from "./FilterDropdown";
 import { GeneralPage } from "./settings/GeneralPage";
-import type { IconColorClass } from "./settings/Controls";
-import { pluginIconColor } from "./settings/CommandIcon";
+import { PackagesSettingsPage } from "./settings/PackagesSettingsPage";
+import { Artwork, type ArtName } from "./icons/Artwork";
+import {
+  SET_DRAG_TOP,
+  SET_DRAG_TOP_WINDOWS,
+  SET_EMPTY_HINT,
+  SET_FOCUS_RING,
+  SET_GROW,
+  SET_LABEL,
+  SET_LABEL_TITLE,
+  SET_MAIN,
+  SET_MUTED,
+  SET_NAV,
+  SET_NAV_BADGE,
+  SET_NAV_BUTTON,
+  SET_NAV_BUTTONS,
+  SET_NAV_ITEM,
+  SET_NAV_ITEM_ACTIVE,
+  SET_NAV_ITEM_IDLE,
+  SET_NAV_LABEL,
+  SET_NAV_LABEL_BUTTON,
+  SET_NAV_MORE,
+  SET_PAGE,
+  SET_ROW,
+  SET_MARK,
+  SET_SCROLL,
+  SET_SIDE,
+  SET_SIDE_GLASS,
+  SET_SIDE_SEARCH,
+  SET_SIDE_SEARCH_INPUT,
+  SET_SIDE_SEARCH_KBD,
+  SET_TOOLBAR,
+  SET_TOOLBAR_TITLE,
+  SET_WINDOW,
+} from "./settings/styles";
 import {
   ShortcutsOverviewPage,
   type OverviewCommandEntry,
@@ -121,6 +168,7 @@ import {
 import { BookmarksSettingsPage } from "./settings/BookmarksSettingsPage";
 import { ExtensionDetailPage } from "./settings/ExtensionDetailPage";
 import { ImportPage } from "./settings/ImportPage";
+import { PrivacyDataPage } from "./settings/PrivacyDataPage";
 import { AdvancedPage } from "./settings/AdvancedPage";
 import { AboutPage } from "./settings/AboutPage";
 
@@ -135,12 +183,13 @@ interface SettingsViewProps {
   onMaterialChange: (material: Material) => void;
   onHistoryChange: (enabled: boolean) => void;
   onClose: () => void;
-  notify: (message: string, style?: "info" | "error" | "warning") => void;
+  notify: (message: string, style?: ToastStyle) => void;
 }
 
 export type CanonicalSection =
   | "general"
   | "shortcuts"
+  | "privacy"
   | "advanced"
   | "about"
   | "apps"
@@ -150,6 +199,7 @@ export type CanonicalSection =
   | "files"
   | "window"
   | "bookmarks"
+  | "packages"
   | "extension"
   | "store"
   | "import";
@@ -158,7 +208,6 @@ export type Section =
   | CanonicalSection
   | "commands"
   | "extensions"
-  | "privacy"
   | "hotkey"
   | "aliases"
   | "links"
@@ -187,6 +236,14 @@ const SYSTEM_SECTIONS: SectionMeta[] = [
     labelKey: "settings.section.hotkey.label",
     subtitleKey: "settings.page.shortcuts.subtitle",
     keywords: "hotkey shortcut alias conflict 快捷键 热键 别名 冲突 总览",
+    tileClass: "bg-slate-600",
+    area: "system",
+  },
+  {
+    id: "privacy",
+    labelKey: "settings.nav.privacy",
+    subtitleKey: "settings.page.privacy.subtitle",
+    keywords: "privacy data import history local 隐私 数据 导入 历史 本机",
     tileClass: "bg-slate-600",
     area: "system",
   },
@@ -265,6 +322,14 @@ const FEATURE_SECTIONS: SectionMeta[] = [
     tileClass: "bg-gradient-to-br from-teal-500 to-teal-600",
     area: "feature",
   },
+  {
+    id: "packages",
+    labelKey: "settings.nav.packages",
+    subtitleKey: "settings.page.packages.subtitle",
+    keywords: "packages package manager brew winget scoop choco update upgrade 包管理 包更新 升级",
+    tileClass: "bg-gradient-to-br from-green-500 to-emerald-600",
+    area: "feature",
+  },
 ];
 
 const ALL_NAV_SECTIONS: SectionMeta[] = [...SYSTEM_SECTIONS, ...FEATURE_SECTIONS];
@@ -291,6 +356,7 @@ const SETTING_SEARCH_ITEMS: SearchIndexEntry[] = [
   { section: "clipboard", labelKey: "settings.privacy.excludedHeading", sectionLabelKey: "settings.nav.clipboard", keywords: "excluded sensitive app 排除 敏感 应用" },
   { section: "files", labelKey: "settings.privacy.rootsHeading", sectionLabelKey: "settings.nav.files", keywords: "folder root directory authorize 目录 文件夹 授权" },
   { section: "apps", labelKey: "settings.page.apps.indexedTitle", sectionLabelKey: "settings.nav.apps", keywords: "apps rescan index 应用 索引 重新扫描" },
+  { section: "packages", labelKey: "settings.page.packages.providerLabel", sectionLabelKey: "settings.nav.packages", keywords: "packages provider brew winget scoop choco 包管理 包管理器" },
   { section: "quicklinks", labelKey: "settings.links.addHeading", sectionLabelKey: "settings.nav.quicklinks", keywords: "quicklink add create 快捷链接 新增 创建" },
   { section: "snippets", labelKey: "settings.page.snippets.listHeading", sectionLabelKey: "settings.nav.snippets", keywords: "snippet keyword 片段 关键词" },
   { section: "advanced", labelKey: "settings.about.runtime", sectionLabelKey: "settings.section.advanced.label", keywords: "runtime node 运行时" },
@@ -312,65 +378,49 @@ function resolveRoute(requested: Section): CanonicalSection {
     case "import":
       return "import";
     case "history":
+      return "privacy";
     case "privacy":
-      return "general";
+      return "privacy";
     default:
       return requested;
   }
 }
 
-function SectionIcon({ id }: { id: CanonicalSection }) {
-  const size = 13;
+/** The artwork of a settings section. */
+function sectionArt(id: CanonicalSection): ArtName {
   switch (id) {
     case "general":
-      return <SettingsIcon size={size} aria-hidden="true" />;
+      return "general";
     case "shortcuts":
-      return <Keyboard size={size} aria-hidden="true" />;
+      return "shortcuts";
+    case "privacy":
+      return "general";
     case "advanced":
-      return <SlidersHorizontal size={size} aria-hidden="true" />;
+      return "advanced";
     case "about":
-      return <Info size={size} aria-hidden="true" />;
+      return "about";
     case "apps":
-      return <AppWindow size={size} aria-hidden="true" />;
+      return "apps";
     case "clipboard":
-      return <ClipboardList size={size} aria-hidden="true" />;
+      return "clipboard";
     case "quicklinks":
-      return <Link2 size={size} aria-hidden="true" />;
+      return "quicklinks";
     case "snippets":
-      return <Type size={size} aria-hidden="true" />;
+      return "snippets";
     case "files":
-      return <FileSearch size={size} aria-hidden="true" />;
+      return "files";
     case "window":
-      return <LayoutGrid size={size} aria-hidden="true" />;
+      return "window";
     case "bookmarks":
-      return <Bookmark size={size} aria-hidden="true" />;
+      return "bookmarks";
+    case "packages":
+      return "packages";
     case "store":
-      return <Store size={size} aria-hidden="true" />;
+      return "store";
     case "import":
-      return <Download size={size} aria-hidden="true" />;
+      return "import";
     default:
-      return <Blocks size={size} aria-hidden="true" />;
-  }
-}
-
-function sectionIconColor(id: CanonicalSection): IconColorClass {
-  switch (id) {
-    case "apps":
-      return "sc-c-blue";
-    case "clipboard":
-      return "sc-c-orange";
-    case "quicklinks":
-      return "sc-c-purple";
-    case "snippets":
-      return "sc-c-pink";
-    case "files":
-      return "sc-c-cyan";
-    case "window":
-      return "sc-c-indigo";
-    case "bookmarks":
-      return "sc-c-teal";
-    default:
-      return "mono";
+      return "generic";
   }
 }
 
@@ -382,7 +432,7 @@ function renderHighlightedLabel(text: string, query: string) {
   return (
     <>
       {text.slice(0, idx)}
-      <mark className="sc-mark">{text.slice(idx, idx + needle.length)}</mark>
+      <mark className={SET_MARK}>{text.slice(idx, idx + needle.length)}</mark>
       {text.slice(idx + needle.length)}
     </>
   );
@@ -424,8 +474,12 @@ export default function SettingsView({
   const [navQuery, setNavQuery] = useState("");
   const navSearchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
 
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  const [focusZone, setFocusZone] = useState<SettingsFocusZone>("nav");
+  const editorOpen = useSyncExternalStore(subscribeEditorFocus, isEditorOpen, isEditorOpen);
+  const editorWasOpen = useRef(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [shortcutsFilter, setShortcutsFilter] = useState<ShortcutsFilter>("all");
@@ -439,13 +493,19 @@ export default function SettingsView({
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [layoutCommands, setLayoutCommands] = useState<LayoutCommandSummary[]>([]);
   const [sensitivity, setSensitivity] = useState<Sensitivity>("medium");
+  const [escapeBehavior, setEscapeBehavior] = useState<EscapeBehavior>(DEFAULT_ESCAPE_BEHAVIOR);
+  const [packagesProvider, setPackagesProvider] = useState("auto");
   const [historyEnabled, setHistoryEnabled] = useState(true);
+  const [lightThemePreset, setLightThemePreset] = useState<LightThemePreset>("default");
+  const [darkThemePreset, setDarkThemePreset] = useState<DarkThemePreset>("default");
   const [diagnosticsInfo, setDiagnosticsInfo] = useState<Diagnostics | null>(null);
   const [appliedHotkey, setAppliedHotkey] = useState("");
   const [rescanning, setRescanning] = useState(false);
   const [linkTitle, setLinkTitle] = useState("");
   const [linkTarget, setLinkTarget] = useState("");
   const [editingLink, setEditingLink] = useState<LinkView | null>(null);
+  const [addingLink, setAddingLink] = useState(false);
+  const [duplicatingLink, setDuplicatingLink] = useState(false);
   const [savingLink, setSavingLink] = useState(false);
   const [error, setError] = useState("");
   const [privacy, setPrivacy] = useState<PrivacyPolicyConfig | null>(null);
@@ -464,6 +524,7 @@ export default function SettingsView({
     const nextSection = resolveRoute(requestedSection);
     setSection(nextSection);
     setSelectedRowId(null);
+    setFocusZone("nav");
     setActionsOpen(false);
     setFilterOpen(false);
   }, [requestedSection]);
@@ -473,6 +534,7 @@ export default function SettingsView({
       setActiveExtensionId(extensionId);
       setSection("extension");
       setSelectedRowId(null);
+      setFocusZone("nav");
     });
   }, []);
 
@@ -481,6 +543,7 @@ export default function SettingsView({
       setSection(nextSection);
       setActiveExtensionId(extId);
       setSelectedRowId(null);
+      setFocusZone("nav");
       setError("");
       if (push) {
         setNavHistory((prev) => {
@@ -533,7 +596,7 @@ export default function SettingsView({
   const handleClearHistory = useCallback(async () => {
     try {
       await historyClear();
-      notify(t("settings.advanced.historyCleared"), "info");
+      notify(t("settings.advanced.historyCleared"), "success");
     } catch (failure) {
       notify(errorMessage(failure), "error");
     }
@@ -558,17 +621,23 @@ export default function SettingsView({
     try {
       await Promise.all([
         settingsSet(THEME_SETTING, "auto"),
+        settingsSet(LIGHT_THEME_SETTING, "default"),
+        settingsSet(DARK_THEME_SETTING, "default"),
         settingsSet(SENSITIVITY_SETTING, "medium"),
+        settingsSet(ESCAPE_BEHAVIOR_SETTING, DEFAULT_ESCAPE_BEHAVIOR),
         settingsSet(HISTORY_SETTING, "true"),
         hotkeySet(DEFAULT_HOTKEY),
       ]);
       onThemeChange("auto");
+      setLightThemePreset("default");
+      setDarkThemePreset("default");
       onMaterialChange("glass");
       setSensitivity("medium");
+      setEscapeBehavior(DEFAULT_ESCAPE_BEHAVIOR);
       setHistoryEnabled(true);
       onHistoryChange(true);
       setAppliedHotkey(DEFAULT_HOTKEY);
-      notify(t("settings.advanced.resetDone"), "info");
+      notify(t("settings.advanced.resetDone"), "success");
     } catch (failure) {
       notify(errorMessage(failure), "error");
     }
@@ -662,9 +731,13 @@ export default function SettingsView({
         snippetEntries,
         layoutEntries,
         storedSensitivity,
+        storedEscapeBehavior,
         storedTheme,
+        storedLightThemePreset,
+        storedDarkThemePreset,
         storedHistory,
         storedLocale,
+        storedPackagesProvider,
         info,
       ] = await Promise.all([
         linkList(),
@@ -675,9 +748,13 @@ export default function SettingsView({
         snippetList().catch(() => [] as Snippet[]),
         windowLayoutCommands().catch(() => []),
         settingsGet(SENSITIVITY_SETTING),
+        settingsGet(ESCAPE_BEHAVIOR_SETTING),
         settingsGet(THEME_SETTING),
+        settingsGet(LIGHT_THEME_SETTING),
+        settingsGet(DARK_THEME_SETTING),
         settingsGet(HISTORY_SETTING),
         settingsGet(LOCALE_SETTING),
+        settingsGet(PACKAGES_PROVIDER_SETTING),
         diagnostics(),
       ]);
       setLinks(linkEntries);
@@ -698,11 +775,17 @@ export default function SettingsView({
       if (storedSensitivity === "low" || storedSensitivity === "high") {
         setSensitivity(storedSensitivity);
       }
+      setEscapeBehavior(parseEscapeBehavior(storedEscapeBehavior));
       if (storedTheme === "light" || storedTheme === "dark" || storedTheme === "auto") {
         onThemeChange(storedTheme);
       }
+      setLightThemePreset(parseLightThemePreset(storedLightThemePreset));
+      setDarkThemePreset(parseDarkThemePreset(storedDarkThemePreset));
       if (storedLocale === "system" || storedLocale === "zh-CN" || storedLocale === "en-US") {
         applyLocale(storedLocale);
+      }
+      if (storedPackagesProvider) {
+        setPackagesProvider(storedPackagesProvider);
       }
       const effective = (await settingsGet(HOTKEY_SETTING)) ?? (await hotkeyGet());
       setAppliedHotkey(effective);
@@ -752,16 +835,23 @@ export default function SettingsView({
 
   const saveAlias = useCallback(
     async (commandId: string, alias: string) => {
+      const trimmed = alias.trim();
+      const previousAlias = aliasMap.get(commandId);
       try {
-        await aliasApply(commandId, alias.trim());
+        await aliasApply(
+          trimmed,
+          commandId,
+          previousAlias ? commandId : undefined,
+          previousAlias,
+        );
         setError("");
         await refresh();
-        notify(t("settings.autoSaved"));
+        notify(t("settings.autoSaved"), "success");
       } catch (failure) {
         setError(errorMessage(failure));
       }
     },
-    [notify, refresh, t],
+    [aliasMap, notify, refresh, t],
   );
 
   const clearAlias = useCallback(
@@ -792,7 +882,7 @@ export default function SettingsView({
         await commandHotkeySave(commandId, normalized);
         setError("");
         await refresh();
-        notify(t("settings.autoSaved"));
+        notify(t("settings.autoSaved"), "success");
       } catch (failure) {
         setError(errorMessage(failure));
       }
@@ -824,7 +914,10 @@ export default function SettingsView({
         const applied = await hotkeySet(shortcut);
         setAppliedHotkey(applied);
         setError("");
-        notify(t("settings.toast.hotkeySet", { shortcut: formatShortcut(applied, platform) }));
+        notify(
+          t("settings.toast.hotkeySet", { shortcut: formatShortcut(applied, platform) }),
+          "success",
+        );
       } catch (failure) {
         setError(t("settings.error.hotkeyUnavailable", { error: errorMessage(failure) }));
       }
@@ -837,7 +930,10 @@ export default function SettingsView({
       const applied = await hotkeySet(DEFAULT_HOTKEY);
       setAppliedHotkey(applied);
       setError("");
-      notify(t("settings.toast.hotkeyRestored", { shortcut: formatShortcut(applied, platform) }));
+      notify(
+        t("settings.toast.hotkeyRestored", { shortcut: formatShortcut(applied, platform) }),
+        "success",
+      );
     } catch (failure) {
       setError(t("settings.error.hotkeyRestoreFailed", { error: errorMessage(failure) }));
     }
@@ -868,7 +964,7 @@ export default function SettingsView({
         const roots = await fileRootsAdd(root);
         setPrivacy((current) => (current ? { ...current, authorizedRoots: roots } : current));
         await settingsSet(AUTHORIZED_ROOTS_SETTING, JSON.stringify(roots));
-        notify(t("settings.toast.rootAuthorized"));
+        notify(t("settings.toast.rootAuthorized"), "success");
       } catch (failure) {
         setPrivacyError(errorMessage(failure));
       }
@@ -898,6 +994,24 @@ export default function SettingsView({
     [onThemeChange],
   );
 
+  const changeLightThemePreset = useCallback(async (value: LightThemePreset) => {
+    setLightThemePreset(value);
+    try {
+      await settingsSet(LIGHT_THEME_SETTING, value);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, []);
+
+  const changeDarkThemePreset = useCallback(async (value: DarkThemePreset) => {
+    setDarkThemePreset(value);
+    try {
+      await settingsSet(DARK_THEME_SETTING, value);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, []);
+
   const changeHistoryEnabled = useCallback(
     async (enabled: boolean) => {
       setHistoryEnabled(enabled);
@@ -921,6 +1035,24 @@ export default function SettingsView({
     }
   }, []);
 
+  const changeEscapeBehavior = useCallback(async (value: EscapeBehavior) => {
+    setEscapeBehavior(value);
+    try {
+      await settingsSet(ESCAPE_BEHAVIOR_SETTING, value);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, []);
+
+  const changePackagesProvider = useCallback(async (value: string) => {
+    setPackagesProvider(value);
+    try {
+      await settingsSet(PACKAGES_PROVIDER_SETTING, value);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, []);
+
   const changeLocale = useCallback(
     async (value: LocalePreference) => {
       applyLocale(value);
@@ -933,9 +1065,11 @@ export default function SettingsView({
     [applyLocale],
   );
 
-  const saveLink = useCallback(async () => {
+  const saveLink = useCallback(async (nextTitle?: string, nextTarget?: string) => {
     if (savingLink) return;
-    const validation = validateLink(linkTitle, linkTarget);
+    const effectiveTitle = nextTitle ?? linkTitle;
+    const effectiveTarget = nextTarget ?? linkTarget;
+    const validation = validateLink(effectiveTitle, effectiveTarget);
     if (!validation.ok) {
       setError(validation.message);
       return;
@@ -943,15 +1077,17 @@ export default function SettingsView({
     setSavingLink(true);
     try {
       if (editingLink) {
-        await linkUpdate(editingLink.id, linkTitle.trim(), linkTarget.trim());
-        notify(t("settings.toast.linkUpdated"));
+        await linkUpdate(editingLink.id, effectiveTitle.trim(), effectiveTarget.trim());
+        notify(t("settings.toast.linkUpdated"), "success");
       } else {
-        await linkAdd(linkTitle.trim(), linkTarget.trim());
-        notify(t("settings.toast.linkAdded"));
+        await linkAdd(effectiveTitle.trim(), effectiveTarget.trim());
+        notify(t("settings.toast.linkAdded"), "success");
       }
       setLinkTitle("");
       setLinkTarget("");
       setEditingLink(null);
+      setAddingLink(false);
+      setDuplicatingLink(false);
       setError("");
       await refresh();
     } catch (failure) {
@@ -965,7 +1101,7 @@ export default function SettingsView({
     async (entry: LinkView) => {
       try {
         await linkRemove(entry.id);
-        notify(t("settings.toast.linkRemoved"));
+        notify(t("settings.toast.linkRemoved"), "success");
         await refresh();
       } catch (failure) {
         setError(errorMessage(failure));
@@ -981,7 +1117,7 @@ export default function SettingsView({
       await rescan();
       clearCommandIconCache();
       await refresh();
-      notify(t("settings.autoSaved"));
+      notify(t("settings.autoSaved"), "success");
     } catch (failure) {
       setError(errorMessage(failure));
     } finally {
@@ -1051,6 +1187,31 @@ export default function SettingsView({
   );
 
   const trimmedNavQuery = navQuery.trim().toLowerCase();
+
+  // Picking a row of the page hands the keyboard over to the page. The
+  // navigation keeps it until then.
+  const handleRowSelect = useCallback((id: string) => {
+    setSelectedRowId(id);
+    setFocusZone("content");
+  }, []);
+
+  const moveContentSelection = useCallback(
+    (step: number) => {
+      const container = pageRef.current;
+      if (!container) return;
+      const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-row-id]")).filter(
+        (row) => (row.dataset.rowId ?? "").length > 0,
+      );
+      const rowIds = rows.map((row) => row.dataset.rowId ?? "");
+      const nextId = nextContentRowId(rowIds, selectedRowId, step);
+      if (!nextId) return;
+      setSelectedRowId(nextId);
+      const nextIndex = rowIds.indexOf(nextId);
+      rows[nextIndex]?.scrollIntoView({ block: "nearest" });
+    },
+    [selectedRowId],
+  );
+
   const searchMatches = useMemo(() => {
     if (!trimmedNavQuery) return [];
     return SETTING_SEARCH_ITEMS.filter((entry) => {
@@ -1086,6 +1247,15 @@ export default function SettingsView({
   const activeFilterValue = section === "shortcuts" ? shortcutsFilter : appsFilter;
 
   useEffect(() => {
+    // An editor that closes hands the keyboard back to the page it belongs
+    // to, so the arrows walk the rows again.
+    if (editorWasOpen.current && !editorOpen) {
+      setFocusZone("content");
+    }
+    editorWasOpen.current = editorOpen;
+  }, [editorOpen]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
@@ -1109,6 +1279,28 @@ export default function SettingsView({
         return;
       }
       if (actionsOpen || filterOpen) return;
+      // An open editor owns the keyboard: Escape cancels the edit and the
+      // arrow keys stay in the field.
+      if (editorOpen) return;
+      if (focusZone === "content") {
+        // The page owns the keyboard once a row of it has been picked. A
+        // text field or a running hotkey recorder keeps it for itself.
+        if (event.defaultPrevented) return;
+        const target = event.target as HTMLElement | null;
+        if (isTextEntryTarget(target)) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          setFocusZone("nav");
+          return;
+        }
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          event.stopPropagation();
+          moveContentSelection(event.key === "ArrowDown" ? 1 : -1);
+        }
+        return;
+      }
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         const target = event.target as HTMLElement | null;
         const inOtherField =
@@ -1139,12 +1331,23 @@ export default function SettingsView({
         setSection(next.section);
         if (next.extensionId) setActiveExtensionId(next.extensionId);
         setSelectedRowId(null);
+        setFocusZone("nav");
         setError("");
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [actionsOpen, activeFilterOptions, activePlugin?.id, filterOpen, plugins, section]);
+  }, [
+    actionsOpen,
+    activeFilterOptions,
+    activePlugin?.id,
+    editorOpen,
+    filterOpen,
+    focusZone,
+    moveContentSelection,
+    plugins,
+    section,
+  ]);
 
   useEffect(() => {
     const selector =
@@ -1157,6 +1360,7 @@ export default function SettingsView({
   const jumpToEntry = useCallback((entry: OverviewCommandEntry) => {
     setError("");
     setSelectedRowId(entry.id);
+    setFocusZone("content");
     if (entry.group === "app") setSection("apps");
     else if (entry.group === "clipboard") setSection("clipboard");
     else if (entry.group === "quicklinks") setSection("quicklinks");
@@ -1204,6 +1408,80 @@ export default function SettingsView({
         onSelect: () => void handleRescan(),
       });
     }
+    if (section === "quicklinks") {
+      const selectedLink = selectedRowId
+        ? links.find((entry) => {
+            const commandId = entry.id.startsWith("link:") ? entry.id : `link:${entry.id}`;
+            return commandId === selectedRowId;
+          }) ?? null
+        : null;
+      if (selectedLink) {
+        actions.push(
+          {
+            id: "quicklink-edit",
+            title: t("settings.links.editHeading"),
+            shortcut: ["↵"],
+            section: "primary",
+            onSelect: () => {
+              setAddingLink(false);
+              setDuplicatingLink(false);
+              setEditingLink(selectedLink);
+              setLinkTitle(selectedLink.title);
+              setLinkTarget(selectedLink.target);
+              setError("");
+            },
+          },
+          {
+            id: "quicklink-duplicate",
+            title: t("action.duplicateLink"),
+            shortcut: [platformModifier(platform), "D"],
+            section: "item",
+            onSelect: () => {
+              setEditingLink(null);
+              setDuplicatingLink(true);
+              setLinkTitle(selectedLink.title);
+              setLinkTarget(selectedLink.target);
+              setAddingLink(true);
+              setError("");
+            },
+          },
+          {
+            id: "quicklink-copy",
+            title: t("settings.links.action.copyUrl"),
+            section: "item",
+            onSelect: () => {
+              void navigator.clipboard
+                ?.writeText(selectedLink.target)
+                .then(() => notify(t("settings.links.copied"), "success"))
+                .catch((failure) => {
+                  console.error("[settings] copy quicklink failed:", failure);
+                  notify(t("error.unknown"), "error");
+                });
+            },
+          },
+          {
+            id: "quicklink-delete",
+            title: t("common.delete"),
+            destructive: true,
+            section: "item",
+            onSelect: () => void dropLink(selectedLink),
+          },
+        );
+      }
+      actions.push({
+        id: "quicklink-new",
+        title: t("settings.links.action.new"),
+        section: "page",
+        onSelect: () => {
+          setEditingLink(null);
+          setDuplicatingLink(false);
+          setLinkTitle("");
+          setLinkTarget("");
+          setAddingLink(true);
+          setError("");
+        },
+      });
+    }
     if (section === "general") {
       actions.push({
         id: "restore-hotkey",
@@ -1236,10 +1514,14 @@ export default function SettingsView({
     return sortActionsBySection(actions);
   }, [
     clearCommandHotkey,
+    dropLink,
     handleRescan,
     jumpToEntry,
+    links,
+    notify,
     onClose,
     overviewEntries,
+    platform,
     restoreDefaultHotkey,
     section,
     selectedRowId,
@@ -1287,13 +1569,11 @@ export default function SettingsView({
         type="button"
         data-section={entry.id}
         aria-current={active ? "true" : undefined}
-        className={`sc-nav-item${active ? " on" : ""}`}
+        className={`${SET_NAV_ITEM} ${active ? SET_NAV_ITEM_ACTIVE : SET_NAV_ITEM_IDLE}`}
         onClick={() => navigateTo(entry.id, null)}
       >
-        <span className={`sc-ico ${sectionIconColor(entry.id)}`}>
-          <SectionIcon id={entry.id} />
-        </span>
-        <span className="sc-grow">{renderHighlightedLabel(t(entry.labelKey), navQuery)}</span>
+        <Artwork name={sectionArt(entry.id)} size={20} />
+        <span className={SET_GROW}>{renderHighlightedLabel(t(entry.labelKey), navQuery)}</span>
       </button>
     );
   };
@@ -1302,16 +1582,48 @@ export default function SettingsView({
     filteredSystem.length === 0 && filteredFeatures.length === 0 && filteredPlugins.length === 0;
 
   return (
-    <div className="sc-window">
-      <aside className="sc-side">
-        <div className={`sc-drag-top${isWindows ? " is-windows" : ""}`} />
-        <label className="sc-side-search">
+    <div className={SET_WINDOW}>
+      <aside
+        className={`${SET_SIDE}${materialStatus?.effective === "glass" ? ` ${SET_SIDE_GLASS}` : ""}`}
+      >
+        <div className={`${SET_DRAG_TOP}${isWindows ? ` ${SET_DRAG_TOP_WINDOWS}` : ""}`} />
+        <label className={SET_SIDE_SEARCH}>
           <Search size={14} aria-hidden="true" />
           <input
             ref={navSearchRef}
+            className={SET_SIDE_SEARCH_INPUT}
             type="text"
             value={navQuery}
-            onChange={(event) => setNavQuery(event.target.value)}
+            onChange={(event) => {
+              const nextQuery = event.target.value;
+              setNavQuery(nextQuery);
+              const needle = nextQuery.trim().toLowerCase();
+              if (!needle) return;
+              const sysMatches = SYSTEM_SECTIONS.filter((entry) =>
+                `${t(entry.labelKey)} ${entry.keywords}`.toLowerCase().includes(needle),
+              );
+              const featMatches = FEATURE_SECTIONS.filter((entry) =>
+                `${t(entry.labelKey)} ${entry.keywords}`.toLowerCase().includes(needle),
+              );
+              const pluginMatches = plugins.filter((plugin) =>
+                plugin.id.toLowerCase().includes(needle),
+              );
+              const currentVisible =
+                sysMatches.some((entry) => entry.id === section) ||
+                featMatches.some((entry) => entry.id === section) ||
+                (section === "extension" &&
+                  pluginMatches.some(
+                    (plugin) => plugin.id === (activePlugin?.id ?? activeExtensionId),
+                  ));
+              if (currentVisible) return;
+              if (sysMatches.length > 0) {
+                navigateTo(sysMatches[0].id, null, false);
+              } else if (featMatches.length > 0) {
+                navigateTo(featMatches[0].id, null, false);
+              } else if (pluginMatches.length > 0) {
+                navigateTo("extension", pluginMatches[0].id, false);
+              }
+            }}
             onKeyDown={(event) => {
               if (event.key === "Escape" && navQuery) {
                 event.preventDefault();
@@ -1336,29 +1648,30 @@ export default function SettingsView({
             placeholder={t("settings.search.shortPlaceholder")}
             aria-label={t("settings.search.ariaLabel")}
           />
-          <kbd>{shortcutHint}</kbd>
+          <kbd className={SET_SIDE_SEARCH_KBD}>{shortcutHint}</kbd>
         </label>
 
-        <nav className="sc-nav" aria-label={t("settings.nav.ariaLabel")}>
+        <nav className={SET_NAV} aria-label={t("settings.nav.ariaLabel")}>
           {noNavHits ? (
-            <div className="sc-empty-hint">{t("settings.nav.empty")}</div>
+            <div className={SET_EMPTY_HINT}>{t("settings.nav.empty")}</div>
           ) : (
             <>
               {filteredSystem.map(renderNavButton)}
 
               {filteredFeatures.length > 0 ? (
                 <>
-                  <div className="sc-nav-label">{t("settings.nav.featuresHeading")}</div>
+                  <div className={SET_NAV_LABEL}>{t("settings.nav.featuresHeading")}</div>
                   {filteredFeatures.map(renderNavButton)}
                 </>
               ) : null}
 
               {(!trimmedNavQuery || filteredPlugins.length > 0) ? (
                 <>
-                  <div className="sc-nav-label">
+                  <div className={SET_NAV_LABEL}>
                     <span>{t("settings.nav.extensionsHeading")}</span>
                     <button
                       type="button"
+                      className={SET_NAV_LABEL_BUTTON}
                       title={t("settings.extensions.tabImport")}
                       aria-label={t("settings.extensions.tabImport")}
                       onClick={() => navigateTo("import", null)}
@@ -1375,17 +1688,15 @@ export default function SettingsView({
                         type="button"
                         data-section={`ext:${plugin.id}`}
                         aria-current={active ? "true" : undefined}
-                        className={`sc-nav-item${active ? " on" : ""}`}
+                        className={`${SET_NAV_ITEM} ${active ? SET_NAV_ITEM_ACTIVE : SET_NAV_ITEM_IDLE}`}
                         onClick={() => navigateTo("extension", plugin.id)}
                       >
-                        <span className={`sc-ico ${pluginIconColor(plugin.id)}`}>
-                          <Blocks size={13} aria-hidden="true" />
-                        </span>
-                        <span className="sc-grow">
+                        <Artwork name="plugins" size={20} />
+                        <span className={SET_GROW}>
                           {renderHighlightedLabel(plugin.id, navQuery)}
                         </span>
                         {hasUpdate ? (
-                          <span className="rounded bg-[var(--sc-accent)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--c-accent)]">
+                          <span className={SET_NAV_BADGE}>
                             {t("store.status.updateAvailable")}
                           </span>
                         ) : null}
@@ -1397,13 +1708,11 @@ export default function SettingsView({
                       type="button"
                       data-section="store"
                       aria-current={section === "store" ? "true" : undefined}
-                      className={`sc-nav-item sc-nav-more${section === "store" ? " on" : ""}`}
+                      className={`${SET_NAV_ITEM} ${SET_NAV_MORE}${section === "store" ? ` ${SET_NAV_ITEM_ACTIVE}` : ` ${SET_NAV_ITEM_IDLE}`}`}
                       onClick={() => navigateTo("store", null)}
                     >
-                      <span className="sc-ico mono">
-                        <Store size={13} aria-hidden="true" />
-                      </span>
-                      <span className="sc-grow">{t("settings.nav.browseStore")}</span>
+                      <Artwork name="store" size={20} />
+                      <span className={SET_GROW}>{t("settings.nav.browseStore")}</span>
                     </button>
                   ) : null}
                 </>
@@ -1413,11 +1722,12 @@ export default function SettingsView({
         </nav>
       </aside>
 
-      <section className="sc-main">
-        <div className="sc-toolbar">
-          <div className="sc-navbtns">
+      <section className={SET_MAIN}>
+        <div className={SET_TOOLBAR}>
+          <div className={SET_NAV_BUTTONS}>
             <button
               type="button"
+              className={SET_NAV_BUTTON}
               disabled={navPos <= 0}
               aria-label={t("settings.toolbar.back")}
               title={t("settings.toolbar.back")}
@@ -1427,6 +1737,7 @@ export default function SettingsView({
             </button>
             <button
               type="button"
+              className={SET_NAV_BUTTON}
               disabled={navPos >= navHistory.length - 1}
               aria-label={t("settings.toolbar.forward")}
               title={t("settings.toolbar.forward")}
@@ -1435,9 +1746,9 @@ export default function SettingsView({
               <ChevronRight size={14} strokeWidth={2.2} aria-hidden="true" />
             </button>
           </div>
-          <div className="sc-toolbar-title">{toolbarTitle}</div>
+          <div className={SET_TOOLBAR_TITLE}>{toolbarTitle}</div>
           {activeFilterOptions ? (
-            <div style={{ marginLeft: "auto", WebkitAppRegion: "no-drag" } as React.CSSProperties}>
+            <div className="ml-auto [-webkit-app-region:no-drag]">
               <FilterDropdown
                 open={filterOpen}
                 value={activeFilterValue}
@@ -1455,24 +1766,26 @@ export default function SettingsView({
           ) : null}
         </div>
 
-        <div className="sc-scroll" ref={scrollRef}>
-          <div className="sc-page">
+        <div className={SET_SCROLL} ref={scrollRef}>
+          <div className={SET_PAGE} ref={pageRef}>
             {trimmedNavQuery && searchMatches.length > 0 ? (
-              <div className="sc-card" style={{ marginBottom: 16 }}>
+              <div className="mb-4 overflow-hidden rounded-[10px] border border-border/80 bg-elevated">
                 {searchMatches.map((item) => (
                 <button
                     key={`${item.section}:${item.labelKey}`}
                     type="button"
-                    className="sc-row click w-full border-0 bg-transparent text-left"
+                    className={`${SET_ROW} w-full cursor-pointer border-0 bg-transparent text-left transition-colors hover:bg-sunken/50 ${SET_FOCUS_RING} focus-visible:ring-inset`}
                     onClick={() => {
                       navigateTo(item.section, null);
                       setNavQuery("");
                     }}
                   >
-                    <div className="sc-lbl">
-                      <b>{renderHighlightedLabel(t(item.labelKey), navQuery)}</b>
+                    <div className={SET_LABEL}>
+                      <span className={SET_LABEL_TITLE}>
+                        {renderHighlightedLabel(t(item.labelKey), navQuery)}
+                      </span>
                     </div>
-                    <span className="sc-muted">{t(item.sectionLabelKey)}</span>
+                    <span className={SET_MUTED}>{t(item.sectionLabelKey)}</span>
                   </button>
                 ))}
               </div>
@@ -1480,7 +1793,7 @@ export default function SettingsView({
 
             {error ? (
               <div
-                className="sc-foot sc-conflict-text"
+                className="mt-2 px-1 text-[11.5px] leading-[1.5] text-destructive"
                 role="alert"
                 style={{ marginBottom: 12 }}
               >
@@ -1493,9 +1806,12 @@ export default function SettingsView({
                 <GeneralPage
                   platform={platform}
                   theme={theme}
+                  lightThemePreset={lightThemePreset}
+                  darkThemePreset={darkThemePreset}
                   material={material}
                   materialStatus={materialStatus}
                   sensitivity={sensitivity}
+                  escapeBehavior={escapeBehavior}
                   historyEnabled={historyEnabled}
                   localePreference={localePreference}
                   appliedHotkey={appliedHotkey}
@@ -1503,8 +1819,11 @@ export default function SettingsView({
                   onSaveHotkey={(shortcut) => void saveGlobalHotkey(shortcut)}
                   onRestoreDefaultHotkey={() => void restoreDefaultHotkey()}
                   changeTheme={changeTheme}
+                  changeLightThemePreset={(value) => void changeLightThemePreset(value)}
+                  changeDarkThemePreset={(value) => void changeDarkThemePreset(value)}
                   onMaterialChange={onMaterialChange}
                   changeSensitivity={changeSensitivity}
+                  changeEscapeBehavior={changeEscapeBehavior}
                   changeHistoryEnabled={changeHistoryEnabled}
                   changeLocale={(value) => void changeLocale(value)}
                 />
@@ -1516,7 +1835,7 @@ export default function SettingsView({
                   filter={shortcutsFilter}
                   platform={platform}
                   selectedId={selectedRowId}
-                  onSelect={setSelectedRowId}
+                  onSelect={handleRowSelect}
                   onJump={jumpToEntry}
                   onSaveAlias={(id, alias) => void saveAlias(id, alias)}
                   onClearAlias={(id) => void clearAlias(id)}
@@ -1533,12 +1852,20 @@ export default function SettingsView({
               platform={platform}
               selectedId={selectedRowId}
               rescanning={rescanning}
-              onSelect={setSelectedRowId}
+              onSelect={handleRowSelect}
               onRescan={() => void handleRescan()}
               onSaveAlias={(id, alias) => void saveAlias(id, alias)}
               onClearAlias={(id) => void clearAlias(id)}
               onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
               onClearHotkey={(id) => void clearCommandHotkey(id)}
+            />
+          ) : null}
+
+          {section === "packages" ? (
+            <PackagesSettingsPage
+              platform={platform}
+              selection={packagesProvider}
+              onChange={(value) => void changePackagesProvider(value)}
             />
           ) : null}
 
@@ -1552,7 +1879,7 @@ export default function SettingsView({
               aliasMap={aliasMap}
               hotkeyMap={hotkeyMap}
               conflictMap={conflictMap}
-              onSelect={setSelectedRowId}
+              onSelect={handleRowSelect}
               onSaveAlias={(id, alias) => void saveAlias(id, alias)}
               onClearAlias={(id) => void clearAlias(id)}
               onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
@@ -1571,18 +1898,35 @@ export default function SettingsView({
               linkTitle={linkTitle}
               linkTarget={linkTarget}
               editingLink={editingLink}
+              addingLink={addingLink}
+              duplicatingLink={duplicatingLink}
               savingLink={savingLink}
-              onSelect={setSelectedRowId}
+              formError={error}
+              onSelect={handleRowSelect}
+              onOpenActions={(id) => {
+                setSelectedRowId(id);
+                setFilterOpen(false);
+                setActionsOpen(true);
+              }}
+              setAddingLink={setAddingLink}
               setLinkTitle={setLinkTitle}
               setLinkTarget={setLinkTarget}
-              saveLink={() => void saveLink()}
+              saveLink={(nextTitle, nextTarget) => void saveLink(nextTitle, nextTarget)}
               editLink={(entry) => {
+                setDuplicatingLink(false);
                 setEditingLink(entry);
                 setLinkTitle(entry?.title ?? "");
                 setLinkTarget(entry?.target ?? "");
                 setError("");
               }}
-              dropLink={(entry) => void dropLink(entry)}
+              cancelForm={() => {
+                setEditingLink(null);
+                setAddingLink(false);
+                setDuplicatingLink(false);
+                setLinkTitle("");
+                setLinkTarget("");
+                setError("");
+              }}
               onSaveAlias={(id, alias) => void saveAlias(id, alias)}
               onClearAlias={(id) => void clearAlias(id)}
               onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
@@ -1598,7 +1942,7 @@ export default function SettingsView({
               aliasMap={aliasMap}
               hotkeyMap={hotkeyMap}
               conflictMap={conflictMap}
-              onSelect={setSelectedRowId}
+              onSelect={handleRowSelect}
               onSaveAlias={(id, alias) => void saveAlias(id, alias)}
               onClearAlias={(id) => void clearAlias(id)}
               onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
@@ -1617,7 +1961,7 @@ export default function SettingsView({
               aliasMap={aliasMap}
               hotkeyMap={hotkeyMap}
               conflictMap={conflictMap}
-              onSelect={setSelectedRowId}
+              onSelect={handleRowSelect}
               onSaveAlias={(id, alias) => void saveAlias(id, alias)}
               onClearAlias={(id) => void clearAlias(id)}
               onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
@@ -1633,7 +1977,7 @@ export default function SettingsView({
               aliasMap={aliasMap}
               hotkeyMap={hotkeyMap}
               conflictMap={conflictMap}
-              onSelect={setSelectedRowId}
+              onSelect={handleRowSelect}
               onSaveAlias={(id, alias) => void saveAlias(id, alias)}
               onClearAlias={(id) => void clearAlias(id)}
               onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
@@ -1648,7 +1992,7 @@ export default function SettingsView({
               aliasMap={aliasMap}
               hotkeyMap={hotkeyMap}
               conflictMap={conflictMap}
-              onSelect={setSelectedRowId}
+              onSelect={handleRowSelect}
               onSaveAlias={(id, alias) => void saveAlias(id, alias)}
               onClearAlias={(id) => void clearAlias(id)}
               onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
@@ -1664,7 +2008,7 @@ export default function SettingsView({
               aliasMap={aliasMap}
               hotkeyMap={hotkeyMap}
               conflictMap={conflictMap}
-              onSelect={setSelectedRowId}
+              onSelect={handleRowSelect}
               onToggleEnabled={async (id, enabled) => {
                 await setPluginEnabled(id, enabled);
                 await refresh();
@@ -1705,7 +2049,7 @@ export default function SettingsView({
                       id: updatedId,
                       version: entry.extension.version,
                     }),
-                    "info",
+                    "success",
                   );
                   await refresh();
                 } catch (failure) {
@@ -1727,6 +2071,18 @@ export default function SettingsView({
 
           {section === "import" ? (
             <ImportPage onImported={() => void refresh()} notify={notify} />
+          ) : null}
+
+          {section === "privacy" ? (
+            <PrivacyDataPage
+              platform={platform}
+              onOpenImport={() => navigateTo("import", null)}
+              onOpenClipboard={() => navigateTo("clipboard", null)}
+              onOpenFiles={() => navigateTo("files", null)}
+              onClearHistory={requestClearHistory}
+              onRevealDataDir={() => void handleRevealDir("data")}
+              onResetSettings={requestResetSettings}
+            />
           ) : null}
 
           {section === "advanced" ? (

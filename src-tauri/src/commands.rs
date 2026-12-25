@@ -47,6 +47,8 @@ pub struct SearchResult {
     pub title: String,
     pub subtitle: Option<String>,
     pub positions: Vec<usize>,
+    pub favorite: bool,
+    pub use_count: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -134,18 +136,60 @@ pub fn search(state: State<'_, AppState>, query: String) -> Result<Vec<SearchRes
         .index
         .read()
         .map_err(|_| "index is poisoned".to_string())?;
+    let favorite_ids = state
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.favorites().ok())
+        .unwrap_or_default();
+    let favorite_set: std::collections::HashSet<&str> =
+        favorite_ids.iter().map(String::as_str).collect();
+    let is_empty_query = query.trim().is_empty();
     let results = index.search(&query, sensitivity, &usage, now_seconds(), 50);
-    let mut items = results
-        .into_iter()
-        .filter(|item| apps_enabled || item.command.kind != CommandKind::App)
-        .map(|item| SearchResult {
+    let mut items = Vec::with_capacity(results.len() + favorite_ids.len());
+    let mut seen = std::collections::HashSet::new();
+
+    if is_empty_query {
+        for fav_id in &favorite_ids {
+            if let Some(cmd) = index.find(fav_id) {
+                if !apps_enabled && cmd.kind == CommandKind::App {
+                    continue;
+                }
+                let use_count = usage.get(&cmd.id).map(|entry| entry.0).unwrap_or(0);
+                seen.insert(cmd.id.clone());
+                items.push(SearchResult {
+                    id: cmd.id.clone(),
+                    kind: kind_name(cmd.kind).to_string(),
+                    title: cmd.title.clone(),
+                    subtitle: cmd.subtitle.clone(),
+                    positions: Vec::new(),
+                    favorite: true,
+                    use_count,
+                });
+            }
+        }
+    }
+
+    for item in results {
+        if !apps_enabled && item.command.kind == CommandKind::App {
+            continue;
+        }
+        if is_empty_query && seen.contains(&item.command.id) {
+            continue;
+        }
+        let favorite = favorite_set.contains(item.command.id.as_str());
+        let use_count = usage.get(&item.command.id).map(|entry| entry.0).unwrap_or(0);
+        items.push(SearchResult {
             id: item.command.id,
             kind: kind_name(item.command.kind).to_string(),
             title: item.command.title,
             subtitle: item.command.subtitle,
             positions: item.positions,
-        })
-        .collect::<Vec<_>>();
+            favorite,
+            use_count,
+        });
+    }
+
     if flickdash_core::calculator::looks_like_expression(&query) {
         if let Some(result) = flickdash_core::calculator::evaluate_text(&query) {
             items.insert(
@@ -156,11 +200,169 @@ pub fn search(state: State<'_, AppState>, query: String) -> Result<Vec<SearchRes
                     title: format!("= {result}"),
                     subtitle: Some(query.trim().to_string()),
                     positions: Vec::new(),
+                    favorite: false,
+                    use_count: 0,
                 },
             );
         }
     }
     Ok(items)
+}
+
+#[tauri::command]
+pub fn favorites_list(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
+    store.favorites().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn favorite_toggle(state: State<'_, AppState>, id: String) -> Result<Vec<String>, String> {
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
+    store
+        .favorite_toggle(&id, now_seconds())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn favorites_reorder(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
+    store
+        .favorites_reorder(&ids)
+        .map_err(|error| error.to_string())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandDetails {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub path: Option<String>,
+    pub bundle_id: Option<String>,
+    pub target: Option<String>,
+    pub action: Option<String>,
+    pub extension: Option<String>,
+    pub command: Option<String>,
+    pub uninstall_id: Option<String>,
+    pub is_running: bool,
+}
+
+/// Returns lazily-fetched metadata for a single command when the action panel opens.
+/// Keeping this out of `search` protects the 10k-row latency budget.
+#[tauri::command]
+pub fn command_details(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<CommandDetails>, String> {
+    let command = {
+        let index = state
+            .index
+            .read()
+            .map_err(|_| "index is poisoned".to_string())?;
+        index.find(&id).cloned()
+    };
+    let Some(command) = command else {
+        return Ok(None);
+    };
+    let mut details = CommandDetails {
+        id: command.id,
+        kind: kind_name(command.kind).to_string(),
+        title: command.title,
+        path: None,
+        bundle_id: None,
+        target: None,
+        action: None,
+        extension: None,
+        command: None,
+        uninstall_id: None,
+        is_running: false,
+    };
+    match command.payload {
+        flickdash_core::model::CommandPayload::App { path, bundle_id } => {
+            let run_key = bundle_id.as_deref().unwrap_or(path.as_str());
+            details.is_running = flickdash_platform::is_application_running(run_key);
+            if let Ok(entries) = flickdash_platform::uninstall::list_applications() {
+                let matched = entries.into_iter().find(|entry| {
+                    if let Some(ref bid) = bundle_id {
+                        if &entry.id == bid {
+                            return true;
+                        }
+                    }
+                    entry.id == path || entry.name.eq_ignore_ascii_case(&details.title)
+                });
+                details.uninstall_id = matched.map(|entry| entry.id);
+            }
+            details.path = Some(path);
+            details.bundle_id = bundle_id;
+        }
+        flickdash_core::model::CommandPayload::Link { target } => {
+            details.target = Some(target);
+        }
+        flickdash_core::model::CommandPayload::Builtin { action } => {
+            details.action = Some(action);
+        }
+        flickdash_core::model::CommandPayload::Plugin {
+            extension,
+            command,
+            ..
+        } => {
+            details.extension = Some(extension);
+            details.command = Some(command);
+        }
+    }
+    Ok(Some(details))
+}
+
+/// Controls a running application from the action panel (`hide` / `quit` / `forceQuit` / `restart`).
+/// Validates the command id against the index so the frontend cannot supply arbitrary paths.
+#[tauri::command]
+pub fn app_control(
+    state: State<'_, AppState>,
+    id: String,
+    action: String,
+) -> Result<(), String> {
+    let (path, bundle_id) = {
+        let index = state
+            .index
+            .read()
+            .map_err(|_| "index is poisoned".to_string())?;
+        let Some(command) = index.find(&id) else {
+            return Err("error.app.not_found".to_string());
+        };
+        match &command.payload {
+            flickdash_core::model::CommandPayload::App { path, bundle_id } => {
+                (path.clone(), bundle_id.clone())
+            }
+            _ => return Err("error.app.not_found".to_string()),
+        }
+    };
+    let target = bundle_id.as_deref().unwrap_or(path.as_str());
+    let result = match action.as_str() {
+        "hide" => flickdash_platform::hide_application(target),
+        "quit" => flickdash_platform::quit_application(target, false),
+        "forceQuit" => flickdash_platform::quit_application(target, true),
+        "restart" => flickdash_platform::restart_application(target, &path),
+        _ => return Err("error.app.unknown_action".to_string()),
+    };
+    result.map_err(|error| match error {
+        flickdash_platform::PlatformError::ApplicationNotRunning(_) => {
+            "error.app.not_running".to_string()
+        }
+        flickdash_platform::PlatformError::Unsupported(_) => "error.app.unsupported".to_string(),
+        other => format!("error.app.control_failed: {other}"),
+    })
 }
 
 /// Runs a command.
@@ -187,14 +389,28 @@ pub fn activate(
             &command_id,
             query.as_deref().unwrap_or(""),
         );
-        // The result is meant to be pasted, so the focus goes back to the
-        // application the user came from.
-        crate::hide_window(&app, true, true);
+        let should_paste = !state.simulated_clipboard
+            && state
+                .previous_input_focused
+                .load(std::sync::atomic::Ordering::Relaxed);
+        if should_paste {
+            crate::hide_window(&app, true, true);
+            std::thread::spawn(|| {
+                #[cfg(target_os = "macos")]
+                let settle = std::time::Duration::from_millis(20);
+                #[cfg(not(target_os = "macos"))]
+                let settle = std::time::Duration::from_millis(80);
+                std::thread::sleep(settle);
+                if let Err(error) = flickdash_platform::paste::paste_into_frontmost_app() {
+                    eprintln!("flickdash: calculator paste failed: {error}");
+                }
+            });
+        }
         return Ok(Activation {
             kind: "calculator".into(),
             session_id: None,
             mode: None,
-            hidden: true,
+            hidden: should_paste,
         });
     }
     let command = {
@@ -359,7 +575,9 @@ pub fn activate(
             // A subview of the panel. The native side only says which one the
             // user asked for; what it shows is decided by the interface, and
             // the data itself comes from its own command.
-            "clipboard-history" | "file-search" | "snippets" | "window-layout" => {
+            "clipboard-history" | "file-search" | "snippets" | "window-layout" | "emoji"
+            | "kill-process" | "system-monitor" | "uninstall-app" | "packages"
+            | "create-quicklink" => {
                 record_use(&state, &command.id)?;
                 record_history(
                     &state,
@@ -383,6 +601,74 @@ pub fn activate(
                     session_id: None,
                     mode: None,
                     hidden: false,
+                })
+            }
+            "search-notes" => {
+                record_use(&state, &command.id)?;
+                record_history(
+                    &state,
+                    "builtin",
+                    &command.id,
+                    query.as_deref().unwrap_or(""),
+                );
+                let _ = app.emit("launcher://notes", ());
+                Ok(Activation {
+                    kind: "builtin".into(),
+                    session_id: None,
+                    mode: None,
+                    hidden: false,
+                })
+            }
+            "notes" => {
+                record_use(&state, &command.id)?;
+                record_history(
+                    &state,
+                    "builtin",
+                    &command.id,
+                    query.as_deref().unwrap_or(""),
+                );
+                crate::note_window::open(&app, None)?;
+                Ok(Activation {
+                    kind: "builtin".into(),
+                    session_id: None,
+                    mode: None,
+                    hidden: true,
+                })
+            }
+            "create-note" => {
+                record_use(&state, &command.id)?;
+                record_history(
+                    &state,
+                    "builtin",
+                    &command.id,
+                    query.as_deref().unwrap_or(""),
+                );
+                let note = create_note_record(&state, None, None)?;
+                let _ = app.emit("notes://changed", ());
+                crate::note_window::open(&app, Some(note.id))?;
+                Ok(Activation {
+                    kind: "builtin".into(),
+                    session_id: None,
+                    mode: None,
+                    hidden: true,
+                })
+            }
+            "create-daily-note" => {
+                record_use(&state, &command.id)?;
+                record_history(
+                    &state,
+                    "builtin",
+                    &command.id,
+                    query.as_deref().unwrap_or(""),
+                );
+                let note = create_daily_note_record(&state, None)?;
+                let _ = app.emit("notes://changed", ());
+                crate::note_window::open(&app, Some(note.id))?;
+                Ok(Activation {
+                    kind: "builtin".into(),
+                    session_id: None,
+                    mode: None,
+                    hidden: true,
                 })
             }
             "store" => {
@@ -417,6 +703,42 @@ pub fn activate(
                 flickdash_core::window_layout::LayoutCommand::parse(action).ok_or_else(|| {
                     format!("{}: {action}", crate::window_bridge::ERR_UNKNOWN_COMMAND)
                 })?;
+                let screens = collect_screens(&app);
+                let target_pid = state.previous_pid.lock().ok().and_then(|guard| *guard);
+                let previous_rect = if action == "window.restore" {
+                    let windows = flickdash_platform::window_ops::list_windows(true).ok();
+                    windows
+                        .as_deref()
+                        .and_then(|list| {
+                            crate::window_bridge::pick_target_window(
+                                list,
+                                target_pid,
+                                std::process::id(),
+                            )
+                        })
+                        .and_then(|win| {
+                            state
+                                .last_window_rects
+                                .lock()
+                                .ok()
+                                .and_then(|guard| guard.get(&win.id).copied())
+                        })
+                } else {
+                    None
+                };
+                let (window_id, original, _result) = crate::window_bridge::apply_active_layout_command_for_target(
+                    &screens,
+                    action,
+                    target_pid,
+                    std::process::id(),
+                    previous_rect,
+                    flickdash_core::window_layout::Insets::zero(),
+                )?;
+                if action != "window.restore" {
+                    if let Ok(mut guard) = state.last_window_rects.lock() {
+                        guard.insert(window_id, original);
+                    }
+                }
                 record_use(&state, &command.id)?;
                 record_history(
                     &state,
@@ -424,12 +746,30 @@ pub fn activate(
                     &command.id,
                     query.as_deref().unwrap_or(""),
                 );
-                let _ = app.emit("launcher://window-command", action);
+                crate::hide_window(&app, true, true);
                 Ok(Activation {
                     kind: "builtin".into(),
                     session_id: None,
                     mode: None,
-                    hidden: false,
+                    hidden: true,
+                })
+            }
+            action if action.starts_with("script:") => {
+                let script_id = action.trim_start_matches("script:");
+                crate::scripts::run_script(script_id)?;
+                record_use(&state, &command.id)?;
+                record_history(
+                    &state,
+                    "builtin",
+                    &command.id,
+                    query.as_deref().unwrap_or(""),
+                );
+                crate::hide_window(&app, false, true);
+                Ok(Activation {
+                    kind: "builtin".into(),
+                    session_id: None,
+                    mode: None,
+                    hidden: true,
                 })
             }
             action if action.starts_with("system.") => {
@@ -462,8 +802,235 @@ pub fn activate(
 }
 
 #[tauri::command]
+pub fn process_list() -> Result<Vec<ProcessRow>, String> {
+    flickdash_platform::processes::list_processes()
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| ProcessRow {
+                    pid: row.pid,
+                    name: row.name,
+                    cpu_percent: row.cpu_percent,
+                    memory: row.memory,
+                })
+                .collect()
+        })
+        .map_err(|error| match error {
+            flickdash_platform::PlatformError::Unsupported(detail) => {
+                format!("error.process.unsupported: {detail}")
+            }
+            other => format!("error.process.list_failed: {other}"),
+        })
+}
+
+#[tauri::command]
+pub fn process_kill(pid: u32, force: bool) -> Result<(), String> {
+    flickdash_platform::processes::kill_process(pid, force).map_err(|error| match error {
+        flickdash_platform::PlatformError::Unsupported(detail) => {
+            format!("error.process.unsupported: {detail}")
+        }
+        other => format!("error.process.kill_failed: {other}"),
+    })
+}
+
+/// A snapshot of the machine: CPU, memory and disk usage.
+#[tauri::command]
+pub fn system_metrics() -> Result<SystemMetricsView, String> {
+    let metrics = flickdash_platform::metrics::sample().map_err(|error| match error {
+        flickdash_platform::PlatformError::Unsupported(detail) => {
+            format!("error.metrics.unsupported: {detail}")
+        }
+        other => format!("error.metrics.sample_failed: {other}"),
+    })?;
+    Ok(SystemMetricsView {
+        cpu_percent: metrics.cpu_percent,
+        cpu_user_percent: metrics.cpu_user_percent,
+        cpu_system_percent: metrics.cpu_system_percent,
+        cpu_cores: metrics.cpu_cores,
+        memory_used: format_kb(metrics.memory_used_kb),
+        memory_total: format_kb(metrics.memory_total_kb),
+        memory_percent: flickdash_platform::metrics::memory_percent(
+            metrics.memory_used_kb,
+            metrics.memory_total_kb,
+        ),
+        disk_used: format_kb(metrics.disk_used_kb),
+        disk_total: format_kb(metrics.disk_total_kb),
+        disk_percent: flickdash_platform::metrics::disk_percent(
+            metrics.disk_used_kb,
+            metrics.disk_total_kb,
+        ),
+    })
+}
+
+/// Formats a size in kilobytes the way the process list does.
+fn format_kb(kb: u64) -> String {
+    if kb >= 1024 * 1024 {
+        format!("{:.1} GB", kb as f64 / (1024.0 * 1024.0))
+    } else if kb >= 1024 {
+        format!("{:.0} MB", kb as f64 / 1024.0)
+    } else {
+        format!("{kb} KB")
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessRow {
+    pub pid: u32,
+    pub name: String,
+    pub cpu_percent: String,
+    pub memory: String,
+}
+
+/// The applications that can be uninstalled.
+#[tauri::command]
+pub fn uninstall_list() -> Result<Vec<UninstallRow>, String> {
+    flickdash_platform::uninstall::list_applications()
+        .map(|entries| {
+            entries
+                .into_iter()
+                .map(|entry| UninstallRow {
+                    id: entry.id,
+                    name: entry.name,
+                    version: entry.version,
+                    location: entry.location,
+                })
+                .collect()
+        })
+        .map_err(|error| match error {
+            flickdash_platform::PlatformError::Unsupported(detail) => {
+                format!("error.uninstall.unsupported: {detail}")
+            }
+            other => format!("error.uninstall.list_failed: {other}"),
+        })
+}
+
+/// Removes an application by its id.
+#[tauri::command]
+pub fn uninstall_run(id: String) -> Result<(), String> {
+    flickdash_platform::uninstall::uninstall(&id).map_err(|error| match error {
+        flickdash_platform::PlatformError::Unsupported(detail) => {
+            format!("error.uninstall.unsupported: {detail}")
+        }
+        other => format!("error.uninstall.failed: {other}"),
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemMetricsView {
+    pub cpu_percent: f32,
+    pub cpu_user_percent: f32,
+    pub cpu_system_percent: f32,
+    pub cpu_cores: u32,
+    pub memory_used: String,
+    pub memory_total: String,
+    pub memory_percent: f32,
+    pub disk_used: String,
+    pub disk_total: String,
+    pub disk_percent: f32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UninstallRow {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub location: String,
+}
+
+#[tauri::command]
 pub fn window_layout_commands() -> Vec<crate::window_bridge::WindowCommandDescriptor> {
     crate::window_bridge::list_window_layout_commands()
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowScreenView {
+    pub id: u32,
+    pub name: String,
+    pub frame: flickdash_core::window_layout::Rect,
+    pub work_area: flickdash_core::window_layout::Rect,
+    pub scale_factor: f64,
+    pub is_primary: bool,
+}
+
+fn collect_screen_views(app: &AppHandle) -> Vec<WindowScreenView> {
+    let primary_name = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .and_then(|monitor| monitor.name().cloned());
+    let primary_pos = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| *monitor.position());
+    let monitors = app.available_monitors().unwrap_or_default();
+    monitors
+        .into_iter()
+        .enumerate()
+        .map(|(index, monitor)| {
+            let scale = monitor.scale_factor();
+            let safe_scale = if scale.is_finite() && scale > 0.0 {
+                scale
+            } else {
+                1.0
+            };
+            let pos = monitor.position();
+            let size = monitor.size();
+            let work = monitor.work_area();
+            let frame = flickdash_core::window_layout::Rect::new(
+                (f64::from(pos.x) / safe_scale).round() as i32,
+                (f64::from(pos.y) / safe_scale).round() as i32,
+                (f64::from(size.width) / safe_scale).round() as i32,
+                (f64::from(size.height) / safe_scale).round() as i32,
+            );
+            let work_area = flickdash_core::window_layout::Rect::new(
+                (f64::from(work.position.x) / safe_scale).round() as i32,
+                (f64::from(work.position.y) / safe_scale).round() as i32,
+                (f64::from(work.size.width) / safe_scale).round() as i32,
+                (f64::from(work.size.height) / safe_scale).round() as i32,
+            );
+            let name = monitor
+                .name()
+                .cloned()
+                .unwrap_or_else(|| format!("Display {}", index + 1));
+            let is_primary = match (&primary_name, primary_pos) {
+                (Some(p_name), _) => monitor.name() == Some(p_name),
+                (None, Some(p_pos)) => *pos == p_pos,
+                (None, None) => index == 0,
+            };
+            WindowScreenView {
+                id: (index + 1) as u32,
+                name,
+                frame,
+                work_area,
+                scale_factor: safe_scale,
+                is_primary,
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn collect_screens(app: &AppHandle) -> Vec<flickdash_core::window_layout::Screen> {
+    collect_screen_views(app)
+        .into_iter()
+        .map(|view| {
+            flickdash_core::window_layout::Screen::new(
+                view.id,
+                view.frame,
+                view.work_area,
+                view.scale_factor,
+                view.is_primary,
+            )
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn window_layout_screens(app: AppHandle) -> Vec<WindowScreenView> {
+    collect_screen_views(&app)
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -487,7 +1054,10 @@ pub struct WindowLayoutResultView {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn window_layout_apply(
+    app: AppHandle,
+    state: State<'_, AppState>,
     command_id: String,
     current_rect: WindowRectInput,
     previous_rect: Option<WindowRectInput>,
@@ -501,17 +1071,57 @@ pub fn window_layout_apply(
         current_rect.width,
         current_rect.height,
     );
-    let previous = previous_rect.map(|rect| {
-        flickdash_platform::window_ops::WindowRect::new(rect.x, rect.y, rect.width, rect.height)
-    });
-    let result = crate::window_bridge::plan_layout_command(
-        flickdash_platform::window_ops::window_ops_enabled(dry_run),
-        &screens,
-        current,
-        &command_id,
-        previous,
-        insets.unwrap_or_else(flickdash_core::window_layout::Insets::zero),
-    )?;
+    let previous = previous_rect
+        .map(|rect| {
+            flickdash_platform::window_ops::WindowRect::new(rect.x, rect.y, rect.width, rect.height)
+        })
+        .or_else(|| {
+            let target_pid = state.previous_pid.lock().ok().and_then(|guard| *guard);
+            let windows = flickdash_platform::window_ops::list_windows(true).ok()?;
+            let win = crate::window_bridge::pick_target_window(
+                &windows,
+                target_pid,
+                std::process::id(),
+            )?;
+            state
+                .last_window_rects
+                .lock()
+                .ok()
+                .and_then(|guard| guard.get(&win.id).copied())
+        });
+    let resolved_screens = if screens.is_empty() {
+        collect_screens(&app)
+    } else {
+        screens
+    };
+    let insets = insets.unwrap_or_else(flickdash_core::window_layout::Insets::zero);
+    let result = if dry_run == Some(false) {
+        let target_pid = state.previous_pid.lock().ok().and_then(|guard| *guard);
+        let (window_id, original, op_result) = crate::window_bridge::apply_active_layout_command_for_target(
+            &resolved_screens,
+            &command_id,
+            target_pid,
+            std::process::id(),
+            previous,
+            insets,
+        )?;
+        if command_id != "window.restore" {
+            if let Ok(mut guard) = state.last_window_rects.lock() {
+                guard.insert(window_id, original);
+            }
+        }
+        crate::hide_window(&app, true, true);
+        op_result
+    } else {
+        crate::window_bridge::plan_layout_command(
+            flickdash_platform::window_ops::window_ops_enabled(dry_run),
+            &resolved_screens,
+            current,
+            &command_id,
+            previous,
+            insets,
+        )?
+    };
     Ok(WindowLayoutResultView {
         applied: result.applied,
         dry_run: result.dry_run,
@@ -527,6 +1137,25 @@ pub fn hide(app: AppHandle) {
     crate::hide_window(&app, true, true);
 }
 
+/// Writes text to the system clipboard.
+///
+/// The panel uses it for the text a snippet expanded into: the user edits
+/// it in the search field and copies what they see, so the text that goes
+/// to the clipboard is the text on screen — never the stored body.
+#[tauri::command]
+pub fn clip_write(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<(), String> {
+    // A snippet body may be long, but not endless: the clipboard of the
+    // system has its own limits and a runaway text is a mistake.
+    if text.len() > 1_048_576 {
+        return Err("error.clipboard.content_too_long".into());
+    }
+    write_clipboard(&app, &state, text).map_err(|_| "error.clipboard.unavailable".into())
+}
+
 /// Tells the native side that the panel must survive a focus loss.
 ///
 /// A launcher normally disappears when the user clicks another app. That is
@@ -539,6 +1168,24 @@ pub fn set_keep_alive(app: AppHandle, enabled: bool) {
     app.state::<AppState>()
         .keep_alive
         .store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tauri::command]
+pub fn panel_start_drag(app: AppHandle) {
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(window) = app_handle.get_webview_window("main") else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        if let Ok(pointer) = window.ns_window() {
+            let end_handle = app_handle.clone();
+            flickdash_platform::drag_guides_begin(pointer, move || {
+                let _ = end_handle.run_on_main_thread(flickdash_platform::drag_guides_end);
+            });
+        }
+        let _ = window.start_dragging();
+    });
 }
 
 #[tauri::command]
@@ -1303,6 +1950,9 @@ pub fn settings_set(
     if key == crate::state::APPS_INCLUDE_SYSTEM_SETTINGS_SETTING {
         let _ = crate::state::rebuild_index(&app);
     }
+    if key == crate::state::THEME_SETTING {
+        crate::material::sync_window_themes(&app);
+    }
     let _ = app.emit(
         "settings://changed",
         serde_json::json!({ "key": key, "value": value }),
@@ -1317,6 +1967,27 @@ pub fn settings_open(
     extension_id: Option<String>,
 ) -> Result<(), String> {
     crate::settings_window::open(&app, section, extension_id)
+}
+
+#[tauri::command]
+pub fn settings_close(app: AppHandle) {
+    crate::settings_window::close(&app);
+}
+
+#[tauri::command]
+pub fn preview_open(app: AppHandle, path: String, name: Option<String>) -> Result<(), String> {
+    let label = name.unwrap_or_else(|| {
+        std::path::Path::new(&path)
+            .file_name()
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.clone())
+    });
+    crate::preview_window::open(&app, path, label)
+}
+
+#[tauri::command]
+pub fn preview_close(app: AppHandle) {
+    crate::preview_window::close(&app);
 }
 
 #[tauri::command]
@@ -1483,4 +2154,213 @@ pub fn hotkey_status(app: AppHandle, state: State<'_, AppState>) -> Result<Hotke
             .ok()
             .and_then(|guard| guard.clone()),
     })
+}
+
+fn note_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn new_note_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("note-{}-{seq}", note_now_ms())
+}
+
+fn utc_today_date() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn create_note_record(
+    state: &AppState,
+    content: Option<&str>,
+    daily_date: Option<&str>,
+) -> Result<flickdash_core::notes::Note, String> {
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
+    let body = content.unwrap_or("");
+    store
+        .note_create(&new_note_id(), body, daily_date, note_now_ms())
+        .map_err(|error| format!("error.notes.create_failed: {error}"))
+}
+
+fn create_daily_note_record(
+    state: &AppState,
+    date: Option<&str>,
+) -> Result<flickdash_core::notes::Note, String> {
+    let target_date = match date {
+        Some(value) => flickdash_core::notes::validate_daily_date(value)
+            .map_err(|code| code.to_string())?,
+        None => utc_today_date(),
+    };
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
+    store
+        .note_get_or_create_daily(&new_note_id(), &target_date, note_now_ms())
+        .map_err(|error| format!("error.notes.create_failed: {error}"))
+}
+
+#[tauri::command]
+pub fn notes_list(state: State<'_, AppState>) -> Result<Vec<flickdash_core::notes::Note>, String> {
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
+    store
+        .notes()
+        .map_err(|error| format!("error.notes.load_failed: {error}"))
+}
+
+#[tauri::command]
+pub fn note_get(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<flickdash_core::notes::Note>, String> {
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
+    store
+        .note_get(&id)
+        .map_err(|error| format!("error.notes.load_failed: {error}"))
+}
+
+#[tauri::command]
+pub fn note_create(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    content: Option<String>,
+) -> Result<flickdash_core::notes::Note, String> {
+    let note = create_note_record(&state, content.as_deref(), None)?;
+    let _ = app.emit("notes://changed", ());
+    Ok(note)
+}
+
+#[tauri::command]
+pub fn note_create_daily(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    date: Option<String>,
+) -> Result<flickdash_core::notes::Note, String> {
+    let note = create_daily_note_record(&state, date.as_deref())?;
+    let _ = app.emit("notes://changed", ());
+    Ok(note)
+}
+
+#[tauri::command]
+pub fn note_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    content: String,
+) -> Result<flickdash_core::notes::Note, String> {
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
+    let updated = store
+        .note_update(&id, &content, note_now_ms())
+        .map_err(|error| format!("error.notes.save_failed: {error}"))?
+        .ok_or_else(|| "error.notes.not_found".to_string())?;
+    let _ = app.emit("notes://changed", ());
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn note_set_pinned(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    pinned: bool,
+) -> Result<flickdash_core::notes::Note, String> {
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
+    let updated = store
+        .note_set_pinned(&id, pinned, note_now_ms())
+        .map_err(|error| format!("error.notes.save_failed: {error}"))?
+        .ok_or_else(|| "error.notes.not_found".to_string())?;
+    let _ = app.emit("notes://changed", ());
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn note_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<bool, String> {
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store is poisoned".to_string())?;
+    let removed = store
+        .note_delete(&id)
+        .map_err(|error| format!("error.notes.delete_failed: {error}"))?;
+    let _ = app.emit("notes://changed", ());
+    Ok(removed)
+}
+
+#[tauri::command]
+pub fn note_open(app: AppHandle, note_id: Option<String>) -> Result<(), String> {
+    crate::note_window::open(&app, note_id)
+}
+
+#[tauri::command]
+pub fn note_close(app: AppHandle) {
+    crate::note_window::close(&app);
+}
+
+/// Resizes the main launcher panel height while keeping width fixed at 720.
+#[tauri::command]
+pub fn panel_set_height(app: AppHandle, height: f64) -> Result<(), String> {
+    const PANEL_WIDTH: f64 = 720.0;
+    const MIN_HEIGHT: f64 = 112.0;
+    const MAX_HEIGHT: f64 = 520.0;
+    if !height.is_finite() {
+        return Ok(());
+    }
+    let target = height.clamp(MIN_HEIGHT, MAX_HEIGHT).round();
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let win = window.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Ok(pointer) = win.ns_window() {
+                let _ = flickdash_platform::set_panel_size_keep_top(pointer, PANEL_WIDTH, target);
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window.set_size(tauri::LogicalSize::new(PANEL_WIDTH, target));
+    }
+    Ok(())
 }

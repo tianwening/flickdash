@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isComposing, keyAction, nextIndex } from "../launcher/keyboard.ts";
+import { isComposing, keyAction, nextIndex, resolveEscapeAction } from "../launcher/keyboard.ts";
 
 function keyEvent(key, overrides = {}) {
   return {
@@ -115,4 +115,100 @@ test("keys that do not navigate the launcher are ignored", () => {
   assert.equal(keyAction(keyEvent("")), "none");
   // The second argument defaults to "not composing".
   assert.equal(keyAction(keyEvent("ArrowUp")), "move-up");
+});
+
+test("escape clears search query first in clear-or-back mode", () => {
+  assert.equal(
+    resolveEscapeAction({
+      behavior: "clear-or-back",
+      hasQuery: true,
+      hasQuickLinkTarget: false,
+      mode: "root",
+      pluginDepth: 0,
+    }),
+    "clear-query",
+  );
+  assert.equal(
+    resolveEscapeAction({
+      behavior: "clear-or-back",
+      hasQuery: false,
+      hasQuickLinkTarget: false,
+      mode: "root",
+      pluginDepth: 0,
+    }),
+    "hide-window",
+  );
+  assert.equal(
+    resolveEscapeAction({
+      behavior: "clear-or-back",
+      hasQuery: true,
+      hasQuickLinkTarget: false,
+      mode: "clipboard",
+      pluginDepth: 0,
+    }),
+    "clear-query",
+  );
+  assert.equal(
+    resolveEscapeAction({
+      behavior: "clear-or-back",
+      hasQuery: false,
+      hasQuickLinkTarget: false,
+      mode: "clipboard",
+      pluginDepth: 0,
+    }),
+    "close-subview",
+  );
+});
+
+test("escape supports navigate-back and close-window modes", () => {
+  assert.equal(
+    resolveEscapeAction({
+      behavior: "navigate-back",
+      hasQuery: true,
+      hasQuickLinkTarget: false,
+      mode: "root",
+      pluginDepth: 0,
+    }),
+    "hide-window",
+  );
+  assert.equal(
+    resolveEscapeAction({
+      behavior: "navigate-back",
+      hasQuery: true,
+      hasQuickLinkTarget: false,
+      mode: "files",
+      pluginDepth: 0,
+    }),
+    "close-subview",
+  );
+  assert.equal(
+    resolveEscapeAction({
+      behavior: "close-window",
+      hasQuery: true,
+      hasQuickLinkTarget: false,
+      mode: "clipboard",
+      pluginDepth: 0,
+    }),
+    "hide-window",
+  );
+  assert.equal(
+    resolveEscapeAction({
+      behavior: "close-window",
+      hasQuery: false,
+      hasQuickLinkTarget: false,
+      mode: "plugin",
+      pluginDepth: 2,
+    }),
+    "plugin-close",
+  );
+  assert.equal(
+    resolveEscapeAction({
+      behavior: "clear-or-back",
+      hasQuery: true,
+      hasQuickLinkTarget: true,
+      mode: "root",
+      pluginDepth: 0,
+    }),
+    "cancel-quick-link",
+  );
 });

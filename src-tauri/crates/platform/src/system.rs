@@ -4,6 +4,10 @@ use crate::PlatformError;
 pub enum SystemAction {
     LockScreen,
     Sleep,
+    Restart,
+    ShutDown,
+    LogOut,
+    ScreenSaver,
     ToggleAppearance,
     EmptyTrash,
 }
@@ -12,6 +16,10 @@ impl SystemAction {
     pub const ALL: &'static [SystemAction] = &[
         SystemAction::LockScreen,
         SystemAction::Sleep,
+        SystemAction::Restart,
+        SystemAction::ShutDown,
+        SystemAction::LogOut,
+        SystemAction::ScreenSaver,
         SystemAction::ToggleAppearance,
         SystemAction::EmptyTrash,
     ];
@@ -20,6 +28,10 @@ impl SystemAction {
         match id {
             "system.lock-screen" => Some(Self::LockScreen),
             "system.sleep" => Some(Self::Sleep),
+            "system.restart" => Some(Self::Restart),
+            "system.shut-down" => Some(Self::ShutDown),
+            "system.log-out" => Some(Self::LogOut),
+            "system.screensaver" => Some(Self::ScreenSaver),
             "system.toggle-appearance" => Some(Self::ToggleAppearance),
             "system.empty-trash" => Some(Self::EmptyTrash),
             _ => None,
@@ -30,6 +42,10 @@ impl SystemAction {
         match self {
             Self::LockScreen => "system.lock-screen",
             Self::Sleep => "system.sleep",
+            Self::Restart => "system.restart",
+            Self::ShutDown => "system.shut-down",
+            Self::LogOut => "system.log-out",
+            Self::ScreenSaver => "system.screensaver",
             Self::ToggleAppearance => "system.toggle-appearance",
             Self::EmptyTrash => "system.empty-trash",
         }
@@ -53,6 +69,26 @@ fn execute_impl(action: SystemAction) -> Result<(), PlatformError> {
         SystemAction::Sleep => {
             let mut cmd = Command::new("/usr/bin/pmset");
             cmd.arg("sleepnow");
+            cmd
+        }
+        SystemAction::Restart => {
+            let mut cmd = Command::new("/usr/bin/osascript");
+            cmd.args(["-e", "tell application \"System Events\" to restart"]);
+            cmd
+        }
+        SystemAction::ShutDown => {
+            let mut cmd = Command::new("/usr/bin/osascript");
+            cmd.args(["-e", "tell application \"System Events\" to shut down"]);
+            cmd
+        }
+        SystemAction::LogOut => {
+            let mut cmd = Command::new("/usr/bin/osascript");
+            cmd.args(["-e", "tell application \"System Events\" to log out"]);
+            cmd
+        }
+        SystemAction::ScreenSaver => {
+            let mut cmd = Command::new("/usr/bin/open");
+            cmd.args(["-a", "ScreenSaverEngine"]);
             cmd
         }
         SystemAction::ToggleAppearance => {
@@ -92,6 +128,24 @@ fn execute_impl(action: SystemAction) -> Result<(), PlatformError> {
             let mut cmd = Command::new("rundll32.exe");
             cmd.args(["powrprof.dll,SetSuspendState", "0,1,0"]);
             cmd
+        }
+        SystemAction::Restart => {
+            let mut cmd = Command::new("shutdown.exe");
+            cmd.args(["/r", "/t", "0"]);
+            cmd
+        }
+        SystemAction::ShutDown => {
+            let mut cmd = Command::new("shutdown.exe");
+            cmd.args(["/s", "/t", "0"]);
+            cmd
+        }
+        SystemAction::LogOut => {
+            let mut cmd = Command::new("shutdown.exe");
+            cmd.arg("/l");
+            cmd
+        }
+        SystemAction::ScreenSaver => {
+            return Err(PlatformError::Unsupported(action.as_str().to_string()));
         }
         SystemAction::ToggleAppearance | SystemAction::EmptyTrash => {
             return Err(PlatformError::Unsupported(action.as_str().to_string()));

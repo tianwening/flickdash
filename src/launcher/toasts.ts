@@ -6,6 +6,8 @@
 //! first. The bookkeeping is pure: the hook only stores what these functions
 //! return and arms the timers.
 
+export type ToastStyle = "info" | "success" | "warning" | "error";
+
 export interface ToastEntry {
   /** Unique within the panel session. */
   id: number;

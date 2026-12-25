@@ -38,6 +38,18 @@ const i18nMock = await import("../i18n/i18n.ts");
 i18nMock.setLocale("en-US");
 const { BookmarksView } = loadTsx("../components/BookmarksView.tsx", {
   "../i18n/i18n": i18nMock,
+  "./ui/EmptyState": {
+    EmptyState: ({ title, hint, hintRole }) =>
+      createElement(
+        "div",
+        { className: "empty" },
+        createElement("div", { className: "empty-title" }, title),
+        hint ? createElement("div", { className: "empty-hint", role: hintRole }, hint) : null,
+      ),
+  },
+  "./ui/LoadingState": {
+    LoadingState: ({ label }) => createElement("div", { role: "status" }, label),
+  },
 });
 
 test("BookmarksView renders loading, error, empty, and active row states", () => {
@@ -50,7 +62,7 @@ test("BookmarksView renders loading, error, empty, and active row states", () =>
       onOpen: noop,
     }),
   );
-  assert.match(loadingHtml, /Loading bookmarks/);
+  assert.match(loadingHtml, /Opening folded pages…/);
 
   const errorHtml = renderToStaticMarkup(
     createElement(BookmarksView, {

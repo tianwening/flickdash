@@ -222,7 +222,8 @@ fn inspect_plugin_dir(root: &Path, installed: Option<String>) -> Result<PluginIn
 
 /// Opens a native folder dialog to select a local Raycast extension directory.
 #[tauri::command]
-pub async fn pick_plugin_source() -> Option<String> {
+pub async fn pick_plugin_source(app: AppHandle) -> Option<String> {
+    let _dialog_guard = crate::state::NativeDialogGuard::acquire(&app);
     rfd::AsyncFileDialog::new()
         .pick_folder()
         .await
@@ -435,15 +436,6 @@ fn clear_session(app: &AppHandle, session_id: &str) {
     if guard.as_deref() == Some(session_id) {
         *guard = None;
     }
-}
-
-pub fn session_active(app: &AppHandle) -> bool {
-    let state = app.state::<AppState>();
-    state
-        .active_session
-        .lock()
-        .map(|guard| guard.is_some())
-        .unwrap_or(false)
 }
 
 pub fn stop_active_session(app: &AppHandle) {
@@ -667,6 +659,21 @@ fn execute(
         Capability::ConfirmAlert => Ok(Value::Bool(false)),
         Capability::CloseWindow => {
             crate::hide_window(app, true, false);
+            Ok(Value::Null)
+        }
+        Capability::PopToRoot => {
+            let clear_search_bar = args
+                .first()
+                .and_then(|value| value.get("clearSearchBar"))
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
+            let _ = app.emit(
+                "launcher://pop-to-root",
+                json!({
+                    "sessionId": session_id,
+                    "clearSearchBar": clear_search_bar,
+                }),
+            );
             Ok(Value::Null)
         }
         Capability::StorageGet

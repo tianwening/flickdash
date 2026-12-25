@@ -12,13 +12,25 @@ export type ViewId =
   | "plugin"
   | "settings";
 
-export type ActionSection = "primary" | "item" | "page" | "app";
+export type ActionSection =
+  | "primary"
+  | "item"
+  | "copy"
+  | "manage"
+  | "page"
+  | "app"
+  | "destructive"
+  | "danger";
 
 export const ACTION_SECTION_ORDER: Record<ActionSection, number> = {
   primary: 0,
   item: 1,
-  page: 2,
-  app: 3,
+  copy: 2,
+  manage: 3,
+  page: 4,
+  app: 5,
+  destructive: 6,
+  danger: 6,
 };
 
 export interface ViewContract<Ctx> {

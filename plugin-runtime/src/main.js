@@ -116,6 +116,14 @@ function startSession(message) {
     extensionPath: session.assets.packageDir ?? "",
     supportPath: session.assets.packageDir ?? "",
   });
+  raycastApi.setEnvironmentContext({
+    appearance: message.context?.appearance,
+    commandName: message.context?.commandName,
+    commandMode: message.context?.commandMode ?? mode,
+    launchType: message.context?.launchType ?? "userInitiated",
+    extensionName: message.context?.extension ?? "",
+    locale: message.context?.locale,
+  });
   sessions.set(sessionId, session);
   runInSession(sessionId, () => {
     try {

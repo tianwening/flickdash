@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { shortcutFromKeyEvent } from "../../settings/commandHotkeys";
+import { openEditor } from "../../settings/editorFocus";
 import { useI18n } from "../../i18n/i18n";
 import { formatShortcutParts } from "../../settings/settings";
+import {
+  SET_ALIAS,
+  SET_ALIAS_EMPTY,
+  SET_ALIAS_INPUT,
+  SET_HOTKEY,
+  SET_HOTKEY_CONFLICT,
+  SET_HOTKEY_EMPTY,
+  SET_HOTKEY_KBD,
+  SET_HOTKEY_RECORDING,
+} from "./styles";
 
 interface AliasTriggerProps {
   value: string | null;
@@ -38,6 +49,13 @@ export function AliasTrigger({
     }
   }, [editing]);
 
+  // While the alias is edited the field owns the keyboard: Escape cancels
+  // the edit and the arrow keys stay in the text.
+  useEffect(() => {
+    if (!editing) return;
+    return openEditor();
+  }, [editing]);
+
   const commit = () => {
     if (cancelledRef.current) {
       cancelledRef.current = false;
@@ -57,12 +75,17 @@ export function AliasTrigger({
 
   if (editing) {
     return (
-      <span className="sc-alias">
+      <span className={SET_ALIAS}>
         <input
           ref={inputRef}
           type="text"
           value={draft}
           maxLength={24}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          className={SET_ALIAS_INPUT}
           placeholder={t("settings.trigger.aliasPlaceholder")}
           aria-label={ariaLabel ?? t("settings.trigger.alias")}
           onChange={(event) => setDraft(event.target.value)}
@@ -91,10 +114,9 @@ export function AliasTrigger({
       <button
         type="button"
         disabled={disabled}
-        className="sc-alias"
+        className={SET_ALIAS}
         aria-label={ariaLabel ?? t("settings.trigger.alias")}
-        onClick={(event) => {
-          event.stopPropagation();
+        onClick={() => {
           setEditing(true);
         }}
       >
@@ -107,10 +129,9 @@ export function AliasTrigger({
     <button
       type="button"
       disabled={disabled}
-      className="sc-alias empty"
+      className={`${SET_ALIAS} ${SET_ALIAS_EMPTY}`}
       aria-label={ariaLabel ?? t("settings.trigger.alias")}
-      onClick={(event) => {
-        event.stopPropagation();
+      onClick={() => {
         setEditing(true);
       }}
     >
@@ -144,6 +165,7 @@ export function HotkeyTrigger({
 
   useEffect(() => {
     if (!recording) return;
+    const closeEditor = openEditor();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return;
       if (event.key === "Escape") {
@@ -167,7 +189,10 @@ export function HotkeyTrigger({
       void onSave(recorded);
     };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      closeEditor();
+    };
   }, [onClear, onSave, recording, value]);
 
   if (recording) {
@@ -175,10 +200,9 @@ export function HotkeyTrigger({
       <button
         ref={buttonRef}
         type="button"
-        className="sc-hotkey rec"
+        className={SET_HOTKEY_RECORDING}
         onBlur={() => setRecording(false)}
-        onClick={(event) => {
-          event.stopPropagation();
+        onClick={() => {
           setRecording(false);
         }}
       >
@@ -195,16 +219,22 @@ export function HotkeyTrigger({
         type="button"
         disabled={disabled}
         title={conflict ?? undefined}
-        className={`sc-hotkey${conflict ? " conflict" : ""}`}
+        className={`${SET_HOTKEY}${conflict ? ` ${SET_HOTKEY_CONFLICT}` : ""}`}
         aria-label={ariaLabel ?? t("settings.trigger.addHotkey")}
-        onClick={(event) => {
-          event.stopPropagation();
+        onClick={() => {
           setRecording(true);
         }}
       >
-        {tokens.map((token, idx) => (
-          <kbd key={`${token}-${idx}`}>{token}</kbd>
-        ))}
+        {(() => {
+          const seen = new Map<string, number>();
+          return tokens.map((token) => {
+            const count = seen.get(token) ?? 0;
+            seen.set(token, count + 1);
+            return (
+              <kbd key={`${token}-${count}`} className={SET_HOTKEY_KBD}>{token}</kbd>
+            );
+          });
+        })()}
       </button>
     );
   }
@@ -214,10 +244,9 @@ export function HotkeyTrigger({
       ref={buttonRef}
       type="button"
       disabled={disabled}
-      className="sc-hotkey empty"
+      className={`${SET_HOTKEY} ${SET_HOTKEY_EMPTY}`}
       aria-label={ariaLabel ?? t("settings.trigger.addHotkey")}
-      onClick={(event) => {
-        event.stopPropagation();
+      onClick={() => {
         setRecording(true);
       }}
     >

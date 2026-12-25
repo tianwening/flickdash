@@ -50,19 +50,65 @@ const fn windows_paste_sequence() -> [KeyEventSpec; 4] {
 
 #[cfg(target_os = "macos")]
 pub fn paste_into_frontmost_app() -> Result<(), PlatformError> {
-    use std::process::Command;
+    use core::ffi::c_void;
 
-    let status = Command::new("/usr/bin/osascript")
-        .args([
-            "-e",
-            "tell application \"System Events\" to keystroke \"v\" using command down",
-        ])
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(PlatformError::LaunchFailed(WHAT.to_string()))
+    const K_VK_ANSI_V: u16 = 0x09;
+    const K_CG_EVENT_SOURCE_STATE_PRIVATE: i32 = -1;
+    const K_CG_EVENT_FLAG_MASK_COMMAND: u64 = 0x0010_0000;
+    const K_CG_HID_EVENT_TAP: u32 = 0;
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        fn AXIsProcessTrusted() -> bool;
     }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceCreate(state_id: i32) -> *mut c_void;
+        fn CGEventCreateKeyboardEvent(
+            source: *mut c_void,
+            virtual_key: u16,
+            key_down: bool,
+        ) -> *mut c_void;
+        fn CGEventSetFlags(event: *mut c_void, flags: u64);
+        fn CGEventPost(tap: u32, event: *mut c_void);
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(cf: *const c_void);
+    }
+
+    unsafe {
+        if !AXIsProcessTrusted() {
+            return Err(PlatformError::LaunchFailed(WHAT.to_string()));
+        }
+        let source = CGEventSourceCreate(K_CG_EVENT_SOURCE_STATE_PRIVATE);
+        let key_down = CGEventCreateKeyboardEvent(source, K_VK_ANSI_V, true);
+        let key_up = CGEventCreateKeyboardEvent(source, K_VK_ANSI_V, false);
+        if key_down.is_null() || key_up.is_null() {
+            if !key_down.is_null() {
+                CFRelease(key_down);
+            }
+            if !key_up.is_null() {
+                CFRelease(key_up);
+            }
+            if !source.is_null() {
+                CFRelease(source);
+            }
+            return Err(PlatformError::LaunchFailed(WHAT.to_string()));
+        }
+        CGEventSetFlags(key_down, K_CG_EVENT_FLAG_MASK_COMMAND);
+        CGEventSetFlags(key_up, K_CG_EVENT_FLAG_MASK_COMMAND);
+        CGEventPost(K_CG_HID_EVENT_TAP, key_down);
+        CGEventPost(K_CG_HID_EVENT_TAP, key_up);
+        CFRelease(key_down);
+        CFRelease(key_up);
+        if !source.is_null() {
+            CFRelease(source);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]

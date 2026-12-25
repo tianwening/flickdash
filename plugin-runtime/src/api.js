@@ -669,6 +669,35 @@ export function setEnvironmentPaths({ assetsPath, extensionPath, supportPath }) 
   environment.supportPath = supportPath ?? extensionPath ?? "";
 }
 
+export function setEnvironmentContext({
+  appearance,
+  commandName,
+  commandMode,
+  launchType,
+  extensionName,
+  locale,
+} = {}) {
+  const theme = appearance === "light" ? "light" : "dark";
+  environment.theme = theme;
+  environment.appearance = theme;
+  environment.textColor = theme === "light" ? "#1c1c1e" : "#e8eaf0";
+  if (typeof commandName === "string") {
+    environment.commandName = commandName;
+  }
+  if (typeof commandMode === "string" && commandMode !== "") {
+    environment.commandMode = commandMode;
+  }
+  if (typeof launchType === "string" && launchType !== "") {
+    environment.launchType = launchType;
+  }
+  if (typeof extensionName === "string") {
+    environment.extensionName = extensionName;
+  }
+  if (typeof locale === "string" && locale !== "") {
+    environment.locale = locale;
+  }
+}
+
 export const LaunchType = Object.freeze({
   UserInitiated: "userInitiated",
   Background: "background",
@@ -731,8 +760,9 @@ export async function closeMainWindow() {
   await hostCall("System", "closeMainWindow", []);
 }
 
-export function popToRoot() {
-  return unsupported("popToRoot");
+export async function popToRoot(options) {
+  const clearSearchBar = Boolean(options && typeof options === "object" && options.clearSearchBar);
+  await hostCall("System", "popToRoot", [{ clearSearchBar }]);
 }
 
 export function clearSearchBar() {

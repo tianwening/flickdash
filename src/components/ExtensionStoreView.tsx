@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { errorMessage, useI18n } from "../i18n/i18n";
+import type { ToastStyle } from "../launcher/toasts";
+import { Artwork } from "./icons/Artwork";
+import { EmptyState } from "./ui/EmptyState";
+import { LoadingState } from "./ui/LoadingState";
 import {
   storeGetConfig,
   storeInstallRemote,
@@ -15,9 +19,11 @@ interface Props {
   initialRegistryJson?: string;
   /** True when rendered directly inside the main launcher panel. */
   embedded?: boolean;
+  /** Optional external query controlled by the main launcher search bar. */
+  query?: string;
   onBack?: () => void;
   onChanged?: () => void;
-  notify?: (message: string, style?: "info" | "error" | "warning") => void;
+  notify?: (message: string, style?: ToastStyle) => void;
 }
 
 const PAGE_SIZE = 20;
@@ -27,6 +33,7 @@ const CATEGORIES = ["", "Utilities", "Productivity", "Developer Tools", "Communi
 export function ExtensionStoreView({
   initialRegistryJson = "",
   embedded = false,
+  query: externalQuery,
   onBack,
   onChanged,
   notify,
@@ -40,7 +47,8 @@ export function ExtensionStoreView({
   const [config, setConfig] = useState<StoreConfig | null>(null);
   const [registryUrl, setRegistryUrl] = useState("");
   const [registryJson, setRegistryJson] = useState(initialRegistryJson);
-  const [query, setQuery] = useState("");
+  const [localQuery, setLocalQuery] = useState("");
+  const query = externalQuery ?? localQuery;
   const [category, setCategory] = useState("");
   const [platform, setPlatform] = useState("");
   const [items, setItems] = useState<StoreExtensionView[]>([]);
@@ -75,7 +83,7 @@ export function ExtensionStoreView({
         }
         const text = await response.text();
         setRegistryJson(text);
-        notify?.(t("store.toast.fetched"), "info");
+        notify?.(t("store.toast.fetched"), "success");
       } catch (err) {
         setError(t("store.error.fetchFailed", { error: errorMessage(err) }));
       } finally {
@@ -142,7 +150,7 @@ export function ExtensionStoreView({
       setError(null);
       try {
         await storeUninstallExtension(id);
-        notify?.(t("store.toast.uninstalled", { id }), "info");
+        notify?.(t("store.toast.uninstalled", { id }), "success");
         onChanged?.();
         await refresh();
       } catch (err) {
@@ -151,7 +159,7 @@ export function ExtensionStoreView({
         setBusy(false);
       }
     },
-    [notify, onChanged, refresh],
+    [notify, onChanged, refresh, t],
   );
 
   const handleInstall = useCallback(
@@ -169,7 +177,7 @@ export function ExtensionStoreView({
             id,
             version: entry.extension.version,
           }),
-          "info",
+          "success",
         );
         onChanged?.();
         await refresh();
@@ -221,19 +229,15 @@ export function ExtensionStoreView({
       onKeyDown={handleKeyDown}
     >
       <header className="store-header">
-        {embedded && onBack && (
-          <button type="button" className="store-back" onClick={onBack} aria-label={t("common.back")}>
-            ‹
-          </button>
+        {!embedded && (
+          <input
+            className="store-search"
+            aria-label={t("store.searchAria")}
+            value={localQuery}
+            onChange={(event) => setLocalQuery(event.target.value)}
+            placeholder={t("store.searchPlaceholder")}
+          />
         )}
-        <input
-          className="store-search"
-          aria-label={t("store.searchAria")}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={t("store.searchPlaceholder")}
-          autoFocus={embedded}
-        />
         <select
           className="store-category"
           aria-label={t("store.categoryAria")}
@@ -259,7 +263,7 @@ export function ExtensionStoreView({
           />
           <button
             type="button"
-            className="sc-btn shrink-0"
+            className="inline-flex h-[26px] shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[6px] border-0 bg-sunken px-3 text-[12.5px] text-foreground hover:not-disabled:bg-border disabled:cursor-default disabled:opacity-50"
             onClick={() => void fetchRemote(registryUrl)}
             disabled={busy}
           >
@@ -304,10 +308,10 @@ export function ExtensionStoreView({
       )}
 
       <div className="store-list" onScroll={handleScroll} role="listbox" aria-label={t("store.listAria")}>
-        {busy && visibleItems.length === 0 && <p className="text-[12px] text-muted-foreground">{t("store.loading")}</p>}
+        {busy && visibleItems.length === 0 && <LoadingState label={t("store.loading")} />}
 
         {!busy && visibleItems.length === 0 && (
-          <p className="text-[12px] text-muted-foreground">{t("store.empty")}</p>
+          <EmptyState artwork="store" title={t("store.empty")} />
         )}
 
         {visibleItems.map((entry, idx) => {
@@ -318,23 +322,33 @@ export function ExtensionStoreView({
               key={extension.id}
               role="option"
               aria-selected={active}
-              className={active ? "store-card is-selected" : "store-card"}
+              className={`flex cursor-pointer items-center gap-3 rounded-[10px] border border-transparent px-2.5 py-2 transition-colors ${
+                active ? "bg-accent shadow-[inset_0_0_0_1px_var(--border)]" : "hover:bg-sunken/60"
+              }`}
               onMouseEnter={() => setSelectedIndex(idx)}
               onClick={() => handlePrimaryAction(entry)}
             >
-              <div className="store-icon" aria-hidden="true">
-                {extension.name.slice(0, 1).toUpperCase()}
-              </div>
-              <div className="store-meta">
-                <div className="store-title-row">
-                  <strong>{extension.name}</strong>
-                  <span className="store-version">v{extension.version}</span>
+              <span className="flex size-9 shrink-0 items-center justify-center" aria-hidden="true">
+                <Artwork name="plugins" size={30} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline gap-2">
+                  <strong className="truncate text-[13px] font-medium text-foreground">
+                    {extension.name}
+                  </strong>
+                  <span className="shrink-0 text-[11px] text-faint-foreground">
+                    v{extension.version}
+                  </span>
                 </div>
-                <p className="store-desc">{extension.description}</p>
+                <p className="truncate text-[12px] text-muted-foreground">
+                  {extension.description}
+                </p>
               </div>
-              <div className="store-right">
-                <span className="store-badge">{statusLabel[status]}</span>
-                <span className="store-author">
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                <span className="rounded-full bg-sunken px-2 py-0.5 text-[11px] text-muted-foreground">
+                  {statusLabel[status]}
+                </span>
+                <span className="text-[11px] text-faint-foreground">
                   {installedVersion
                     ? t("store.localVersion", { version: installedVersion })
                     : extension.author}

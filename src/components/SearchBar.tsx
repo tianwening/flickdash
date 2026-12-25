@@ -1,24 +1,33 @@
 import type { ReactNode, RefObject } from "react";
+import { ArrowUpRight, ChevronLeft } from "lucide-react";
 import flickdashMark from "../assets/flickdash-mark.svg";
-import { faviconUrlFor } from "../lib/favicon";
+import { normalizeHost } from "../lib/favicon";
+import { useFavicon } from "../hooks/useFavicon";
 import { useI18n } from "../i18n/i18n";
 
 interface SearchBarProps {
   value: string;
   placeholder: string;
   inputRef: RefObject<HTMLInputElement | null>;
-  /** Shown when the plugin view has a navigation stack. */
+  /** Accessible back label shown when inside a subview, plugin view, or quick link parameter. */
   crumb?: string | null;
+  /** Active view title shown next to the back icon on the left. */
+  viewTitle?: string | null;
+  /** Active view icon shown inside the left back control. */
+  leadingIcon?: ReactNode;
   /** Optional right-side control such as a view-level FilterDropdown (`⌘P`). */
   accessory?: ReactNode;
-  /** Optional inline parameter input when a parameterized quick link is active. */
+  /** Optional inline parameter input following the selected or active parameterized quick link. */
   quickLinkParam?: {
     label: string;
     url?: string;
     value: string;
     placeholder: string;
+    active: boolean;
     inputRef: RefObject<HTMLInputElement | null>;
     onChange: (value: string) => void;
+    onActivate: () => void;
+    onDeactivate: () => void;
   } | null;
   onChange: (value: string) => void;
   onCompositionStart: () => void;
@@ -45,66 +54,131 @@ export function SearchBar({
   onCrumb,
 }: SearchBarProps) {
   const { t } = useI18n();
-  const fav = quickLinkParam?.url ? faviconUrlFor(quickLinkParam.url) : null;
+  const fav = useFavicon(quickLinkParam?.url ? normalizeHost(quickLinkParam.url) : null);
   return (
-    <div className="flex h-[60px] items-center gap-3.5 border-b border-border px-[18px]">
-      <img
-        className="h-[26px] w-[26px] shrink-0 select-none rounded-[7px] shadow-[0_3px_10px_rgba(79,70,229,0.24)]"
-        src={flickdashMark}
-        alt=""
-        aria-hidden="true"
-      />
-      <input
-        ref={inputRef}
-        autoFocus
-        value={value}
-        placeholder={quickLinkParam ? "" : placeholder}
-        size={quickLinkParam ? Math.max(1, value.length) : undefined}
-        hidden={Boolean(quickLinkParam && value.length === 0)}
-        className={
-          quickLinkParam
-            ? "min-w-0 shrink-0 bg-transparent text-[19px] font-normal tracking-[-0.02em] text-foreground placeholder:text-faint-foreground focus:outline-none"
-            : "min-w-0 flex-1 bg-transparent text-[19px] font-normal tracking-[-0.02em] text-foreground placeholder:text-faint-foreground focus:outline-none"
-        }
-        onChange={(event) => onChange(event.target.value)}
-        onCompositionStart={onCompositionStart}
-        onCompositionEnd={onCompositionEnd}
-        spellCheck={false}
-        autoComplete="off"
-        aria-label={t("search.ariaLabel")}
-      />
-      {quickLinkParam ? (
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          {fav ? (
-            <img className="h-4 w-4 shrink-0 rounded-sm" src={fav.url} alt="" />
-          ) : (
-            <span className="shrink-0 rounded-[6px] border border-border bg-elevated px-2 py-0.5 text-[11px] font-medium text-foreground">
-              {quickLinkParam.label}
-            </span>
-          )}
-          <input
-            ref={quickLinkParam.inputRef}
-            autoFocus
-            value={quickLinkParam.value}
-            placeholder={quickLinkParam.placeholder}
-            className="min-w-0 flex-1 bg-transparent text-[18px] tracking-[-0.015em] text-foreground placeholder:text-faint-foreground focus:outline-none"
-            onChange={(event) => quickLinkParam.onChange(event.target.value)}
-            onCompositionStart={onCompositionStart}
-            onCompositionEnd={onCompositionEnd}
-            spellCheck={false}
-            autoComplete="off"
-            aria-label={t("quicklink.paramAria")}
-          />
-        </div>
-      ) : null}
+    <div className="flex h-[52px] shrink-0 items-center gap-2.5 px-4">
       {crumb ? (
         <button
           type="button"
-          className="shrink-0 rounded-[7px] border border-border bg-elevated px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
+          className="-ml-1.5 inline-flex h-[28px] w-[28px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-transparent text-foreground/65 transition-colors hover:bg-accent/70 hover:text-foreground active:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           onClick={onCrumb}
+          aria-label={crumb}
+          title={crumb}
         >
-          {crumb}
+          <ChevronLeft size={20} strokeWidth={1.9} className="shrink-0 -translate-x-[0.5px]" aria-hidden="true" />
         </button>
+      ) : (
+        <img
+          className="h-[24px] w-[24px] shrink-0 select-none rounded-[6px]"
+          src={flickdashMark}
+          alt=""
+          aria-hidden="true"
+        />
+      )}
+      <span
+        className={
+          quickLinkParam
+            ? "relative inline-flex max-w-[44%] shrink-0 items-center"
+            : "relative flex min-w-0 flex-1 items-center"
+        }
+      >
+        {quickLinkParam ? (
+          <span
+            aria-hidden="true"
+            className="invisible block max-w-full overflow-hidden whitespace-pre pr-0.5 text-[17.5px] font-normal tracking-[-0.02em]"
+          >
+            {value || quickLinkParam.label || " "}
+          </span>
+        ) : null}
+        <input
+          ref={inputRef}
+          autoFocus
+          value={value}
+          placeholder={quickLinkParam ? quickLinkParam.label : placeholder}
+          className={
+            quickLinkParam
+              ? "absolute inset-0 h-full w-full bg-transparent text-[17.5px] font-normal tracking-[-0.02em] text-foreground caret-primary placeholder:text-placeholder focus:outline-none"
+              : "w-full min-w-0 bg-transparent text-[17.5px] font-normal tracking-[-0.02em] text-foreground caret-primary placeholder:text-placeholder focus:outline-none"
+          }
+          onFocus={() => {
+            if (quickLinkParam?.active) quickLinkParam.onDeactivate();
+          }}
+          onChange={(event) => onChange(event.target.value)}
+          onCompositionStart={onCompositionStart}
+          onCompositionEnd={onCompositionEnd}
+          spellCheck={false}
+          autoComplete="off"
+          aria-label={t("search.ariaLabel")}
+        />
+      </span>
+      {quickLinkParam ? (
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {fav ? (
+            <img
+              className="h-[22px] w-[22px] shrink-0 select-none rounded-[5px] object-contain"
+              src={fav}
+              alt=""
+              aria-hidden="true"
+            />
+          ) : (
+            <span
+              className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[5px] bg-blue-500/15 text-blue-600"
+              aria-hidden="true"
+            >
+              <ArrowUpRight size={13} />
+            </span>
+          )}
+          <div
+            data-no-drag
+            className={`relative inline-flex h-[30px] max-w-full items-center rounded-[7px] border px-2.5 transition-[border-color,background-color,box-shadow] ${
+              quickLinkParam.active
+                ? "min-w-[84px] flex-1 border-primary/60 bg-elevated ring-2 ring-primary/15"
+                : "min-w-[64px] cursor-text border-border/80 bg-sunken/70 hover:border-border-strong hover:bg-sunken"
+            }`}
+            onMouseDown={(event) => {
+              if (!quickLinkParam.active) {
+                event.preventDefault();
+                quickLinkParam.onActivate();
+              }
+            }}
+          >
+            {!quickLinkParam.active ? (
+              <span
+                aria-hidden="true"
+                className="invisible block max-w-full overflow-hidden whitespace-pre text-[15px] font-normal tracking-[-0.01em]"
+              >
+                {quickLinkParam.value || quickLinkParam.placeholder}
+              </span>
+            ) : null}
+            <input
+              ref={quickLinkParam.inputRef}
+              tabIndex={quickLinkParam.active ? 0 : -1}
+              value={quickLinkParam.value}
+              placeholder={quickLinkParam.placeholder}
+              className="absolute inset-0 h-full w-full bg-transparent px-2.5 text-[15px] font-normal tracking-[-0.01em] text-foreground caret-primary placeholder:text-placeholder focus:outline-none"
+              onFocus={() => {
+                if (!quickLinkParam.active) quickLinkParam.onActivate();
+              }}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Backspace" &&
+                  quickLinkParam.value.length === 0 &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  quickLinkParam.onDeactivate();
+                }
+              }}
+              onChange={(event) => quickLinkParam.onChange(event.target.value)}
+              onCompositionStart={onCompositionStart}
+              onCompositionEnd={onCompositionEnd}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label={t("quicklink.paramAria")}
+            />
+          </div>
+        </div>
       ) : null}
       {accessory ?? null}
     </div>

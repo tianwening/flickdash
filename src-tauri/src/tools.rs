@@ -13,22 +13,43 @@ use flickdash_core::{
     store::Store,
     window_layout::{layout_on, Insets, LayoutCommand, Rect, Screen},
 };
+use flickdash_platform::fs_watch::{FsWatcher, DEFAULT_WATCH_INTERVAL};
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tauri::State;
 
 pub const AUTHORIZED_ROOTS_KEY: &str = "file.authorized_roots";
+const FILE_INDEX_VERSION_KEY: &str = "file.index_version";
+const FILE_INDEX_VERSION: &str = "2";
 
-#[derive(Default)]
 pub struct Tools {
     history: Mutex<ClipboardHistory>,
     privacy: Mutex<ClipboardPrivacy>,
     files: FileIndex,
     authorized_roots: Mutex<AuthorizedRoots>,
     ignore_rules: Mutex<IgnoreRules>,
-    incremental_files: Mutex<FileIndex>,
-    root_mtimes: Mutex<std::collections::BTreeMap<std::path::PathBuf, std::time::SystemTime>>,
+    incremental_files: Arc<Mutex<FileIndex>>,
+    watcher: Mutex<Option<FsWatcher>>,
+    rescanning: Arc<AtomicBool>,
     preview: bool,
+}
+
+impl Default for Tools {
+    fn default() -> Self {
+        Self {
+            history: Mutex::new(ClipboardHistory::default()),
+            privacy: Mutex::new(ClipboardPrivacy::default()),
+            files: FileIndex::default(),
+            authorized_roots: Mutex::new(AuthorizedRoots::default()),
+            ignore_rules: Mutex::new(IgnoreRules::default_rules()),
+            incremental_files: Arc::new(Mutex::new(FileIndex::default())),
+            watcher: Mutex::new(None),
+            rescanning: Arc::new(AtomicBool::new(false)),
+            preview: false,
+        }
+    }
 }
 
 /// Snapshot of the clipboard privacy state for settings UI.
@@ -179,15 +200,39 @@ impl Tools {
         &self.files
     }
 
+    fn restart_watcher(&self, roots: &AuthorizedRoots) {
+        let ignored: Vec<String> = files::IGNORED_DIRECTORY_NAMES
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect();
+        let next = FsWatcher::start(roots.roots().to_vec(), ignored, DEFAULT_WATCH_INTERVAL);
+        if let Ok(mut guard) = self.watcher.lock() {
+            *guard = Some(next);
+        }
+    }
+
     /// Loads persisted authorized roots from SQLite and indexes them.
+    ///
+    /// When no preference has ever been saved (`Ok(None)`), defaults to the
+    /// user's Home directory and persists it so future explicit removals are
+    /// respected.
     pub fn load_persisted_roots(&self, store: &Store) {
-        let raw = match store.get_setting(AUTHORIZED_ROOTS_KEY) {
-            Ok(Some(value)) => value,
+        let paths: Vec<String> = match store.get_setting(AUTHORIZED_ROOTS_KEY) {
+            Ok(Some(value)) => match serde_json::from_str(&value) {
+                Ok(list) => list,
+                Err(_) => return,
+            },
+            Ok(None) => match files::default_home_dir() {
+                Some(home) => {
+                    let list = vec![home.to_string_lossy().to_string()];
+                    if let Ok(json) = serde_json::to_string(&list) {
+                        let _ = store.set_setting(AUTHORIZED_ROOTS_KEY, &json);
+                    }
+                    list
+                }
+                None => return,
+            },
             _ => return,
-        };
-        let paths: Vec<String> = match serde_json::from_str(&raw) {
-            Ok(list) => list,
-            Err(_) => return,
         };
         let mut roots = match self.authorized_roots.lock() {
             Ok(guard) => guard,
@@ -198,49 +243,95 @@ impl Tools {
                 roots.add_canonical_root(path);
             }
         }
-        let mtimes = snapshot_root_mtimes(&roots);
-        let rules = match self.ignore_rules.lock() {
-            Ok(guard) => guard,
-            Err(_) => return,
-        };
-        let rebuilt = files::scan_authorized_dirs(&roots, &rules, &ScanOptions::default());
-        if let Ok(mut indexed) = self.incremental_files.lock() {
-            *indexed = rebuilt;
+        if !roots.is_empty() {
+            let cache_current = store
+                .get_setting(FILE_INDEX_VERSION_KEY)
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some(FILE_INDEX_VERSION);
+            if cache_current {
+                if let Ok(cached) = store.load_file_index() {
+                    if !cached.is_empty() {
+                        if let Ok(mut indexed) = self.incremental_files.lock() {
+                            *indexed = FileIndex::new(cached);
+                        }
+                        self.restart_watcher(&roots);
+                        return;
+                    }
+                }
+            }
+            let rules = match self.ignore_rules.lock() {
+                Ok(guard) => guard,
+                Err(_) => return,
+            };
+            let rebuilt = files::scan_authorized_dirs(&roots, &rules, &ScanOptions::default());
+            let _ = store.save_file_index(rebuilt.entries());
+            let _ = store.set_setting(FILE_INDEX_VERSION_KEY, FILE_INDEX_VERSION);
+            if let Ok(mut indexed) = self.incremental_files.lock() {
+                *indexed = rebuilt;
+            }
         }
-        if let Ok(mut saved) = self.root_mtimes.lock() {
-            *saved = mtimes;
-        }
+        self.restart_watcher(&roots);
     }
 
-    /// Rescans authorized directories when any root mtime changed.
-    pub fn refresh_if_changed(&self) -> bool {
-        let roots = match self.authorized_roots.lock() {
-            Ok(guard) => guard,
-            Err(_) => return false,
-        };
-        if roots.is_empty() {
-            return false;
-        }
-        let current = snapshot_root_mtimes(&roots);
-        let changed = self
-            .root_mtimes
+    /// Schedules a non-blocking background rescan when the watcher reports
+    /// changes so `file_search` never stalls a keystroke.
+    pub fn schedule_refresh_if_changed(&self, data_dir: std::path::PathBuf) -> bool {
+        let dirty = self
+            .watcher
             .lock()
-            .map(|prev| *prev != current)
+            .ok()
+            .and_then(|guard| guard.as_ref().map(FsWatcher::take_dirty))
             .unwrap_or(false);
-        if !changed {
+        if !dirty {
             return false;
         }
-        let rules = match self.ignore_rules.lock() {
-            Ok(guard) => guard,
-            Err(_) => return false,
+        if self
+            .rescanning
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        let roots_snapshot = match self.authorized_roots.lock() {
+            Ok(guard) => guard.clone(),
+            Err(_) => {
+                self.rescanning.store(false, Ordering::Release);
+                return false;
+            }
         };
-        let rebuilt = files::scan_authorized_dirs(&roots, &rules, &ScanOptions::default());
-        if let Ok(mut indexed) = self.incremental_files.lock() {
-            *indexed = rebuilt;
+        if roots_snapshot.is_empty() {
+            self.rescanning.store(false, Ordering::Release);
+            return false;
         }
-        if let Ok(mut saved) = self.root_mtimes.lock() {
-            *saved = current;
-        }
+        let rules_snapshot = match self.ignore_rules.lock() {
+            Ok(guard) => guard.clone(),
+            Err(_) => {
+                self.rescanning.store(false, Ordering::Release);
+                return false;
+            }
+        };
+        let index_slot = Arc::clone(&self.incremental_files);
+        let flag = Arc::clone(&self.rescanning);
+        let _ = std::thread::Builder::new()
+            .name("flickdash-file-rescan".into())
+            .spawn(move || {
+                let rebuilt = files::scan_authorized_dirs(
+                    &roots_snapshot,
+                    &rules_snapshot,
+                    &ScanOptions::default(),
+                );
+                let db_path = data_dir.join("flickdash.sqlite3");
+                if let Ok(store) = Store::open(&db_path) {
+                    let _ = store.save_file_index(rebuilt.entries());
+                    let _ = store.set_setting(FILE_INDEX_VERSION_KEY, FILE_INDEX_VERSION);
+                }
+                if let Ok(mut guard) = index_slot.lock() {
+                    *guard = rebuilt;
+                }
+                flag.store(false, Ordering::Release);
+            });
         true
     }
 
@@ -250,24 +341,18 @@ impl Tools {
                 .ok()
                 .and_then(|raw| injected(&raw).ok())
                 .unwrap_or_default(),
-            preview: std::env::var("FLICKDASH_WINDOW_LAYOUT").as_deref() == Ok("preview"),
+            preview: !matches!(
+                std::env::var("FLICKDASH_WINDOW_LAYOUT")
+                    .ok()
+                    .as_deref()
+                    .map(str::trim)
+                    .map(str::to_ascii_lowercase)
+                    .as_deref(),
+                Some("0" | "false" | "off")
+            ),
             ..Self::default()
         }
     }
-}
-
-fn snapshot_root_mtimes(
-    roots: &AuthorizedRoots,
-) -> std::collections::BTreeMap<std::path::PathBuf, std::time::SystemTime> {
-    let mut map = std::collections::BTreeMap::new();
-    for root in roots.roots() {
-        if let Ok(meta) = std::fs::metadata(root) {
-            if let Ok(modified) = meta.modified() {
-                map.insert(root.clone(), modified);
-            }
-        }
-    }
-    map
 }
 
 fn persist_roots(state: &AppState, list: &[String]) {
@@ -278,27 +363,58 @@ fn persist_roots(state: &AppState, list: &[String]) {
     }
 }
 
+fn persist_file_index(state: &AppState, index: &FileIndex) {
+    if let Ok(store) = state.store.lock() {
+        let _ = store.save_file_index(index.entries());
+        let _ = store.set_setting(FILE_INDEX_VERSION_KEY, FILE_INDEX_VERSION);
+    }
+}
+
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Status {
     memory: bool,
+    simulated_clipboard: bool,
     files: usize,
+    indexed_files: usize,
+    authorized_roots: usize,
+    truncated: bool,
+    indexing: bool,
     /// The stable ids of the window layout commands.
     layouts: Vec<&'static str>,
 }
 
 impl Status {
-    /// How many files the injected listing holds.
+    /// How many files are currently searchable (real index or injected listing).
     pub fn files(&self) -> usize {
         self.files
     }
 }
 
-#[tauri::command]
-pub fn tools_status(state: State<'_, AppState>, tools: State<'_, Tools>) -> Status {
-    let _ = state;
+fn build_status(state: &AppState, tools: &Tools) -> Status {
+    let (indexed_files, truncated) = tools
+        .incremental_files
+        .lock()
+        .map(|index| (index.len(), index.is_truncated()))
+        .unwrap_or((0, false));
+    let authorized_roots = tools
+        .authorized_roots
+        .lock()
+        .map(|roots| roots.roots().len())
+        .unwrap_or(0);
+    let files = if indexed_files > 0 {
+        indexed_files
+    } else {
+        tools.files.len()
+    };
     Status {
         memory: true,
-        files: tools.files.len(),
+        simulated_clipboard: state.simulated_clipboard,
+        files,
+        indexed_files,
+        authorized_roots,
+        truncated,
+        indexing: false,
         layouts: if tools.preview {
             LayoutCommand::all()
                 .into_iter()
@@ -308,6 +424,11 @@ pub fn tools_status(state: State<'_, AppState>, tools: State<'_, Tools>) -> Stat
             vec![]
         },
     }
+}
+
+#[tauri::command]
+pub fn tools_status(state: State<'_, AppState>, tools: State<'_, Tools>) -> Status {
+    build_status(&state, &tools)
 }
 
 #[derive(Deserialize)]
@@ -543,7 +664,9 @@ pub fn clip_restore_and_paste(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
-    use tauri::Manager;
+    if state.simulated_clipboard {
+        return Err("error.clipboard.memory_only".into());
+    }
     let limits = flickdash_core::clipboard::ClipboardLimits::default();
     let now = now_seconds();
     let entries = db(&state)?
@@ -567,11 +690,51 @@ pub fn clip_restore_and_paste(
         return Err("error.record.not_found".into());
     }
     let _ = db(&state)?.touch_clipboard(&id, now);
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.hide();
-    }
-    let _ = flickdash_platform::paste::paste_into_frontmost_app();
+    crate::hide_window(&app, true, true);
+    std::thread::spawn(|| {
+        #[cfg(target_os = "macos")]
+        let settle = std::time::Duration::from_millis(20);
+        #[cfg(not(target_os = "macos"))]
+        let settle = std::time::Duration::from_millis(80);
+        std::thread::sleep(settle);
+        if let Err(error) = flickdash_platform::paste::paste_into_frontmost_app() {
+            eprintln!("flickdash: paste failed: {error}");
+        }
+    });
     Ok(())
+}
+
+/// Writes text to the clipboard and, when the previous application had an
+/// editable input focused before the panel opened, hides the panel and pastes
+/// the text straight into it. Returns `true` when pasted and `false` when only
+/// copied to the clipboard.
+#[tauri::command]
+pub fn clip_write_and_paste_if_focused(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<bool, String> {
+    crate::commands::write_clipboard(&app, &state, text)
+        .map_err(|_| "error.clipboard.unavailable".to_string())?;
+    let should_paste = !state.simulated_clipboard
+        && state
+            .previous_input_focused
+            .load(std::sync::atomic::Ordering::Relaxed);
+    if !should_paste {
+        return Ok(false);
+    }
+    crate::hide_window(&app, true, true);
+    std::thread::spawn(|| {
+        #[cfg(target_os = "macos")]
+        let settle = std::time::Duration::from_millis(20);
+        #[cfg(not(target_os = "macos"))]
+        let settle = std::time::Duration::from_millis(80);
+        std::thread::sleep(settle);
+        if let Err(error) = flickdash_platform::paste::paste_into_frontmost_app() {
+            eprintln!("flickdash: calculator paste failed: {error}");
+        }
+    });
+    Ok(true)
 }
 
 /// Starts a lightweight background loop that polls the system clipboard via
@@ -779,6 +942,14 @@ impl FileRow {
 /// The bound on the query length is the core's: a second limit here would be a
 /// second rule, and the two would disagree about what a search is.
 pub fn search_rows(index: &FileIndex, query: &str, sensitivity: Sensitivity) -> Vec<FileRow> {
+    if query.trim().is_empty() {
+        return index
+            .recent(50)
+            .into_iter()
+            .cloned()
+            .map(FileRow::from_entry)
+            .collect();
+    }
     index
         .search(query, sensitivity, 50)
         .into_iter()
@@ -793,7 +964,10 @@ pub fn file_search(
     query: String,
 ) -> Result<Vec<FileRow>, String> {
     let sensitivity = *state.sensitivity.read().map_err(|_| "error.search.unavailable")?;
-    let _ = tools.refresh_if_changed();
+    if let Some(direct) = files::resolve_direct_path(&query, 50) {
+        return Ok(direct.into_iter().map(FileRow::from_entry).collect());
+    }
+    let _ = tools.schedule_refresh_if_changed(state.data_dir.clone());
     if let Ok(indexed) = tools.incremental_files.lock() {
         if !indexed.is_empty() {
             return Ok(search_rows(&indexed, &query, sensitivity));
@@ -895,18 +1069,16 @@ pub fn file_roots_add_canonical(
         .lock()
         .map_err(|_| "error.listing.allowlist_unavailable")?;
     roots.add_canonical_root(root);
-    let mtimes = snapshot_root_mtimes(&roots);
     let rules = tools
         .ignore_rules
         .lock()
         .map_err(|_| "error.listing.allowlist_unavailable")?;
     let rebuilt = files::scan_authorized_dirs(&roots, &rules, &ScanOptions::default());
+    persist_file_index(&state, &rebuilt);
     if let Ok(mut indexed) = tools.incremental_files.lock() {
         *indexed = rebuilt;
     }
-    if let Ok(mut saved) = tools.root_mtimes.lock() {
-        *saved = mtimes;
-    }
+    tools.restart_watcher(&roots);
     let list: Vec<String> = roots
         .roots()
         .iter()
@@ -953,18 +1125,16 @@ pub fn file_roots_remove(
         next.add_canonical_root(path);
     }
     *roots = next;
-    let mtimes = snapshot_root_mtimes(&roots);
     let rules = tools
         .ignore_rules
         .lock()
         .map_err(|_| "error.listing.allowlist_unavailable")?;
     let rebuilt = files::scan_authorized_dirs(&roots, &rules, &ScanOptions::default());
+    persist_file_index(&state, &rebuilt);
     if let Ok(mut indexed) = tools.incremental_files.lock() {
         *indexed = rebuilt;
     }
-    if let Ok(mut saved) = tools.root_mtimes.lock() {
-        *saved = mtimes;
-    }
+    tools.restart_watcher(&roots);
     let list: Vec<String> = roots
         .roots()
         .iter()
@@ -976,7 +1146,8 @@ pub fn file_roots_remove(
 
 /// Opens a native folder picker dialog for authorizing a search root.
 #[tauri::command]
-pub fn file_roots_pick() -> Option<String> {
+pub fn file_roots_pick(app: tauri::AppHandle) -> Option<String> {
+    let _dialog_guard = crate::state::NativeDialogGuard::acquire(&app);
     rfd::FileDialog::new()
         .pick_folder()
         .map(|path| path.to_string_lossy().to_string())
@@ -991,12 +1162,12 @@ fn ensure_authorized_file(tools: &Tools, path: &str) -> Result<std::path::PathBu
         .authorized_roots
         .lock()
         .map_err(|_| "error.listing.allowlist_unavailable")?;
-    if !roots.is_empty() {
-        return roots
-            .validate(&candidate)
-            .map_err(|_| "files.error.permissionDenied".into());
+    if roots.is_empty() {
+        return Err("files.error.permissionDenied".into());
     }
-    Ok(candidate)
+    roots
+        .validate(&candidate)
+        .map_err(|_| "files.error.permissionDenied".into())
 }
 
 #[tauri::command]
@@ -1011,6 +1182,91 @@ pub fn file_reveal(tools: State<'_, Tools>, path: String) -> Result<(), String> 
     let target = ensure_authorized_file(&tools, &path)?;
     tauri_plugin_opener::reveal_item_in_dir(target)
         .map_err(|err| format!("error.target.open_failed: {err}"))
+}
+
+const MAX_IMAGE_PREVIEW_BYTES: u64 = 8 * 1024 * 1024;
+
+fn image_mime_for_path(path: &std::path::Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "svg" => Some("image/svg+xml"),
+        "bmp" => Some("image/bmp"),
+        "ico" => Some("image/x-icon"),
+        _ => None,
+    }
+}
+
+/// Returns a bounded base64 data URL for previewing an image file.
+#[tauri::command]
+pub fn file_preview_image(path: String) -> Result<Option<String>, String> {
+    let target = std::path::PathBuf::from(&path);
+    if path.trim().is_empty() || !target.is_absolute() || files::has_parent_traversal(&target) {
+        return Err("error.target.not_absolute".into());
+    }
+    let Some(mime) = image_mime_for_path(&target) else {
+        return Ok(None);
+    };
+    let Ok(meta) = std::fs::metadata(&target) else {
+        return Ok(None);
+    };
+    if !meta.is_file() || meta.len() > MAX_IMAGE_PREVIEW_BYTES {
+        return Ok(None);
+    }
+    let Ok(bytes) = std::fs::read(&target) else {
+        return Ok(None);
+    };
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(Some(format!("data:{mime};base64,{encoded}")))
+}
+
+const MAX_TEXT_PREVIEW_BYTES: usize = 128 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileTextPreview {
+    pub content: String,
+    pub truncated: bool,
+}
+
+/// Returns a bounded UTF-8 text preview for a plain text or source file.
+/// Binary files (containing NUL bytes) return `Ok(None)`.
+#[tauri::command]
+pub fn file_preview_text(path: String) -> Result<Option<FileTextPreview>, String> {
+    let target = std::path::PathBuf::from(&path);
+    if path.trim().is_empty() || !target.is_absolute() || files::has_parent_traversal(&target) {
+        return Err("error.target.not_absolute".into());
+    }
+    let Ok(meta) = std::fs::metadata(&target) else {
+        return Ok(None);
+    };
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let Ok(file) = std::fs::File::open(&target) else {
+        return Ok(None);
+    };
+    use std::io::Read;
+    let mut buf = Vec::with_capacity(MAX_TEXT_PREVIEW_BYTES.min(meta.len() as usize) + 1);
+    if file
+        .take((MAX_TEXT_PREVIEW_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    if buf.iter().take(8192).any(|byte| *byte == 0) {
+        return Ok(None);
+    }
+    let truncated = buf.len() > MAX_TEXT_PREVIEW_BYTES;
+    if truncated {
+        buf.truncate(MAX_TEXT_PREVIEW_BYTES);
+    }
+    let content = String::from_utf8_lossy(&buf).into_owned();
+    Ok(Some(FileTextPreview { content, truncated }))
 }
 
 #[tauri::command]
@@ -1199,5 +1455,54 @@ mod tests {
             &[FileChange::Deleted(allowed.path)],
         );
         assert!(after_delete.is_empty());
+    }
+
+    #[test]
+    fn ensure_authorized_file_rejects_empty_roots() {
+        let tools = Tools::default();
+        let result = ensure_authorized_file(&tools, "/tmp/some-file.txt");
+        assert_eq!(result.unwrap_err(), "files.error.permissionDenied");
+    }
+
+    #[test]
+    fn file_preview_text_reads_truncates_and_rejects_binary_or_traversal() {
+        assert_eq!(
+            file_preview_text("/tmp/../etc/passwd".into()).unwrap_err(),
+            "error.target.not_absolute"
+        );
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("flickdash-preview-test-{stamp}"));
+        std::fs::create_dir_all(&base).unwrap();
+
+        let text_path = base.join("hello.txt");
+        std::fs::write(&text_path, "hello flickdash").unwrap();
+        let preview = file_preview_text(text_path.to_string_lossy().into_owned())
+            .unwrap()
+            .unwrap();
+        assert_eq!(preview.content, "hello flickdash");
+        assert!(!preview.truncated);
+
+        let big_path = base.join("big.log");
+        let big_content = "a".repeat(MAX_TEXT_PREVIEW_BYTES + 128);
+        std::fs::write(&big_path, big_content).unwrap();
+        let big_preview = file_preview_text(big_path.to_string_lossy().into_owned())
+            .unwrap()
+            .unwrap();
+        assert_eq!(big_preview.content.len(), MAX_TEXT_PREVIEW_BYTES);
+        assert!(big_preview.truncated);
+
+        let bin_path = base.join("data.bin");
+        std::fs::write(&bin_path, [0x61u8, 0x00u8, 0x62u8]).unwrap();
+        assert!(file_preview_text(bin_path.to_string_lossy().into_owned())
+            .unwrap()
+            .is_none());
+
+        let _ = std::fs::remove_file(&text_path);
+        let _ = std::fs::remove_file(&big_path);
+        let _ = std::fs::remove_file(&bin_path);
+        let _ = std::fs::remove_dir(&base);
     }
 }

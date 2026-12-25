@@ -2,10 +2,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const SETTINGS_LABEL: &str = "settings";
-pub const SETTINGS_DEFAULT_WIDTH: f64 = 920.0;
-pub const SETTINGS_DEFAULT_HEIGHT: f64 = 640.0;
-pub const SETTINGS_MIN_WIDTH: f64 = 820.0;
-pub const SETTINGS_MIN_HEIGHT: f64 = 560.0;
+pub const SETTINGS_DEFAULT_WIDTH: f64 = 780.0;
+pub const SETTINGS_DEFAULT_HEIGHT: f64 = 580.0;
+pub const SETTINGS_MIN_WIDTH: f64 = 700.0;
+pub const SETTINGS_MIN_HEIGHT: f64 = 500.0;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,4 +100,11 @@ pub fn open(
     #[cfg(target_os = "macos")]
     let _ = flickdash_platform::activate_self();
     Ok(())
+}
+
+/// Closes the standalone Settings window if it is currently open.
+pub fn close(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(SETTINGS_LABEL) {
+        let _ = window.close();
+    }
 }

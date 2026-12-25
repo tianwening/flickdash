@@ -351,3 +351,24 @@ test("type filtering narrows rows and renders tabs when callback is provided", (
   });
   assert.ok(plan.some((action) => action.id === "clear-all" && action.title === "清空全部"));
 });
+
+test("ClipboardHistory keeps all hooks unconditional across memoryOnly transitions", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(
+    new URL("../components/ClipboardHistory.tsx", import.meta.url),
+    "utf8",
+  );
+  const start = source.indexOf("export function ClipboardHistory(");
+  const end = source.indexOf("\nfunction typeIcon(", start);
+  assert.ok(start !== -1 && end > start);
+  const body = source.slice(start, end);
+  const firstReturn = body.indexOf("\n  if (!enabled) {\n    return (");
+  const lastHook = Math.max(
+    body.lastIndexOf("useState("),
+    body.lastIndexOf("useEffect("),
+    body.lastIndexOf("useMemo("),
+    body.lastIndexOf("useCallback("),
+    body.lastIndexOf("useRef("),
+  );
+  assert.ok(firstReturn > lastHook, "every hook in ClipboardHistory must run before any early return");
+});

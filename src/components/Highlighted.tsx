@@ -10,13 +10,18 @@ export function Highlighted({ text, positions }: Props) {
     positions.filter((index) => Number.isInteger(index) && index >= 0 && index < characters.length),
   );
   if (marked.size === 0) return <>{text}</>;
+  const items = characters.map((character, offset) => ({
+    key: `${offset}:${character}`,
+    character,
+    isMarked: marked.has(offset),
+  }));
   return (
     <>
-      {characters.map((character, index) =>
-        marked.has(index) ? (
-          <mark key={index}>{character}</mark>
+      {items.map((item) =>
+        item.isMarked ? (
+          <mark key={item.key}>{item.character}</mark>
         ) : (
-          <span key={index}>{character}</span>
+          <span key={item.key}>{item.character}</span>
         ),
       )}
     </>

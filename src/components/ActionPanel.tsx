@@ -1,37 +1,78 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n/i18n";
+
+export interface ActionHotkey {
+  key: string;
+  mod?: boolean;
+  shift?: boolean;
+  alt?: boolean;
+}
 
 export interface ActionItem {
   id: string;
   title: string;
   icon?: ReactNode;
   shortcut?: string[];
+  hotkey?: ActionHotkey;
+  keywords?: string[];
   section?: string;
   destructive?: boolean;
   disabled?: boolean;
   onSelect: () => void;
 }
 
+export function matchesActionHotkey(
+  event: {
+    key: string;
+    metaKey?: boolean;
+    ctrlKey?: boolean;
+    shiftKey?: boolean;
+    altKey?: boolean;
+    isComposing?: boolean;
+  },
+  hotkey: ActionHotkey | undefined,
+): boolean {
+  if (!hotkey || event.isComposing) return false;
+  const wantMod = Boolean(hotkey.mod);
+  const wantShift = Boolean(hotkey.shift);
+  const wantAlt = Boolean(hotkey.alt);
+  if (!wantMod && !wantAlt) return false;
+  const hasMod = Boolean(event.metaKey || event.ctrlKey);
+  if (hasMod !== wantMod) return false;
+  if (Boolean(event.shiftKey) !== wantShift) return false;
+  if (Boolean(event.altKey) !== wantAlt) return false;
+  return event.key.toLowerCase() === hotkey.key.toLowerCase();
+}
+
 export interface ActionPanelProps {
   open: boolean;
   title?: string;
+  align?: "left" | "right";
+  ariaLabel?: string;
   actions: ActionItem[];
   onClose: () => void;
 }
 
 export function ActionPanel(props: ActionPanelProps) {
-  const { open, title, actions, onClose } = props;
+  const { open, title, align = "right", ariaLabel, actions, onClose } = props;
+  const label = ariaLabel ?? t("actionPanel.aria");
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return actions;
-    return actions.filter((action) => action.title.toLowerCase().includes(needle));
+    return actions.filter((action) => {
+      if (action.title.toLowerCase().includes(needle)) return true;
+      return Boolean(
+        action.keywords?.some((keyword) => keyword.toLowerCase().includes(needle)),
+      );
+    });
   }, [actions, query]);
 
   useEffect(() => {
@@ -64,6 +105,14 @@ export function ActionPanel(props: ActionPanelProps) {
 
   useEffect(() => {
     if (!open) return;
+    const activeEl = itemRefs.current[selectedIndex];
+    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+      activeEl.scrollIntoView({ block: "nearest" });
+    }
+  }, [open, selectedIndex, filtered.length]);
+
+  useEffect(() => {
+    if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
       if (!panelRef.current?.contains(event.target as Node)) {
         onClose();
@@ -73,64 +122,84 @@ export function ActionPanel(props: ActionPanelProps) {
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [open, onClose]);
 
+  const runAction = useCallback(
+    (action: ActionItem | undefined) => {
+      if (!action || action.disabled) return;
+      onClose();
+      action.onSelect();
+    },
+    [onClose],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (filtered.length === 0) return;
+        setSelectedIndex((current) => (current + 1) % filtered.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (filtered.length === 0) return;
+        setSelectedIndex((current) => (current - 1 + filtered.length) % filtered.length);
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+        runAction(filtered[selectedIndex]);
+        return;
+      }
+      const hotkeyMatch = actions.find(
+        (action) => !action.disabled && matchesActionHotkey(event, action.hotkey),
+      );
+      if (hotkeyMatch) {
+        event.preventDefault();
+        event.stopPropagation();
+        runAction(hotkeyMatch);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [actions, filtered, onClose, open, runAction, selectedIndex]);
+
   if (!open) return null;
 
-  const runAction = (action: ActionItem | undefined) => {
-    if (!action || action.disabled) return;
-    onClose();
-    action.onSelect();
-  };
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-      return;
-    }
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-      return;
-    }
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      event.stopPropagation();
-      if (filtered.length === 0) return;
-      setSelectedIndex((current) => (current + 1) % filtered.length);
-      return;
-    }
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      event.stopPropagation();
-      if (filtered.length === 0) return;
-      setSelectedIndex((current) => (current - 1 + filtered.length) % filtered.length);
-      return;
-    }
-    if (event.key === "Enter") {
-      event.preventDefault();
-      event.stopPropagation();
-      runAction(filtered[selectedIndex]);
-    }
-  };
-
   return (
-    <div className="pointer-events-auto absolute inset-0 z-50 flex items-end justify-end p-3" aria-hidden="false">
+    <div
+      className={`pointer-events-auto absolute inset-0 z-50 flex items-end p-3 ${align === "left" ? "justify-start" : "justify-end"}`}
+      aria-hidden="false"
+    >
       <div
         ref={panelRef}
-        className="mb-10 flex max-h-[340px] w-[300px] flex-col overflow-hidden rounded-[12px] border border-border-strong bg-elevated/95 shadow-[0_22px_60px_rgba(0,0,0,0.36)] backdrop-blur-md"
+        className="mb-10 flex max-h-[340px] w-[300px] animate-[panel-enter_120ms_ease-out] flex-col overflow-hidden rounded-[12px] border border-border-strong bg-elevated/95 shadow-[0_22px_60px_rgba(0,0,0,0.36)] backdrop-blur-md motion-reduce:animate-none"
         role="dialog"
         aria-modal="true"
-        aria-label={t("actionPanel.aria")}
-        onKeyDown={handleKeyDown}
+        aria-label={label}
       >
         {title ? (
           <div className="border-b border-border px-3 py-2.5">
             <span className="block truncate text-[11px] font-semibold tracking-[0.04em] text-faint-foreground">{title}</span>
           </div>
         ) : null}
-        <ul className="flex-1 overflow-y-auto p-1.5" role="listbox" aria-label={t("actionPanel.aria")}>
+        <ul className="flex-1 overflow-y-auto p-1.5" role="listbox" aria-label={label}>
           {filtered.length === 0 ? (
             <li className="px-3 py-4 text-center text-[12px] text-faint-foreground">{t("actionPanel.empty")}</li>
           ) : (
@@ -142,6 +211,9 @@ export function ActionPanel(props: ActionPanelProps) {
                 <li key={action.id} role="none">
                   {showDivider ? <div className="my-1 h-px bg-border" aria-hidden="true" /> : null}
                   <button
+                    ref={(element) => {
+                      itemRefs.current[index] = element;
+                    }}
                     type="button"
                     role="option"
                     aria-selected={selected}
@@ -164,14 +236,21 @@ export function ActionPanel(props: ActionPanelProps) {
                     <span className="min-w-0 flex-1 truncate">{action.title}</span>
                     {action.shortcut && action.shortcut.length > 0 ? (
                       <span className="flex shrink-0 items-center gap-0.5" aria-hidden="true">
-                        {action.shortcut.map((keyLabel, keyIndex) => (
-                          <kbd
-                            key={`${action.id}-k-${keyIndex}`}
-                            className="fd-kbd"
-                          >
-                            {keyLabel}
-                          </kbd>
-                        ))}
+                        {(() => {
+                          const seen = new Map<string, number>();
+                          return action.shortcut.map((keyLabel) => {
+                            const count = seen.get(keyLabel) ?? 0;
+                            seen.set(keyLabel, count + 1);
+                            return (
+                              <kbd
+                                key={`${action.id}-k-${keyLabel}-${count}`}
+                                className="fd-kbd"
+                              >
+                                {keyLabel}
+                              </kbd>
+                            );
+                          });
+                        })()}
                       </span>
                     ) : null}
                   </button>

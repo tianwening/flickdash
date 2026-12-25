@@ -1,8 +1,13 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { AppWindow, Code2, File, FileText, Image as ImageIcon, Link2, Mail } from "lucide-react";
 import { t } from "../i18n/i18n";
 import * as ipc from "../ipc";
+import { dateGroupKey } from "../lib/dateGroup";
 import type { Clip } from "../types";
 import { ActionPanel, type ActionItem } from "./ActionPanel";
+import { OverlayScrollbar } from "./OverlayScrollbar";
+import { EmptyState } from "./ui/EmptyState";
+import { LoadingState } from "./ui/LoadingState";
 
 /**
  * The clipboard history view of the launcher.
@@ -176,6 +181,38 @@ function isPinned(clip: Clip): boolean {
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const FUNC_COLOR = /^(?:rgb|rgba|hsl|hsla)\(.+\)$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const WORD_TOKEN_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu;
+
+export function countClipWords(text: string): number {
+  const trimmed = (typeof text === "string" ? text : "").trim();
+  if (trimmed === "") return 0;
+  return trimmed.match(WORD_TOKEN_RE)?.length ?? 0;
+}
+
+export function countClipLines(text: string): number {
+  if (typeof text !== "string" || text === "") return 0;
+  return text.split(/\r?\n/).length;
+}
+
+function formatCopiedTime(epochSeconds: number): string | null {
+  if (!Number.isFinite(epochSeconds) || epochSeconds < 1_000_000_000) return null;
+  const date = new Date(epochSeconds * 1000);
+  if (Number.isNaN(date.getTime())) return null;
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  const time = `${hh}:${mm}`;
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const dayDiff = Math.round((startOfToday - startOfDate) / 86_400_000);
+  if (dayDiff === 0) return t("clipboard.preview.today", { time });
+  if (dayDiff === 1) return t("clipboard.preview.yesterday", { time });
+  const yyyy = date.getFullYear();
+  const mon = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  return `${yyyy}/${mon}/${dd} ${time}`;
+}
 const CODE_MARKERS = [
   "fn ",
   "pub fn ",
@@ -455,11 +492,16 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
   const [imageDimensions, setImageDimensions] = useState<
     Record<string, { width: number; height: number }>
   >({});
+  const [previewHasMoreBelow, setPreviewHasMoreBelow] = useState(false);
+  const listScrollRef = useRef<HTMLUListElement | null>(null);
+  const textPreviewRef = useRef<HTMLDivElement | null>(null);
+  const infoScrollRef = useRef<HTMLDivElement | null>(null);
   const activeFilter = typeFilter ?? localFilter;
   const running = busy === true;
+  const enabled = memoryOnly === true;
 
   useEffect(() => {
-    if (memoryOnly !== true || externalActions) return;
+    if (!enabled || externalActions) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return;
       if (!(event.metaKey || event.ctrlKey)) return;
@@ -472,27 +514,22 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [externalActions, memoryOnly]);
+  }, [enabled, externalActions]);
 
-  if (memoryOnly !== true) {
-    return (
-      <section className="clip-history" aria-busy={false}>
-        <div className="empty">
-          <div className="empty-title">{t("clipboard.disabledTitle")}</div>
-          <div className="empty-hint">{t("clipboard.disabledHint")}</div>
-        </div>
-      </section>
-    );
-  }
-
-  const rows = clipRows(clips, query, activeFilter);
+  const rows = useMemo(
+    () => (enabled ? clipRows(clips, query, activeFilter) : []),
+    [enabled, clips, query, activeFilter],
+  );
   const active = clampSelection(selected, rows.length);
   const filtered = (typeof query === "string" && query !== "") || activeFilter !== "all";
-  const unpinned = (Array.isArray(clips) ? clips : []).filter((clip) => !isPinned(clip)).length;
-  const totalCount = Array.isArray(clips) ? clips.length : 0;
+  const unpinned = enabled
+    ? (Array.isArray(clips) ? clips : []).filter((clip) => !isPinned(clip)).length
+    : 0;
+  const totalCount = enabled && Array.isArray(clips) ? clips.length : 0;
   const activeRow = rows[active] ?? null;
 
   useEffect(() => {
+    if (!enabled) return;
     const pendingIds = rows
       .filter(
         (row) =>
@@ -521,7 +558,7 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
     return () => {
       cancelled = true;
     };
-  }, [rows, imagePreviews]);
+  }, [enabled, rows, imagePreviews]);
 
   const handleImageDimensions = (id: string, width: number, height: number) => {
     setImageDimensions((prev) => {
@@ -543,6 +580,113 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
     const raw = extra.byteSize ?? extra.byte_size ?? extra.size;
     return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
   })();
+  const activeText = activeRow ? textOf(activeRow.clip) : "";
+  const activeIsImage = activeRow?.contentType === "image";
+  const activeClipId = activeRow?.clip.id ?? "";
+
+  useEffect(() => {
+    if (infoScrollRef.current) {
+      infoScrollRef.current.scrollTop = 0;
+    }
+    const el = textPreviewRef.current;
+    if (!el || activeIsImage) {
+      setPreviewHasMoreBelow(false);
+      return;
+    }
+    el.scrollTop = 0;
+    const update = () => {
+      const remaining = el.scrollHeight - el.clientHeight - el.scrollTop;
+      setPreviewHasMoreBelow(remaining > 6);
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
+  }, [activeClipId, activeIsImage, activeText]);
+  const activeInfoRows = useMemo(() => {
+    if (!activeRow) return [];
+    const sourceName = activeRow.clip.source?.process_name?.trim() || "";
+    const items: Array<{ key: string; label: string; value: string; hasSourceIcon?: boolean }> = [
+      {
+        key: "source",
+        label: t("clipboard.preview.source"),
+        value: sourceName || t("clipboard.preview.sourceUnknown"),
+        hasSourceIcon: sourceName.length > 0,
+      },
+      {
+        key: "type",
+        label: t("clipboard.preview.type"),
+        value: CONTENT_TYPE_LABELS[activeRow.contentType],
+      },
+    ];
+    if (activeRow.contentType === "image") {
+      if (activeDimensions) {
+        items.push({
+          key: "dimensions",
+          label: t("clipboard.preview.dimensions"),
+          value: `${activeDimensions.width} × ${activeDimensions.height}`,
+        });
+      }
+      if (activeByteSize !== null) {
+        items.push({
+          key: "size",
+          label: t("clipboard.preview.size"),
+          value: formatBytes(activeByteSize),
+        });
+      }
+    } else if (activeRow.contentType === "file") {
+      const fileCount = activeText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean).length;
+      items.push({
+        key: "files",
+        label: t("clipboard.preview.files"),
+        value: String(fileCount),
+      });
+      items.push({
+        key: "chars",
+        label: t("clipboard.preview.chars"),
+        value: String(Array.from(activeText).length),
+      });
+    } else {
+      const charCount = Array.from(activeText).length;
+      const wordCount = countClipWords(activeText);
+      const lineCount = countClipLines(activeText);
+      items.push({
+        key: "chars",
+        label: t("clipboard.preview.chars"),
+        value: String(charCount),
+      });
+      items.push({
+        key: "words",
+        label: t("clipboard.preview.words"),
+        value: String(wordCount),
+      });
+      if (lineCount > 1) {
+        items.push({
+          key: "lines",
+          label: t("clipboard.preview.lines"),
+          value: String(lineCount),
+        });
+      }
+    }
+    const copiedTimestamp = activeRow.clip.lastUsed || activeRow.clip.createdAt;
+    const copiedLabel = formatCopiedTime(copiedTimestamp);
+    if (copiedLabel) {
+      items.push({
+        key: "copied",
+        label: t("clipboard.preview.copied"),
+        value: copiedLabel,
+      });
+    }
+    return items;
+  }, [activeByteSize, activeDimensions, activeRow, activeText]);
 
   // The rows of the panel are described by a pure function, so the rule that
 // says which actions are offered can be read without a window; only the
@@ -573,8 +717,24 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
 
   useEffect(() => {
     if (!externalActions || !onActionStateChange) return;
+    if (!enabled) {
+      onActionStateChange(undefined, []);
+      return;
+    }
     onActionStateChange(panelTitle, panelActions);
   });
+
+  if (!enabled) {
+    return (
+      <section className="clip-history" aria-busy={false}>
+        <EmptyState
+          artwork="clipboard"
+          title={t("clipboard.disabledTitle")}
+          hint={t("clipboard.disabledHint")}
+        />
+      </section>
+    );
+  }
 
   return (
     <section className="clip-history" aria-busy={running}>
@@ -585,136 +745,177 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
       ) : null}
 
       {rows.length === 0 ? (
-        <div className="empty">
-          <div className="empty-title">
-            {filtered ? t("clipboard.emptyFiltered") : t("clipboard.empty")}
-          </div>
-          <div className="empty-hint">
-            {filtered
-              ? t("clipboard.emptyFilteredHint")
-              : t("clipboard.emptyHint")}
-          </div>
-        </div>
+        running ? (
+          <LoadingState label={t("clipboard.loading")} />
+        ) : (
+          <EmptyState
+            artwork="clipboard"
+            title={filtered ? t("clipboard.emptyFiltered") : t("clipboard.empty")}
+            hint={filtered ? t("clipboard.emptyFilteredHint") : t("clipboard.emptyHint")}
+          />
+        )
       ) : (
-        <div className="grid max-h-[390px] min-h-[280px] grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] gap-3 px-3.5 pt-2.5 pb-3">
-          <ul
-            className={
-              running
-                ? "results stale flex min-w-0 flex-col gap-0.5 overflow-y-auto pr-1"
-                : "results flex min-w-0 flex-col gap-0.5 overflow-y-auto pr-1"
-            }
-            role="listbox"
-            aria-label={t("clipboard.listAria")}
-          >
-            {rows.map((row, index) => (
-              <ClipHistoryRow
-                key={idOf(row.clip) === "" ? `row-${index}` : idOf(row.clip)}
-                row={row}
-                index={index}
-                selected={index === active}
-                previewUrl={
-                  row.contentType === "image"
-                    ? row.clip.previewDataUrl ?? imagePreviews[row.clip.id] ?? null
-                    : null
-                }
-                dimensions={
-                  row.contentType === "image" ? imageDimensions[row.clip.id] ?? null : null
-                }
-                onImageDimensions={handleImageDimensions}
-                onSelect={onSelect}
-                onRun={onRun}
-              />
-            ))}
-          </ul>
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] grid-rows-[minmax(0,1fr)] gap-3 pt-1.5">
+          <div className="relative flex min-h-0 min-w-0 flex-col">
+            <ul
+              ref={listScrollRef}
+              className={
+                running
+                  ? "results stale flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pr-1 pb-[52px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_bottom,black_0%,black_calc(100%-48px),rgba(0,0,0,0.45)_calc(100%-20px),transparent_100%)]"
+                  : "results flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pr-1 pb-[52px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_bottom,black_0%,black_calc(100%-48px),rgba(0,0,0,0.45)_calc(100%-20px),transparent_100%)]"
+              }
+              role="listbox"
+              aria-label={t("clipboard.listAria")}
+            >
+              {rows.map((row, index) => {
+                const groupKey = row.clip.pinned
+                  ? "pinned"
+                  : dateGroupKey(row.clip.lastUsed || row.clip.createdAt);
+                const prevRow = index > 0 ? rows[index - 1] : null;
+                const prevGroupKey = prevRow
+                  ? prevRow.clip.pinned
+                    ? "pinned"
+                    : dateGroupKey(prevRow.clip.lastUsed || prevRow.clip.createdAt)
+                  : null;
+                const showGroupHeader = groupKey !== null && groupKey !== prevGroupKey;
+                const groupLabel =
+                  groupKey === "pinned"
+                    ? t("group.pinned")
+                    : groupKey === "today"
+                      ? t("group.today")
+                      : groupKey === "yesterday"
+                        ? t("group.yesterday")
+                        : groupKey === "earlier"
+                          ? t("group.earlier")
+                          : null;
+                const rowKey =
+                  idOf(row.clip) ||
+                  `${row.clip.createdAt}-${row.clip.byteSize}-${textOf(row.clip).slice(0, 32)}`;
+                return (
+                  <Fragment key={rowKey}>
+                    {showGroupHeader && groupLabel ? (
+                      <li
+                        role="presentation"
+                        className="px-2.5 pt-2 pb-0.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-faint-foreground first:pt-0.5"
+                      >
+                        {groupLabel}
+                      </li>
+                    ) : null}
+                    <ClipHistoryRow
+                      row={row}
+                      index={index}
+                      selected={index === active}
+                      previewUrl={
+                        row.contentType === "image"
+                          ? row.clip.previewDataUrl ?? imagePreviews[row.clip.id] ?? null
+                          : null
+                      }
+                      dimensions={
+                        row.contentType === "image" ? imageDimensions[row.clip.id] ?? null : null
+                      }
+                      onImageDimensions={handleImageDimensions}
+                      onSelect={onSelect}
+                      onRun={onRun}
+                    />
+                  </Fragment>
+                );
+              })}
+            </ul>
+            <OverlayScrollbar scrollRef={listScrollRef} resetKey={activeFilter} bottomInset={52} topInset={4} />
+          </div>
           {activeRow ? (
             <aside
-              className="flex min-w-0 flex-col gap-3 overflow-y-auto rounded-[11px] border border-border bg-elevated p-4"
+              className="flex min-h-0 min-w-0 flex-col overflow-hidden border-l border-border/70 pl-3.5 pr-1.5 pb-[46px]"
               aria-label={t("clipboard.preview.title")}
             >
-              {activeRow.contentType === "color" ? (
-                <div
-                  className="h-[76px] rounded-lg border border-border"
-                  style={{ backgroundColor: textOf(activeRow.clip).trim() }}
-                />
-              ) : null}
-              {activeRow.contentType === "image" && activePreviewUrl ? (
-                <img
-                  src={activePreviewUrl}
-                  alt={t("clipboard.preview.imageAlt")}
-                  className="max-h-[160px] w-full rounded-lg border border-border object-contain bg-sunken/50"
-                />
-              ) : null}
-              <div
-                className={
-                  activeRow.contentType === "code"
-                    ? "flex-1 whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed"
-                    : "flex-1 whitespace-pre-wrap break-words text-[13px] leading-relaxed"
-                }
-              >
-                {activeRow.contentType === "image"
-                  ? activePreviewUrl
-                    ? null
-                    : t("clipboard.preview.imageNote")
-                  : textOf(activeRow.clip) || placeholderLabel(activeRow.clip)}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
-                <button
-                  type="button"
-                  disabled={running}
-                  onClick={() => {
-                    ipc
-                      .clipRestoreAndPaste(activeRow.clip.id)
-                      .catch(() => onRun(activeRow.clip, active));
-                  }}
-                  className="rounded-md bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-foreground disabled:opacity-50"
-                >
-                  {t("clipboard.restoreAndPaste")}
-                </button>
-                <button
-                  type="button"
-                  disabled={running}
-                  onClick={() => onTogglePin(activeRow.clip)}
-                  className="rounded-md border border-border px-2 py-1 text-[11px] text-foreground hover:bg-sunken disabled:opacity-50"
-                >
-                  {activeRow.pinned ? t("clipboard.unpin") : t("clipboard.pin")}
-                </button>
-                <button
-                  type="button"
-                  disabled={running}
-                  onClick={() => onRemove(activeRow.clip)}
-                  className="rounded-md border border-border px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-50"
-                >
-                  {t("clipboard.remove")}
-                </button>
-              </div>
-              <div className="flex flex-col gap-1.5 border-t border-border pt-2.5 text-[12px] tabular-nums">
-                <div className="flex justify-between gap-2 rounded-md bg-sunken/70 px-1.5 py-0.5">
-                  <span className="text-muted-foreground">{t("clipboard.preview.source")}</span>
-                  <span className="truncate">
-                    {activeRow.clip.source?.process_name || t("clipboard.preview.sourceUnknown")}
-                  </span>
+              {activeIsImage ? (
+                <div className="relative min-h-0 flex-1 overflow-hidden">
+                  <div className="absolute inset-0 flex items-center justify-center px-1 pt-1 pb-2">
+                    {activePreviewUrl ? (
+                      <img
+                        src={activePreviewUrl}
+                        alt={t("clipboard.preview.imageAlt")}
+                        className="max-h-full max-w-full rounded-lg border border-border bg-sunken/40 object-contain"
+                      />
+                    ) : (
+                      <div className="text-center text-[12.5px] leading-relaxed text-muted-foreground">
+                        {t("clipboard.preview.imageNote")}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="flex justify-between gap-2 rounded-md bg-sunken/70 px-1.5 py-0.5">
-                  <span className="text-muted-foreground">{t("clipboard.preview.type")}</span>
-                  <span>{CONTENT_TYPE_LABELS[activeRow.contentType]}</span>
+              ) : (
+                <div className="relative flex min-h-0 flex-1 flex-col">
+                  <div
+                    ref={textPreviewRef}
+                    className={`min-h-0 flex-1 overflow-y-auto px-1 pt-1.5 pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+                      previewHasMoreBelow
+                        ? "[mask-image:linear-gradient(to_bottom,black_0%,black_calc(100%-34px),transparent_100%)]"
+                        : ""
+                    }`}
+                  >
+                    {activeRow.contentType === "color" ? (
+                      <div
+                        className="mb-2.5 h-[72px] rounded-lg border border-border"
+                        style={{ backgroundColor: activeText.trim() }}
+                      />
+                    ) : null}
+                    <div
+                      className={
+                        activeRow.contentType === "code" || activeRow.contentType === "color"
+                          ? "whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-foreground"
+                          : "whitespace-pre-wrap break-words text-[13px] leading-relaxed text-foreground"
+                      }
+                    >
+                      {activeText || placeholderLabel(activeRow.clip)}
+                    </div>
+                  </div>
+                  <OverlayScrollbar
+                    scrollRef={textPreviewRef}
+                    resetKey={activeClipId}
+                    bottomInset={8}
+                    topInset={4}
+                  />
                 </div>
-                {activeRow.contentType === "image" && activeDimensions ? (
-                  <div className="flex justify-between gap-2 rounded-md bg-sunken/70 px-1.5 py-0.5">
-                    <span className="text-muted-foreground">{t("clipboard.preview.dimensions")}</span>
-                    <span>{`${activeDimensions.width}×${activeDimensions.height}`}</span>
+              )}
+              <div className="flex max-h-[46%] shrink-0 flex-col pt-1.5">
+                <div className="mb-1 px-2 text-[11px] font-medium text-faint-foreground">
+                  {t("clipboard.preview.info")}
+                </div>
+                <div className="relative flex min-h-0 flex-1 flex-col">
+                  <div
+                    ref={infoScrollRef}
+                    className="flex min-h-0 flex-col gap-0.5 overflow-y-auto text-[12px] tabular-nums [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  >
+                    {activeInfoRows.map((item, rowIndex) => (
+                      <div
+                        key={item.key}
+                        className={`flex shrink-0 items-center justify-between gap-3 rounded-md px-2 py-[3.5px] ${
+                          rowIndex % 2 === 0 ? "bg-sunken/75" : ""
+                        }`}
+                      >
+                        <span className="shrink-0 text-muted-foreground">{item.label}</span>
+                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-medium text-foreground">
+                          {item.hasSourceIcon ? (
+                            <AppWindow
+                              size={12.5}
+                              strokeWidth={1.9}
+                              className="shrink-0 text-faint-foreground"
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                          <span className="truncate">{item.value}</span>
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                ) : null}
-                {activeRow.contentType === "image" && activeByteSize !== null ? (
-                  <div className="flex justify-between gap-2 rounded-md bg-sunken/70 px-1.5 py-0.5">
-                    <span className="text-muted-foreground">{t("clipboard.preview.size")}</span>
-                    <span>{formatBytes(activeByteSize)}</span>
-                  </div>
-                ) : (
-                  <div className="flex justify-between gap-2 rounded-md bg-sunken/70 px-1.5 py-0.5">
-                    <span className="text-muted-foreground">{t("clipboard.preview.chars")}</span>
-                    <span>{textOf(activeRow.clip).length}</span>
-                  </div>
-                )}
+                  <OverlayScrollbar
+                    scrollRef={infoScrollRef}
+                    resetKey={activeClipId}
+                    bottomInset={2}
+                    topInset={2}
+                  />
+                </div>
               </div>
             </aside>
           ) : null}
@@ -741,28 +942,36 @@ function typeIcon(type: ClipboardContentType, text: string) {
       />
     );
   }
-  const glyph: Record<Exclude<ClipboardContentType, "color">, string> = {
-    text: "T",
-    link: "↗",
-    email: "@",
-    code: "</>",
-    file: "📄",
-    image: "▣",
-  };
   const tone: Record<Exclude<ClipboardContentType, "color">, string> = {
-    text: "text-muted-foreground",
-    link: "text-blue-600",
-    email: "text-violet-600",
-    code: "text-[9px] text-emerald-600",
-    file: "text-sky-600",
-    image: "text-amber-600",
+    text: "bg-slate-500/10 text-slate-600 dark:text-slate-300",
+    link: "bg-blue-500/12 text-blue-600 dark:text-blue-400",
+    email: "bg-violet-500/12 text-violet-600 dark:text-violet-400",
+    code: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400",
+    file: "bg-sky-500/12 text-sky-700 dark:text-sky-400",
+    image: "bg-amber-500/12 text-amber-700 dark:text-amber-400",
   };
+  const icon = (() => {
+    switch (type) {
+      case "text":
+        return <FileText size={13} strokeWidth={1.9} />;
+      case "link":
+        return <Link2 size={13} strokeWidth={1.9} />;
+      case "email":
+        return <Mail size={13} strokeWidth={1.9} />;
+      case "code":
+        return <Code2 size={13} strokeWidth={1.9} />;
+      case "file":
+        return <File size={13} strokeWidth={1.9} />;
+      case "image":
+        return <ImageIcon size={13} strokeWidth={1.9} />;
+    }
+  })();
   return (
     <span
-      className={`inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md bg-sunken text-[11px] font-semibold ${tone[type]}`}
+      className={`inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6px] ${tone[type]}`}
       aria-hidden="true"
     >
-      {glyph[type]}
+      {icon}
     </span>
   );
 }

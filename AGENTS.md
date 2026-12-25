@@ -32,7 +32,7 @@
 - 没有实际运行过的平台或场景一律标为待验，不写成已通过。
 - 测试只用合成数据与临时配置。禁止提交密钥、剪贴板数据、个人配置、下载的插件或真实用户数据。
 - 日志不输出用户内容。
-- 提交前至少跑通：`cargo test`、`cargo clippy -- -D warnings`、`npm run typecheck`、`npm run build`、`npm run check:i18n`。
+- 提交前至少跑通：`cargo test`、`cargo clippy -- -D warnings`、`npm run check:all`（含 `lint`、`check:css`、`test`、`typecheck`、`check:ipc`、`check:i18n`、`check:contrast`）、`npm run build`。
 
 ## 国际化（i18n）约定
 
@@ -58,9 +58,19 @@
 
 ## 迭代与推送
 
+## 前端与 React 强约定
+
+- **变更必过门禁**：每次修改前端代码后必须跑通 `npm run check:all && npm run build`；`npm run lint` 使用 `eslint src --max-warnings=0` 零容忍，禁止随意用 `eslint-disable` 绕过核心校验。
+- **Hooks 与初始化安全**：所有 Hook 必须在组件或自定义 Hook 顶层无条件调用，严禁放在条件分支、循环或提前 `return` 之后；严禁遗漏 `useEffect`/`useCallback`/`useMemo` 依赖数组；严禁变量声明前提前引用（TDZ）。
+- **组件与 DOM 规范**：禁止在组件渲染体内嵌套定义子组件或 `lazy` 组件；禁止在渲染期直接 `setState` 或在 `componentDidUpdate` 直接 `setState`；列表项必须提供稳定非下标 `key`；所有 `<button>` 显式声明 `type`；禁止 `dangerouslySetInnerHTML`、`javascript:` URL 及空元素子节点；React 19 封装组件直接接收 `ref` 属性，不再使用 `forwardRef`。
+- **主搜索框错误隔离不变量**：主搜索框（`SearchBar`）必须独立于子视图、设置页、底栏（`Footer`）、确认弹窗（`ConfirmDialog`）和动作面板（`ActionPanel`）之外，上述区域各自包裹在内层 `ErrorBoundary` 中，局部渲染或动作构建异常不得向上冒泡导致主搜索框消失。
+
 ## UI 强约定
 
 - **筛选统一走 `⌘P`（Command + P）下拉菜单**：在剪贴板历史等已有右上角 `⌘P` 筛选下拉的视图中，**禁止**在搜索栏或标题栏下方再新增/恢复横向筛选标签栏（如 `全部 / 文本 / 链接 / 代码 / 颜色 / 文件 / 图片`），避免双份入口和占用垂直空间。
+
+- **样式预算**：`src/styles.css` 只保留核心必要样式，**总行数不超过 350 行**（当前 301 行，由 `npm run check:css` 自动门禁校验）。禁止为单个页面 / 控件新增私有 CSS 类，禁止另起平行设计令牌族（曾经的 `--sc-*` 已下线，令牌统一用主应用 `--c-*`），禁止用行内 `style` 硬编码颜色、边框等视觉细节（仅允许一次性几何值，如宽度）。
+- **新样式走 Tailwind**：新 UI 一律用 Tailwind 原子类或 `src/components/ui/` 的基础原语；多个组件共用的原子类字符串集中在 `src/components/settings/styles.ts` 这类 TS 常量文件里，不落成 CSS。确需在 `src/styles.css` 新增规则时，先说明为什么 Tailwind 做不到，并在 `docs/STATUS.md` 记录原因，同时保证文件仍在预算内。
 
 - 每次迭代结束先更新 `docs/STATUS.md`：写清做了什么、实测结果、待验项和下一步。
 - 用户说「推送」时，先把文档更新完并提交固化，再推送；不要推送没有记录的改动。

@@ -3,14 +3,19 @@ mod bookmarks;
 mod browser_tabs;
 mod command_hotkey;
 mod commands;
+mod favicon;
 mod hotkey;
 mod icons;
 mod import;
 mod material;
 mod node;
+mod note_window;
 mod oauth_host;
+mod packages;
 mod plugin;
 mod preferences;
+mod preview_window;
+mod scripts;
 mod secret_backend;
 mod selftest;
 mod settings_window;
@@ -34,7 +39,7 @@ use tauri_nspanel::{tauri_panel, ManagerExt, WebviewWindowExt};
 use crate::hotkey::HotkeyRegistry;
 use crate::state::AppState;
 
-const BLUR_GRACE: Duration = Duration::from_millis(300);
+const BLUR_GRACE: Duration = Duration::from_millis(150);
 
 // The panel class of the launcher window on macOS.
 //
@@ -67,6 +72,7 @@ pub fn show_window(app: &AppHandle) {
     if !place_on_builtin_if_requested(app) {
         return;
     }
+    stop_outside_dismiss_monitor(app);
     let state = app.state::<AppState>();
     // The generation is the show number: it lets a measurement run pair every
     // report with the show it belongs to.
@@ -75,9 +81,29 @@ pub fn show_window(app: &AppHandle) {
     let own = state::own_identifier(app);
     let previous =
         flickdash_platform::frontmost_application().filter(|application| application.id != own);
+    let previous_app_name = previous
+        .as_ref()
+        .map(|application| application.name.clone())
+        .filter(|name| !name.is_empty());
+    let previous_pid = if previous.is_some() {
+        flickdash_platform::frontmost_application_pid().filter(|pid| *pid != std::process::id())
+    } else {
+        None
+    };
     if let Ok(mut guard) = state.previous_app.lock() {
         *guard = previous;
     }
+    if let Ok(mut guard) = state.previous_pid.lock() {
+        *guard = previous_pid;
+    }
+    #[cfg(target_os = "macos")]
+    let initial_input_focused = false;
+    #[cfg(not(target_os = "macos"))]
+    let initial_input_focused =
+        previous_pid.is_some_and(flickdash_platform::selection::has_focused_text_input_for_pid);
+    state
+        .previous_input_focused
+        .store(initial_input_focused, Ordering::Relaxed);
     if let Ok(mut guard) = state.shown_at.lock() {
         *guard = Some(Instant::now());
     }
@@ -99,18 +125,38 @@ pub fn show_window(app: &AppHandle) {
                 }
             }
         }
+        // The panel belongs in the middle of the screen the user is working
+        // on. A panel that already sits on that screen keeps the place it was
+        // dragged to.
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("FLICKDASH_WINDOW_ORIGIN").is_none() {
+            match window.ns_window() {
+                Ok(pointer) => {
+                    if let Err(error) = flickdash_platform::center_on_pointer(pointer) {
+                        eprintln!("flickdash: could not place the panel: {error}");
+                    }
+                }
+                Err(error) => {
+                    eprintln!("flickdash: no native window to place: {error}");
+                }
+            }
+        }
+        // Windows has no per-screen placement yet: the window is centred once
+        // and then keeps the position the user dragged it to.
+        #[cfg(not(target_os = "macos"))]
+        if generation == 1 && std::env::var_os("FLICKDASH_WINDOW_ORIGIN").is_none() {
+            let _ = window.center();
+        }
         #[cfg(target_os = "macos")]
         {
             if let Ok(panel) = app.get_webview_panel("main") {
                 panel.show_and_make_key();
-                let _ = window.set_focus();
-                // The web view is the only view that can take the keyboard,
-                // and it has to become the first responder *after* the panel
-                // is key. `tao`'s `set_focus` only makes the window key, and
-                // `tauri-nspanel` asks the content view, which is the wry
-                // parent rather than the web view itself. Without this the
-                // panel is visible but deaf from the second show on.
-                focus_webview_with_retry(app);
+                // Do not call `window.set_focus()` here: on macOS `tao` activates
+                // the whole application, which steals focus away from the target
+                // input box. `show_and_make_key()` keeps the panel non-activating,
+                // and the web view becomes first responder *after* the panel is
+                // key because `tauri-nspanel` only focuses the wry parent view.
+                focus_webview_with_retry(app, generation);
                 if std::env::var_os("FLICKDASH_DEBUG").is_some() {
                     eprintln!(
                         "flickdash: debug panel key={} visible={}",
@@ -139,8 +185,32 @@ pub fn show_window(app: &AppHandle) {
     }
     let _ = app.emit(
         "launcher://shown",
-        serde_json::json!({ "generation": generation }),
+        serde_json::json!({
+            "generation": generation,
+            "inputFocused": initial_input_focused,
+            "previousAppName": previous_app_name,
+        }),
     );
+    #[cfg(target_os = "macos")]
+    if let Some(pid) = previous_pid {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            let focused = flickdash_platform::selection::has_focused_text_input_for_pid(pid);
+            let state = handle.state::<AppState>();
+            if state.show_generation.load(Ordering::SeqCst) == generation {
+                state
+                    .previous_input_focused
+                    .store(focused, Ordering::Relaxed);
+                let _ = handle.emit(
+                    "launcher://input-focus",
+                    serde_json::json!({
+                        "generation": generation,
+                        "focused": focused,
+                    }),
+                );
+            }
+        });
+    }
     if let Ok(mut guard) = state.emitted_at.lock() {
         *guard = Some(Instant::now());
     };
@@ -183,27 +253,126 @@ fn focus_webview_first_responder(app: &AppHandle) {
 /// the first responder back from the web view. The last attempt therefore
 /// has to happen after the activation has settled.
 #[cfg(target_os = "macos")]
-fn focus_webview_with_retry(app: &AppHandle) {
+fn focus_webview_with_retry(app: &AppHandle, generation: u64) {
     focus_webview_first_responder(app);
     let handle = app.clone();
     std::thread::spawn(move || {
         for delay in [40u64, 120, 300] {
             std::thread::sleep(Duration::from_millis(delay));
+            let state = handle.state::<AppState>();
+            if state.show_generation.load(Ordering::SeqCst) != generation {
+                break;
+            }
+            let still_shown = state
+                .shown_at
+                .lock()
+                .ok()
+                .and_then(|guard| *guard)
+                .is_some();
+            if !still_shown {
+                break;
+            }
             let retry = handle.clone();
             let _ = handle.run_on_main_thread(move || {
+                let retry_state = retry.state::<AppState>();
+                if retry_state.show_generation.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                let (visible, focused) = main_window_visibility_and_focus(&retry);
+                if !visible || !focused {
+                    return;
+                }
                 focus_webview_first_responder(&retry);
             });
         }
     });
 }
 
-pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
-    eprintln!("flickdash: window hidden (restore_focus={restore_focus})");
-    let state = app.state::<AppState>();
-    let visible = app
-        .get_webview_window("main")
+pub(crate) fn main_window_visibility_and_focus(app: &AppHandle) -> (bool, bool) {
+    #[cfg(target_os = "macos")]
+    if let Ok(panel) = app.get_webview_panel("main") {
+        return (panel.is_visible(), panel.as_panel().isKeyWindow());
+    }
+    let window = app.get_webview_window("main");
+    let visible = window
+        .as_ref()
         .and_then(|window| window.is_visible().ok())
         .unwrap_or(false);
+    let focused = window
+        .as_ref()
+        .and_then(|window| window.is_focused().ok())
+        .unwrap_or(false);
+    (visible, focused)
+}
+
+fn stop_outside_dismiss_monitor(app: &AppHandle) {
+    flickdash_platform::stop_outside_dismiss_monitor();
+    let _ = app.run_on_main_thread(flickdash_platform::stop_outside_dismiss_monitor);
+}
+
+fn arm_outside_dismiss_monitor(app: &AppHandle, own_id: String) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    #[cfg(target_os = "macos")]
+    let raw_window = window
+        .ns_window()
+        .unwrap_or(std::ptr::null_mut());
+    #[cfg(target_os = "windows")]
+    let raw_window = window
+        .hwnd()
+        .map(|hwnd| hwnd.0)
+        .unwrap_or(std::ptr::null_mut());
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let raw_window = std::ptr::null_mut();
+
+    let previous_app_id = app
+        .state::<AppState>()
+        .previous_app
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|entry| entry.id.clone()));
+    let dismiss_app = app.clone();
+    flickdash_platform::start_outside_dismiss_monitor(
+        raw_window,
+        own_id,
+        previous_app_id,
+        move || {
+            let handle = dismiss_app.clone();
+            let _ = dismiss_app.run_on_main_thread(move || {
+                let state = handle.state::<AppState>();
+                if state.native_dialog_depth.load(Ordering::Relaxed) > 0
+                    || state.keep_alive.load(Ordering::Relaxed)
+                {
+                    return;
+                }
+                eprintln!("flickdash: outside interaction after transient blur, hiding");
+                hide_window(&handle, false, true);
+            });
+        },
+    );
+}
+
+pub(crate) fn on_native_dialog_closed(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let state = handle.state::<AppState>();
+        if state.native_dialog_depth.load(Ordering::SeqCst) > 0 {
+            return;
+        }
+        let (visible, focused) = main_window_visibility_and_focus(&handle);
+        if visible && !focused {
+            let own_id = state::own_identifier(&handle);
+            arm_outside_dismiss_monitor(&handle, own_id);
+        }
+    });
+}
+
+pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
+    eprintln!("flickdash: window hidden (restore_focus={restore_focus})");
+    stop_outside_dismiss_monitor(app);
+    let state = app.state::<AppState>();
+    let (visible, _) = main_window_visibility_and_focus(app);
     let shown = state
         .shown_at
         .lock()
@@ -217,6 +386,7 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
     if stop_session {
         plugin::stop_active_session(app);
     }
+    flickdash_platform::drag_guides_end();
     #[cfg(target_os = "macos")]
     {
         if let Ok(panel) = app.get_webview_panel("main") {
@@ -237,6 +407,7 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
     }
     state.focused_since_show.store(false, Ordering::Relaxed);
     state.keep_alive.store(false, Ordering::Relaxed);
+    state.previous_input_focused.store(false, Ordering::Relaxed);
     let previous = state
         .previous_app
         .lock()
@@ -244,44 +415,24 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
         .and_then(|mut guard| guard.take());
     if restore_focus {
         if let Some(previous) = previous {
-            let _ = flickdash_platform::activate_application(&previous.id);
+            #[cfg(target_os = "macos")]
+            let already_frontmost = flickdash_platform::frontmost_application()
+                .map(|current| current.id == previous.id)
+                .unwrap_or(false);
+            #[cfg(not(target_os = "macos"))]
+            let already_frontmost = false;
+            if !already_frontmost {
+                let _ = flickdash_platform::activate_application(&previous.id);
+            }
         }
     }
     let _ = app.emit("launcher://hidden", ());
 }
 
 fn toggle_window(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    let (visible, focused) = if let Ok(panel) = app.get_webview_panel("main") {
-        (panel.is_visible(), panel.as_panel().isKeyWindow())
-    } else {
-        let window = app.get_webview_window("main");
-        (
-            window
-                .as_ref()
-                .and_then(|window| window.is_visible().ok())
-                .unwrap_or(false),
-            window
-                .as_ref()
-                .and_then(|window| window.is_focused().ok())
-                .unwrap_or(false),
-        )
-    };
-    #[cfg(not(target_os = "macos"))]
-    let (visible, focused) = {
-    let window = app.get_webview_window("main");
-    let visible = window
-        .as_ref()
-        .and_then(|window| window.is_visible().ok())
-        .unwrap_or(false);
-    let focused = window
-        .as_ref()
-        .and_then(|window| window.is_focused().ok())
-        .unwrap_or(false);
-        (visible, focused)
-    };
-    if visible && focused {
-        hide_window(app, true, true);
+    let (visible, focused) = main_window_visibility_and_focus(app);
+    if visible {
+        hide_window(app, focused, true);
     } else {
         show_window(app);
     }
@@ -578,6 +729,7 @@ pub fn run() {
             // one run, and a report that described it is not user data worth
             // persisting.
             app.manage(import::Reports::default());
+            app.manage(packages::PackageTaskState::default());
             plugin::install_sink(&handle);
             install_test_trigger(&handle);
             let selftest_enabled = std::env::var_os("FLICKDASH_SELFTEST").is_some();
@@ -635,6 +787,8 @@ pub fn run() {
             command_hotkey::command_hotkey_save,
             command_hotkey::command_hotkey_clear,
             commands::search,
+            commands::command_details,
+            commands::app_control,
             plugin::list_plugins,
             plugin::install_plugin,
             plugin::pick_plugin_source,
@@ -648,6 +802,7 @@ pub fn run() {
             tools::clip_history,
             tools::clip_image_preview,
             tools::clip_restore_and_paste,
+            tools::clip_write_and_paste_if_focused,
             tools::snippet_list,
             tools::snippet_save,
             tools::snippet_remove,
@@ -665,6 +820,8 @@ pub fn run() {
             tools::file_roots_pick,
             tools::file_open,
             tools::file_reveal,
+            tools::file_preview_image,
+            tools::file_preview_text,
             tools::file_apply_changes_simulated,
             import::raycast_import_preview,
             import::raycast_import_pick_file,
@@ -674,6 +831,7 @@ pub fn run() {
             autostart::autostart_set,
             commands::activate,
             commands::hide,
+            commands::clip_write,
             commands::rescan,
             commands::plugin_dispatch,
             commands::plugin_pop,
@@ -681,6 +839,7 @@ pub fn run() {
             plugin::plugin_confirm_reply,
             commands::diagnostics,
             commands::command_icon,
+            favicon::favicon_fetch,
             commands::report_ready,
             commands::shown_generation,
             commands::alias_list,
@@ -698,7 +857,23 @@ pub fn run() {
             commands::settings_get,
             commands::settings_set,
             commands::settings_open,
+            commands::settings_close,
+            commands::preview_open,
+            commands::preview_close,
             commands::settings_reveal_dir,
+            commands::notes_list,
+            commands::favorites_list,
+            commands::favorite_toggle,
+            commands::favorites_reorder,
+            commands::note_get,
+            commands::note_create,
+            commands::note_create_daily,
+            commands::note_update,
+            commands::note_set_pinned,
+            commands::note_delete,
+            commands::note_open,
+            commands::note_close,
+            commands::panel_set_height,
             commands::hotkey_set,
             commands::hotkey_get,
             commands::hotkey_status,
@@ -706,24 +881,56 @@ pub fn run() {
             commands::panel_material_set,
             commands::panel_material_apply,
             commands::set_keep_alive,
+            commands::panel_start_drag,
             commands::window_layout_commands,
+            commands::window_layout_screens,
             commands::window_layout_apply,
+            commands::process_list,
+            commands::process_kill,
+            commands::system_metrics,
+            commands::uninstall_list,
+            commands::uninstall_run,
+            packages::packages_snapshot,
+            packages::packages_providers,
+            packages::packages_action,
+            packages::packages_tasks,
+            packages::packages_start,
+            packages::packages_cancel,
+            packages::packages_dismiss_task,
         ])
         .on_window_event(|window, event| {
+            let app = window.app_handle();
             if window.label() != "main" {
+                if window.label() == preview_window::PREVIEW_LABEL
+                    && matches!(event, WindowEvent::Destroyed)
+                {
+                    preview_window::on_destroyed(app);
+                    return;
+                }
+                if matches!(event, WindowEvent::Focused(true)) {
+                    let state = app.state::<AppState>();
+                    if state.native_dialog_depth.load(Ordering::Relaxed) == 0
+                        && !state.keep_alive.load(Ordering::Relaxed)
+                    {
+                        hide_window(app, false, true);
+                    }
+                }
                 return;
             }
-            let app = window.app_handle();
             match event {
                 WindowEvent::Focused(true) => {
                     app.state::<AppState>()
                         .focused_since_show
                         .store(true, Ordering::Relaxed);
+                    flickdash_platform::stop_outside_dismiss_monitor();
+                }
+                WindowEvent::Moved(_) => {
+                    #[cfg(target_os = "macos")]
+                    if let Ok(pointer) = window.ns_window() {
+                        flickdash_platform::drag_guides_update(pointer);
+                    }
                 }
                 WindowEvent::Focused(false) => {
-                    if plugin::session_active(app) {
-                        return;
-                    }
                     let state = app.state::<AppState>();
                     // A blur before the window ever took focus is the tail of
                     // the activation race in `show_window`, not the user
@@ -736,11 +943,12 @@ pub fn run() {
                     // are open and a value has to be copied from another app.
                     // Losing the keyboard focus is not a dismissal then, and
                     // hiding the panel would throw the work away.
-                    if state.keep_alive.load(Ordering::Relaxed) {
+                    if state.keep_alive.load(Ordering::Relaxed)
+                        || state.native_dialog_depth.load(Ordering::Relaxed) > 0
+                    {
                         eprintln!("flickdash: window lost focus, staying (keep alive)");
                         return;
                     }
-                    state.focused_since_show.store(false, Ordering::Relaxed);
                     let recently_shown = state
                         .shown_at
                         .lock()
@@ -748,14 +956,17 @@ pub fn run() {
                         .and_then(|guard| *guard)
                         .map(|shown_at| shown_at.elapsed() < BLUR_GRACE)
                         .unwrap_or(false);
-                    if !recently_shown {
-                        let own_id = state::own_identifier(app);
-                        if flickdash_platform::should_dismiss_on_blur(&own_id) {
-                            eprintln!("flickdash: window lost focus, hiding");
-                            hide_window(app, true, true);
-                        } else {
-                            eprintln!("flickdash: window lost focus, staying (transient blur)");
-                        }
+                    let own_id = state::own_identifier(app);
+                    let should_dismiss = flickdash_platform::should_dismiss_on_blur(&own_id);
+                    if !recently_shown && should_dismiss {
+                        eprintln!("flickdash: window lost focus, hiding");
+                        hide_window(app, false, true);
+                    } else {
+                        eprintln!(
+                            "flickdash: window lost focus, staying (recently_shown={recently_shown}, screenshot_active={})",
+                            !should_dismiss
+                        );
+                        arm_outside_dismiss_monitor(app, own_id);
                     }
                 }
                 WindowEvent::CloseRequested { api, .. } => {
@@ -792,6 +1003,7 @@ pub fn run() {
                 // Stop the plugin runtime before the process goes away so a
                 // Node child is never left orphaned.
                 handle.state::<AppState>().plugin_host.shutdown();
+                handle.state::<packages::PackageTaskState>().shutdown();
             }
         });
 }

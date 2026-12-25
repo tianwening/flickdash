@@ -132,17 +132,17 @@ export function markdownBlocks(node: RenderNode | null, prop = "markdown"): Mark
   return [];
 }
 
-function asMarkdownNode(value: RenderValue): boolean {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const type = (value as Record<string, RenderValue>)["type"];
-  return typeof type === "string" && MARKDOWN_NODES.has(type);
-}
-
 //! The node types the view knows. Anything else is dropped.
 export const MARKDOWN_NODES = new Set([
   "paragraph", "heading", "code", "quote", "divider", "list", "list-item",
   "text", "emphasis", "strong", "strike", "link", "image",
 ]);
+
+function asMarkdownNode(value: RenderValue): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const type = (value as Record<string, RenderValue>)["type"];
+  return typeof type === "string" && MARKDOWN_NODES.has(type);
+}
 
 //! The text of a markdown tree, for the search filter and the empty state.
 export function markdownText(blocks: readonly MarkdownNode[]): string {
@@ -179,15 +179,6 @@ export function markdownLinks(blocks: readonly MarkdownNode[]): string[] {
 //!
 //! The panel has no icon font and no way to load pixels, so a picture becomes a
 //! stable character in a themed tile. A name outside the table falls back to its
-//! first letter, and a local asset or a refused source to a neutral square: the
-//! only honest thing the view can do without fetching anything.
-export function iconGlyph(icon: PluginIcon): string {
-  if (icon.kind === "symbol") {
-    return ICON_GLYPHS[icon.name] ?? icon.name.slice(0, 1).toUpperCase();
-  }
-  return "▢";
-}
-
 const ICON_GLYPHS: Record<string, string> = {
   "add-person": "👤", "app-window": "🗔", "arrow-clockwise": "↻",
   "arrow-counter-clockwise": "↺", "arrow-down": "↓", "arrow-left": "←",
@@ -225,6 +216,15 @@ const ICON_GLYPHS: Record<string, string> = {
   "truck": "🚚", "umbrella": "☂", "undo": "↶", "upload": "↑", "user": "👤",
   "video": "🎬", "wallet": "👛", "warning": "⚠", "wrench": "🔧", "x-mark": "✕",
 };
+
+//! first letter, and a local asset or a refused source to a neutral square: the
+//! only honest thing the view can do without fetching anything.
+export function iconGlyph(icon: PluginIcon): string {
+  if (icon.kind === "symbol") {
+    return ICON_GLYPHS[icon.name] ?? icon.name.slice(0, 1).toUpperCase();
+  }
+  return "▢";
+}
 
 //! The label of one field, which is what a validation message names.
 export function fieldLabel(field: RenderNode): string {
@@ -265,15 +265,15 @@ export function formProblems(root: RenderNode | null, draft: FormDraft): FieldPr
   return problems;
 }
 
-//! The fields of a form, in document order.
-export function formFields(root: RenderNode): RenderNode[] {
-  return root.children.filter((field) => FIELD_TYPE.has(field.type) && textProp(field, "id") !== "");
-}
-
 const FIELD_TYPE = new Set([
   "Form.TextField", "Form.PasswordField", "Form.TextArea", "Form.Checkbox",
   "Form.Dropdown", "Form.TagPicker", "Form.DatePicker", "Form.FilePicker",
 ]);
+
+//! The fields of a form, in document order.
+export function formFields(root: RenderNode): RenderNode[] {
+  return root.children.filter((field) => FIELD_TYPE.has(field.type) && textProp(field, "id") !== "");
+}
 
 //! The message of one field, or null when the value is acceptable.
 export function fieldProblem(field: RenderNode, value: RenderValue): string | null {

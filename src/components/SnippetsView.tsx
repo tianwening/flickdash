@@ -1,6 +1,10 @@
+import { Scissors } from "lucide-react";
 import { t } from "../i18n/i18n";
 import type { KeyboardEvent } from "react";
 import type { Snippet } from "../types";
+import { Button } from "./ui/button";
+import { EmptyState } from "./ui/EmptyState";
+import { LoadingState } from "./ui/LoadingState";
 
 export const PREVIEW_MAX_CHARS = 64;
 export const CURSOR_TOKEN = "{cursor}";
@@ -322,16 +326,6 @@ export function SnippetsView(props: SnippetsViewProps) {
       tabIndex={-1}
       onKeyDown={handleKeyDown}
     >
-      <div className="flex items-center gap-2 py-1">
-        <span className="text-[12px] text-muted-foreground">
-          {t("snippets.count", { count: rows.length })}
-          {filtered ? t("clipboard.filteredSuffix") : ""}
-        </span>
-        <Button variant="ghost" size="xs" type="button" onClick={onBack}>
-          {t("common.back")}
-        </Button>
-      </div>
-
       {clipboardEnabled !== true ? (
         <p className="text-[12px] text-muted-foreground" role="status">
           {t("snippets.clipboardDisabledNotice")}
@@ -351,18 +345,17 @@ export function SnippetsView(props: SnippetsViewProps) {
       ) : null}
 
       {rows.length === 0 ? (
-        <div className="empty">
-          <div className="empty-title">
-            {filtered ? t("snippets.emptyFiltered") : t("snippets.empty")}
-          </div>
-          <div className="empty-hint">
-            {filtered
-              ? t("clipboard.emptyFilteredHint")
-              : t("snippets.emptyHint")}
-          </div>
-        </div>
+        busy === true ? (
+          <LoadingState label={t("snippets.loading")} />
+        ) : (
+          <EmptyState
+            artwork="snippets"
+            title={filtered ? t("snippets.emptyFiltered") : t("snippets.empty")}
+            hint={filtered ? t("clipboard.emptyFilteredHint") : t("snippets.emptyHint")}
+          />
+        )
       ) : (
-        <div className="grid min-h-[260px] flex-1 grid-cols-1 gap-3 px-1 py-1 sm:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+        <div className="grid min-h-[260px] flex-1 grid-cols-1 gap-3 py-1 sm:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
           <ul
             className={
               busy === true
@@ -386,7 +379,7 @@ export function SnippetsView(props: SnippetsViewProps) {
                   onClick={() => triggerExpand(row, index)}
                 >
                   <span className="row-icon" aria-hidden="true">
-                    ✂
+                    <Scissors size={13} strokeWidth={1.9} />
                   </span>
                   <div className="row-main">
                     <span className="row-title">{title}</span>
@@ -478,4 +471,3 @@ export function SnippetsView(props: SnippetsViewProps) {
     </section>
   );
 }
-import { Button } from "./ui/button";
