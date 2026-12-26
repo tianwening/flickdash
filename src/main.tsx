@@ -1,12 +1,9 @@
-import { StrictMode } from "react";
+import { StrictMode, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 
-import App from "./App";
-import NoteWindowApp from "./NoteWindowApp";
-import PreviewWindowApp from "./PreviewWindowApp";
-import SettingsWindowApp from "./SettingsWindowApp";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { initLocale, watchLocale } from "./i18n/locale";
+import { initOverlayScrollbar } from "./lib/overlayScrollbar";
 import "./styles.css";
 
 const container = document.getElementById("root");
@@ -28,30 +25,35 @@ if (isSettingsWindow) {
   document.documentElement.dataset.window = "preview";
 }
 
-/**
- * The stored language is read before the first paint, so the panel never
- * shows the system language when the user picked another one. The timeout
- * keeps the panel from waiting for a slow backend.
- */
-const ready = Promise.race([
-  initLocale(),
-  new Promise((resolve) => setTimeout(resolve, 800)),
-]);
+const disposeOverlayScrollbar = initOverlayScrollbar();
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => disposeOverlayScrollbar());
+}
 
-void ready.finally(() => {
+function loadWindowRoot(): Promise<{ default: ComponentType }> {
+  if (isSettingsWindow) return import("./SettingsWindowApp");
+  if (isNoteWindow) return import("./NoteWindowApp");
+  if (isPreviewWindow) return import("./PreviewWindowApp");
+  return import("./App");
+}
+
+/**
+ * The stored language and the active window chunk load in parallel before
+ * the first paint, so each window only downloads its own code with no extra
+ * waterfall. `initLocale` bounds the backend lookup internally and always
+ * awaits the dictionary chunk before rendering so the first frame has zero
+ * language flicker.
+ */
+const localeReady = initLocale();
+const windowModuleReady = loadWindowRoot();
+
+void Promise.all([localeReady, windowModuleReady]).then(([, windowModule]) => {
+  const WindowRoot = windowModule.default;
   watchLocale();
   createRoot(container).render(
     <StrictMode>
       <ErrorBoundary scope="root">
-        {isSettingsWindow ? (
-          <SettingsWindowApp />
-        ) : isNoteWindow ? (
-          <NoteWindowApp />
-        ) : isPreviewWindow ? (
-          <PreviewWindowApp />
-        ) : (
-          <App />
-        )}
+        <WindowRoot />
       </ErrorBoundary>
     </StrictMode>,
   );

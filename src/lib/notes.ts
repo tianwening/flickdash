@@ -1,6 +1,14 @@
 import type { Note } from "../types";
 
 export type NoteCountMode = "characters" | "words";
+export type NoteFilter = "all" | "pinned" | "daily" | "regular";
+
+export function filterNotesByCategory(notes: Note[], filter: NoteFilter): Note[] {
+  if (filter === "all") return notes;
+  if (filter === "pinned") return notes.filter((note) => note.pinned);
+  if (filter === "daily") return notes.filter((note) => Boolean(note.dailyDate));
+  return notes.filter((note) => !note.dailyDate);
+}
 
 export function noteDisplayTitle(
   note: Pick<Note, "title" | "dailyDate">,
@@ -76,6 +84,10 @@ export function groupNotes(notes: Note[], reference = new Date()): NoteGroup[] {
 
 export function flattenNoteGroups(groups: NoteGroup[]): Note[] {
   return groups.flatMap((group) => group.items);
+}
+
+export function noteRows(notes: Note[], query: string, filter: NoteFilter = "all"): Note[] {
+  return flattenNoteGroups(groupNotes(filterNotesByCategory(filterNotes(notes, query), filter)));
 }
 
 export function formatNoteTimestamp(timestampMs: number, locale: string): string {

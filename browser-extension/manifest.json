@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "Local-only native messaging bridge for Flickdash tab search.",
   "permissions": ["tabs", "nativeMessaging"],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA24ritzwi/5V/rfMUdKgHC1z1IvzoQMHUjFvjMupO75NpDq30m89LEuUjXWlssC90H0z+zOPRbSiSWsmK06CjmwWFB4rf8X/4+AQ12N6S+KLu35lYHJaOjTOrSNGOkNGkqp4Y7LZq+vu+lMi7SryLeZzvHkQnlm41MLRzKhFhBdc9z97ZKRe2BO1WqMLPVCPu8ePcoGNiKFy3QWRC9iHKmgbpfw9eNH8uaSOHjNRXVe95wTsXAiVt3LVrYYIbvsvOVX66lwMMOZpRrvk/kOIKo6/XGbhcwO+dLGekniibBUVElJdcMuSTjlvs3/TFm+LZ9h0lfQUQwErGgyRFW12X0wIDAQAB",
   "background": {
     "service_worker": "background.js",
     "scripts": ["background.js"]

@@ -5,6 +5,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { loadTsx } from "./tsxHarness.mjs";
 
 const i18nMock = await import("../i18n/i18n.ts");
+await i18nMock.loadLocale("zh-CN");
+await i18nMock.loadLocale("en-US");
+await i18nMock.loadLocale("zh-CN");
 const { LoadingState } = loadTsx("./components/ui/LoadingState.tsx", {
   "../../i18n/i18n": i18nMock,
 });

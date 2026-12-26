@@ -45,7 +45,7 @@ export function KillProcessView({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto py-2">
+    <div className="py-2">
       {metrics ? (
         <div className="mb-1.5 flex items-center gap-3 px-0.5 text-[11.5px] text-muted-foreground">
           <span className="tabular-nums">

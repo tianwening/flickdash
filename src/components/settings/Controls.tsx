@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ChevronDown, Plus, X } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
-import { Artwork, artOfBuiltin } from "../icons/Artwork";
+import { Artwork } from "../icons/Artwork";
 import type { BuiltinIconName } from "../icons/BuiltinIcons";
 import {
   SET_FOCUS_RING,
@@ -389,7 +389,7 @@ export function SettingsArtTile({
   name: BuiltinIconName;
   size?: number;
 }) {
-  return <Artwork name={artOfBuiltin(name)} size={size} />;
+  return <Artwork name={name} size={size} />;
 }
 
 export function SettingsAddRow({

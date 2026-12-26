@@ -21,7 +21,7 @@ use crate::state::AppState;
 
 /// The corner radius of the panel. It is also the radius of the system
 /// material, so the blur ends where the panel ends.
-pub const PANEL_RADIUS: f64 = 20.0;
+pub const PANEL_RADIUS: f64 = 28.0;
 
 /// The material of the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -1,5 +1,6 @@
 mod autostart;
 mod bookmarks;
+mod browser_bridge;
 mod browser_tabs;
 mod command_hotkey;
 mod commands;
@@ -735,6 +736,7 @@ pub fn run() {
             let selftest_enabled = std::env::var_os("FLICKDASH_SELFTEST").is_some();
             if !selftest_enabled && !builtin_preview() {
                 install_hotkey(&handle);
+                command_hotkey::install_command_hotkeys(&handle);
                 if !handle.state::<AppState>().simulated_clipboard {
                     tools::start_clipboard_watcher(handle.clone());
                 }
@@ -778,7 +780,18 @@ pub fn run() {
             bookmarks::bookmarks_search,
             bookmarks::bookmark_browsers,
             bookmarks::bookmark_open,
+            browser_bridge::browser_status,
+            browser_bridge::browser_tabs_search,
+            browser_bridge::browser_tab_activate,
+            browser_bridge::browser_tab_close,
+            browser_bridge::browser_host_install,
+            browser_bridge::browser_host_uninstall,
+            browser_bridge::browser_forget,
+            browser_bridge::browser_allow,
+            browser_bridge::browser_set_nickname,
+            browser_bridge::browser_set_blocked_sites,
             store_cmd::store_get_config,
+            store_cmd::store_fetch_registry,
             store_cmd::store_search_extensions,
             store_cmd::store_verify_and_install_local,
             store_cmd::store_install_remote,
@@ -787,6 +800,7 @@ pub fn run() {
             command_hotkey::command_hotkey_save,
             command_hotkey::command_hotkey_clear,
             commands::search,
+            commands::commands_list,
             commands::command_details,
             commands::app_control,
             plugin::list_plugins,
@@ -803,6 +817,7 @@ pub fn run() {
             tools::clip_image_preview,
             tools::clip_restore_and_paste,
             tools::clip_write_and_paste_if_focused,
+            tools::clip_write_and_paste,
             tools::snippet_list,
             tools::snippet_save,
             tools::snippet_remove,
@@ -885,6 +900,7 @@ pub fn run() {
             commands::window_layout_commands,
             commands::window_layout_screens,
             commands::window_layout_apply,
+            commands::window_open_accessibility_settings,
             commands::process_list,
             commands::process_kill,
             commands::system_metrics,
@@ -897,6 +913,16 @@ pub fn run() {
             packages::packages_start,
             packages::packages_cancel,
             packages::packages_dismiss_task,
+            commands::apple_shortcuts_available,
+            commands::apple_shortcuts_list,
+            commands::apple_shortcuts_run,
+            commands::apple_shortcuts_view,
+            commands::powertoys_status,
+            commands::powertoys_modules,
+            commands::powertoys_set_module_enabled,
+            commands::powertoys_light_switch_status,
+            commands::powertoys_light_switch_toggle,
+            commands::powertoys_light_switch_set_mode,
         ])
         .on_window_event(|window, event| {
             let app = window.app_handle();

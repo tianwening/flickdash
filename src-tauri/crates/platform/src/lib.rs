@@ -1,3 +1,4 @@
+pub mod apple_shortcuts;
 pub mod autostart;
 pub mod blur;
 pub mod bookmarks;
@@ -12,6 +13,7 @@ pub mod locale;
 pub mod metrics;
 pub mod packages;
 pub mod paste;
+pub mod powertoys;
 pub mod processes;
 mod lnk;
 mod paths;

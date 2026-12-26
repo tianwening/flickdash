@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { setLocale } from "../i18n/i18n.ts";
-setLocale("zh-CN");
+import { loadLocale } from "../i18n/i18n.ts";
+await loadLocale("zh-CN");
 
 import {
   formatShortcut,
   hotkeyDraftState,
   isKnownKey,
+  parseEmojiList,
+  parseEmojiPrimaryAction,
+  parseEmojiSkinTone,
   resolveMaterial,
   resolveTheme,
   sensitivityLabel,
@@ -16,6 +19,12 @@ import {
   validateLink,
   validateLinkTarget,
 } from "../settings/settings.ts";
+import {
+  DARK_THEME_PRESETS,
+  LIGHT_THEME_PRESETS,
+  parseDarkThemePreset,
+  parseLightThemePreset,
+} from "../settings/themes.ts";
 
 test("alias input needs both fields", () => {
   assert.equal(validateAlias("", "Xcode").ok, false);
@@ -122,4 +131,32 @@ test("sensitivity labels are localized", () => {
   assert.equal(sensitivityLabel("low"), "低");
   assert.equal(sensitivityLabel("medium"), "中");
   assert.equal(sensitivityLabel("high"), "高");
+});
+
+test("emoji setting parsers accept valid values and fall back safely", () => {
+  assert.equal(parseEmojiSkinTone("medium-dark"), "medium-dark");
+  assert.equal(parseEmojiSkinTone("invalid"), "default");
+  assert.equal(parseEmojiSkinTone(null), "default");
+
+  assert.equal(parseEmojiPrimaryAction("copy"), "copy");
+  assert.equal(parseEmojiPrimaryAction("paste"), "paste");
+  assert.equal(parseEmojiPrimaryAction("bogus"), "paste");
+
+  assert.deepEqual(parseEmojiList('["🚀","🚀","","⌘",123]', 10), ["🚀", "⌘"]);
+  assert.deepEqual(parseEmojiList("not-json", 10), []);
+});
+
+test("theme presets expose 7 distinct palettes per mode and map legacy ids", () => {
+  assert.equal(LIGHT_THEME_PRESETS.length, 7);
+  assert.equal(DARK_THEME_PRESETS.length, 7);
+
+  assert.equal(parseLightThemePreset("teal"), "teal");
+  assert.equal(parseLightThemePreset("mist"), "slate");
+  assert.equal(parseLightThemePreset("peach"), "sand");
+  assert.equal(parseLightThemePreset("unknown"), "default");
+
+  assert.equal(parseDarkThemePreset("obsidian"), "obsidian");
+  assert.equal(parseDarkThemePreset("nord"), "ocean");
+  assert.equal(parseDarkThemePreset("graphite"), "obsidian");
+  assert.equal(parseDarkThemePreset("unknown"), "default");
 });

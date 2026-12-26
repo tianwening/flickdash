@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { Braces, Check, Eye, EyeOff, Link2, Type } from "lucide-react";
+import { Check, Eye, EyeOff } from "lucide-react";
 import { errorMessage, useI18n } from "../../i18n/i18n";
 import type { ToastStyle } from "../../launcher/toasts";
 import {
@@ -7,6 +7,7 @@ import {
   raycastImportPickFile,
   raycastImportPreview,
 } from "../../ipc";
+import { Artwork, type ArtName } from "../icons/Artwork";
 import type { ImportCategory, ImportReport } from "../ImportView";
 import {
   SettingsButton,
@@ -145,10 +146,10 @@ export function ImportPage({ onImported, notify }: Props) {
     void runImport(filePath, passphraseRef.current);
   }, [filePath, runImport]);
 
-  const categoryMeta: { id: ImportCategory; icon: typeof Braces; badge: string }[] = [
-    { id: "snippets", icon: Braces, badge: "bg-amber-600/90 text-white" },
-    { id: "quicklinks", icon: Link2, badge: "bg-sky-500/90 text-white" },
-    { id: "aliases", icon: Type, badge: "bg-zinc-700 text-white" },
+  const categoryMeta: { id: ImportCategory; art: ArtName }[] = [
+    { id: "snippets", art: "snippets" },
+    { id: "quicklinks", art: "quicklinks" },
+    { id: "aliases", art: "aliases" },
   ];
 
   return (
@@ -229,7 +230,7 @@ export function ImportPage({ onImported, notify }: Props) {
 
         <div className="space-y-3 px-4 py-3.5">
           <div className="grid grid-cols-2 gap-x-6 gap-y-2.5">
-            {categoryMeta.map(({ id, icon: Icon, badge }) => {
+            {categoryMeta.map(({ id, art }) => {
               const checked = selected.includes(id);
               return (
                 <button
@@ -247,9 +248,7 @@ export function ImportPage({ onImported, notify }: Props) {
                   >
                     {checked ? <Check className="h-3 w-3" strokeWidth={3} /> : null}
                   </span>
-                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] ${badge}`}>
-                    <Icon className="h-3.5 w-3.5" />
-                  </span>
+                  <Artwork name={art} size={24} />
                   <span className="truncate">{t(`import.cat.${id}.label`)}</span>
                 </button>
               );

@@ -13,34 +13,34 @@
 //! a component cannot: which page is on screen, what its keys mean, and whether
 //! a late answer may still land.
 
-/** The pages that are not the root list, a plugin or the settings. */
-export type Subview =
-  | "clipboard"
-  | "files"
-  | "snippets"
-  | "notes"
-  | "window-layout"
-  | "bookmarks"
-  | "emoji"
-  | "processes"
-  | "monitor"
-  | "uninstall"
-  | "packages"
-  | "store";
+/**
+ * Single source of truth for all panel subviews (pages that are not the root
+ * list, a plugin, or settings).
+ */
+export const SUBVIEWS = [
+  "clipboard",
+  "files",
+  "snippets",
+  "notes",
+  "window-layout",
+  "bookmarks",
+  "browser",
+  "emoji",
+  "apple-shortcuts",
+  "powertoys",
+  "processes",
+  "monitor",
+  "uninstall",
+  "packages",
+  "store",
+] as const;
 
-export const isSubview = (mode: string): mode is Subview =>
-  mode === "clipboard" ||
-  mode === "files" ||
-  mode === "snippets" ||
-  mode === "notes" ||
-  mode === "window-layout" ||
-  mode === "bookmarks" ||
-  mode === "emoji" ||
-  mode === "processes" ||
-  mode === "monitor" ||
-  mode === "uninstall" ||
-  mode === "packages" ||
-  mode === "store";
+/** The pages that are not the root list, a plugin or the settings. */
+export type Subview = (typeof SUBVIEWS)[number];
+
+const SUBVIEW_SET: ReadonlySet<string> = new Set(SUBVIEWS);
+
+export const isSubview = (mode: string): mode is Subview => SUBVIEW_SET.has(mode);
 
 /**
  * Whether an answer of a search may still be put on screen.
@@ -58,14 +58,29 @@ export function acceptRows(landed: number, incoming: number): boolean {
   return incoming >= landed;
 }
 
-/** The keyboard of a subview. `⌘⌫` removes a clipboard entry; `⌘P` / `⌘K` are handled by the view. */
+/**
+ * The keyboard of a subview.
+ * - Clipboard: `Mod+Shift+P` toggles pin, `Mod+Backspace` removes entry.
+ * - `Mod+P` (filter) and `Mod+K` (actions) are handled by the overlay controller.
+ */
 export function subviewKeyAction(
   view: Subview,
-  event: { key: string; metaKey: boolean; ctrlKey: boolean },
+  event: {
+    key: string;
+    metaKey: boolean;
+    ctrlKey: boolean;
+    shiftKey?: boolean;
+    altKey?: boolean;
+    isComposing?: boolean;
+    keyCode?: number;
+    repeat?: boolean;
+  },
 ): "pin" | "remove" | "none" {
   if (view !== "clipboard") return "none";
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return "none";
   const modified = event.metaKey || event.ctrlKey;
-  if (!modified) return "none";
-  if (event.key === "Backspace") return "remove";
+  if (!modified || event.altKey) return "none";
+  if (event.shiftKey && event.key.toLowerCase() === "p") return "pin";
+  if (!event.shiftKey && event.key === "Backspace") return "remove";
   return "none";
 }

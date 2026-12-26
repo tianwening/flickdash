@@ -1,10 +1,12 @@
 import { t, translateText } from "../i18n/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
+import type { MessageKey } from "../locales";
 
 import { pluginDispatch } from "../ipc";
 import { EmptyState } from "./ui/EmptyState";
 import { isComposing, keyAction } from "../launcher/keyboard";
+import { isActionShortcut, isSettingsShortcut } from "../interaction/contract";
 import {
   buildActionPanel,
   closedPanel,
@@ -65,12 +67,12 @@ interface Props {
   onOpenLink?: (href: string) => void;
 }
 
-const REJECTION_MESSAGE: Record<ActionRejection, string> = {
-  "no-session": t("plugin.action.noSession"),
-  "stale-session": t("plugin.action.staleSession"),
-  "stale-tree": t("plugin.action.staleTree"),
-  "not-runnable": t("plugin.action.notRunnable"),
-  empty: t("plugin.action.empty"),
+const REJECTION_MESSAGE: Record<ActionRejection, MessageKey> = {
+  "no-session": "plugin.action.noSession",
+  "stale-session": "plugin.action.staleSession",
+  "stale-tree": "plugin.action.staleTree",
+  "not-runnable": "plugin.action.notRunnable",
+  empty: "plugin.action.empty",
 };
 
 /**
@@ -682,7 +684,7 @@ function PluginScreen({
     const effect = apply({ type: "open", snapshot: snapshotFor(actionSource) });
     sourceRef.current = panelRef.current.open ? actionSource : null;
     if (!panelRef.current.open && effect.rejection) {
-      notice.current?.(REJECTION_MESSAGE[effect.rejection]);
+      notice.current?.(t(REJECTION_MESSAGE[effect.rejection]));
     }
   }, [actionSource, apply, snapshotFor]);
 
@@ -692,7 +694,7 @@ function PluginScreen({
     (effect: PanelEffect) => {
       const { run, rejection } = effect;
       if (rejection) {
-        notice.current?.(REJECTION_MESSAGE[rejection]);
+        notice.current?.(t(REJECTION_MESSAGE[rejection]));
         // A refusal means the rows were captured from a session or a tree that
         // is gone, so nothing may be rebuilt from it either.
         if (rejection !== "empty") sourceRef.current = null;
@@ -748,7 +750,7 @@ function PluginScreen({
       // Nothing is taken away from an IME that is composing: neither the
       // shortcut that opens the menu, nor Enter or Esc inside it.
       if (isComposing(asLauncherKey(event), composingRef.current)) return;
-      const toggles = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
+      const toggles = isActionShortcut(event);
       if (toggles) {
         event.preventDefault();
         event.stopPropagation();
@@ -775,7 +777,7 @@ function PluginScreen({
       if (action === "none") {
         // While the menu is open it owns the keyboard: a launcher level
         // shortcut must not switch the view away from under the menu.
-        if ((event.metaKey || event.ctrlKey) && event.key === ",") {
+        if (isSettingsShortcut(event)) {
           event.preventDefault();
           event.stopPropagation();
           return;
@@ -825,7 +827,7 @@ function PluginScreen({
     });
     if (effect.rejection) {
       sourceRef.current = null;
-      notice.current?.(REJECTION_MESSAGE[effect.rejection]);
+      notice.current?.(t(REJECTION_MESSAGE[effect.rejection]));
     }
   }, [apply, sessionId, context.generation]);
 

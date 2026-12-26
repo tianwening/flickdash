@@ -11,7 +11,7 @@ const source = readFileSync(
   "utf8",
 );
 const i18nMock = await import("../i18n/i18n.ts");
-i18nMock.setLocale("zh-CN");
+await i18nMock.loadLocale("zh-CN");
 const exported = loadTsx("./components/WindowLayoutView.tsx", { "../i18n/i18n": i18nMock });
 
 const {
@@ -74,9 +74,21 @@ test("enabled preview renders layout options, coordinates, and conflict alerts",
   assert.match(markup, /右半屏/);
 });
 
+test("query filters preview presets and shows empty state when nothing matches", () => {
+  const matched = renderView({ enabled: true, query: "最大", selectedIndex: 0 });
+  assert.match(matched, /最大化/);
+  assert.match(matched, /近似最大化/);
+  assert.match(matched, /垂直最大化/);
+  assert.doesNotMatch(matched, /左半屏/);
+
+  const empty = renderView({ enabled: true, query: "does-not-exist-xyz", selectedIndex: 0 });
+  assert.match(empty, /未找到匹配的窗口布局/);
+  assert.doesNotMatch(empty, /role="listbox"/);
+});
+
 test("layout presets cover halves, quarters, thirds, maximize, center, and screen switches", () => {
   const presets = listLayoutPresets();
-  assert.equal(presets.length, 15);
+  assert.equal(presets.length, 22);
   presets[0].title = "mutated";
   assert.equal(listLayoutPresets()[0].title, "左半屏");
 
@@ -107,6 +119,23 @@ test("layout presets cover halves, quarters, thirds, maximize, center, and scree
 
   const maximized = computeLayoutRect(single, windowRect, "window.maximize", zeroInsets);
   assert.deepEqual(maximized.logical, { x: 0, y: 24, width: 1001, height: 877 });
+
+  const almostMax = computeLayoutRect(single, windowRect, "window.almost-maximize", zeroInsets);
+  assert.equal(almostMax.withinWorkArea, true);
+  assert.equal(almostMax.logical.width, Math.round(1001 * 0.9));
+  assert.equal(almostMax.logical.height, Math.round(877 * 0.9));
+
+  const maxHeight = computeLayoutRect(single, windowRect, "window.maximize-height", zeroInsets);
+  assert.equal(maxHeight.logical.width, windowRect.width);
+  assert.equal(maxHeight.logical.height, 877);
+
+  const firstTwo = computeLayoutRect(single, windowRect, "window.first-two-thirds", zeroInsets);
+  const lastTwo = computeLayoutRect(single, windowRect, "window.last-two-thirds", zeroInsets);
+  assert.equal(firstTwo.logical.width, leftThird.logical.width + centerThird.logical.width);
+  assert.equal(lastTwo.logical.width, centerThird.logical.width + rightThird.logical.width);
+
+  const restored = computeLayoutRect(single, windowRect, "window.restore", zeroInsets);
+  assert.deepEqual(restored.logical, windowRect);
 
   const topRight = computeLayoutRect(single, windowRect, "window.top-right-quarter", {
     left: 10,

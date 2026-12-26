@@ -1,8 +1,15 @@
+import { isSubview } from "./subviews.ts";
+
 export type LauncherKeyAction = "move-down" | "move-up" | "run" | "escape" | "none";
 
 export interface LauncherKeyEvent {
   key: string;
   keyCode: number;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  repeat?: boolean;
   nativeEvent: { isComposing: boolean };
 }
 
@@ -22,8 +29,12 @@ export function keyAction(event: LauncherKeyEvent, stateComposing = false): Laun
     case "ArrowUp":
       return "move-up";
     case "Enter":
+      if (event.repeat || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return "none";
+      }
       return "run";
     case "Escape":
+      if (event.repeat) return "none";
       return "escape";
     default:
       return "none";
@@ -55,27 +66,13 @@ export interface EscapeContext {
   pluginDepth: number;
 }
 
-const SUBVIEW_MODES = new Set([
-  "clipboard",
-  "files",
-  "snippets",
-  "notes",
-  "window-layout",
-  "bookmarks",
-  "emoji",
-  "processes",
-  "monitor",
-  "uninstall",
-  "packages",
-]);
-
 export function resolveEscapeAction(ctx: EscapeContext): EscapeResolution {
   if (ctx.hasQuickLinkTarget) return "cancel-quick-link";
   if (ctx.mode === "settings") return "exit-settings";
   if (ctx.behavior === "close-window") {
     return ctx.mode === "plugin" ? "plugin-close" : "hide-window";
   }
-  if (SUBVIEW_MODES.has(ctx.mode)) {
+  if (isSubview(ctx.mode)) {
     if (ctx.behavior === "clear-or-back" && ctx.hasQuery) return "clear-query";
     return "close-subview";
   }
@@ -85,4 +82,28 @@ export function resolveEscapeAction(ctx: EscapeContext): EscapeResolution {
   }
   if (ctx.behavior === "clear-or-back" && ctx.hasQuery) return "clear-query";
   return "hide-window";
+}
+
+export type EmptyBackspaceResolution =
+  | "close-subview"
+  | "plugin-pop"
+  | "plugin-back"
+  | "none";
+
+export interface EmptyBackspaceContext {
+  mode: string;
+  hasQuery: boolean;
+  pluginDepth: number;
+  inOtherEditable: boolean;
+}
+
+export function resolveEmptyBackspaceAction(
+  ctx: EmptyBackspaceContext,
+): EmptyBackspaceResolution {
+  if (ctx.hasQuery || ctx.inOtherEditable) return "none";
+  if (isSubview(ctx.mode)) return "close-subview";
+  if (ctx.mode === "plugin") {
+    return ctx.pluginDepth > 1 ? "plugin-pop" : "plugin-back";
+  }
+  return "none";
 }

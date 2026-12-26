@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-material="glass">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flickdash UI 精修 · 稿 3 / 4 · 状态类统一</title>
+<link rel="stylesheet" href="flickdash-ui-refine.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <h1>Flickdash UI 精修 · 稿 3 / 4 · 状态类统一</h1>
+    <div class="seg">
+      <button data-set="theme:dark" class="on">深色</button>
+      <button data-set="theme:light">浅色</button>
+      <button data-set="material:glass" class="on">玻璃</button>
+      <button data-set="material:solid">实色</button>
+    </div>
+  </div>
+  <p class="sub">空、加载、失败、截断、无权限、冲突这六类状态现在各写各的：<code>EmptyState</code> 被 14 个文件使用但没有动作插槽，另有 7 处手写空态；加载有 <code>LoadingState</code>、<code>animate-pulse</code> 骨架、<code>animate-spin</code> 三套；包管理视图里没有空态。本稿把六类状态各定一个形态，并给一张「哪个视图缺哪一类」的矩阵。</p>
+
+  <div class="board">
+    <div class="bh"><span class="bt">六类状态的标准形态（单栏）</span><span class="bn">共同规则：标题 ≤ 14 字、说明一句话、至多一个主动作 + 一个次要动作；失败态必须给出「重试」与「复制诊断信息」</span></div>
+    <div class="stage">
+      <div class="state">
+        <div class="ill">列表空</div>
+        <div class="t">还没有任何片段</div>
+        <div class="h">片段可以是一段常用文本、邮箱或地址，用关键词快速展开。</div>
+        <div style="display:flex;gap:8px;margin-top:8px"><span class="btn primary">新建片段</span></div>
+      </div>
+      <div class="state">
+        <div class="ill">无结果</div>
+        <div class="t">没有匹配的结果</div>
+        <div class="h">当前筛选是「仅图片」。换个关键词，或放宽筛选再试。</div>
+        <div style="display:flex;gap:8px;margin-top:8px"><span class="btn">清除筛选</span><span class="btn">清空搜索词</span></div>
+      </div>
+      <div class="state">
+        <div class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+        <div class="t">正在索引文件…</div>
+        <div class="h">首次索引可能需要几十秒，可以先做别的事。</div>
+      </div>
+      <div class="state">
+        <div class="ill err">失败</div>
+        <div class="t">读取剪贴板失败</div>
+        <div class="h">系统拒绝了访问请求。检查隐私授权后重试。</div>
+        <div style="display:flex;gap:8px;margin-top:8px"><span class="btn primary">重试</span><span class="btn">复制诊断信息</span></div>
+      </div>
+      <div class="state">
+        <div class="ill">未启用</div>
+        <div class="t">文件搜索未启用</div>
+        <div class="h">启用后可以按名称搜索授权目录里的文件。</div>
+        <div style="display:flex;gap:8px;margin-top:8px"><span class="btn primary">去设置开启</span></div>
+      </div>
+      <div class="state">
+        <div class="ill">无权限</div>
+        <div class="t">还没有授权目录</div>
+        <div class="h">选择一个目录后才会建立索引，路径只保存在本机。</div>
+        <div style="display:flex;gap:8px;margin-top:8px"><span class="btn primary">选择文件夹…</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="board">
+    <div class="bh"><span class="bt">已有内容时的三种状态</span><span class="bn">后台刷新用 inline 变体，不打断列表；骨架屏只在布局已知时使用；截断提示放在列表末尾，不做成横幅</span></div>
+    <div class="stage">
+      <div class="panel" style="width:360px">
+        <div class="sb"><span class="back">‹</span><span class="q ph">搜索包…</span></div>
+        <div class="body">
+          <div class="row" style="gap:8px;min-height:30px"><span class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span><span class="rs">正在后台刷新 128 个包…</span></div>
+          <div class="row"><span class="ico t-teal">包</span><span class="rmain"><span class="rt">ripgrep</span><span class="rs">14.1.0 → 14.1.1</span></span><span class="tag warn">可升级</span></div>
+          <div class="row"><span class="ico t-blue">包</span><span class="rmain"><span class="rt">fd</span><span class="rs">10.2.0</span></span><span class="tag ok">已安装</span></div>
+          <div class="row"><span class="ico t-violet">包</span><span class="rmain"><span class="rt">jq</span><span class="rs">1.7.1</span></span><span class="tag ok">已安装</span></div>
+          <div style="padding:10px 10px 0;font-size:11px;color:var(--text-faint)">仅显示前 50 个包 · 更多请用搜索缩小范围</div>
+        </div>
+        <div class="footer">
+          <span class="pill left"><span>128 个包 · 3 个可升级</span></span>
+          <span class="pill"><span class="pbtn strong">升级 <span class="kbd">↵</span></span></span>
+        </div>
+      </div>
+
+      <div class="panel" style="width:360px">
+        <div class="sb"><span class="back">‹</span><span class="q ph">搜索片段…</span></div>
+        <div class="body">
+          <div class="group">今天</div>
+          <div class="skel" style="width:62%"></div>
+          <div class="skel" style="width:44%"></div>
+          <div class="skel" style="width:70%"></div>
+          <div class="skel" style="width:38%"></div>
+          <div class="group">昨天</div>
+          <div class="skel" style="width:56%"></div>
+          <div class="skel" style="width:48%"></div>
+          <div class="skel" style="width:66%"></div>
+        </div>
+        <div class="footer">
+          <span class="pill left"><span>正在载入…</span></span>
+          <span class="pill"><span class="pbtn">操作 <span class="kbd">⌘</span><span class="kbd">K</span></span></span>
+        </div>
+      </div>
+
+      <div class="panel" style="width:620px">
+        <div class="sb"><span class="back">‹</span><span class="q ph">搜索文件…</span></div>
+        <div class="split" style="min-height:240px">
+          <div class="list">
+            <div class="row sel"><span class="ico t-blue">文</span><span class="rmain"><span class="rt">report.pdf</span><span class="rs">~/Documents</span></span></div>
+            <div class="row"><span class="ico t-blue">文</span><span class="rmain"><span class="rt">report-final.pdf</span><span class="rs">~/Downloads</span></span></div>
+          </div>
+          <div class="pane" style="display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:6px">
+            <div class="t" style="font-size:13px;font-weight:500">无法预览这个文件</div>
+            <div class="h" style="font-size:11.5px;color:var(--text-faint);max-width:200px">文件超过 8 MB 或格式不受支持。仍然可以打开或显示在访达中。</div>
+            <div style="display:flex;gap:8px;margin-top:6px"><span class="btn primary">打开</span><span class="btn">在访达中显示</span></div>
+          </div>
+        </div>
+        <div class="footer">
+          <span class="pill left"><span>report.pdf · 12.4 MB</span></span>
+          <span class="pill"><span class="pbtn strong">打开 <span class="kbd">↵</span></span></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="board">
+    <div class="bh"><span class="bt">冲突与写入失败（设置行内）</span><span class="bn">冲突值标红并说明冲突对象，不写库；失败给出行内错误与重试，不弹整页错误</span></div>
+    <div class="stage">
+      <div class="panel" style="width:520px">
+        <div class="body" style="padding:14px 16px 20px">
+          <div class="grp" style="margin:0">
+            <div class="srow"><span class="tile t-amber">剪</span><span class="txt"><span class="st">剪贴板历史</span></span><span class="trig set err" style="color:var(--danger)">cb</span></div>
+            <div class="srow"><span class="tile t-slate">贴</span><span class="txt"><span class="st">粘贴为纯文本</span><span class="sd err">别名 cb 已被「剪贴板历史」占用，未保存</span></span><span class="trig">Alias</span></div>
+            <div class="srow"><span class="tile t-blue">文</span><span class="txt"><span class="st">文件搜索</span><span class="sd err">写入失败：设置服务暂时不可用</span></span><span class="btn">重试</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>状态矩阵：哪个视图缺哪一类</h3>
+    <p class="note">口径：对每个视图源码统计 <code>EmptyState</code> / <code>LoadingState</code> 的出现次数。「未见」不等于一定没有该状态——部分视图的加载由外层 <code>Suspense</code> 兜底，需要实机确认；本表用于定位「最可能缺的那几个」。</p>
+    <table>
+      <tr><th>视图</th><th>空态</th><th>加载</th><th>备注</th></tr>
+      <tr><td>剪贴板历史 / 文件搜索 / 文本片段</td><td><span class="tag ok">有</span></td><td><span class="tag ok">有</span></td><td>三套都齐，可作为参照实现</td></tr>
+      <tr><td>书签 / Emoji / 进程 / 卸载 / 扩展商店</td><td><span class="tag ok">有</span></td><td><span class="tag ok">有</span></td><td>—</td></tr>
+      <tr><td>包管理</td><td><span class="tag bad">未见</span></td><td><span class="tag warn">自写</span></td><td>用 <code>animate-pulse</code> 骨架与 <code>animate-spin</code>，未走 <code>LoadingState</code>；也没有空态</td></tr>
+      <tr><td>系统监控</td><td><span class="tag bad">未见</span></td><td><span class="tag ok">有</span></td><td>采集失败时是否有可恢复形态需实机确认</td></tr>
+      <tr><td>便签</td><td><span class="tag ok">有</span></td><td><span class="tag bad">未见</span></td><td>便签窗还引用了 27 处未定义颜色变量（见稿 1 材质穿透）</td></tr>
+      <tr><td>插件视图</td><td><span class="tag ok">有</span></td><td><span class="tag bad">未见</span></td><td>插件子进程启动较慢，最需要显式加载态</td></tr>
+      <tr><td>窗口布局</td><td><span class="tag ok">有</span></td><td><span class="tag bad">未见</span></td><td>—</td></tr>
+      <tr><td>导入</td><td><span class="tag ok">有</span></td><td><span class="tag bad">未见</span></td><td>长流程，进度条用了 300ms 过渡且无 reduced-motion 兜底</td></tr>
+      <tr><td>设置（内嵌）</td><td><span class="tag warn">手写</span></td><td><span class="tag ok">有</span></td><td>手写空态 4 处（<code>SET_EMPTY_HINT</code>）</td></tr>
+      <tr><td>引导页</td><td><span class="tag">不适用</span></td><td><span class="tag">不适用</span></td><td>—</td></tr>
+    </table>
+    <ul class="tight">
+      <li>失败态目前没有统一形态：<code>String(err)</code> / <code>err.message</code> 这类直出原始异常写法全仓为 0 处（好），但「失败后能做什么」各视图不一致，建议按本稿的「重试 + 复制诊断信息」统一。</li>
+      <li>截断提示现在只有文件搜索做了列表末尾的低调文字，其余视图未见；建议统一为列表末尾一行 + 动作面板里一条「加载更多」。</li>
+      <li><code>EmptyState</code> 补 <code>action</code> 插槽后，上面六类状态里有四类（列表空、无结果、未启用、无权限）都能直接复用同一个原语。</li>
+    </ul>
+  </div>
+</div>
+<script>
+const root=document.documentElement;
+document.querySelectorAll('[data-set]').forEach(function(b){b.onclick=function(){
+  var p=b.dataset.set.split(':');
+  root.dataset[p[0]]=p[1];
+  document.querySelectorAll('[data-set^="'+p[0]+':"]').forEach(function(x){x.classList.toggle('on',x===b)});
+}});
+</script>
+</body>
+</html>

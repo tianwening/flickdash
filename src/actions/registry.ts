@@ -2,6 +2,13 @@ import type { ActionItem } from "../components/ActionPanel";
 import type { MessageKey } from "../locales";
 import type { SettingsSection } from "../hooks/useLauncher";
 import type { BookmarkMatchItem } from "../lib/bookmarks";
+import {
+  displayEmojiName,
+  formatCodePoints,
+  formatHtmlEntity,
+  type EmojiEntry,
+  type EmojiPrimaryAction,
+} from "../lib/emojiLogic";
 import type {
   AppControlAction,
   CommandDetails,
@@ -9,7 +16,8 @@ import type {
   ProcessRow,
   UninstallRow,
 } from "../ipc";
-import type { CommandKind, FileRow, SearchResult, Snippet } from "../types";
+import type { LayoutPreset } from "../lib/windowLayout";
+import type { CommandKind, FileRow, Note, SearchResult, Snippet } from "../types";
 import { platformModifierKeys, sortActionsBySection } from "../interaction/contract";
 
 export type ActionContext =
@@ -22,10 +30,26 @@ export type ActionContext =
     }
   | { type: "files"; file: FileRow; index: number }
   | { type: "snippets"; snippet: Snippet; index: number }
+  | { type: "notes"; note: Note | null }
+  | { type: "window-layout"; preset: LayoutPreset | null; enabled: boolean }
   | { type: "uninstall"; entry: UninstallRow }
   | { type: "processes"; process: ProcessRow }
   | { type: "bookmarks"; bookmark: BookmarkMatchItem }
+  | {
+      type: "browser";
+      tab: { hostId: string; id: number; title: string; url: string; browser: string };
+    }
   | { type: "packages"; pkg: PackageRow }
+  | {
+      type: "emoji";
+      entry: EmojiEntry;
+      renderedChar: string;
+      isPinned: boolean;
+      primaryAction: EmojiPrimaryAction;
+      previousAppName?: string | null;
+    }
+  | { type: "apple-shortcuts"; shortcut: { name: string; folder: string | null } }
+  | { type: "powertoys" }
   | { type: "none" };
 
 export type ActionTranslate = (
@@ -52,11 +76,26 @@ export interface ActionDeps {
   deleteLink: (id: string, name: string) => void;
   killProcess: (entry: ProcessRow, force: boolean) => void;
   openBookmark: (url: string) => void;
+  activateBrowserTab?: (tab: { hostId: string; id: number; title: string; url: string; browser: string }) => void;
+  closeBrowserTab?: (tab: { hostId: string; id: number; title: string; url: string; browser: string }) => void;
   upgradePackage: (entry: PackageRow) => void;
   upgradePackageInTerminal?: (entry: PackageRow) => void;
   upgradeAllPackages: (provider: string) => void;
   diagnosePackages: (provider: string) => void;
   openPackagesView: (initialQuery?: string) => void;
+  pasteEmoji?: (entry: EmojiEntry) => void;
+  copyEmoji?: (entry: EmojiEntry) => void;
+  togglePinEmoji?: (entry: EmojiEntry) => void;
+  runAppleShortcut?: (name: string) => void;
+  viewAppleShortcut?: (name: string) => void;
+  refreshPowerToys?: () => void;
+  previewLayout?: (commandId: string) => void;
+  applyLayoutReal?: (commandId: string) => void;
+  openNote?: (id: string) => void;
+  createNote?: () => void;
+  createDailyNote?: () => void;
+  togglePinNote?: (id: string, pinned: boolean) => void;
+  deleteNote?: (id: string, title: string) => void;
   openSettings: (section?: SettingsSection) => void;
   setQuery?: (value: string) => void;
   locale?: string;
@@ -155,7 +194,7 @@ function rootAppProvider(
           deps.platform === "macos"
             ? deps.t("action.revealInFinder")
             : deps.t("action.revealInExplorer"),
-        icon: "⌖",
+        icon: "reveal",
         shortcut: modKeys(deps.platform, "↵"),
         hotkey: { key: "Enter", mod: true },
         keywords: ["reveal", "finder", "explorer", "show", "打开所在位置", "访达", "资源管理器"],
@@ -165,7 +204,7 @@ function rootAppProvider(
       {
         id: "app-copy-path",
         title: deps.t("files.action.copyPath"),
-        icon: "⧉",
+        icon: "copy",
         shortcut: modKeys(deps.platform, "⇧", "C"),
         hotkey: { key: "c", mod: true, shift: true },
         keywords: ["copy", "path", "路径", "复制"],
@@ -177,7 +216,7 @@ function rootAppProvider(
   actions.push({
     id: "app-copy-name",
     title: deps.t("action.copyName"),
-    icon: "⧉",
+    icon: "copy",
     shortcut: modKeys(deps.platform, "⌥", "C"),
     hotkey: { key: "c", mod: true, alt: true },
     keywords: ["copy", "name", "名称", "复制"],
@@ -188,7 +227,7 @@ function rootAppProvider(
     actions.push({
       id: "app-copy-bundle-id",
       title: deps.t("action.copyBundleId"),
-      icon: "⧉",
+      icon: "copy",
       keywords: ["bundle", "id", "identifier", "复制"],
       section: "copy",
       onSelect: () => deps.copyText(bundleId, deps.t("action.bundleIdCopied")),
@@ -197,7 +236,7 @@ function rootAppProvider(
   actions.push({
     id: "app-configure-alias",
     title: deps.t("action.configureAlias"),
-    icon: "⌕",
+    icon: "alias",
     keywords: ["alias", "shortcut", "别名", "关键词"],
     section: "manage",
     onSelect: () => deps.openSettings("aliases"),
@@ -207,7 +246,7 @@ function rootAppProvider(
     actions.push({
       id: "app-uninstall",
       title: deps.t("action.uninstallApp"),
-      icon: "🗑",
+      icon: "remove",
       keywords: ["uninstall", "remove", "trash", "卸载", "废纸篓"],
       section: "destructive",
       destructive: true,
@@ -236,7 +275,7 @@ function rootAppLifecycleProvider(
     actions.push({
       id: "app-hide",
       title: deps.t("action.hideApp"),
-      icon: "◌",
+      icon: "hide",
       keywords: ["hide", "conceal", "隐藏", "应用"],
       section: "manage",
       onSelect: () => deps.controlApp(result.id, appName, "hide"),
@@ -246,7 +285,7 @@ function rootAppLifecycleProvider(
     {
       id: "app-restart",
       title: deps.t("action.restartApp"),
-      icon: "↻",
+      icon: "refresh",
       shortcut: modKeys(deps.platform, "R"),
       hotkey: { key: "r", mod: true },
       keywords: ["restart", "relaunch", "重启", "重新启动"],
@@ -256,7 +295,7 @@ function rootAppLifecycleProvider(
     {
       id: "app-quit",
       title: deps.t("action.quitApp"),
-      icon: "⊗",
+      icon: "quit",
       shortcut: deps.platform === "macos" ? ["⌃", "⇧", "Q"] : ["Ctrl", "Shift", "Q"],
       keywords: ["quit", "close", "exit", "退出", "关闭"],
       section: "destructive",
@@ -266,7 +305,7 @@ function rootAppLifecycleProvider(
     {
       id: "app-force-quit",
       title: deps.t("action.forceQuitApp"),
-      icon: "✕",
+      icon: "close",
       shortcut: deps.platform === "macos" ? ["⌃", "⌥", "⇧", "Q"] : ["Ctrl", "Alt", "Shift", "Q"],
       keywords: ["force", "kill", "terminate", "强制退出", "结束"],
       section: "destructive",
@@ -298,7 +337,7 @@ function rootPackageLinkProvider(
         provider: deps.providerLabel(match.provider),
         version: versionLabel,
       }),
-      icon: "↑",
+      icon: "upgrade",
       keywords: ["upgrade", "update", "package", match.provider, "更新", "升级", "软件包"],
       section: "manage",
       onSelect: () => deps.upgradePackage(match),
@@ -306,7 +345,7 @@ function rootPackageLinkProvider(
     {
       id: "app-open-in-packages",
       title: deps.t("action.openInPackages"),
-      icon: "◈",
+      icon: "packages",
       keywords: ["packages", "brew", "winget", "scoop", "choco", "包管理"],
       section: "manage",
       onSelect: () => deps.openPackagesView(match.name),
@@ -327,7 +366,7 @@ function rootLinkProvider(
     {
       id: "link-edit",
       title: deps.t("action.editLink"),
-      icon: "✎",
+      icon: "edit",
       shortcut: modKeys(deps.platform, "E"),
       hotkey: { key: "e", mod: true },
       keywords: ["edit", "quicklink", "link", "编辑", "快速链接"],
@@ -337,7 +376,7 @@ function rootLinkProvider(
     {
       id: "link-duplicate",
       title: deps.t("action.duplicateLink"),
-      icon: "⧉",
+      icon: "duplicate",
       shortcut: modKeys(deps.platform, "D"),
       hotkey: { key: "d", mod: true },
       keywords: ["duplicate", "copy", "clone", "quicklink", "link", "复制", "快速链接"],
@@ -347,7 +386,7 @@ function rootLinkProvider(
     {
       id: "link-copy-name",
       title: deps.t("action.copyName"),
-      icon: "⧉",
+      icon: "copy",
       shortcut: modKeys(deps.platform, "⌥", "C"),
       hotkey: { key: "c", mod: true, alt: true },
       keywords: ["copy", "name", "名称", "复制"],
@@ -359,7 +398,7 @@ function rootLinkProvider(
     actions.push({
       id: "link-copy-url",
       title: deps.t("action.copyLink"),
-      icon: "⧉",
+      icon: "link",
       shortcut: modKeys(deps.platform, "⇧", "C"),
       hotkey: { key: "c", mod: true, shift: true },
       keywords: ["copy", "url", "link", "链接", "复制"],
@@ -370,7 +409,7 @@ function rootLinkProvider(
   actions.push({
     id: "link-delete",
     title: deps.t("action.deleteLink"),
-    icon: "🗑",
+    icon: "remove",
     keywords: ["delete", "remove", "quicklink", "删除", "快速链接"],
     section: "destructive",
     destructive: true,
@@ -395,7 +434,7 @@ function rootSnippetProvider(
     {
       id: "snippet-copy",
       title: deps.t("action.copySnippet"),
-      icon: "⧉",
+      icon: "copy",
       shortcut: modKeys(deps.platform, "⇧", "C"),
       hotkey: { key: "c", mod: true, shift: true },
       keywords: ["copy", "snippet", "复制", "片段"],
@@ -405,7 +444,7 @@ function rootSnippetProvider(
     {
       id: "snippet-manage",
       title: deps.t("action.editSnippet"),
-      icon: "✎",
+      icon: "edit",
       shortcut: modKeys(deps.platform, "E"),
       hotkey: { key: "e", mod: true },
       keywords: ["edit", "manage", "snippet", "编辑", "片段"],
@@ -426,7 +465,7 @@ function rootCalculatorProvider(
     {
       id: "calc-copy-result",
       title: deps.t("action.copyResult"),
-      icon: "⧉",
+      icon: "copy",
       shortcut: modKeys(deps.platform, "⇧", "C"),
       hotkey: { key: "c", mod: true, shift: true },
       keywords: ["copy", "result", "answer", "结果", "复制"],
@@ -439,7 +478,7 @@ function rootCalculatorProvider(
     actions.push({
       id: "calc-copy-expression",
       title: deps.t("action.copyExpression"),
-      icon: "⧉",
+      icon: "copy",
       keywords: ["copy", "expression", "formula", "表达式", "复制"],
       section: "copy",
       onSelect: () => deps.copyText(expression, deps.t("action.expressionCopied")),
@@ -447,7 +486,7 @@ function rootCalculatorProvider(
     actions.push({
       id: "calc-copy-equation",
       title: deps.t("action.copyEquation"),
-      icon: "⧉",
+      icon: "copy",
       keywords: ["copy", "equation", "formula", "等式", "复制"],
       section: "copy",
       onSelect: () =>
@@ -459,7 +498,7 @@ function rootCalculatorProvider(
     actions.push({
       id: "calc-continue",
       title: deps.t("action.continueCalc"),
-      icon: "↩",
+      icon: "open",
       keywords: ["continue", "reuse", "calculate", "继续", "计算"],
       section: "item",
       onSelect: () => setQuery(answer),
@@ -478,7 +517,7 @@ function rootCommandMetaProvider(
     {
       id: "command-copy-id",
       title: deps.t("action.copyCommandId"),
-      icon: "⧉",
+      icon: "copy",
       shortcut: modKeys(deps.platform, "⇧", "C"),
       hotkey: { key: "c", mod: true, shift: true },
       keywords: ["copy", "id", "command", "复制"],
@@ -488,7 +527,7 @@ function rootCommandMetaProvider(
     {
       id: "command-configure-alias",
       title: deps.t("action.configureAlias"),
-      icon: "⌕",
+      icon: "alias",
       keywords: ["alias", "shortcut", "别名", "快捷键"],
       section: "manage",
       onSelect: () => deps.openSettings("aliases"),
@@ -510,7 +549,7 @@ function rootFavoriteProvider(
     {
       id: "favorite-toggle",
       title: deps.t(isFavorite ? "action.favoriteRemove" : "action.favoriteAdd"),
-      icon: isFavorite ? "☆" : "★",
+      icon: isFavorite ? "unfavorite" : "favorite",
       section: "secondary",
       onSelect: () => toggleFavorite(result.id, isFavorite),
     },
@@ -522,7 +561,7 @@ function rootFavoriteProvider(
       actions.push({
         id: "favorite-move-up",
         title: deps.t("action.favoriteMoveUp"),
-        icon: "↑",
+        icon: "up",
         section: "secondary",
         onSelect: () => {
           const next = [...list];
@@ -535,7 +574,7 @@ function rootFavoriteProvider(
       actions.push({
         id: "favorite-move-top",
         title: deps.t("action.favoriteMoveTop"),
-        icon: "⤒",
+        icon: "top",
         section: "secondary",
         onSelect: () => {
           const next = [result.id, ...list.filter((id) => id !== result.id)];
@@ -547,7 +586,7 @@ function rootFavoriteProvider(
       actions.push({
         id: "favorite-move-down",
         title: deps.t("action.favoriteMoveDown"),
-        icon: "↓",
+        icon: "down",
         section: "secondary",
         onSelect: () => {
           const next = [...list];
@@ -585,7 +624,7 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
         {
           id: "file-open",
           title: deps.t("files.action.open"),
-          icon: "↩",
+          icon: "open",
           shortcut: ["↩"],
           section: "primary",
           onSelect: () => deps.openFile(context.file, context.index),
@@ -595,7 +634,7 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
               {
                 id: "file-quick-look",
                 title: deps.t("files.action.quickLook"),
-                icon: "◉",
+                icon: "preview" as const,
                 shortcut: modKeys(deps.platform, "Y"),
                 hotkey: { key: "y", mod: true },
                 keywords: ["preview", "quick", "look", "预览", "快速查看"],
@@ -607,7 +646,7 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
         {
           id: "file-reveal",
           title: deps.t("files.action.reveal"),
-          icon: "⌖",
+          icon: "reveal",
           shortcut: modKeys(deps.platform, "↵"),
           hotkey: { key: "Enter", mod: true },
           keywords: ["reveal", "finder", "explorer", "访达", "资源管理器"],
@@ -617,7 +656,7 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
         {
           id: "file-copy-path",
           title: deps.translateText("files.action.copyPath"),
-          icon: "⧉",
+          icon: "copy",
           shortcut: modKeys(deps.platform, "⇧", "C"),
           hotkey: { key: "c", mod: true, shift: true },
           keywords: ["copy", "path", "路径", "复制"],
@@ -631,7 +670,7 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
         {
           id: "snippet-expand",
           title: deps.t("snippets.expand"),
-          icon: "↩",
+          icon: "open",
           shortcut: ["↩"],
           section: "primary",
           onSelect: () => deps.expandSnippet(context.index),
@@ -639,7 +678,7 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
         {
           id: "snippet-copy",
           title: deps.t("action.copySnippet"),
-          icon: "⧉",
+          icon: "copy",
           shortcut: modKeys(deps.platform, "⇧", "C"),
           hotkey: { key: "c", mod: true, shift: true },
           keywords: ["copy", "snippet", "复制", "片段"],
@@ -652,11 +691,17 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
       actions.push({
         id: "app-uninstall",
         title: deps.t("footer.uninstall"),
-        icon: "↓",
+        icon: "remove",
         shortcut: ["↩"],
         section: "destructive",
         destructive: true,
-        onSelect: () => deps.uninstallById(context.entry.id, context.entry.name),
+        onSelect: () =>
+          deps.confirm({
+            title: deps.t("action.uninstallApp"),
+            message: deps.t("action.uninstallAppConfirm", { name: context.entry.name }),
+            destructive: true,
+            onConfirm: () => deps.uninstallById(context.entry.id, context.entry.name),
+          }),
       });
       break;
     case "processes":
@@ -664,7 +709,7 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
         {
           id: "process-terminate",
           title: deps.t("process.action.terminate"),
-          icon: "⏹",
+          icon: "stop",
           shortcut: ["↩"],
           section: "primary",
           onSelect: () => deps.killProcess(context.process, false),
@@ -672,19 +717,173 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
         {
           id: "process-force-kill",
           title: deps.t("process.action.forceKill"),
-          icon: "✕",
+          icon: "close",
           section: "destructive",
           destructive: true,
-          onSelect: () => deps.killProcess(context.process, true),
+          onSelect: () =>
+            deps.confirm({
+              title: deps.t("process.action.forceKill"),
+              message: deps.t("process.action.forceKillConfirm", {
+                name: context.process.name,
+                pid: context.process.pid,
+              }),
+              destructive: true,
+              onConfirm: () => deps.killProcess(context.process, true),
+            }),
         },
       );
+      break;
+    case "notes": {
+      const { note } = context;
+      if (note) {
+        const noteTitle = note.title || note.dailyDate || deps.t("notes.untitled");
+        actions.push(
+          {
+            id: "note.open",
+            icon: "open",
+            title: deps.t("notes.action.open"),
+            section: "primary",
+            shortcut: ["↩"],
+            onSelect: () => deps.openNote?.(note.id),
+          },
+          {
+            id: "note.copy",
+            icon: "copy",
+            title: deps.t("notes.action.copy"),
+            section: "copy",
+            shortcut: modKeys(deps.platform, "⇧", "C"),
+            hotkey: { key: "c", mod: true, shift: true },
+            onSelect: () => deps.copyText(note.content, deps.t("notes.notice.copied")),
+          },
+          {
+            id: "note.pin",
+            icon: note.pinned ? "unpin" : "pin",
+            title: deps.t(note.pinned ? "notes.action.unpin" : "notes.action.pin"),
+            section: "manage",
+            shortcut: modKeys(deps.platform, "⇧", "P"),
+            hotkey: { key: "p", mod: true, shift: true },
+            onSelect: () => deps.togglePinNote?.(note.id, note.pinned),
+          },
+        );
+        actions.push({
+          id: "note.delete",
+          icon: "remove",
+          title: deps.t("notes.action.delete"),
+          section: "destructive",
+          destructive: true,
+          onSelect: () =>
+            deps.confirm({
+              title: deps.t("notes.action.delete"),
+              message: deps.t("notes.action.deleteConfirm", { name: noteTitle }),
+              destructive: true,
+              onConfirm: () => deps.deleteNote?.(note.id, noteTitle),
+            }),
+        });
+      }
+      actions.push(
+        {
+          id: "note.create",
+          icon: "create",
+          title: deps.t("notes.action.create"),
+          section: "page",
+          onSelect: () => deps.createNote?.(),
+        },
+        {
+          id: "note.createDaily",
+          icon: "create",
+          title: deps.t("notes.action.createDaily"),
+          section: "page",
+          onSelect: () => deps.createDailyNote?.(),
+        },
+      );
+      break;
+    }
+    case "window-layout": {
+      const { preset, enabled } = context;
+      if (preset) {
+        actions.push(
+          {
+            id: "layout-preview",
+            title: deps.t("window.action.simulatePreview"),
+            icon: "preview",
+            shortcut: ["↩"],
+            section: "primary",
+            disabled: !enabled,
+            onSelect: () => {
+              if (!enabled) return;
+              deps.previewLayout?.(preset.id);
+            },
+          },
+          {
+            id: "layout-apply-real",
+            title: deps.t("window.action.applyReal"),
+            icon: "open",
+            section: "manage",
+            disabled: !enabled,
+            onSelect: () => {
+              if (!enabled) return;
+              deps.applyLayoutReal?.(preset.id);
+            },
+          },
+          {
+            id: "layout-copy-id",
+            title: deps.t("window.action.copyId"),
+            icon: "copy",
+            shortcut: modKeys(deps.platform, "⇧", "C"),
+            hotkey: { key: "c", mod: true, shift: true },
+            section: "copy",
+            onSelect: () => deps.copyText(preset.id, deps.t("window.action.idCopied")),
+          },
+        );
+      }
+      actions.push({
+        id: "layout-open-settings",
+        title: deps.t("window.action.openSettings"),
+        icon: "settings",
+        section: "page",
+        onSelect: () => deps.openSettings("commands"),
+      });
+      break;
+    }
+    case "browser":
+      if (deps.activateBrowserTab) {
+        actions.push({
+          id: "browser-tab-activate",
+          title: deps.t("browser.action.switchTo"),
+          icon: "open",
+          shortcut: ["↩"],
+          section: "primary",
+          onSelect: () => deps.activateBrowserTab?.(context.tab),
+        });
+      }
+      actions.push({
+        id: "browser-tab-copy-url",
+        title: deps.t("action.copyLink"),
+        icon: "link",
+        shortcut: modKeys(deps.platform, "⇧", "C"),
+        hotkey: { key: "c", mod: true, shift: true },
+        keywords: ["copy", "url", "link", "链接", "复制"],
+        section: "copy",
+        onSelect: () => deps.copyText(context.tab.url, deps.t("action.linkCopied")),
+      });
+      if (deps.closeBrowserTab) {
+        actions.push({
+          id: "browser-tab-close",
+          title: deps.t("browser.action.closeTab"),
+          icon: "remove",
+          shortcut: modKeys(deps.platform, "⌫"),
+          hotkey: { key: "Backspace", mod: true },
+          section: "danger",
+          onSelect: () => deps.closeBrowserTab?.(context.tab),
+        });
+      }
       break;
     case "bookmarks":
       actions.push(
         {
           id: "bookmark-open",
           title: deps.t("footer.open"),
-          icon: "↩",
+          icon: "open",
           shortcut: ["↩"],
           section: "primary",
           onSelect: () => deps.openBookmark(context.bookmark.bookmark.url),
@@ -692,7 +891,7 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
         {
           id: "bookmark-copy-url",
           title: deps.t("action.copyLink"),
-          icon: "⧉",
+          icon: "link",
           shortcut: modKeys(deps.platform, "⇧", "C"),
           hotkey: { key: "c", mod: true, shift: true },
           keywords: ["copy", "url", "link", "链接", "复制"],
@@ -709,7 +908,7 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
         {
           id: "package-upgrade",
           title: deps.t("packages.action.upgrade"),
-          icon: "↑",
+          icon: "upgrade",
           shortcut: ["↩"],
           section: "primary",
           onSelect: () => deps.upgradePackage(context.pkg),
@@ -719,7 +918,7 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
               {
                 id: "package-upgrade-terminal",
                 title: deps.t("packages.action.upgradeInTerminal"),
-                icon: "⌘",
+                icon: "terminal" as const,
                 keywords: ["terminal", "brew", "终端", "升级"],
                 section: "manage" as const,
                 onSelect: () => deps.upgradePackageInTerminal?.(context.pkg),
@@ -729,21 +928,21 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
         {
           id: "package-upgrade-all",
           title: deps.t("packages.action.upgradeAll", { provider: label }),
-          icon: "⇧",
+          icon: "upgradeAll",
           section: "manage",
           onSelect: () => deps.upgradeAllPackages(context.pkg.provider),
         },
         {
           id: "package-diagnostics",
           title: deps.t("packages.action.diagnostics", { provider: label }),
-          icon: "✚",
+          icon: "diagnostics",
           section: "manage",
           onSelect: () => deps.diagnosePackages(context.pkg.provider),
         },
         {
           id: "package-copy-command",
           title: deps.t("packages.action.copyCommand"),
-          icon: "⧉",
+          icon: "copy",
           shortcut: modKeys(deps.platform, "⇧", "C"),
           hotkey: { key: "c", mod: true, shift: true },
           keywords: ["copy", "command", "terminal", "命令", "复制"],
@@ -753,10 +952,162 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
         {
           id: "package-copy-id",
           title: deps.t("packages.action.copyId"),
-          icon: "⧉",
+          icon: "copy",
           keywords: ["copy", "id", "package", "复制"],
           section: "copy",
           onSelect: () => deps.copyText(context.pkg.id, deps.t("packages.action.idCopied")),
+        },
+      );
+      break;
+    }
+    case "emoji": {
+      const pasteTitle = context.previousAppName
+        ? deps.t("footer.pasteToApp", { name: context.previousAppName })
+        : deps.t("emoji.action.paste");
+      const copyTitle = deps.t("emoji.action.copy");
+      const primaryIsCopy = context.primaryAction === "copy";
+      const codePoint = formatCodePoints(context.renderedChar);
+      const htmlEntity = formatHtmlEntity(context.renderedChar);
+      const name = displayEmojiName(context.entry, deps.locale ?? "zh-CN");
+      actions.push(
+        primaryIsCopy
+          ? {
+              id: "emoji-copy",
+              title: copyTitle,
+              icon: "copy",
+              shortcut: ["↩"],
+              keywords: ["copy", "clipboard", "复制"],
+              section: "primary",
+              onSelect: () => deps.copyEmoji?.(context.entry),
+            }
+          : {
+              id: "emoji-paste",
+              title: pasteTitle,
+              icon: "paste",
+              shortcut: ["↩"],
+              keywords: ["paste", "insert", "粘贴", "输入"],
+              section: "primary",
+              onSelect: () => deps.pasteEmoji?.(context.entry),
+            },
+        primaryIsCopy
+          ? {
+              id: "emoji-paste",
+              title: pasteTitle,
+              icon: "paste",
+              shortcut: modKeys(deps.platform, "↵"),
+              hotkey: { key: "Enter", mod: true },
+              keywords: ["paste", "insert", "粘贴", "输入"],
+              section: "item",
+              onSelect: () => deps.pasteEmoji?.(context.entry),
+            }
+          : {
+              id: "emoji-copy",
+              title: copyTitle,
+              icon: "copy",
+              shortcut: modKeys(deps.platform, "↵"),
+              hotkey: { key: "Enter", mod: true },
+              keywords: ["copy", "clipboard", "复制"],
+              section: "item",
+              onSelect: () => deps.copyEmoji?.(context.entry),
+            },
+        {
+          id: "emoji-pin",
+          title: deps.t(context.isPinned ? "emoji.action.unpin" : "emoji.action.pin"),
+          icon: context.isPinned ? "unpin" : "pin",
+          shortcut: modKeys(deps.platform, "⇧", "P"),
+          hotkey: { key: "p", mod: true, shift: true },
+          keywords: ["pin", "unpin", "favorite", "置顶", "收藏"],
+          section: "manage",
+          onSelect: () => deps.togglePinEmoji?.(context.entry),
+        },
+        {
+          id: "emoji-copy-codepoint",
+          title: deps.t("emoji.action.copyCodePoint"),
+          icon: "unicode",
+          keywords: ["unicode", "codepoint", "hex", codePoint, "编码"],
+          section: "copy",
+          onSelect: () => deps.copyText(codePoint, deps.t("emoji.codePointCopied")),
+        },
+        {
+          id: "emoji-copy-html",
+          title: deps.t("emoji.action.copyHtmlEntity"),
+          icon: "html",
+          keywords: ["html", "entity", htmlEntity, "实体"],
+          section: "copy",
+          onSelect: () => deps.copyText(htmlEntity, deps.t("emoji.htmlEntityCopied")),
+        },
+        {
+          id: "emoji-copy-name",
+          title: deps.t("emoji.action.copyName"),
+          icon: "copy",
+          keywords: ["name", "title", "名称", "复制"],
+          section: "copy",
+          onSelect: () => deps.copyText(name, deps.t("emoji.nameCopied")),
+        },
+        {
+          id: "emoji-open-settings",
+          title: deps.t("emoji.action.openSettings"),
+          icon: "settings",
+          keywords: ["skin", "tone", "settings", "preferences", "肤色", "设置"],
+          section: "manage",
+          onSelect: () => deps.openSettings("emoji"),
+        },
+      );
+      break;
+    }
+    case "apple-shortcuts": {
+      const { shortcut } = context;
+      actions.push(
+        {
+          id: "apple-shortcut-run",
+          title: deps.t("appleShortcuts.action.run"),
+          icon: "run",
+          shortcut: ["↵"],
+          section: "primary",
+          onSelect: () => deps.runAppleShortcut?.(shortcut.name),
+        },
+        {
+          id: "apple-shortcut-view",
+          title: deps.t("appleShortcuts.action.openInApp"),
+          icon: "external",
+          keywords: ["edit", "view", "shortcuts", "编辑", "打开"],
+          section: "open",
+          onSelect: () => deps.viewAppleShortcut?.(shortcut.name),
+        },
+        {
+          id: "apple-shortcut-copy-name",
+          title: deps.t("appleShortcuts.action.copyName"),
+          icon: "copy",
+          keywords: ["copy", "name", "复制", "名称"],
+          section: "copy",
+          onSelect: () =>
+            deps.copyText(shortcut.name, deps.t("appleShortcuts.nameCopied")),
+        },
+        {
+          id: "apple-shortcut-settings",
+          title: deps.t("appleShortcuts.action.openSettings"),
+          icon: "settings",
+          section: "manage",
+          onSelect: () => deps.openSettings("apple-shortcuts"),
+        },
+      );
+      break;
+    }
+    case "powertoys": {
+      actions.push(
+        {
+          id: "powertoys-refresh",
+          title: deps.t("powertoys.refresh"),
+          icon: "refresh",
+          section: "primary",
+          onSelect: () => deps.refreshPowerToys?.(),
+        },
+        {
+          id: "powertoys-settings",
+          title: deps.t("powertoys.action.openSettings"),
+          icon: "settings",
+          section: "manage",
+          onSelect: () => deps.openSettings("powertoys"),
         },
       );
       break;
@@ -770,7 +1121,7 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
             : context.result.kind === "calculator"
               ? deps.t("footer.copy")
               : deps.t("footer.open"),
-        icon: "↩",
+        icon: "open",
         shortcut: ["↩"],
         section: "primary",
         onSelect: () => deps.runResult(context.result),
@@ -786,7 +1137,7 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
   actions.push({
     id: "settings",
     title: deps.t("footer.settings"),
-    icon: "⚙",
+    icon: "settings",
     shortcut: modKeys(deps.platform, ","),
     hotkey: { key: ",", mod: true },
     keywords: ["settings", "preferences", "设置", "偏好"],

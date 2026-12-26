@@ -5,6 +5,7 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import { loadTsx } from "./tsxHarness.mjs";
 
 const source = readFileSync(
   new URL("../components/FileSearch.tsx", import.meta.url),
@@ -21,12 +22,14 @@ const { outputText } = ts.transpileModule(source, {
 const components = {};
 const i18nMock = await import("../i18n/i18n.ts");
 const dateGroupMock = await import("../lib/dateGroup.ts");
-i18nMock.setLocale("zh-CN");
+await i18nMock.loadLocale("zh-CN");
+const fileSearchLogicMock = loadTsx("./lib/fileSearchLogic.ts", { "../i18n/i18n": i18nMock });
 const baseRequire = createRequire(import.meta.url);
 new Function("require", "exports", outputText)(
   (id) => {
     if (id === "../i18n/i18n") return i18nMock;
     if (id === "../lib/dateGroup") return dateGroupMock;
+    if (id === "../lib/fileSearchLogic") return fileSearchLogicMock;
     if (id === "../ipc") return { filePreviewImage: async () => null };
     if (id === "./ui/EmptyState") {
       return {
@@ -117,13 +120,12 @@ test("no index shows the appropriate empty state instead of rows", () => {
   assert.ok(emptyRoots.includes("未索引到文件"), emptyRoots);
 });
 
-test("truncated flag renders a partial-results notice above the list", () => {
+test("file search list stays clean without an inline truncation disclaimer", () => {
   const { html } = render({
     indexed: 1,
-    truncated: true,
     rows: [row("a.txt", "/demo/a.txt")],
   });
-  assert.ok(html.includes("索引已达到数量或深度上限，仅展示部分结果"), html);
+  assert.ok(!html.includes("索引已达到数量或深度上限，仅展示部分结果"), html);
 });
 
 test("an empty result keeps the notice about the query away from any row", () => {

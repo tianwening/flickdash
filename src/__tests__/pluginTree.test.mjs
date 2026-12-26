@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { setLocale } from "../i18n/i18n.ts";
-setLocale("zh-CN");
+import { loadLocale } from "../i18n/i18n.ts";
+await loadLocale("zh-CN");
 
 import {
   actionSourcesOf,

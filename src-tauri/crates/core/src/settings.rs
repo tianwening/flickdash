@@ -13,11 +13,14 @@ pub fn validate(key: &str, value: &str) -> Result<(), &'static str> {
             _ => Err("error.setting.invalid_theme"),
         },
         "appearance.light_theme" => match value {
-            "default" | "sage" | "dawn" | "mist" | "sand" => Ok(()),
+            "default" | "slate" | "teal" | "sage" | "sand" | "dawn" | "rose" | "mist" | "peach" => {
+                Ok(())
+            }
             _ => Err("error.setting.invalid_theme_preset"),
         },
         "appearance.dark_theme" => match value {
-            "default" | "midnight" | "forest" | "ocean" | "ember" => Ok(()),
+            "default" | "obsidian" | "ocean" | "forest" | "midnight" | "ember" | "rosewood"
+            | "nord" | "graphite" => Ok(()),
             _ => Err("error.setting.invalid_theme_preset"),
         },
         "history.enabled" => match value {
@@ -32,10 +35,44 @@ pub fn validate(key: &str, value: &str) -> Result<(), &'static str> {
             "true" | "false" => Ok(()),
             _ => Err("error.setting.invalid_apps_flag"),
         },
+        "apple_shortcuts.enabled" => match value {
+            "true" | "false" => Ok(()),
+            _ => Err("error.setting.invalid_apple_shortcuts_flag"),
+        },
+        "powertoys.enabled" => match value {
+            "true" | "false" => Ok(()),
+            _ => Err("error.setting.invalid_powertoys_flag"),
+        },
         "packages.provider" => match value {
             "auto" | "brew" | "winget" | "scoop" | "choco" => Ok(()),
             _ => Err("error.setting.invalid_packages_provider"),
         },
+        "window.gap" => match value {
+            "0" | "4" | "8" | "12" | "16" => Ok(()),
+            _ => Err("error.setting.invalid_window_gap"),
+        },
+        "emoji.skin_tone" => match value {
+            "default" | "light" | "medium-light" | "medium" | "medium-dark" | "dark" => Ok(()),
+            _ => Err("error.setting.invalid_emoji_skin_tone"),
+        },
+        "emoji.primary_action" => match value {
+            "paste" | "copy" => Ok(()),
+            _ => Err("error.setting.invalid_emoji_primary_action"),
+        },
+        "emoji.pinned" => {
+            if is_emoji_list(value, 64) {
+                Ok(())
+            } else {
+                Err("error.setting.invalid_emoji_list")
+            }
+        }
+        "emoji.recent" => {
+            if is_emoji_list(value, 48) {
+                Ok(())
+            } else {
+                Err("error.setting.invalid_emoji_list")
+            }
+        }
         "hotkey" => Err("error.setting.hotkey_read_only"),
         "appearance.material" => Err("error.setting.material_read_only"),
         "bookmarks.browsers" => {
@@ -43,6 +80,20 @@ pub fn validate(key: &str, value: &str) -> Result<(), &'static str> {
                 Ok(())
             } else {
                 Err("error.setting.invalid_bookmark_browsers")
+            }
+        }
+        "browser.blocked_sites" | "browser.forgotten" => {
+            if is_string_list(value) {
+                Ok(())
+            } else {
+                Err("error.setting.invalid_browser_list")
+            }
+        }
+        "browser.nicknames" => {
+            if serde_json::from_str::<std::collections::HashMap<String, String>>(value).is_ok() {
+                Ok(())
+            } else {
+                Err("error.setting.invalid_browser_nicknames")
             }
         }
         "appearance.locale" => {
@@ -64,6 +115,17 @@ fn is_string_list(value: &str) -> bool {
     items
         .iter()
         .all(|item| item.as_str().is_some_and(|text| !text.is_empty() && text.len() <= 32))
+}
+
+/// A bounded JSON array of emoji or symbol strings (ZWJ sequences can be up to ~48 UTF-8 bytes).
+fn is_emoji_list(value: &str, max_items: usize) -> bool {
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(value) else {
+        return false;
+    };
+    items.len() <= max_items
+        && items
+            .iter()
+            .all(|item| item.as_str().is_some_and(|text| !text.is_empty() && text.len() <= 48))
 }
 
 /// A BCP 47 language tag such as `zh-CN`, `en-US` or `ja-JP`.
@@ -113,17 +175,25 @@ mod tests {
             ("appearance", &["auto", "light", "dark"]),
             (
                 "appearance.light_theme",
-                &["default", "sage", "dawn", "mist", "sand"],
+                &["default", "slate", "teal", "sage", "sand", "dawn", "rose"],
             ),
             (
                 "appearance.dark_theme",
-                &["default", "midnight", "forest", "ocean", "ember"],
+                &["default", "obsidian", "ocean", "forest", "midnight", "ember", "rosewood"],
             ),
             ("history.enabled", &["true", "false"]),
             ("tray.enabled", &["true", "false"]),
             ("apps.enabled", &["true", "false"]),
             ("apps.include_system_settings", &["true", "false"]),
+            ("apple_shortcuts.enabled", &["true", "false"]),
+            ("powertoys.enabled", &["true", "false"]),
             ("packages.provider", &["auto", "brew", "winget", "scoop", "choco"]),
+            ("window.gap", &["0", "4", "8", "12", "16"]),
+            (
+                "emoji.skin_tone",
+                &["default", "light", "medium-light", "medium", "medium-dark", "dark"],
+            ),
+            ("emoji.primary_action", &["paste", "copy"]),
         ];
         for &(key, allowed) in domains {
             for &(_, values) in domains {
@@ -149,6 +219,20 @@ mod tests {
         for material in ["", "Glass", "solid ", "auto", "unknown"] {
             assert!(validate_material(material).is_err());
         }
+    }
+
+    #[test]
+    fn validates_emoji_pinned_and_recent_lists() {
+        assert!(validate("emoji.pinned", "[]").is_ok());
+        assert!(validate("emoji.pinned", r#"["🚀","🧑‍💻","⌘"]"#).is_ok());
+        assert!(validate("emoji.recent", r#"["😀","→"]"#).is_ok());
+        assert!(validate("emoji.pinned", "not-json").is_err());
+        assert!(validate("emoji.pinned", r#"[""]"#).is_err());
+        assert!(validate("emoji.pinned", "[123]").is_err());
+        let too_many = serde_json::to_string(&vec!["😀"; 65]).unwrap();
+        assert!(validate("emoji.pinned", &too_many).is_err());
+        let too_many_recent = serde_json::to_string(&vec!["😀"; 49]).unwrap();
+        assert!(validate("emoji.recent", &too_many_recent).is_err());
     }
 
     #[test]

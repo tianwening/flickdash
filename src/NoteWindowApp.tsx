@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 
 import * as ipc from "./ipc";
-import { t } from "./i18n/i18n";
+import { useI18n } from "./i18n/i18n";
 import {
   countCharacters,
   countWords,
@@ -33,6 +33,7 @@ function readInitialNoteId(): string | null {
 }
 
 export default function NoteWindowApp() {
+  const { t } = useI18n();
   const [notes, setNotes] = useState<Note[]>([]);
   const [activeId, setActiveId] = useState<string | null>(readInitialNoteId);
   const [draft, setDraft] = useState("");
@@ -80,7 +81,7 @@ export default function NoteWindowApp() {
     } catch {
       setErrorText(t("error.notes.save_failed"));
     }
-  }, []);
+  }, [t]);
 
   const loadNotes = useCallback(
     async (preferredId?: string | null) => {
@@ -105,7 +106,7 @@ export default function NoteWindowApp() {
         setErrorText(t("error.notes.load_failed"));
       }
     },
-    [],
+    [t],
   );
 
   useEffect(() => {
@@ -182,7 +183,7 @@ export default function NoteWindowApp() {
     } catch {
       setErrorText(t("error.notes.create_failed"));
     }
-  }, [flushSave]);
+  }, [flushSave, t]);
 
   const handleCreateDailyNote = useCallback(async () => {
     await flushSave();
@@ -195,7 +196,7 @@ export default function NoteWindowApp() {
     } catch {
       setErrorText(t("error.notes.create_failed"));
     }
-  }, [flushSave, loadNotes]);
+  }, [flushSave, loadNotes, t]);
 
   const handleTogglePin = useCallback(async () => {
     if (!activeNote) return;
@@ -211,7 +212,7 @@ export default function NoteWindowApp() {
     } catch {
       setErrorText(t("error.notes.save_failed"));
     }
-  }, [activeNote, flushSave]);
+  }, [activeNote, flushSave, t]);
 
   const handleCopyContent = useCallback(async () => {
     try {
@@ -220,7 +221,7 @@ export default function NoteWindowApp() {
     } catch {
       setErrorText(t("error.notes.save_failed"));
     }
-  }, []);
+  }, [t]);
 
   const handleDeleteNote = useCallback(
     async (targetId: string) => {
@@ -233,7 +234,7 @@ export default function NoteWindowApp() {
         setErrorText(t("error.notes.delete_failed"));
       }
     },
-    [flushSave, loadNotes],
+    [flushSave, loadNotes, t],
   );
 
   const handleClose = useCallback(async () => {
@@ -382,7 +383,7 @@ export default function NoteWindowApp() {
         {listOpen ? (
           <div
             data-no-drag
-            className="absolute right-2 top-0 z-20 max-h-[calc(100%-12px)] w-60 overflow-y-auto rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5 shadow-xl"
+            className="absolute right-2 top-0 z-20 max-h-[calc(100%-12px)] w-60 overflow-y-auto rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] py-1.5 pl-1.5 pr-3.5 shadow-xl"
           >
             {notes.length === 0 ? (
               <div className="px-2.5 py-4 text-center text-[12px] text-[var(--c-text-muted)]">

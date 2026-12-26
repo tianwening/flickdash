@@ -19,6 +19,23 @@ export function isSafeBookmarkUrl(url: string): boolean {
   return trimmed.startsWith("https://") || trimmed.startsWith("http://");
 }
 
+export function bookmarkBrowsers(items: BookmarkMatchItem[]): string[] {
+  const seen = new Set<string>();
+  for (const item of items) {
+    const name = item.bookmark.browser?.trim();
+    if (name) seen.add(name);
+  }
+  return Array.from(seen).sort((left, right) => left.localeCompare(right));
+}
+
+export function filterBookmarksByBrowser(
+  items: BookmarkMatchItem[],
+  browser: string,
+): BookmarkMatchItem[] {
+  if (!browser || browser === "all") return items;
+  return items.filter((item) => item.bookmark.browser === browser);
+}
+
 export function filterBookmarksLocal(
   items: BookmarkMatchItem[],
   query: string,

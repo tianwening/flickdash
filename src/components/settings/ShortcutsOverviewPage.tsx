@@ -1,24 +1,16 @@
 import { useState } from "react";
-import {
-  AppWindow,
-  ArrowUpRight,
-  Blocks,
-  Bookmark,
-  ClipboardList,
-  FileSearch,
-  LayoutGrid,
-  Scissors,
-  Search,
-} from "lucide-react";
+import { Search } from "lucide-react";
 import { useI18n, translateText } from "../../i18n/i18n";
+import { ListArtwork, type ArtName } from "../icons/Artwork";
+import { WindowLayoutGlyph, isWindowLayoutCommandId } from "../icons/WindowLayoutGlyph";
+import { builtinIconName } from "../icons/BuiltinIcons";
 import { CommandIcon } from "./CommandIcon";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
+import { QuicklinkIcon } from "./QuicklinksSettingsPage";
 import {
   SettingsCard,
   SettingsFootnote,
   SettingsGroupTitle,
-  SettingsIconTile,
-  type IconColorClass,
 } from "./Controls";
 import {
   SET_EMPTY_HINT,
@@ -32,8 +24,9 @@ export type ShortcutsFilter = "all" | "alias" | "hotkey" | "conflict";
 export interface OverviewCommandEntry {
   id: string;
   title: string;
-  group: "app" | "clipboard" | "quicklinks" | "snippets" | "files" | "window" | "bookmarks" | "extension" | "builtin";
+  group: "app" | "clipboard" | "quicklinks" | "snippets" | "files" | "window" | "bookmarks" | "browser" | "extension" | "builtin";
   groupTitle?: string;
+  target?: string;
   alias: string | null;
   shortcut: string | null;
   conflict: string | null;
@@ -52,79 +45,34 @@ interface ShortcutsOverviewPageProps {
   onClearHotkey?: (id: string) => void;
 }
 
-function groupColor(group: OverviewCommandEntry["group"]): IconColorClass {
-  switch (group) {
+function groupArt(entry: OverviewCommandEntry): ArtName {
+  switch (entry.group) {
     case "app":
-      return "blue";
+      return "apps";
     case "clipboard":
-      return "orange";
+      return "clipboard";
     case "quicklinks":
-      return "purple";
+      return "quicklinks";
     case "snippets":
-      return "pink";
+      return "snippets";
     case "files":
-      return "cyan";
+      return "files";
     case "window":
-      return "indigo";
+      return "layout";
     case "bookmarks":
-      return "teal";
+      return "bookmarks";
+    case "extension":
+      return "plugins";
+    case "builtin":
+      return builtinIconName(entry.id);
     default:
-      return "gray";
+      return "generic";
   }
 }
 
-function groupIcon(group: OverviewCommandEntry["group"]) {
-  const color = groupColor(group);
-  switch (group) {
-    case "app":
-      return (
-        <SettingsIconTile color={color} size="md">
-          <AppWindow size={14} aria-hidden="true" />
-        </SettingsIconTile>
-      );
-    case "clipboard":
-      return (
-        <SettingsIconTile color={color} size="md">
-          <ClipboardList size={14} aria-hidden="true" />
-        </SettingsIconTile>
-      );
-    case "quicklinks":
-      return (
-        <SettingsIconTile color={color} size="md">
-          <ArrowUpRight size={14} aria-hidden="true" />
-        </SettingsIconTile>
-      );
-    case "snippets":
-      return (
-        <SettingsIconTile color={color} size="md">
-          <Scissors size={14} aria-hidden="true" />
-        </SettingsIconTile>
-      );
-    case "files":
-      return (
-        <SettingsIconTile color={color} size="md">
-          <FileSearch size={14} aria-hidden="true" />
-        </SettingsIconTile>
-      );
-    case "window":
-      return (
-        <SettingsIconTile color={color} size="md">
-          <LayoutGrid size={14} aria-hidden="true" />
-        </SettingsIconTile>
-      );
-    case "bookmarks":
-      return (
-        <SettingsIconTile color={color} size="md">
-          <Bookmark size={14} aria-hidden="true" />
-        </SettingsIconTile>
-      );
-    default:
-      return (
-        <SettingsIconTile color={color} size="md">
-          <Blocks size={14} aria-hidden="true" />
-        </SettingsIconTile>
-      );
-  }
+function groupIcon(entry: OverviewCommandEntry) {
+  if (isWindowLayoutCommandId(entry.id)) return <WindowLayoutGlyph commandId={entry.id} />;
+  return <ListArtwork name={groupArt(entry)} />;
 }
 
 export function ShortcutsOverviewPage({
@@ -158,6 +106,8 @@ export function ShortcutsOverviewPage({
         return t("settings.nav.window");
       case "bookmarks":
         return t("settings.nav.bookmarks");
+      case "browser":
+        return t("settings.nav.browser");
       case "extension":
         return t("settings.nav.extensionsHeading");
       default:
@@ -214,9 +164,11 @@ export function ShortcutsOverviewPage({
             title: translateText(entry.title),
             icon:
               entry.group === "app" ? (
-                <CommandIcon id={entry.id} size={24} fallback={groupIcon(entry.group)} />
+                <CommandIcon id={entry.id} size={24} fallback={groupIcon(entry)} />
+              ) : entry.group === "quicklinks" && entry.target ? (
+                <QuicklinkIcon target={entry.target} />
               ) : (
-                groupIcon(entry.group)
+                groupIcon(entry)
               ),
             alias: entry.alias,
             shortcut: entry.shortcut,

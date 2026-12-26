@@ -264,6 +264,9 @@ export const clipRestoreAndPaste = (id: string) =>
 /** Writes text to the clipboard and pastes it if the previous app had a focused text input. */
 export const clipWriteAndPasteIfFocused = (text: string) =>
   invoke<boolean>("clip_write_and_paste_if_focused", { text });
+/** Writes text to the clipboard, hides the panel, and pastes it into the frontmost app. */
+export const clipWriteAndPaste = (text: string) =>
+  invoke<void>("clip_write_and_paste", { text });
 /** Writes text to the system clipboard. */
 export const clipWrite = (text: string) => invoke<void>("clip_write", { text });
 export const snippetList = () => invoke<Snippet[]>("snippet_list");
@@ -410,6 +413,9 @@ import type {
 
 export const search = (query: string): Promise<SearchResult[]> =>
   invoke<SearchResult[]>("search", { query });
+
+export const commandsList = (): Promise<SearchResult[]> =>
+  invoke<SearchResult[]>("commands_list");
 
 export interface CommandDetails {
   id: string;
@@ -642,6 +648,9 @@ export interface StoreExtensionView {
 export const storeGetConfig = (): Promise<StoreConfig> =>
   invoke<StoreConfig>("store_get_config");
 
+export const storeFetchRegistry = (url: string): Promise<string> =>
+  invoke<string>("store_fetch_registry", { url });
+
 export const storeSearchExtensions = (
   registryJson: string,
   query?: string,
@@ -722,6 +731,10 @@ export const windowLayoutApply = (params: {
   height: number;
 }> => invoke("window_layout_apply", params);
 
+/** Opens the OS accessibility permission settings page (macOS). */
+export const windowOpenAccessibilitySettings = (): Promise<void> =>
+  invoke("window_open_accessibility_settings");
+
 /** Reads whether Flickdash is configured to start when the user logs in. */
 export const autostartStatus = (): Promise<{ enabled: boolean }> =>
   invoke("autostart_status");
@@ -784,3 +797,141 @@ export const onEvent = <T>(
   handler: (payload: T) => void,
 ): Promise<UnlistenFn> =>
   listen<T>(name, (event) => handler(event.payload));
+
+export interface AppleShortcutItem {
+  name: string;
+  folder: string | null;
+}
+
+export interface PowerToysStatus {
+  supported: boolean;
+  installed: boolean;
+  installDir: string | null;
+  hasSettingsCli: boolean;
+  hasLightSwitchCli: boolean;
+  hasAwakeCli: boolean;
+  downloadUrl: string;
+}
+
+/** Checks whether the native macOS Shortcuts CLI is available. */
+export const appleShortcutsAvailable = (): Promise<boolean> =>
+  invoke("apple_shortcuts_available");
+
+/** Lists Apple Shortcuts with optional folder metadata. */
+export const appleShortcutsList = (): Promise<AppleShortcutItem[]> =>
+  invoke("apple_shortcuts_list");
+
+/** Runs an Apple Shortcut by exact name. */
+export const appleShortcutsRun = (name: string): Promise<void> =>
+  invoke("apple_shortcuts_run", { name });
+
+/** Opens an Apple Shortcut in the Shortcuts app for inspection or editing. */
+export const appleShortcutsView = (name: string): Promise<void> =>
+  invoke("apple_shortcuts_view", { name });
+
+/** Detects Microsoft PowerToys CLI availability on Windows. */
+export const powertoysStatus = (): Promise<PowerToysStatus> =>
+  invoke("powertoys_status");
+
+/** Reads PowerToys modules metadata JSON from PowerToys.Settings.CLI. */
+export const powertoysModules = (): Promise<string> =>
+  invoke("powertoys_modules");
+
+/** Enables or disables a PowerToys module by id. */
+export const powertoysSetModuleEnabled = (
+  moduleId: string,
+  enabled: boolean,
+): Promise<void> => invoke("powertoys_set_module_enabled", { moduleId, enabled });
+
+/** Reads Light Switch status JSON from PowerToys.LightSwitch.CLI. */
+export const powertoysLightSwitchStatus = (): Promise<string> =>
+  invoke("powertoys_light_switch_status");
+
+/** Toggles Light Switch theme immediately. */
+export const powertoysLightSwitchToggle = (): Promise<void> =>
+  invoke("powertoys_light_switch_toggle");
+
+/** Updates the Light Switch schedule mode. */
+export const powertoysLightSwitchSetMode = (mode: string): Promise<void> =>
+  invoke("powertoys_light_switch_set_mode", { mode });
+
+/** One open browser tab returned by the local browser bridge. */
+export interface BrowserTabMatch {
+  hostId: string;
+  browser: string;
+  id: number;
+  windowId: number;
+  title: string;
+  url: string;
+  domain: string;
+  active: boolean;
+  faviconUrl: string | null;
+}
+
+/** One currently connected browser session. */
+export interface PairedBrowser {
+  id: string;
+  browser: string;
+  version: string | null;
+  profile: string | null;
+}
+
+/** Detected browser family and native messaging host installation status. */
+export interface BrowserHostStatus {
+  browser: string;
+  displayName: string;
+  installed: boolean;
+  hostInstalled: boolean;
+  extensionProfiles: string[];
+  forgotten: boolean;
+  nickname: string | null;
+}
+
+/** Aggregate status of the local browser bridge. */
+export interface BrowserStatus {
+  connected: boolean;
+  paired: PairedBrowser[];
+  browsers: BrowserHostStatus[];
+  blockedSites: string[];
+  extensionId: string;
+}
+
+export const browserStatus = (): Promise<BrowserStatus> =>
+  invoke<BrowserStatus>("browser_status");
+
+export const browserTabsSearch = (
+  query: string,
+  refresh = false,
+  limit = 100,
+): Promise<BrowserTabMatch[]> =>
+  invoke<BrowserTabMatch[]>("browser_tabs_search", { query, refresh, limit });
+
+export const browserTabActivate = (
+  hostId: string,
+  tabId: number,
+): Promise<void> => invoke<void>("browser_tab_activate", { hostId, tabId });
+
+export const browserTabClose = (
+  hostId: string,
+  tabId: number,
+): Promise<void> => invoke<void>("browser_tab_close", { hostId, tabId });
+
+export const browserHostInstall = (browser: string): Promise<string[]> =>
+  invoke<string[]>("browser_host_install", { browser });
+
+export const browserHostUninstall = (browser: string): Promise<boolean> =>
+  invoke<boolean>("browser_host_uninstall", { browser });
+
+export const browserForget = (browser: string): Promise<string[]> =>
+  invoke<string[]>("browser_forget", { browser });
+
+export const browserAllow = (browser: string): Promise<string[]> =>
+  invoke<string[]>("browser_allow", { browser });
+
+export const browserSetNickname = (
+  browser: string,
+  nickname: string,
+): Promise<void> => invoke<void>("browser_set_nickname", { browser, nickname });
+
+export const browserSetBlockedSites = (sites: string[]): Promise<string[]> =>
+  invoke<string[]>("browser_set_blocked_sites", { sites });

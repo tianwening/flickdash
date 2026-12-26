@@ -223,42 +223,76 @@ export function GeneralPage({
 
         {changeLightThemePreset ? (
           <SettingsRowC label={t("settings.theme.lightPreset")}>
-            <div className="flex items-center gap-2">
-              <span
-                className="h-3.5 w-3.5 shrink-0 rounded-full border border-border-strong"
-                style={{ backgroundColor: LIGHT_THEME_MAP[lightThemePreset].swatch }}
-                aria-hidden="true"
-              />
-              <SettingsSelect
-                value={lightThemePreset}
-                options={LIGHT_THEME_PRESETS.map((id) => ({
-                  value: id,
-                  label: t(LIGHT_THEME_MAP[id].labelKey),
-                }))}
-                ariaLabel={t("settings.theme.lightPreset")}
-                onChange={(value) => changeLightThemePreset(value as LightThemePreset)}
-              />
+            <div
+              className="flex flex-wrap items-center justify-end gap-1.5"
+              role="group"
+              aria-label={t("settings.theme.lightPreset")}
+            >
+              {LIGHT_THEME_PRESETS.map((id) => {
+                const preset = LIGHT_THEME_MAP[id];
+                const active = lightThemePreset === id;
+                const label = t(preset.labelKey);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-label={label}
+                    aria-pressed={active}
+                    title={label}
+                    onClick={() => changeLightThemePreset(id)}
+                    className={`relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
+                      active
+                        ? "scale-105 border-primary ring-2 ring-primary/25"
+                        : "border-foreground/15 hover:scale-105 hover:border-foreground/35"
+                    }`}
+                    style={{ backgroundColor: preset.swatch }}
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: preset.accent }}
+                      aria-hidden="true"
+                    />
+                  </button>
+                );
+              })}
             </div>
           </SettingsRowC>
         ) : null}
 
         {changeDarkThemePreset ? (
           <SettingsRowC label={t("settings.theme.darkPreset")}>
-            <div className="flex items-center gap-2">
-              <span
-                className="h-3.5 w-3.5 shrink-0 rounded-full border border-border-strong"
-                style={{ backgroundColor: DARK_THEME_MAP[darkThemePreset].swatch }}
-                aria-hidden="true"
-              />
-              <SettingsSelect
-                value={darkThemePreset}
-                options={DARK_THEME_PRESETS.map((id) => ({
-                  value: id,
-                  label: t(DARK_THEME_MAP[id].labelKey),
-                }))}
-                ariaLabel={t("settings.theme.darkPreset")}
-                onChange={(value) => changeDarkThemePreset(value as DarkThemePreset)}
-              />
+            <div
+              className="flex flex-wrap items-center justify-end gap-1.5"
+              role="group"
+              aria-label={t("settings.theme.darkPreset")}
+            >
+              {DARK_THEME_PRESETS.map((id) => {
+                const preset = DARK_THEME_MAP[id];
+                const active = darkThemePreset === id;
+                const label = t(preset.labelKey);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-label={label}
+                    aria-pressed={active}
+                    title={label}
+                    onClick={() => changeDarkThemePreset(id)}
+                    className={`relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
+                      active
+                        ? "scale-105 border-primary ring-2 ring-primary/25"
+                        : "border-foreground/15 hover:scale-105 hover:border-foreground/35"
+                    }`}
+                    style={{ backgroundColor: preset.swatch }}
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: preset.accent }}
+                      aria-hidden="true"
+                    />
+                  </button>
+                );
+              })}
             </div>
           </SettingsRowC>
         ) : null}

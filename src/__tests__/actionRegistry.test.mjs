@@ -4,6 +4,7 @@ import test from "node:test";
 import { loadTsx } from "./tsxHarness.mjs";
 
 const contract = await import("../interaction/contract.ts");
+const emojiLogic = await import("../lib/emojiLogic.ts");
 const {
   ROOT_PROVIDER_REGISTRY,
   buildActionsForContext,
@@ -11,6 +12,7 @@ const {
   formatPackageUpgradeCommand,
 } = loadTsx("./actions/registry.ts", {
   "../interaction/contract": contract,
+  "../lib/emojiLogic": emojiLogic,
 });
 const { matchesActionHotkey } = loadTsx("./components/ActionPanel.tsx", {
   "../i18n/i18n": await import("../i18n/i18n.ts"),
@@ -376,5 +378,57 @@ test("root favorite actions toggle and reorder based on position", () => {
     ["reorderFavorites", ["builtin:b", "builtin:a", "builtin:c"]],
     ["reorderFavorites", ["builtin:b", "builtin:a", "builtin:c"]],
     ["reorderFavorites", ["builtin:a", "builtin:c", "builtin:b"]],
+  ]);
+});
+
+test("emoji action context exposes paste, copy, pin, unicode, html entity, and settings", () => {
+  const { deps, calls } = makeDeps({
+    locale: "zh-CN",
+    pasteEmoji: (entry) => calls.push(["pasteEmoji", entry.char]),
+    copyEmoji: (entry) => calls.push(["copyEmoji", entry.char]),
+    togglePinEmoji: (entry) => calls.push(["togglePinEmoji", entry.char]),
+  });
+  const entry = {
+    char: "👋",
+    name: "Waving Hand",
+    zhName: "挥手",
+    category: "people",
+    keywords: ["wave"],
+    searchHaystack: "👋 waving hand 挥手",
+    supportsSkinTone: true,
+    isSymbol: false,
+  };
+  const actions = buildActionsForContext(
+    {
+      type: "emoji",
+      entry,
+      renderedChar: "👋🏽",
+      isPinned: false,
+      primaryAction: "paste",
+      previousAppName: "Cursor",
+    },
+    deps,
+  );
+  const ids = actions.map((item) => item.id);
+  assert.equal(ids[0], "emoji-paste");
+  assert.ok(ids.includes("emoji-copy"));
+  assert.ok(ids.includes("emoji-pin"));
+  assert.ok(ids.includes("emoji-copy-codepoint"));
+  assert.ok(ids.includes("emoji-copy-html"));
+  assert.ok(ids.includes("emoji-copy-name"));
+  assert.ok(ids.includes("emoji-open-settings"));
+
+  actions.find((item) => item.id === "emoji-paste").onSelect();
+  actions.find((item) => item.id === "emoji-pin").onSelect();
+  actions.find((item) => item.id === "emoji-copy-codepoint").onSelect();
+  actions.find((item) => item.id === "emoji-copy-html").onSelect();
+  actions.find((item) => item.id === "emoji-open-settings").onSelect();
+
+  assert.deepEqual(calls, [
+    ["pasteEmoji", "👋"],
+    ["togglePinEmoji", "👋"],
+    ["copyText", "U+1F44B U+1F3FD", "emoji.codePointCopied"],
+    ["copyText", "&#x1F44B;&#x1F3FD;", "emoji.htmlEntityCopied"],
+    ["openSettings", "emoji"],
   ]);
 });

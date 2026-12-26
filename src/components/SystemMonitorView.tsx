@@ -74,7 +74,7 @@ export function SystemMonitorView({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto py-2.5">
+    <div className="py-2.5">
       {metrics ? (
         <div className="grid grid-cols-3 gap-2 px-0.5">
           <Gauge

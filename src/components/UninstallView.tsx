@@ -47,7 +47,7 @@ export function UninstallView({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto py-2">
+    <div className="py-2">
       <ul className="results" role="listbox" aria-label={t("builtin.uninstall-app.title")}>
         {entries.map((entry, index) => {
           const isSelected = index === selectedIndex;

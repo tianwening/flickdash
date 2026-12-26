@@ -1,6 +1,6 @@
 import type { ReactNode, RefObject } from "react";
-import { ArrowUpRight, ChevronLeft } from "lucide-react";
-import flickdashMark from "../assets/flickdash-mark.svg";
+import { ChevronLeft } from "lucide-react";
+import { Artwork } from "./icons/Artwork";
 import { normalizeHost } from "../lib/favicon";
 import { useFavicon } from "../hooks/useFavicon";
 import { useI18n } from "../i18n/i18n";
@@ -46,6 +46,8 @@ export function SearchBar({
   placeholder,
   inputRef,
   crumb,
+  viewTitle,
+  leadingIcon,
   accessory,
   quickLinkParam,
   onChange,
@@ -68,13 +70,9 @@ export function SearchBar({
           <ChevronLeft size={20} strokeWidth={1.9} className="shrink-0 -translate-x-[0.5px]" aria-hidden="true" />
         </button>
       ) : (
-        <img
-          className="h-[24px] w-[24px] shrink-0 select-none rounded-[6px]"
-          src={flickdashMark}
-          alt=""
-          aria-hidden="true"
-        />
+        <Artwork name="about" brandPlacement="search" size={28} className="-mx-0.5 select-none" />
       )}
+      {crumb && leadingIcon ? <span title={viewTitle ?? undefined}>{leadingIcon}</span> : null}
       <span
         className={
           quickLinkParam
@@ -121,12 +119,7 @@ export function SearchBar({
               aria-hidden="true"
             />
           ) : (
-            <span
-              className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[5px] bg-blue-500/15 text-blue-600"
-              aria-hidden="true"
-            >
-              <ArrowUpRight size={13} />
-            </span>
+            <Artwork name="quicklinks" size={22} />
           )}
           <div
             data-no-drag

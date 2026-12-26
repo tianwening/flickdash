@@ -38,7 +38,7 @@ export function PrivacyDataPage({
           label={t("settings.privacy.localOnlyTitle")}
           sub={t("settings.privacy.localOnlyDesc")}
         >
-          <span className="inline-flex items-center rounded-[5px] border border-border bg-sunken px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+          <span className="inline-flex items-center rounded-[5px] bg-sunken px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
             {t("settings.privacy.localOnlyBadge")}
           </span>
         </SettingsRowC>

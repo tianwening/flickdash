@@ -11,7 +11,7 @@ const source = readFileSync(
   "utf8",
 );
 const i18nMock = await import("../i18n/i18n.ts");
-i18nMock.setLocale("zh-CN");
+await i18nMock.loadLocale("zh-CN");
 
 // The manifest is read over the IPC, so the bridge is replaced by a fake
 // that records what the panel asked for.

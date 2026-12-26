@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type DragEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Calculator, CornerDownLeft, History, X } from "lucide-react";
 import { useI18n } from "../i18n/i18n";
 
@@ -21,7 +21,6 @@ interface ResultListProps {
   query?: string;
   isEmptyQuery?: boolean;
   aliasesById?: Record<string, string[]>;
-  selectedPrimaryActionLabel?: string;
   onSelect: (index: number) => void;
   onRun: (result: SearchResult) => void;
   /** Called when a row comes into view, so its icon can be loaded. */
@@ -47,7 +46,6 @@ export function ResultList({
   query = "",
   isEmptyQuery = false,
   aliasesById,
-  selectedPrimaryActionLabel,
   onSelect,
   onRun,
   onVisible,
@@ -62,21 +60,26 @@ export function ResultList({
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; edge: "top" | "bottom" } | null>(null);
+  const dragIdRef = useRef<string | null>(null);
+  const dropTargetRef = useRef<{ id: string; edge: "top" | "bottom" } | null>(null);
 
   useEffect(() => {
     lastPointerRef.current = null;
   }, [results]);
 
-  const handlePointerMove = (index: number, clientX: number, clientY: number) => {
-    const last = lastPointerRef.current;
-    if (!last) {
+  const handlePointerMove = useCallback(
+    (index: number, clientX: number, clientY: number) => {
+      const last = lastPointerRef.current;
+      if (!last) {
+        lastPointerRef.current = { x: clientX, y: clientY };
+        return;
+      }
+      if (last.x === clientX && last.y === clientY) return;
       lastPointerRef.current = { x: clientX, y: clientY };
-      return;
-    }
-    if (last.x === clientX && last.y === clientY) return;
-    lastPointerRef.current = { x: clientX, y: clientY };
-    onSelect(index);
-  };
+      onSelect(index);
+    },
+    [onSelect],
+  );
 
   useEffect(() => {
     const list = listRef.current;
@@ -104,66 +107,102 @@ export function ResultList({
     return () => observer.disconnect();
   }, [results, onVisible]);
 
-  const favoriteIds = isEmptyQuery
-    ? results.filter((item) => item.favorite === true).map((item) => item.id)
-    : [];
-  const favoriteCount = favoriteIds.length;
-  const firstSuggestionIndex = favoriteCount;
-  const firstOtherIndex = isEmptyQuery
-    ? results.findIndex(
-        (item, index) => index >= firstSuggestionIndex && (item.useCount ?? 0) === 0,
-      )
-    : -1;
-  const suggestionCount = isEmptyQuery
-    ? (firstOtherIndex === -1 ? results.length : firstOtherIndex) - firstSuggestionIndex
-    : 0;
-  const showCalculatorBestMatch =
-    !isEmptyQuery && results[0]?.kind === "calculator";
-  const isFallbackList =
-    !isEmptyQuery &&
-    results.length > 0 &&
-    results.every((item) => isFallbackResult(item));
-  const hasFileResults = !isEmptyQuery && results.some((item) => item.kind === "file");
+  const listMeta = useMemo(() => {
+    const favoriteIds = isEmptyQuery
+      ? results.filter((item) => item.favorite === true).map((item) => item.id)
+      : [];
+    const favoriteCount = favoriteIds.length;
+    const firstSuggestionIndex = favoriteCount;
+    const firstOtherIndex = isEmptyQuery
+      ? results.findIndex(
+          (item, index) => index >= firstSuggestionIndex && item.suggested !== true,
+        )
+      : -1;
+    const suggestionCount = isEmptyQuery
+      ? (firstOtherIndex === -1 ? results.length : firstOtherIndex) - firstSuggestionIndex
+      : 0;
+    const showCalculatorBestMatch = !isEmptyQuery && results[0]?.kind === "calculator";
+    const isFallbackList =
+      !isEmptyQuery &&
+      results.length > 0 &&
+      results.every((item) => isFallbackResult(item));
+    const hasFileResults = !isEmptyQuery && results.some((item) => item.kind === "file");
+    return {
+      favoriteIds,
+      favoriteCount,
+      firstSuggestionIndex,
+      firstOtherIndex,
+      suggestionCount,
+      showCalculatorBestMatch,
+      isFallbackList,
+      hasFileResults,
+    };
+  }, [results, isEmptyQuery]);
+
+  const {
+    favoriteIds,
+    favoriteCount,
+    firstSuggestionIndex,
+    firstOtherIndex,
+    suggestionCount,
+    showCalculatorBestMatch,
+    isFallbackList,
+    hasFileResults,
+  } = listMeta;
 
   const canDragFavorites = Boolean(isEmptyQuery && onReorderFavorites && favoriteCount > 1);
 
-  const handleDragStartFavorite = (event: DragEvent<HTMLLIElement>, id: string) => {
+  const handleDragStartFavorite = useCallback((event: DragEvent<HTMLLIElement>, id: string) => {
+    dragIdRef.current = id;
+    dropTargetRef.current = null;
     setDragId(id);
     setDropTarget(null);
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", id);
-  };
+  }, []);
 
-  const handleDragOverFavorite = (event: DragEvent<HTMLLIElement>, targetId: string) => {
-    if (!dragId || dragId === targetId) return;
+  const handleDragOverFavorite = useCallback((event: DragEvent<HTMLLIElement>, targetId: string) => {
+    const currentDragId = dragIdRef.current;
+    if (!currentDragId || currentDragId === targetId) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     const rect = event.currentTarget.getBoundingClientRect();
     const edge = event.clientY < rect.top + rect.height / 2 ? "top" : "bottom";
-    if (dropTarget?.id !== targetId || dropTarget.edge !== edge) {
-      setDropTarget({ id: targetId, edge });
+    const currentTarget = dropTargetRef.current;
+    if (currentTarget?.id !== targetId || currentTarget.edge !== edge) {
+      const nextTarget = { id: targetId, edge } as const;
+      dropTargetRef.current = nextTarget;
+      setDropTarget(nextTarget);
     }
-  };
+  }, []);
 
-  const handleDropFavorite = (event: DragEvent<HTMLLIElement>, targetId: string) => {
-    event.preventDefault();
-    const sourceId = dragId || event.dataTransfer.getData("text/plain");
-    const edge = dropTarget?.id === targetId ? dropTarget.edge : "top";
+  const handleDropFavorite = useCallback(
+    (event: DragEvent<HTMLLIElement>, targetId: string) => {
+      event.preventDefault();
+      const sourceId = dragIdRef.current || event.dataTransfer.getData("text/plain");
+      const currentTarget = dropTargetRef.current;
+      const edge = currentTarget?.id === targetId ? currentTarget.edge : "top";
+      dragIdRef.current = null;
+      dropTargetRef.current = null;
+      setDragId(null);
+      setDropTarget(null);
+      if (!sourceId || sourceId === targetId || !onReorderFavorites) return;
+      const next = favoriteIds.filter((id) => id !== sourceId);
+      const targetIdx = next.indexOf(targetId);
+      if (targetIdx === -1) return;
+      const insertIdx = edge === "bottom" ? targetIdx + 1 : targetIdx;
+      next.splice(insertIdx, 0, sourceId);
+      onReorderFavorites(next);
+    },
+    [favoriteIds, onReorderFavorites],
+  );
+
+  const handleDragEndFavorite = useCallback(() => {
+    dragIdRef.current = null;
+    dropTargetRef.current = null;
     setDragId(null);
     setDropTarget(null);
-    if (!sourceId || sourceId === targetId || !onReorderFavorites) return;
-    const next = favoriteIds.filter((id) => id !== sourceId);
-    const targetIdx = next.indexOf(targetId);
-    if (targetIdx === -1) return;
-    const insertIdx = edge === "bottom" ? targetIdx + 1 : targetIdx;
-    next.splice(insertIdx, 0, sourceId);
-    onReorderFavorites(next);
-  };
-
-  const handleDragEndFavorite = () => {
-    setDragId(null);
-    setDropTarget(null);
-  };
+  }, []);
 
   const sectionHeading = (label: string, first: boolean, preserveCase = false) => (
     <li
@@ -260,7 +299,7 @@ export function ResultList({
                 onClick={() => onRun(result)}
                 className={
                   index === selected
-                    ? "group flex min-h-[36px] cursor-pointer items-center gap-2.5 rounded-[9px] bg-accent px-2.5 py-[5px] shadow-[inset_0_0_0_1px_var(--border)] transition-colors"
+                    ? "group flex min-h-[36px] cursor-pointer items-center gap-2.5 rounded-[9px] bg-accent px-2.5 py-[5px] transition-colors"
                     : "group flex min-h-[36px] cursor-pointer items-center gap-2.5 rounded-[9px] px-2.5 py-[5px] transition-colors hover:bg-accent/60"
                 }
               >
@@ -320,7 +359,6 @@ export function ResultList({
               selected={index === selected}
               icon={icons[result.id]}
               aliases={aliasesById?.[result.id]}
-              primaryActionLabel={index === selected ? selectedPrimaryActionLabel : undefined}
               onPointerMove={handlePointerMove}
               onRun={onRun}
               draggableFavorite={canDragFavorites && isFavoriteRow}

@@ -1,5 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActionIcon, type ActionIconName } from "./icons/ActionIcon";
 import { t } from "../i18n/i18n";
+import {
+  isActionShortcut,
+  isFilterShortcut,
+  isShortcutComposing,
+} from "../interaction/contract";
 
 export interface ActionHotkey {
   key: string;
@@ -11,7 +17,7 @@ export interface ActionHotkey {
 export interface ActionItem {
   id: string;
   title: string;
-  icon?: ReactNode;
+  icon: ActionIconName;
   shortcut?: string[];
   hotkey?: ActionHotkey;
   keywords?: string[];
@@ -28,11 +34,13 @@ export function matchesActionHotkey(
     ctrlKey?: boolean;
     shiftKey?: boolean;
     altKey?: boolean;
+    keyCode?: number;
     isComposing?: boolean;
+    repeat?: boolean;
   },
   hotkey: ActionHotkey | undefined,
 ): boolean {
-  if (!hotkey || event.isComposing) return false;
+  if (!hotkey || isShortcutComposing(event) || event.repeat) return false;
   const wantMod = Boolean(hotkey.mod);
   const wantShift = Boolean(hotkey.shift);
   const wantAlt = Boolean(hotkey.alt);
@@ -50,11 +58,22 @@ export interface ActionPanelProps {
   align?: "left" | "right";
   ariaLabel?: string;
   actions: ActionItem[];
+  skipRestoreFocus?: boolean;
+  onSwitchToFilter?: () => void;
   onClose: () => void;
 }
 
 export function ActionPanel(props: ActionPanelProps) {
-  const { open, title, align = "right", ariaLabel, actions, onClose } = props;
+  const {
+    open,
+    title,
+    align = "right",
+    ariaLabel,
+    actions,
+    skipRestoreFocus = false,
+    onSwitchToFilter,
+    onClose,
+  } = props;
   const label = ariaLabel ?? t("actionPanel.aria");
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -63,6 +82,8 @@ export function ActionPanel(props: ActionPanelProps) {
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
+  const skipRestoreRef = useRef(false);
+  skipRestoreRef.current = skipRestoreFocus;
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -90,9 +111,11 @@ export function ActionPanel(props: ActionPanelProps) {
       wasOpenRef.current = false;
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
-      requestAnimationFrame(() => {
-        prev?.focus();
-      });
+      if (!skipRestoreRef.current) {
+        requestAnimationFrame(() => {
+          prev?.focus();
+        });
+      }
     }
   }, [open]);
 
@@ -134,17 +157,25 @@ export function ActionPanel(props: ActionPanelProps) {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
+      if (isShortcutComposing(event)) return;
       if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        onClose();
+        return;
+      }
+      if (isActionShortcut(event)) {
         event.preventDefault();
         event.stopPropagation();
         onClose();
         return;
       }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      if (isFilterShortcut(event) && onSwitchToFilter) {
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        skipRestoreRef.current = true;
+        onSwitchToFilter();
         return;
       }
       if (event.key === "ArrowDown") {
@@ -164,6 +195,7 @@ export function ActionPanel(props: ActionPanelProps) {
       if (event.key === "Enter") {
         event.preventDefault();
         event.stopPropagation();
+        if (event.repeat) return;
         runAction(filtered[selectedIndex]);
         return;
       }
@@ -178,7 +210,7 @@ export function ActionPanel(props: ActionPanelProps) {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [actions, filtered, onClose, open, runAction, selectedIndex]);
+  }, [actions, filtered, onClose, onSwitchToFilter, open, runAction, selectedIndex]);
 
   if (!open) return null;
 
@@ -199,7 +231,7 @@ export function ActionPanel(props: ActionPanelProps) {
             <span className="block truncate text-[11px] font-semibold tracking-[0.04em] text-faint-foreground">{title}</span>
           </div>
         ) : null}
-        <ul className="flex-1 overflow-y-auto p-1.5" role="listbox" aria-label={label}>
+        <ul className="flex-1 overflow-y-auto py-1.5 pl-1.5 pr-3.5" role="listbox" aria-label={label}>
           {filtered.length === 0 ? (
             <li className="px-3 py-4 text-center text-[12px] text-faint-foreground">{t("actionPanel.empty")}</li>
           ) : (
@@ -228,11 +260,7 @@ export function ActionPanel(props: ActionPanelProps) {
                     onMouseEnter={() => setSelectedIndex(index)}
                     onClick={() => runAction(action)}
                   >
-                    {action.icon ? (
-                      <span className="flex h-4 w-4 shrink-0 items-center justify-center opacity-80" aria-hidden="true">
-                        {action.icon}
-                      </span>
-                    ) : null}
+                    <ActionIcon name={action.icon} />
                     <span className="min-w-0 flex-1 truncate">{action.title}</span>
                     {action.shortcut && action.shortcut.length > 0 ? (
                       <span className="flex shrink-0 items-center gap-0.5" aria-hidden="true">
@@ -246,7 +274,7 @@ export function ActionPanel(props: ActionPanelProps) {
                                 key={`${action.id}-k-${keyLabel}-${count}`}
                                 className="fd-kbd"
                               >
-                                {keyLabel}
+                                {keyLabel === "↩" ? "↵" : keyLabel}
                               </kbd>
                             );
                           });

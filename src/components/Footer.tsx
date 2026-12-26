@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useI18n } from "../i18n/i18n";
 
 interface FooterProps {
@@ -5,6 +6,8 @@ interface FooterProps {
   settingsHint: string;
   status: string;
   primaryLabelOverride?: string;
+  /** Optional bottom-left status or active-item metadata rendered inside the floating footer. */
+  leftContent?: ReactNode;
   /** The modifier of the platform, so the subview hints read like its keys. */
   modifier?: string;
   menuOpen?: boolean;
@@ -14,23 +17,26 @@ interface FooterProps {
 }
 
 const footerClass =
-  "pointer-events-none absolute inset-x-0 bottom-0 z-20 flex h-[60px] items-end gap-2 bg-gradient-to-t from-background via-background/60 to-transparent px-3 pb-3 text-[11.5px] text-muted-foreground";
-const kbdClass = "fd-kbd";
+  "pointer-events-none absolute inset-x-0 bottom-0 z-20 flex h-[56px] items-end gap-2 px-3 pb-3 text-[13px] text-muted-foreground";
+const kbdClass =
+  "inline-flex h-[20px] min-w-[20px] items-center justify-center rounded-[5px] bg-foreground/[0.05] px-1 font-sans text-[11px] font-semibold leading-none text-muted-foreground dark:bg-white/[0.08]";
 const statusClass = "ml-auto max-w-[45%] truncate text-destructive";
 const glassSurfaceClass =
-  "border border-border-strong/75 bg-[color-mix(in_srgb,var(--c-elevated)_84%,transparent)] shadow-[0_4px_14px_rgba(var(--c-shadow),0.12),inset_0_1px_0_rgba(255,255,255,0.65)] backdrop-blur-xl backdrop-saturate-150 dark:border-white/14 dark:shadow-[0_6px_18px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.16)]";
+  "border border-white/60 bg-[color-mix(in_srgb,var(--c-elevated)_68%,transparent)] shadow-[0_4px_14px_rgba(var(--c-shadow),0.08),inset_0_1px_0_rgba(255,255,255,0.82)] backdrop-blur-2xl backdrop-saturate-150 dark:border-white/12 dark:bg-[color-mix(in_srgb,var(--c-elevated)_56%,transparent)] dark:shadow-[0_6px_18px_rgba(0,0,0,0.36),inset_0_1px_0_rgba(255,255,255,0.16)]";
 const menuButtonClass =
-  `pointer-events-auto inline-flex h-[34px] w-[34px] shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground disabled:opacity-45 ${glassSurfaceClass}`;
+  "pointer-events-auto inline-flex h-[34px] w-[34px] shrink-0 cursor-pointer items-center justify-center self-end rounded-full bg-[color-mix(in_srgb,var(--c-elevated)_76%,transparent)] text-foreground/80 shadow-[0_2px_10px_rgba(var(--c-shadow),0.08)] backdrop-blur-2xl backdrop-saturate-150 transition-colors hover:bg-accent/80 hover:text-foreground disabled:opacity-45 dark:bg-[color-mix(in_srgb,var(--c-elevated)_62%,transparent)]";
+const leftPillClass =
+  `pointer-events-none inline-flex h-[34px] min-w-0 max-w-full items-center gap-2 self-end overflow-hidden rounded-full px-3 text-[12px] text-muted-foreground ${glassSurfaceClass}`;
 const pillClass =
-  `pointer-events-auto ml-auto inline-flex h-[34px] items-center gap-1 rounded-full pl-2 pr-1.5 text-[12px] text-muted-foreground ${glassSurfaceClass}`;
+  `pointer-events-auto ml-auto inline-flex h-[34px] shrink-0 items-center gap-0 self-end rounded-full px-1.5 text-[13px] text-muted-foreground ${glassSurfaceClass}`;
 
 function MenuGlyph() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg width="19" height="19" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path
         d="M2.75 5.75H13.25M2.75 10.25H9.5"
         stroke="currentColor"
-        strokeWidth="1.65"
+        strokeWidth="1.75"
         strokeLinecap="round"
       />
     </svg>
@@ -39,7 +45,7 @@ function MenuGlyph() {
 
 function ReturnGlyph() {
   return (
-    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
       <path
         d="M9.75 2.75V5.5C9.75 6.60457 8.85457 7.5 7.75 7.5H2.5M2.5 7.5L4.75 5.25M2.5 7.5L4.75 9.75"
         stroke="currentColor"
@@ -63,7 +69,7 @@ function ActionsButton({
   return (
     <button
       type="button"
-      className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[12px] text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground disabled:opacity-45"
+      className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground disabled:opacity-45"
       onClick={onOpenActions}
       disabled={!onOpenActions}
     >
@@ -78,6 +84,7 @@ export function Footer({
   mode,
   status,
   primaryLabelOverride,
+  leftContent,
   modifier = "⌘",
   menuOpen = false,
   onOpenMenu,
@@ -92,7 +99,7 @@ export function Footer({
     (mode === "clipboard"
       ? t("footer.restore")
       : mode === "files"
-        ? t("footer.viewPath")
+        ? t("files.action.open")
         : mode === "snippets"
           ? t("footer.previewExpand")
           : mode === "window-layout"
@@ -107,6 +114,8 @@ export function Footer({
                 ? t("footer.uninstall")
               : mode === "packages"
                 ? t("footer.upgrade")
+              : mode === "store"
+                ? t("store.install")
               : mode === "plugin"
                 ? t("footer.run")
                 : t("footer.open"));
@@ -125,19 +134,20 @@ export function Footer({
         >
           <MenuGlyph />
         </button>
+      ) : leftContent ? (
+        <div className={leftPillClass}>{leftContent}</div>
       ) : null}
       {status ? <span className={statusClass}>{status}</span> : null}
       <span className={pillClass}>
         <button
           type="button"
-          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2 py-1 text-[12px] transition-colors hover:bg-accent/70 hover:text-foreground disabled:opacity-45 ${isRoot ? "font-medium text-foreground" : "text-muted-foreground"}`}
+          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[13px] transition-colors hover:bg-accent/70 hover:text-foreground disabled:opacity-45 ${isRoot ? "font-medium text-foreground" : "text-muted-foreground"}`}
           onClick={onRunPrimary}
           disabled={!onRunPrimary}
         >
           <span className="max-w-[180px] truncate">{primaryLabel}</span>{" "}
           <kbd className={kbdClass}><ReturnGlyph /></kbd>
         </button>
-        <span className="h-3.5 w-px bg-border-strong/60" aria-hidden="true" />
         <ActionsButton
           modifier={modifier}
           label={t("actionPanel.aria")}

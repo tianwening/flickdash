@@ -8,7 +8,7 @@ import { loadTsx } from "./tsxHarness.mjs";
 
 const noop = () => {};
 const i18nMock = await import("../i18n/i18n.ts");
-i18nMock.setLocale("zh-CN");
+await i18nMock.loadLocale("zh-CN");
 
 const { ClipboardHistory } = loadTsx("./components/ClipboardHistory.tsx", {
   "../i18n/i18n": i18nMock,

@@ -1,7 +1,7 @@
-import enUS from "./en-US.json" with { type: "json" };
-import zhCN from "./zh-CN.json" with { type: "json" };
+import type zhCN from "./zh-CN.json";
 
 export type MessageDictionary = Record<string, string>;
+export type LocaleLoader = () => Promise<{ default: Readonly<MessageDictionary> }>;
 
 /**
  * The locale every other locale falls back to. It is also the dictionary
@@ -15,33 +15,35 @@ export const BASE_LOCALE = "zh-CN" as const;
  *
  * `code` is a BCP 47 tag, `displayName` is the name shown in the language
  * picker (written in the language itself), `fallback` lists the locales to
- * try when a key is missing, and `messages` is the dictionary.
+ * try when a key is missing, and `load` dynamically imports the dictionary
+ * chunk on demand.
  */
 export interface LocaleMeta {
   code: string;
   displayName: string;
-  messages: Readonly<MessageDictionary>;
+  load: LocaleLoader;
   fallback: readonly string[];
 }
 
 /**
  * Registry of supported UI languages.
  *
- * To add a language: create `src/locales/<code>.json`, import it here and
- * add one entry below. Nothing else has to change — the fallback chains,
- * the language picker and the type checks all derive from this array.
+ * To add a language: create `src/locales/<code>.json` and add one entry
+ * below with a dynamic `load` function. Nothing else has to change — the
+ * fallback chains, the language picker, chunk splitting, and the type
+ * checks all derive from this array.
  */
 export const SUPPORTED_LOCALES = [
   {
     code: "zh-CN",
     displayName: "简体中文",
-    messages: zhCN,
+    load: () => import("./zh-CN.json", { with: { type: "json" } }),
     fallback: ["en-US"],
   },
   {
     code: "en-US",
     displayName: "English",
-    messages: enUS,
+    load: () => import("./en-US.json", { with: { type: "json" } }),
     fallback: ["zh-CN"],
   },
 ] as const satisfies readonly LocaleMeta[];
@@ -67,9 +69,17 @@ export const LOCALE_FALLBACKS: Readonly<Record<string, readonly string[]>> =
     }),
   );
 
-/** The dictionary of every supported locale, keyed by locale code. */
-export const MESSAGES_BY_LOCALE: Readonly<Record<string, Readonly<MessageDictionary>>> =
-  Object.fromEntries(SUPPORTED_LOCALES.map((entry) => [entry.code, entry.messages]));
+/** Loads the dictionary chunk for a registered locale on demand. */
+export async function loadLocaleMessages(
+  code: SupportedLocale,
+): Promise<Readonly<MessageDictionary>> {
+  const entry = SUPPORTED_LOCALES.find((item) => item.code === code);
+  if (!entry) {
+    throw new Error(`Unsupported locale: ${code}`);
+  }
+  const mod = await entry.load();
+  return mod.default;
+}
 
 /**
  * Every key of the dictionary. Deriving it from the base locale means a

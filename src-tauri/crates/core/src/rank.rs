@@ -2,6 +2,17 @@ use std::cmp::Ordering;
 
 use crate::model::Command;
 
+pub const FRECENCY_HALF_LIFE_HOURS: f64 = 24.0;
+pub const SUGGESTION_MAX_AGE_SECONDS: i64 = 14 * 24 * 3600;
+pub const SUGGESTION_LIMIT: usize = 6;
+
+const SUGGESTION_EXCLUDED_IDS: &[&str] = &[
+    "builtin:import",
+    "builtin:clear-history",
+    "builtin:rescan",
+    "builtin:quit",
+];
+
 #[derive(Debug, Clone)]
 pub struct RankedCommand {
     pub command: Command,
@@ -16,8 +27,20 @@ pub fn frecency(use_count: u32, last_used: i64, now: i64) -> f64 {
         return 0.0;
     }
     let age_hours = ((now - last_used).max(0) as f64) / 3600.0;
-    let base = (use_count as f64).ln_1p();
-    base / (1.0 + age_hours / 24.0)
+    let base = 1.0 + (use_count as f64).ln_1p();
+    if age_hours == 0.0 {
+        return base;
+    }
+    let decay = (-age_hours * (std::f64::consts::LN_2 / FRECENCY_HALF_LIFE_HOURS)).exp();
+    base * decay
+}
+
+pub fn is_suggestion_eligible(command_id: &str, use_count: u32, last_used: i64, now: i64) -> bool {
+    if use_count == 0 || SUGGESTION_EXCLUDED_IDS.contains(&command_id) {
+        return false;
+    }
+    let age_seconds = now.saturating_sub(last_used).max(0);
+    age_seconds <= SUGGESTION_MAX_AGE_SECONDS
 }
 
 pub fn sort_ranked(items: &mut [RankedCommand]) {
@@ -78,6 +101,39 @@ mod tests {
         let stale = frecency(10, now - 48 * 3600, now);
         assert!(fresh > stale);
         assert_eq!(frecency(0, now, now), 0.0);
+    }
+
+    #[test]
+    fn frecency_halves_each_day() {
+        let now = 1_000_000;
+        let fresh = frecency(5, now, now);
+        let one_day = frecency(5, now - 24 * 3600, now);
+        let ratio = one_day / fresh;
+        assert!((ratio - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn recent_command_beats_much_older_high_count_command() {
+        let now = 1_000_000;
+        let recent_once = frecency(1, now - 60, now);
+        let old_many = frecency(20, now - 7 * 24 * 3600, now);
+        assert!(recent_once > old_many);
+    }
+
+    #[test]
+    fn suggestion_eligibility_filters_stale_unused_and_maintenance() {
+        let now = 1_000_000;
+        assert!(is_suggestion_eligible("builtin:clipboard-history", 1, now - 60, now));
+        assert!(!is_suggestion_eligible("builtin:clipboard-history", 0, now - 60, now));
+        assert!(!is_suggestion_eligible(
+            "builtin:clipboard-history",
+            5,
+            now - SUGGESTION_MAX_AGE_SECONDS - 1,
+            now
+        ));
+        for excluded in SUGGESTION_EXCLUDED_IDS {
+            assert!(!is_suggestion_eligible(excluded, 10, now, now));
+        }
     }
 
     #[test]

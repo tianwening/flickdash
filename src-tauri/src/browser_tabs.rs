@@ -1,44 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BrowserTab {
-    pub id: i64,
-    #[serde(rename = "windowId")]
-    pub window_id: i64,
-    pub title: String,
-    pub url: String,
-    pub active: bool,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "method", rename_all = "camelCase")]
-pub enum TabRequest {
-    ListTabs {
-        id: String,
-    },
-    ActivateTab {
-        id: String,
-        #[serde(rename = "tabId")]
-        tab_id: i64,
-    },
-    CloseTab {
-        id: String,
-        #[serde(rename = "tabId")]
-        tab_id: i64,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TabResponse {
-    pub id: String,
-    pub ok: bool,
-    #[serde(default)]
-    pub result: Option<Vec<BrowserTab>>,
-    #[serde(default)]
-    pub error: Option<String>,
-}
+pub use flickdash_browser_bridge::protocol::BrowserTab;
 
 /// Point-in-time snapshot of the in-memory browser tab session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,19 +53,6 @@ impl BrowserTabSession {
         } else {
             Err(ERR_NOT_CONNECTED.to_string())
         }
-    }
-
-    /// Updates the in-memory tab snapshot from a Native Messaging response.
-    pub fn apply_response(&self, resp: TabResponse) -> Result<(), String> {
-        if !resp.ok {
-            return Err(resp.error.unwrap_or_else(|| "extension error".into()));
-        }
-        if let Some(items) = resp.result {
-            if let Ok(mut tabs) = self.tabs.lock() {
-                *tabs = items;
-            }
-        }
-        Ok(())
     }
 
     /// Reserved for `BrowserExtension.getTabs` in `plugin-runtime/src/api.js`.
@@ -168,35 +118,27 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_protocol_and_frontmost_tab() {
-        let req = TabRequest::ListTabs { id: "1".into() };
-        let json = serde_json::to_string(&req).expect("serialize");
-        assert!(json.contains("listTabs"));
-
+    fn keeps_the_frontmost_tab_of_the_snapshot() {
         let session = BrowserTabSession::new();
         session.set_connected(true);
-        let resp = TabResponse {
-            id: "1".into(),
-            ok: true,
-            result: Some(vec![
-                BrowserTab {
-                    id: 10,
-                    window_id: 1,
-                    title: "Example".into(),
-                    url: "https://example.com".into(),
-                    active: true,
-                },
-                BrowserTab {
-                    id: 11,
-                    window_id: 1,
-                    title: "Other".into(),
-                    url: "https://rust-lang.org".into(),
-                    active: false,
-                },
-            ]),
-            error: None,
-        };
-        session.apply_response(resp).expect("apply");
+        session.replace_tabs(vec![
+            BrowserTab {
+                id: 10,
+                window_id: 1,
+                title: "Example".into(),
+                url: "https://example.com".into(),
+                active: true,
+                favicon_url: None,
+            },
+            BrowserTab {
+                id: 11,
+                window_id: 1,
+                title: "Other".into(),
+                url: "https://rust-lang.org".into(),
+                active: false,
+                favicon_url: None,
+            },
+        ]);
         assert_eq!(session.get_tabs().len(), 2);
         assert_eq!(session.get_frontmost_tab().expect("active").id, 10);
 
@@ -205,7 +147,7 @@ mod tests {
     }
 
     #[test]
-    fn error_and_empty_responses_preserve_snapshot_safely() {
+    fn a_snapshot_holds_the_tabs_and_the_frontmost_one() {
         let session = BrowserTabSession::new();
         session.set_connected(true);
         session.replace_tabs(vec![BrowserTab {
@@ -214,49 +156,29 @@ mod tests {
             title: "Docs".into(),
             url: "https://example.org".into(),
             active: false,
+            favicon_url: None,
         }]);
         assert!(session.get_frontmost_tab().is_none());
         assert_eq!(session.find_tab(42).expect("tab").title, "Docs");
-
-        let err = session.apply_response(TabResponse {
-            id: "2".into(),
-            ok: false,
-            result: None,
-            error: Some("bridge unavailable".into()),
-        });
-        assert_eq!(err.unwrap_err(), "bridge unavailable");
-        assert_eq!(session.get_tabs().len(), 1);
 
         let snap = session.snapshot();
         assert!(snap.connected);
         assert_eq!(snap.tabs.len(), 1);
         assert!(snap.frontmost.is_none());
-
-        let noop = session.apply_response(TabResponse {
-            id: "3".into(),
-            ok: true,
-            result: None,
-            error: None,
-        });
-        assert!(noop.is_ok());
-        assert_eq!(session.get_tabs().len(), 1);
     }
 
     #[test]
-    fn serializes_activate_and_close_requests() {
-        let activate = TabRequest::ActivateTab {
-            id: "a".into(),
-            tab_id: 7,
+    fn a_tab_is_written_with_the_names_the_extension_uses() {
+        let tab = BrowserTab {
+            id: 3,
+            window_id: 9,
+            title: "Example".into(),
+            url: "https://example.com".into(),
+            active: true,
+            favicon_url: Some("https://example.com/icon.png".into()),
         };
-        let close = TabRequest::CloseTab {
-            id: "b".into(),
-            tab_id: 8,
-        };
-        assert!(serde_json::to_string(&activate)
-            .expect("activate")
-            .contains("\"method\":\"activateTab\""));
-        assert!(serde_json::to_string(&close)
-            .expect("close")
-            .contains("\"method\":\"closeTab\""));
+        let json = serde_json::to_string(&tab).expect("serialize");
+        assert!(json.contains("\"windowId\":9"));
+        assert!(json.contains("\"faviconUrl\""));
     }
 }

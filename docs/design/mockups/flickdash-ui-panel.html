@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-material="glass">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flickdash UI 精修 · 稿 2 / 4 · 主面板与子视图</title>
+<link rel="stylesheet" href="flickdash-ui-refine.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <h1>Flickdash UI 精修 · 稿 2 / 4 · 主面板与子视图</h1>
+    <div class="seg">
+      <button data-set="theme:dark" class="on">深色</button>
+      <button data-set="theme:light">浅色</button>
+      <button data-set="material:glass" class="on">玻璃</button>
+      <button data-set="material:solid">实色</button>
+    </div>
+  </div>
+  <p class="sub">四块画板按「唤起 → 输入 → 动作 → 内容型子视图」排列。现状骨架（搜索栏 / 列表 / 动作面板 / 悬浮底栏）已经对齐 Raycast，本稿只改四处：首屏不再空白、选中态只留背景高亮、分组小标与 accessory 统一、底栏左胶囊固定承载选中项摘要。</p>
+
+  <div class="board">
+    <div class="bh"><span class="bt">画板 1 · 首屏建议态（替代空白空态）</span><span class="bn">现状：无输入时显示通用插画 + 「开始输入」文案，面板里没有任何可操作项</span></div>
+    <div class="stage">
+      <div class="panel">
+        <div class="sb">
+          <span class="mark"></span>
+          <span class="q ph">搜索应用、命令与文件…</span>
+          <span class="acc"><span class="kbd">⌘</span><span class="kbd">K</span></span>
+        </div>
+        <div class="body">
+          <div class="group">最近</div>
+          <div class="row sel">
+            <span class="ico t-amber">剪</span>
+            <span class="rmain"><span class="rt">剪贴板历史</span><span class="rs">内置功能 · 2 分钟前</span></span>
+            <span class="act">打开</span>
+          </div>
+          <div class="row">
+            <span class="ico t-blue">备</span>
+            <span class="rmain"><span class="rt">备忘录</span><span class="rs">应用程序</span></span>
+            <span class="kind">应用</span>
+          </div>
+          <div class="row">
+            <span class="ico t-green">便</span>
+            <span class="rmain"><span class="rt">昨日便签</span><span class="rs">便签 · 昨天 21:14</span></span>
+            <span class="kind">便签</span>
+          </div>
+          <div class="group">建议</div>
+          <div class="row">
+            <span class="ico t-slate">设</span>
+            <span class="rmain"><span class="rt">打开设置</span><span class="rs">外观、快捷键与扩展</span></span>
+            <span class="chip">⌘ ,</span>
+          </div>
+          <div class="row">
+            <span class="ico t-violet">窗</span>
+            <span class="rmain"><span class="rt">窗口布局 · 左半屏</span><span class="rs">窗口管理</span></span>
+            <span class="kind">命令</span>
+          </div>
+          <div class="row">
+            <span class="ico t-teal">扩</span>
+            <span class="rmain"><span class="rt">浏览扩展商店</span><span class="rs">12 个扩展可安装</span></span>
+            <span class="kind">商店</span>
+          </div>
+        </div>
+        <div class="footer">
+          <span class="pill left"><span>↑↓ 选择</span><span class="kbd">esc</span><span>隐藏</span></span>
+          <span class="pill">
+            <span class="pbtn strong">打开 <span class="kbd">↵</span></span>
+            <span class="pbtn">操作 <span class="kbd">⌘</span><span class="kbd">K</span></span>
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="board">
+    <div class="bh"><span class="bt">画板 2 · 结果态</span><span class="bn">选中行只用背景高亮 + 右侧主动作文案；匹配高亮用淡强调色底；别名 chip 最多 3 个</span></div>
+    <div class="stage">
+      <div class="panel">
+        <div class="sb">
+          <span class="mark"></span>
+          <span class="q">clip</span>
+          <span class="acc"><span class="tag">12 条结果</span></span>
+        </div>
+        <div class="body">
+          <div class="group">最佳匹配</div>
+          <div class="row sel">
+            <span class="ico t-amber">剪</span>
+            <span class="rmain"><span class="rt"><mark>剪</mark>贴板历史</span><span class="rs">内置功能 · <mark>clip</mark>board</span></span>
+            <span class="chip">cb</span>
+            <span class="act">打开</span>
+          </div>
+          <div class="group">命令</div>
+          <div class="row">
+            <span class="ico t-slate">贴</span>
+            <span class="rmain"><span class="rt">粘贴为纯文本</span><span class="rs">剪贴板历史</span></span>
+            <span class="chip">pt</span>
+            <span class="kind">命令</span>
+          </div>
+          <div class="row">
+            <span class="ico t-slate">清</span>
+            <span class="rmain"><span class="rt">清空未置顶条目</span><span class="rs">剪贴板历史</span></span>
+            <span class="kind">命令</span>
+          </div>
+          <div class="group">文件</div>
+          <div class="row">
+            <span class="ico t-blue">文</span>
+            <span class="rmain"><span class="rt"><mark>clip</mark>board-notes.md</span><span class="rs">~/Documents · 4.2 KB</span></span>
+            <span class="kind">文件</span>
+          </div>
+          <div class="row">
+            <span class="ico t-blue">文</span>
+            <span class="rmain"><span class="rt"><mark>clip</mark>-layout.json</span><span class="rs">~/Projects/demo · 1.1 KB</span></span>
+            <span class="kind">文件</span>
+          </div>
+          <div class="group">应用</div>
+          <div class="row">
+            <span class="ico t-rose">图</span>
+            <span class="rmain"><span class="rt">图像捕捉</span><span class="rs">应用程序</span></span>
+            <span class="kind">应用</span>
+          </div>
+        </div>
+        <div class="footer">
+          <span class="pill left"><span>↑↓ 选择</span><span class="kbd">esc</span><span>清空</span></span>
+          <span class="pill">
+            <span class="pbtn strong">打开 剪贴板历史 <span class="kbd">↵</span></span>
+            <span class="pbtn">操作 <span class="kbd">⌘</span><span class="kbd">K</span></span>
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="board">
+    <div class="bh"><span class="bt">画板 3 · 动作面板（⌘K）</span><span class="bn">分组固定为 主动作 / 当前项 / 页面 / 启动器；第一条与底栏主动作同名同键；破坏性动作不进第一组</span></div>
+    <div class="stage">
+      <div class="panel" style="min-height:430px">
+        <div class="sb">
+          <span class="mark"></span>
+          <span class="q">clip</span>
+          <span class="acc"><span class="tag">12 条结果</span></span>
+        </div>
+        <div class="body">
+          <div class="group">最佳匹配</div>
+          <div class="row sel">
+            <span class="ico t-amber">剪</span>
+            <span class="rmain"><span class="rt"><mark>剪</mark>贴板历史</span><span class="rs">内置功能</span></span>
+            <span class="act">打开</span>
+          </div>
+          <div class="group">命令</div>
+          <div class="row">
+            <span class="ico t-slate">贴</span>
+            <span class="rmain"><span class="rt">粘贴为纯文本</span><span class="rs">剪贴板历史</span></span>
+            <span class="kind">命令</span>
+          </div>
+          <div class="row">
+            <span class="ico t-slate">清</span>
+            <span class="rmain"><span class="rt">清空未置顶条目</span><span class="rs">剪贴板历史</span></span>
+            <span class="kind">命令</span>
+          </div>
+        </div>
+        <div class="ap">
+          <div class="ap-head">剪贴板历史</div>
+          <div class="ap-sec">主动作</div>
+          <div class="ap-item sel">打开 剪贴板历史 <span class="kbd">↵</span></div>
+          <div class="ap-sec">当前项</div>
+          <div class="ap-item">复制 <span class="kbd">⌘</span><span class="kbd">C</span></div>
+          <div class="ap-item">设为别名… <span class="kbd">⌘</span><span class="kbd">E</span></div>
+          <div class="ap-item">设为快捷键… <span class="kbd">⌘</span><span class="kbd">H</span></div>
+          <div class="ap-sec">页面</div>
+          <div class="ap-item danger">清空未置顶条目 <span class="kbd">⌘</span><span class="kbd">⇧</span><span class="kbd">⌫</span></div>
+          <div class="ap-item">打开设置 <span class="kbd">⌘</span><span class="kbd">,</span></div>
+          <div class="ap-filter">筛选动作…</div>
+        </div>
+        <div class="footer">
+          <span class="pill left"><span>↑↓ 选择</span><span class="kbd">esc</span><span>关闭面板</span></span>
+          <span class="pill">
+            <span class="pbtn strong">打开 剪贴板历史 <span class="kbd">↵</span></span>
+            <span class="pbtn">操作 <span class="kbd">⌘</span><span class="kbd">K</span></span>
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="board">
+    <div class="bh"><span class="bt">画板 4 · 内容型子视图（剪贴板历史，双栏）</span><span class="bn">筛选只在搜索栏 accessory（⌘P）；左栏承接滚动与底部渐隐；右栏是预览与元信息；底栏左胶囊显示选中项摘要</span></div>
+    <div class="stage">
+      <div class="panel">
+        <div class="sb">
+          <span class="back">‹</span>
+          <span class="q ph">搜索剪贴板历史…</span>
+          <span class="acc"><span class="tag">全部类型</span><span class="kbd">⌘</span><span class="kbd">P</span></span>
+        </div>
+        <div class="split">
+          <div class="list">
+            <div class="group">已置顶</div>
+            <div class="row">
+              <span class="ico t-violet">码</span>
+              <span class="rmain"><span class="rt">收货地址模板</span><span class="rs">文本 · 3 天前</span></span>
+            </div>
+            <div class="group">今天</div>
+            <div class="row sel">
+              <span class="ico t-slate">码</span>
+              <span class="rmain"><span class="rt">const port = process.env.PORT ?? 3000</span><span class="rs">代码 · 10:42</span></span>
+              <span class="act">粘贴</span>
+            </div>
+            <div class="row">
+              <span class="ico t-blue">链</span>
+              <span class="rmain"><span class="rt">https://example.com/docs/launcher</span><span class="rs">链接 · 09:58</span></span>
+            </div>
+            <div class="row">
+              <span class="ico t-rose">图</span>
+              <span class="rmain"><span class="rt">截图 2026-12-26 09.31.png</span><span class="rs">图片 · 1280×720 · 214 KB</span></span>
+            </div>
+            <div class="group">昨天</div>
+            <div class="row">
+              <span class="ico t-teal">色</span>
+              <span class="rmain"><span class="rt">#1F6FE0</span><span class="rs">颜色 · 昨天 18:20</span></span>
+            </div>
+            <div class="row">
+              <span class="ico t-amber">文</span>
+              <span class="rmain"><span class="rt">会议纪要：第三批收口</span><span class="rs">文本 · 昨天 11:05</span></span>
+            </div>
+          </div>
+          <div class="pane">
+            <h4>代码</h4>
+            <pre>const port = process.env.PORT ?? 3000;
+const host = process.env.HOST ?? "127.0.0.1";
+app.listen(port, host);</pre>
+            <dl class="meta">
+              <dt>来源</dt><dd>示例编辑器</dd>
+              <dt>复制时间</dt><dd>今天 10:42</dd>
+              <dt>字符数</dt><dd>108</dd>
+              <dt>大小</dt><dd>312 B</dd>
+              <dt>类型</dt><dd>代码 · TypeScript</dd>
+            </dl>
+          </div>
+        </div>
+        <div class="footer">
+          <span class="pill left"><span>代码 · 今天 10:42 · 108 字符</span></span>
+          <span class="pill">
+            <span class="pbtn strong">粘贴到 示例编辑器 <span class="kbd">↵</span></span>
+            <span class="pbtn">操作 <span class="kbd">⌘</span><span class="kbd">K</span></span>
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>本稿相对现状的改动清单</h3>
+    <table>
+      <tr><th>改动</th><th>现状</th><th>提案</th><th>影响面</th></tr>
+      <tr><td>首屏建议态</td><td>无输入时是通用插画 + 「开始输入」文案，面板里没有可操作项</td><td>「最近」+「建议」两组，首行默认选中，直接可回车</td><td>主面板 root 空态；需要后端提供最近使用与建议命令</td></tr>
+      <tr><td>选中态</td><td>背景高亮 + 右侧主动作文案（已符合约定）</td><td>保持；确认不叠加 1px 内描边</td><td>无</td></tr>
+      <tr><td>分组小标</td><td>4 种做法并存：11px 大写 0.06em、11px 0.04em、11px 无字距、13px 半粗</td><td>统一 11px / 0.06em / <code>--text-faint</code></td><td>结果列表、动作面板、包管理、设置分组</td></tr>
+      <tr><td>搜索栏 accessory</td><td>部分视图有筛选或条数，部分长期留空</td><td>无筛选维度的视图常驻条数或视图状态，不留空</td><td>各子视图</td></tr>
+      <tr><td>底栏左胶囊</td><td>部分视图通过 <code>leftContent</code> 显示摘要，部分没有</td><td>所有子视图固定显示选中项摘要（类型 · 时间 · 规模）</td><td>各子视图</td></tr>
+      <tr><td>动作面板分组</td><td>分组顺序与命名未统一</td><td>固定 主动作 / 当前项 / 页面 / 启动器，第一条与底栏同名同键</td><td><code>ActionPanel</code> 与各视图契约</td></tr>
+      <tr><td>高度自适应</td><td>已按结果行数调整（上限 9 行约 500px）</td><td>保持；首屏建议态按实际行数收敛，不留大块空白</td><td>无</td></tr>
+    </table>
+  </div>
+</div>
+<script>
+const root=document.documentElement;
+document.querySelectorAll('[data-set]').forEach(function(b){b.onclick=function(){
+  var p=b.dataset.set.split(':');
+  root.dataset[p[0]]=p[1];
+  document.querySelectorAll('[data-set^="'+p[0]+':"]').forEach(function(x){x.classList.toggle('on',x===b)});
+}});
+</script>
+</body>
+</html>

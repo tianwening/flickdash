@@ -11,7 +11,7 @@ const source = readFileSync(
   "utf8",
 );
 const i18nMock = await import("../i18n/i18n.ts");
-i18nMock.setLocale("zh-CN");
+await i18nMock.loadLocale("zh-CN");
 const components = loadTsx("./components/ClipboardHistory.tsx", { "../i18n/i18n": i18nMock });
 const {
   ClipboardHistory, PREVIEW_MAX_CHARS, PINNED_BADGE, CONTENT_TYPE_LABELS,

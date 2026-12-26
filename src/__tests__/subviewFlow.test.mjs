@@ -15,6 +15,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 
 import { createActivationGuard } from "../launcher/selection.ts";
+import { loadTsx } from "./tsxHarness.mjs";
 
 /**
  * Loads the two subview components the way `highlighted.test.mjs` does: strip
@@ -38,10 +39,12 @@ function loadComponent(path, names, i18nMock) {
     (id) => {
       if (id === "../i18n/i18n") return i18nMock;
       if (id === "../lib/dateGroup") return dateGroupMock;
+      if (id === "../lib/clipboardLogic") return clipboardLogicMock;
+      if (id === "../lib/fileSearchLogic") return fileSearchLogicMock;
+      if (id === "../interaction/contract") return contractMock;
       if (id === "../ipc") return {};
       if (id === "./ActionPanel") return { ActionPanel: () => null };
       if (id === "./FilterDropdown") return { FilterDropdown: () => null };
-      if (id === "./OverlayScrollbar") return { OverlayScrollbar: () => null };
       if (id === "./ui/EmptyState") {
         return {
           EmptyState: ({ title, hint, hintRole }) =>
@@ -63,7 +66,10 @@ function loadComponent(path, names, i18nMock) {
 
 const i18nMock = await import("../i18n/i18n.ts");
 const dateGroupMock = await import("../lib/dateGroup.ts");
-i18nMock.setLocale("zh-CN");
+const contractMock = await import("../interaction/contract.ts");
+await i18nMock.loadLocale("zh-CN");
+const clipboardLogicMock = loadTsx("./lib/clipboardLogic.ts", { "../i18n/i18n": i18nMock });
+const fileSearchLogicMock = loadTsx("./lib/fileSearchLogic.ts", { "../i18n/i18n": i18nMock });
 const { clipRows, clampSelection } = loadComponent("../components/ClipboardHistory.tsx", [
   "clipRows",
   "clampSelection",

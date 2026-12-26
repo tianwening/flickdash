@@ -49,6 +49,7 @@ pub struct SearchResult {
     pub positions: Vec<usize>,
     pub favorite: bool,
     pub use_count: u32,
+    pub suggested: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -145,9 +146,12 @@ pub fn search(state: State<'_, AppState>, query: String) -> Result<Vec<SearchRes
     let favorite_set: std::collections::HashSet<&str> =
         favorite_ids.iter().map(String::as_str).collect();
     let is_empty_query = query.trim().is_empty();
-    let results = index.search(&query, sensitivity, &usage, now_seconds(), 50);
+    let now = now_seconds();
+    let results = index.search(&query, sensitivity, &usage, now, 50);
     let mut items = Vec::with_capacity(results.len() + favorite_ids.len());
     let mut seen = std::collections::HashSet::new();
+    let mut suggested_items = Vec::new();
+    let mut other_items = Vec::new();
 
     if is_empty_query {
         for fav_id in &favorite_ids {
@@ -165,6 +169,7 @@ pub fn search(state: State<'_, AppState>, query: String) -> Result<Vec<SearchRes
                     positions: Vec::new(),
                     favorite: true,
                     use_count,
+                    suggested: false,
                 });
             }
         }
@@ -178,8 +183,17 @@ pub fn search(state: State<'_, AppState>, query: String) -> Result<Vec<SearchRes
             continue;
         }
         let favorite = favorite_set.contains(item.command.id.as_str());
-        let use_count = usage.get(&item.command.id).map(|entry| entry.0).unwrap_or(0);
-        items.push(SearchResult {
+        let (use_count, last_used) = usage.get(&item.command.id).copied().unwrap_or((0, 0));
+        let suggested = is_empty_query
+            && !favorite
+            && suggested_items.len() < flickdash_core::rank::SUGGESTION_LIMIT
+            && flickdash_core::rank::is_suggestion_eligible(
+                &item.command.id,
+                use_count,
+                last_used,
+                now,
+            );
+        let entry = SearchResult {
             id: item.command.id,
             kind: kind_name(item.command.kind).to_string(),
             title: item.command.title,
@@ -187,7 +201,22 @@ pub fn search(state: State<'_, AppState>, query: String) -> Result<Vec<SearchRes
             positions: item.positions,
             favorite,
             use_count,
-        });
+            suggested,
+        };
+        if is_empty_query {
+            if suggested {
+                suggested_items.push(entry);
+            } else {
+                other_items.push(entry);
+            }
+        } else {
+            items.push(entry);
+        }
+    }
+
+    if is_empty_query {
+        items.extend(suggested_items);
+        items.extend(other_items);
     }
 
     if flickdash_core::calculator::looks_like_expression(&query) {
@@ -202,10 +231,56 @@ pub fn search(state: State<'_, AppState>, query: String) -> Result<Vec<SearchRes
                     positions: Vec::new(),
                     favorite: false,
                     use_count: 0,
+                    suggested: false,
                 },
             );
         }
     }
+    Ok(items)
+}
+
+#[tauri::command]
+pub fn commands_list(state: State<'_, AppState>) -> Result<Vec<SearchResult>, String> {
+    let usage = state
+        .usage
+        .read()
+        .map_err(|_| "usage is poisoned".to_string())?;
+    let index = state
+        .index
+        .read()
+        .map_err(|_| "index is poisoned".to_string())?;
+    let favorite_ids = state
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.favorites().ok())
+        .unwrap_or_default();
+    let favorite_set: std::collections::HashSet<&str> =
+        favorite_ids.iter().map(String::as_str).collect();
+
+    let mut items: Vec<SearchResult> = index
+        .commands()
+        .iter()
+        .map(|cmd| {
+            let use_count = usage.get(&cmd.id).map(|entry| entry.0).unwrap_or(0);
+            SearchResult {
+                id: cmd.id.clone(),
+                kind: kind_name(cmd.kind).to_string(),
+                title: cmd.title.clone(),
+                subtitle: cmd.subtitle.clone(),
+                positions: Vec::new(),
+                favorite: favorite_set.contains(cmd.id.as_str()),
+                use_count,
+                suggested: false,
+            }
+        })
+        .collect();
+    items.sort_by(|left, right| {
+        left.title
+            .to_lowercase()
+            .cmp(&right.title.to_lowercase())
+            .then_with(|| left.id.cmp(&right.id))
+    });
     Ok(items)
 }
 
@@ -576,8 +651,8 @@ pub fn activate(
             // user asked for; what it shows is decided by the interface, and
             // the data itself comes from its own command.
             "clipboard-history" | "file-search" | "snippets" | "window-layout" | "emoji"
-            | "kill-process" | "system-monitor" | "uninstall-app" | "packages"
-            | "create-quicklink" => {
+            | "apple-shortcuts" | "powertoys" | "kill-process" | "system-monitor"
+            | "uninstall-app" | "packages" | "create-quicklink" => {
                 record_use(&state, &command.id)?;
                 record_history(
                     &state,
@@ -596,6 +671,25 @@ pub fn activate(
             // Bookmarks never enter search history or logs.
             "bookmarks" => {
                 let _ = app.emit("launcher://bookmarks", ());
+                Ok(Activation {
+                    kind: "builtin".into(),
+                    session_id: None,
+                    mode: None,
+                    hidden: false,
+                })
+            }
+            // Browser tabs never enter search history or logs.
+            "browser" => {
+                let _ = app.emit("launcher://browser", ());
+                Ok(Activation {
+                    kind: "builtin".into(),
+                    session_id: None,
+                    mode: None,
+                    hidden: false,
+                })
+            }
+            "install-browser-extension" => {
+                let _ = app.emit("launcher://settings-browser", ());
                 Ok(Activation {
                     kind: "builtin".into(),
                     session_id: None,
@@ -705,6 +799,7 @@ pub fn activate(
                 })?;
                 let screens = collect_screens(&app);
                 let target_pid = state.previous_pid.lock().ok().and_then(|guard| *guard);
+                let insets = window_gap_insets(&state);
                 let previous_rect = if action == "window.restore" {
                     let windows = flickdash_platform::window_ops::list_windows(true).ok();
                     windows
@@ -716,13 +811,7 @@ pub fn activate(
                                 std::process::id(),
                             )
                         })
-                        .and_then(|win| {
-                            state
-                                .last_window_rects
-                                .lock()
-                                .ok()
-                                .and_then(|guard| guard.get(&win.id).copied())
-                        })
+                        .and_then(|win| peek_window_rect(&state, win.id))
                 } else {
                     None
                 };
@@ -732,12 +821,12 @@ pub fn activate(
                     target_pid,
                     std::process::id(),
                     previous_rect,
-                    flickdash_core::window_layout::Insets::zero(),
+                    insets,
                 )?;
-                if action != "window.restore" {
-                    if let Ok(mut guard) = state.last_window_rects.lock() {
-                        guard.insert(window_id, original);
-                    }
+                if action == "window.restore" {
+                    pop_window_rect(&state, window_id);
+                } else {
+                    push_window_rect(&state, window_id, original);
                 }
                 record_use(&state, &command.id)?;
                 record_history(
@@ -1053,6 +1142,58 @@ pub struct WindowLayoutResultView {
     pub height: u32,
 }
 
+fn window_gap_insets(state: &AppState) -> flickdash_core::window_layout::Insets {
+    let gap = state
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.get_setting(crate::state::WINDOW_GAP_SETTING).ok().flatten())
+        .and_then(|raw| raw.parse::<i32>().ok())
+        .filter(|value| matches!(value, 0 | 4 | 8 | 12 | 16))
+        .unwrap_or(0);
+    flickdash_core::window_layout::Insets::new(gap, gap, gap, gap)
+}
+
+fn push_window_rect(
+    state: &AppState,
+    window_id: u64,
+    rect: flickdash_platform::window_ops::WindowRect,
+) {
+    if let Ok(mut guard) = state.last_window_rects.lock() {
+        let stack = guard.entry(window_id).or_default();
+        if stack.last().copied() == Some(rect) {
+            return;
+        }
+        stack.push(rect);
+        if stack.len() > crate::state::MAX_WINDOW_RESTORE_HISTORY {
+            let overflow = stack.len() - crate::state::MAX_WINDOW_RESTORE_HISTORY;
+            stack.drain(0..overflow);
+        }
+    }
+}
+
+fn peek_window_rect(
+    state: &AppState,
+    window_id: u64,
+) -> Option<flickdash_platform::window_ops::WindowRect> {
+    state
+        .last_window_rects
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(&window_id).and_then(|stack| stack.last().copied()))
+}
+
+fn pop_window_rect(state: &AppState, window_id: u64) {
+    if let Ok(mut guard) = state.last_window_rects.lock() {
+        if let Some(stack) = guard.get_mut(&window_id) {
+            stack.pop();
+            if stack.is_empty() {
+                guard.remove(&window_id);
+            }
+        }
+    }
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn window_layout_apply(
@@ -1083,18 +1224,14 @@ pub fn window_layout_apply(
                 target_pid,
                 std::process::id(),
             )?;
-            state
-                .last_window_rects
-                .lock()
-                .ok()
-                .and_then(|guard| guard.get(&win.id).copied())
+            peek_window_rect(&state, win.id)
         });
     let resolved_screens = if screens.is_empty() {
         collect_screens(&app)
     } else {
         screens
     };
-    let insets = insets.unwrap_or_else(flickdash_core::window_layout::Insets::zero);
+    let insets = insets.unwrap_or_else(|| window_gap_insets(&state));
     let result = if dry_run == Some(false) {
         let target_pid = state.previous_pid.lock().ok().and_then(|guard| *guard);
         let (window_id, original, op_result) = crate::window_bridge::apply_active_layout_command_for_target(
@@ -1105,10 +1242,10 @@ pub fn window_layout_apply(
             previous,
             insets,
         )?;
-        if command_id != "window.restore" {
-            if let Ok(mut guard) = state.last_window_rects.lock() {
-                guard.insert(window_id, original);
-            }
+        if command_id == "window.restore" {
+            pop_window_rect(&state, window_id);
+        } else {
+            push_window_rect(&state, window_id, original);
         }
         crate::hide_window(&app, true, true);
         op_result
@@ -1130,6 +1267,26 @@ pub fn window_layout_apply(
         width: result.target.width,
         height: result.target.height,
     })
+}
+
+#[tauri::command]
+pub fn window_open_accessibility_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            .status()
+            .map_err(|_| crate::window_bridge::ERR_UNSUPPORTED.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(crate::window_bridge::ERR_UNSUPPORTED.to_string())
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(crate::window_bridge::ERR_UNSUPPORTED.to_string())
+    }
 }
 
 #[tauri::command]
@@ -1226,6 +1383,175 @@ pub fn plugin_stop(state: State<'_, AppState>, session_id: String) -> Result<(),
         }
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppleShortcutItemDto {
+    pub name: String,
+    pub folder: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PowerToysStatusDto {
+    pub supported: bool,
+    pub installed: bool,
+    pub install_dir: Option<String>,
+    pub has_settings_cli: bool,
+    pub has_light_switch_cli: bool,
+    pub has_awake_cli: bool,
+    pub download_url: String,
+}
+
+#[tauri::command]
+pub fn apple_shortcuts_available() -> bool {
+    flickdash_platform::apple_shortcuts::is_available()
+}
+
+#[tauri::command]
+pub async fn apple_shortcuts_list() -> Result<Vec<AppleShortcutItemDto>, String> {
+    let items = tauri::async_runtime::spawn_blocking(flickdash_platform::apple_shortcuts::list_shortcuts)
+        .await
+        .map_err(|_| "error.apple_shortcuts.list_failed".to_string())?
+        .map_err(|err| match err {
+            flickdash_platform::PlatformError::Unsupported(_) => {
+                "error.apple_shortcuts.unsupported".to_string()
+            }
+            _ => format!("error.apple_shortcuts.list_failed: {err}"),
+        })?;
+    Ok(items
+        .into_iter()
+        .map(|item| AppleShortcutItemDto {
+            name: item.name,
+            folder: item.folder,
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn apple_shortcuts_run(name: String) -> Result<(), String> {
+    if !flickdash_platform::apple_shortcuts::is_valid_name(&name) {
+        return Err("error.apple_shortcuts.invalid_name".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        flickdash_platform::apple_shortcuts::run_shortcut(&name)
+    })
+    .await
+    .map_err(|_| "error.apple_shortcuts.run_failed".to_string())?
+    .map_err(|err| match err {
+        flickdash_platform::PlatformError::Unsupported(_) => {
+            "error.apple_shortcuts.unsupported".to_string()
+        }
+        _ => format!("error.apple_shortcuts.run_failed: {err}"),
+    })
+}
+
+#[tauri::command]
+pub async fn apple_shortcuts_view(name: String) -> Result<(), String> {
+    if !flickdash_platform::apple_shortcuts::is_valid_name(&name) {
+        return Err("error.apple_shortcuts.invalid_name".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        flickdash_platform::apple_shortcuts::view_shortcut(&name)
+    })
+    .await
+    .map_err(|_| "error.apple_shortcuts.view_failed".to_string())?
+    .map_err(|err| match err {
+        flickdash_platform::PlatformError::Unsupported(_) => {
+            "error.apple_shortcuts.unsupported".to_string()
+        }
+        _ => format!("error.apple_shortcuts.view_failed: {err}"),
+    })
+}
+
+#[tauri::command]
+pub fn powertoys_status() -> PowerToysStatusDto {
+    let status = flickdash_platform::powertoys::detect();
+    PowerToysStatusDto {
+        supported: status.supported,
+        installed: status.installed,
+        install_dir: status.install_dir,
+        has_settings_cli: status.has_settings_cli,
+        has_light_switch_cli: status.has_light_switch_cli,
+        has_awake_cli: status.has_awake_cli,
+        download_url: status.download_url,
+    }
+}
+
+#[tauri::command]
+pub async fn powertoys_modules() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(flickdash_platform::powertoys::list_modules_json)
+        .await
+        .map_err(|_| "error.powertoys.modules_failed".to_string())?
+        .map_err(|err| match err {
+            flickdash_platform::PlatformError::Unsupported(_) => {
+                "error.powertoys.not_installed".to_string()
+            }
+            _ => format!("error.powertoys.modules_failed: {err}"),
+        })
+}
+
+#[tauri::command]
+pub async fn powertoys_set_module_enabled(module_id: String, enabled: bool) -> Result<(), String> {
+    if !flickdash_platform::powertoys::is_safe_module_id(&module_id) {
+        return Err("error.powertoys.invalid_module_id".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        flickdash_platform::powertoys::set_module_enabled(&module_id, enabled)
+    })
+    .await
+    .map_err(|_| "error.powertoys.action_failed".to_string())?
+    .map_err(|err| match err {
+        flickdash_platform::PlatformError::Unsupported(_) => {
+            "error.powertoys.not_installed".to_string()
+        }
+        _ => format!("error.powertoys.action_failed: {err}"),
+    })
+}
+
+#[tauri::command]
+pub async fn powertoys_light_switch_status() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(flickdash_platform::powertoys::light_switch_status_json)
+        .await
+        .map_err(|_| "error.powertoys.light_switch_failed".to_string())?
+        .map_err(|err| match err {
+            flickdash_platform::PlatformError::Unsupported(_) => {
+                "error.powertoys.not_installed".to_string()
+            }
+            _ => format!("error.powertoys.light_switch_failed: {err}"),
+        })
+}
+
+#[tauri::command]
+pub async fn powertoys_light_switch_toggle() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(flickdash_platform::powertoys::light_switch_toggle)
+        .await
+        .map_err(|_| "error.powertoys.light_switch_failed".to_string())?
+        .map_err(|err| match err {
+            flickdash_platform::PlatformError::Unsupported(_) => {
+                "error.powertoys.not_installed".to_string()
+            }
+            _ => format!("error.powertoys.light_switch_failed: {err}"),
+        })
+}
+
+#[tauri::command]
+pub async fn powertoys_light_switch_set_mode(mode: String) -> Result<(), String> {
+    if !flickdash_platform::powertoys::is_safe_light_switch_mode(&mode) {
+        return Err("error.powertoys.invalid_mode".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        flickdash_platform::powertoys::light_switch_set_mode(&mode)
+    })
+    .await
+    .map_err(|_| "error.powertoys.light_switch_failed".to_string())?
+    .map_err(|err| match err {
+        flickdash_platform::PlatformError::Unsupported(_) => {
+            "error.powertoys.not_installed".to_string()
+        }
+        _ => format!("error.powertoys.light_switch_failed: {err}"),
+    })
 }
 
 #[derive(Debug, Serialize)]

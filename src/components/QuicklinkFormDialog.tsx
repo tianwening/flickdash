@@ -200,7 +200,7 @@ export function QuicklinkFormDialog({
           </Button>
           <Button type="submit" variant="default" size="sm" disabled={saving}>
             {primaryLabel}
-            <kbd className="fd-kbd ml-1 border-white/25 bg-white/15 text-primary-foreground shadow-none">
+            <kbd className="fd-kbd ml-1 bg-white/15 text-primary-foreground">
               {submitHint}
             </kbd>
           </Button>

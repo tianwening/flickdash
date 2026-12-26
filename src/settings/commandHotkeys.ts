@@ -192,16 +192,34 @@ export function detectHotkeyConflict(
   return null;
 }
 
+function keyFromCode(code: string | undefined): string | null {
+  if (!code) return null;
+  const letter = /^Key([A-Z])$/.exec(code);
+  if (letter) return letter[1].toLowerCase();
+  const digit = /^Digit([0-9])$/.exec(code);
+  if (digit) return digit[1];
+  const fnKey = /^F([1-9]|1[0-2])$/.exec(code);
+  if (fnKey) return `f${fnKey[1]}`;
+  if (code === "Space") return "space";
+  if (code === "Enter" || code === "NumpadEnter") return "enter";
+  if (code === "Tab") return "tab";
+  if (code === "Escape") return "escape";
+  if (code === "Backspace") return "backspace";
+  return null;
+}
+
 export function shortcutFromKeyEvent(event: {
   key: string;
+  code?: string;
   metaKey?: boolean;
   ctrlKey?: boolean;
   altKey?: boolean;
   shiftKey?: boolean;
 }): string | null {
   const key = event.key.toLowerCase();
-  if (["meta", "control", "alt", "shift", "os"].includes(key)) return null;
-  const normalizedKey = key === " " ? "space" : key;
+  if (["meta", "control", "alt", "shift", "os", "capslock"].includes(key)) return null;
+  const fromCode = keyFromCode(event.code);
+  const normalizedKey = fromCode ?? (key === " " || key === "\u00a0" ? "space" : key);
   const parts: string[] = [];
   if (event.metaKey) parts.push("cmd");
   if (event.ctrlKey) parts.push("ctrl");

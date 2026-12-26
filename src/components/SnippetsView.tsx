@@ -1,12 +1,20 @@
 import { Scissors } from "lucide-react";
 import { t } from "../i18n/i18n";
 import type { KeyboardEvent } from "react";
+import {
+  PREVIEW_MAX_CHARS,
+  clampSelection,
+  filterSnippets,
+  previewOf,
+  snippetRows,
+  type SnippetRow,
+} from "../lib/snippetsLogic";
 import type { Snippet } from "../types";
 import { Button } from "./ui/button";
 import { EmptyState } from "./ui/EmptyState";
 import { LoadingState } from "./ui/LoadingState";
 
-export const PREVIEW_MAX_CHARS = 64;
+export { PREVIEW_MAX_CHARS, clampSelection, filterSnippets, previewOf, snippetRows, type SnippetRow };
 export const CURSOR_TOKEN = "{cursor}";
 export const DATE_TOKEN = "{date}";
 export const TIME_TOKEN = "{time}";
@@ -33,12 +41,6 @@ export interface SnippetPreview {
   unknownPlaceholders: string[];
 }
 
-export interface SnippetRow {
-  snippet: Snippet;
-  preview: string;
-  keywordBadge: string | null;
-}
-
 export type SnippetKeyAction =
   | { type: "select"; index: number }
   | { type: "expand"; index: number }
@@ -61,7 +63,6 @@ export interface SnippetsViewProps {
   onBack: () => void;
 }
 
-const FLATTEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 const PLACEHOLDER_PATTERN = /\{([a-zA-Z0-9_]+)\}/g;
 
 function stringField(value: unknown): string {
@@ -90,48 +91,6 @@ function pushUnique(list: string[], value: string): void {
   if (!list.includes(value)) list.push(value);
 }
 
-export function previewOf(text: string, maxChars: number): string {
-  const source = stringField(text);
-  const flat = source.replace(FLATTEN, " ").trim();
-  const chars = Array.from(flat);
-  const limit = Number.isFinite(maxChars) ? Math.trunc(maxChars) : 0;
-  if (limit <= 0 || chars.length <= limit) return flat;
-  return `${chars.slice(0, limit - 1).join("")}…`;
-}
-
-export function clampSelection(index: number, count: number): number {
-  const total = Number.isFinite(count) ? Math.trunc(count) : 0;
-  if (total <= 0) return 0;
-  const raw = Number(index);
-  if (Number.isNaN(raw) || raw <= 0) return 0;
-  if (raw >= total) return total - 1;
-  return Math.trunc(raw);
-}
-
-export function filterSnippets(snippets: Snippet[], query: string): Snippet[] {
-  const all = Array.isArray(snippets)
-    ? snippets.filter((entry) => entry !== null && entry !== undefined)
-    : [];
-  const needle = stringField(query).trim().toLowerCase();
-  if (needle === "") return all;
-  return all.filter((entry) => {
-    const name = stringField(entry.name).toLowerCase();
-    const keyword = stringField(entry.keyword).toLowerCase();
-    const body = stringField(entry.body).toLowerCase();
-    return name.includes(needle) || keyword.includes(needle) || body.includes(needle);
-  });
-}
-
-export function snippetRows(snippets: Snippet[], query: string): SnippetRow[] {
-  return filterSnippets(snippets, query).map((snippet) => {
-    const keyword = stringField(snippet.keyword).trim();
-    return {
-      snippet,
-      preview: previewOf(stringField(snippet.body), PREVIEW_MAX_CHARS),
-      keywordBadge: keyword === "" ? null : keyword,
-    };
-  });
-}
 
 export function expandSnippetPreview(
   body: string,
@@ -304,6 +263,7 @@ export function SnippetsView(props: SnippetsViewProps) {
     const action = resolveSnippetKeyAction(event.key, active, rows.length, blocked);
     if (action.type === "none") return;
     event.preventDefault();
+    event.stopPropagation?.();
     if (action.type === "back") {
       onBack();
       return;
@@ -355,12 +315,14 @@ export function SnippetsView(props: SnippetsViewProps) {
           />
         )
       ) : (
-        <div className="grid min-h-[260px] flex-1 grid-cols-1 gap-3 py-1 sm:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 pt-1 sm:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
           <ul
+            data-scrollbar-inset-top="4"
+            data-scrollbar-inset-bottom="52"
             className={
               busy === true
-                ? "results stale min-w-0 overflow-y-auto pr-1"
-                : "results min-w-0 overflow-y-auto pr-1"
+                ? "results stale min-w-0 overflow-y-auto pr-3.5 pb-[52px] scroll-pb-[56px] [mask-image:linear-gradient(to_bottom,black_0%,black_calc(100%-48px),rgba(0,0,0,0.45)_calc(100%-20px),transparent_100%)]"
+                : "results min-w-0 overflow-y-auto pr-3.5 pb-[52px] scroll-pb-[56px] [mask-image:linear-gradient(to_bottom,black_0%,black_calc(100%-48px),rgba(0,0,0,0.45)_calc(100%-20px),transparent_100%)]"
             }
             role="listbox"
             aria-label={t("snippets.listAria")}
@@ -388,7 +350,7 @@ export function SnippetsView(props: SnippetsViewProps) {
                     </span>
                   </div>
                   {row.keywordBadge ? (
-                    <span className="shrink-0 rounded-[5px] border border-border bg-sunken px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                    <span className="shrink-0 rounded-[5px] bg-sunken px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
                       {row.keywordBadge}
                     </span>
                   ) : null}
@@ -399,7 +361,7 @@ export function SnippetsView(props: SnippetsViewProps) {
 
           {activeRow && activePreview ? (
             <aside
-              className="flex min-w-0 flex-col justify-between gap-3 overflow-y-auto rounded-[11px] border border-border bg-elevated p-4"
+              className="mb-[52px] flex min-w-0 flex-col justify-between gap-3 overflow-y-auto rounded-[11px] border border-border bg-elevated p-4"
               aria-label={t("snippets.previewAria")}
             >
               <div className="space-y-3">
@@ -410,12 +372,12 @@ export function SnippetsView(props: SnippetsViewProps) {
                     })}
                   </div>
                   {activeRow.keywordBadge ? (
-                    <span className="shrink-0 rounded-[5px] border border-border bg-sunken px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                    <span className="shrink-0 rounded-[5px] bg-sunken px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
                       {activeRow.keywordBadge}
                     </span>
                   ) : null}
                 </div>
-                <pre className="m-0 max-h-[180px] overflow-y-auto whitespace-pre-wrap break-words rounded-[8px] border border-border bg-sunken p-3 font-mono text-[12px] leading-relaxed text-foreground">
+                <pre className="m-0 max-h-[180px] overflow-y-auto whitespace-pre-wrap break-words rounded-[8px] border border-border bg-sunken py-3 pl-3 pr-3.5 font-mono text-[12px] leading-relaxed text-foreground">
                   {activePreview.beforeCursor}
                   {activePreview.cursor !== null ? (
                     <span className="snippet-cursor" aria-label={t("snippets.cursorAria")}>

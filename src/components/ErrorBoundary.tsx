@@ -82,7 +82,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       <div
         className={
           isRoot
-            ? "empty h-full rounded-panel border border-border bg-background"
+            ? "empty h-full rounded-[28px] border border-border bg-background"
             : "empty"
         }
         role="alert"

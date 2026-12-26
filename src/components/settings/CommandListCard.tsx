@@ -70,7 +70,12 @@ export function CommandListCard({
           <div
             key={item.id}
             data-row-id={item.id}
-            className={[SET_ROW, SET_ROW_INDENT, selected ? "bg-accent" : ""].join(" ")}
+            className={[
+              SET_ROW,
+              SET_ROW_INDENT,
+              "transition-colors duration-200 ease-out",
+              selected ? "bg-accent" : "hover:bg-foreground/[0.03]",
+            ].join(" ")}
             onClick={() => onSelect?.(item.id)}
           >
             {item.icon}

@@ -126,8 +126,8 @@ export function CalculatorCard({
                 }}
                 className={
                   isCopied
-                    ? "group/chip inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-success/40 bg-success/10 px-2.5 py-0.5 text-[11px] tabular-nums transition-colors"
-                    : "group/chip inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/60 bg-elevated/80 px-2.5 py-0.5 text-[11px] tabular-nums transition-colors hover:border-border-strong hover:bg-elevated"
+                    ? "group/chip inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-success/12 px-2.5 py-0.5 text-[11px] tabular-nums transition-colors"
+                    : "group/chip inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-foreground/[0.06] px-2.5 py-0.5 text-[11px] tabular-nums transition-colors hover:bg-foreground/[0.1] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
                 }
               >
                 <span className="font-medium text-faint-foreground">{t(insight.labelKey)}</span>

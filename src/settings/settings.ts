@@ -12,6 +12,11 @@ export const MATERIAL_SETTING = "appearance.material";
 export const LOCALE_SETTING = "appearance.locale";
 /** The directories the file index is allowed to look at. */
 export const AUTHORIZED_ROOTS_SETTING = "files.authorized_roots";
+export const WINDOW_GAP_SETTING = "window.gap";
+export const EMOJI_SKIN_TONE_SETTING = "emoji.skin_tone";
+export const EMOJI_PRIMARY_ACTION_SETTING = "emoji.primary_action";
+export const EMOJI_PINNED_SETTING = "emoji.pinned";
+export const EMOJI_RECENT_SETTING = "emoji.recent";
 
 export type Theme = "auto" | "light" | "dark";
 
@@ -24,6 +29,72 @@ export function parseEscapeBehavior(value: string | null | undefined): EscapeBeh
     return value;
   }
   return DEFAULT_ESCAPE_BEHAVIOR;
+}
+
+export type WindowGap = "0" | "4" | "8" | "12" | "16";
+
+export const WINDOW_GAP_OPTIONS: readonly WindowGap[] = ["0", "4", "8", "12", "16"];
+
+export const DEFAULT_WINDOW_GAP: WindowGap = "0";
+
+export function parseWindowGap(value: string | null | undefined): WindowGap {
+  if (value === "4" || value === "8" || value === "12" || value === "16" || value === "0") {
+    return value;
+  }
+  return DEFAULT_WINDOW_GAP;
+}
+
+export type EmojiSkinToneSetting =
+  | "default"
+  | "light"
+  | "medium-light"
+  | "medium"
+  | "medium-dark"
+  | "dark";
+
+export const DEFAULT_EMOJI_SKIN_TONE: EmojiSkinToneSetting = "default";
+
+export function parseEmojiSkinTone(value: string | null | undefined): EmojiSkinToneSetting {
+  if (
+    value === "light" ||
+    value === "medium-light" ||
+    value === "medium" ||
+    value === "medium-dark" ||
+    value === "dark" ||
+    value === "default"
+  ) {
+    return value;
+  }
+  return DEFAULT_EMOJI_SKIN_TONE;
+}
+
+export type EmojiPrimaryActionSetting = "paste" | "copy";
+
+export const DEFAULT_EMOJI_PRIMARY_ACTION: EmojiPrimaryActionSetting = "paste";
+
+export function parseEmojiPrimaryAction(
+  value: string | null | undefined,
+): EmojiPrimaryActionSetting {
+  if (value === "copy" || value === "paste") return value;
+  return DEFAULT_EMOJI_PRIMARY_ACTION;
+}
+
+export function parseEmojiList(value: string | null | undefined, maxItems = 64): string[] {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) return [];
+    const out: string[] = [];
+    for (const item of parsed) {
+      if (typeof item === "string" && item.length > 0 && item.length <= 48 && !out.includes(item)) {
+        out.push(item);
+        if (out.length >= maxItems) break;
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 /**

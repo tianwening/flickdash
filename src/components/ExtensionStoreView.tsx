@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  ChevronDown,
+  RefreshCw,
+  Search,
+  Settings,
+} from "lucide-react";
 
 import { errorMessage, useI18n } from "../i18n/i18n";
 import type { ToastStyle } from "../launcher/toasts";
+import { STORE_CATEGORY_OPTIONS, type StoreCategoryValue } from "../lib/storeCategories";
+import type { ActionItem } from "./ActionPanel";
 import { Artwork } from "./icons/Artwork";
 import { EmptyState } from "./ui/EmptyState";
 import { LoadingState } from "./ui/LoadingState";
 import {
+  storeFetchRegistry,
   storeGetConfig,
   storeInstallRemote,
   storeSearchExtensions,
@@ -14,47 +24,85 @@ import {
   type StoreExtensionView,
 } from "../ipc";
 
+export interface StoreEmbeddedState {
+  count: number;
+  title?: string;
+  primaryLabel?: string;
+  actions: ActionItem[];
+  runPrimary: (() => void) | null;
+}
+
 interface Props {
   /** Optional preloaded registry JSON for offline/test use. */
   initialRegistryJson?: string;
+  /** Optional initial error message for offline/test verification. */
+  initialError?: string | null;
   /** True when rendered directly inside the main launcher panel. */
   embedded?: boolean;
   /** Optional external query controlled by the main launcher search bar. */
   query?: string;
+  /** Optional external category filter controlled by the launcher `⌘P` menu. */
+  category?: StoreCategoryValue;
+  /** Controlled selection index when embedded in the main launcher panel. */
+  selectedIndex?: number;
+  onSelect?: (index: number) => void;
   onBack?: () => void;
   onChanged?: () => void;
+  onOpenSettings?: () => void;
+  onCopyText?: (text: string, message: string) => void;
+  onEmbeddedStateChange?: (state: StoreEmbeddedState) => void;
   notify?: (message: string, style?: ToastStyle) => void;
 }
 
 const PAGE_SIZE = 20;
 
-const CATEGORIES = ["", "Utilities", "Productivity", "Developer Tools", "Communication"];
-
 export function ExtensionStoreView({
   initialRegistryJson = "",
+  initialError = null,
   embedded = false,
   query: externalQuery,
+  category: externalCategory,
+  selectedIndex: externalSelectedIndex,
+  onSelect,
   onBack,
   onChanged,
+  onOpenSettings,
+  onCopyText,
+  onEmbeddedStateChange,
   notify,
 }: Props) {
   const { t } = useI18n();
-  const statusLabel: Record<StoreExtensionView["status"], string> = {
-    not_installed: t("store.status.notInstalled"),
-    installed: t("store.status.installed"),
-    update_available: t("store.status.updateAvailable"),
-  };
+  const statusLabel = useMemo<Record<StoreExtensionView["status"], string>>(
+    () => ({
+      not_installed: t("store.status.notInstalled"),
+      installed: t("store.status.installed"),
+      update_available: t("store.status.updateAvailable"),
+    }),
+    [t],
+  );
   const [config, setConfig] = useState<StoreConfig | null>(null);
   const [registryUrl, setRegistryUrl] = useState("");
   const [registryJson, setRegistryJson] = useState(initialRegistryJson);
   const [localQuery, setLocalQuery] = useState("");
   const query = externalQuery ?? localQuery;
-  const [category, setCategory] = useState("");
+  const [localCategory, setLocalCategory] = useState<StoreCategoryValue>("");
+  const category = externalCategory ?? localCategory;
   const [platform, setPlatform] = useState("");
   const [items, setItems] = useState<StoreExtensionView[]>([]);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [localSelectedIndex, setLocalSelectedIndex] = useState(0);
+  const selectedIndex = externalSelectedIndex ?? localSelectedIndex;
+  const selectIndex = useCallback(
+    (idx: number) => {
+      if (onSelect) {
+        onSelect(idx);
+      } else {
+        setLocalSelectedIndex(idx);
+      }
+    },
+    [onSelect],
+  );
+  const [error, setError] = useState<string | null>(initialError);
   const [busy, setBusy] = useState(false);
   const autoFetched = useRef(false);
 
@@ -77,15 +125,11 @@ export function ExtensionStoreView({
       setBusy(true);
       setError(null);
       try {
-        const response = await fetch(trimmed);
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status} ${response.statusText}`);
-        }
-        const text = await response.text();
+        const text = await storeFetchRegistry(trimmed);
         setRegistryJson(text);
         notify?.(t("store.toast.fetched"), "success");
       } catch (err) {
-        setError(t("store.error.fetchFailed", { error: errorMessage(err) }));
+        setError(errorMessage(err));
       } finally {
         setBusy(false);
       }
@@ -116,33 +160,29 @@ export function ExtensionStoreView({
       );
       setItems(results);
       setVisibleCount(PAGE_SIZE);
-      setSelectedIndex(0);
+      selectIndex(0);
     } catch (err) {
       setItems([]);
       setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
-  }, [category, platform, query, registryJson]);
+  }, [category, platform, query, registryJson, selectIndex]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
   const visibleItems = useMemo(() => items.slice(0, visibleCount), [items, visibleCount]);
-  const selectedItem = visibleItems[selectedIndex] ?? null;
+  const clampedIndex =
+    visibleItems.length > 0 ? Math.min(Math.max(selectedIndex, 0), visibleItems.length - 1) : 0;
+  const selectedItem = visibleItems[clampedIndex] ?? null;
 
-  const handleScroll = useCallback(
-    (event: React.UIEvent<HTMLDivElement>) => {
-      const el = event.currentTarget;
-      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 48) {
-        setVisibleCount((current) =>
-          current < items.length ? Math.min(current + PAGE_SIZE, items.length) : current,
-        );
-      }
-    },
-    [items.length],
-  );
+  const loadMore = useCallback(() => {
+    setVisibleCount((current) =>
+      current < items.length ? Math.min(current + PAGE_SIZE, items.length) : current,
+    );
+  }, [items.length]);
 
   const handleUninstall = useCallback(
     async (id: string) => {
@@ -192,68 +232,362 @@ export function ExtensionStoreView({
 
   const handlePrimaryAction = useCallback(
     (entry: StoreExtensionView) => {
+      if (busy) return;
       if (entry.status === "installed") {
         void handleUninstall(entry.extension.id);
       } else {
         void handleInstall(entry);
       }
     },
-    [handleInstall, handleUninstall],
+    [busy, handleInstall, handleUninstall],
   );
+
+  const primaryActionLabel = useCallback(
+    (status: StoreExtensionView["status"]) => {
+      if (status === "installed") return t("plugins.uninstall");
+      if (status === "update_available") return t("store.update");
+      return t("store.install");
+    },
+    [t],
+  );
+
+  const handleRetry = useCallback(() => {
+    if (busy || !registryUrl) return;
+    void fetchRemote(registryUrl);
+  }, [busy, fetchRemote, registryUrl]);
+
+  const embeddedActions = useMemo<ActionItem[]>(() => {
+    if (!embedded) return [];
+    const list: ActionItem[] = [];
+    if (selectedItem) {
+      const isInstalled = selectedItem.status === "installed";
+      list.push({
+        id: "store.primary",
+        title: primaryActionLabel(selectedItem.status),
+        icon: isInstalled ? "remove" : "install",
+        section: "primary",
+        shortcut: ["↵"],
+        destructive: isInstalled,
+        disabled: busy,
+        onSelect: () => handlePrimaryAction(selectedItem),
+      });
+      if (onCopyText) {
+        list.push({
+          id: "store.copyId",
+          title: t("store.action.copyId"),
+          icon: "copy",
+          section: "copy",
+          onSelect: () => onCopyText(selectedItem.extension.id, t("store.toast.copiedId")),
+        });
+        list.push({
+          id: "store.copyUrl",
+          title: t("store.action.copyUrl"),
+          icon: "link",
+          section: "copy",
+          onSelect: () =>
+            onCopyText(selectedItem.extension.archiveUrl, t("store.toast.copiedUrl")),
+        });
+      }
+    }
+    list.push({
+      id: "store.refresh",
+      title: t("store.fetchRemote"),
+      icon: "refresh",
+      section: "page",
+      disabled: busy || !registryUrl,
+      onSelect: handleRetry,
+    });
+    if (onOpenSettings) {
+      list.push({
+        id: "store.settings",
+        title: t("store.openSettings"),
+        icon: "settings",
+        section: "app",
+        onSelect: onOpenSettings,
+      });
+    }
+    return list;
+  }, [
+    busy,
+    embedded,
+    handlePrimaryAction,
+    handleRetry,
+    onCopyText,
+    onOpenSettings,
+    primaryActionLabel,
+    registryUrl,
+    selectedItem,
+    t,
+  ]);
+
+  useEffect(() => {
+    if (!embedded || !onEmbeddedStateChange) return;
+    const runPrimary =
+      selectedItem && !busy
+        ? () => handlePrimaryAction(selectedItem)
+        : error && !busy && registryUrl
+          ? handleRetry
+          : null;
+    const primaryLabel = selectedItem
+      ? primaryActionLabel(selectedItem.status)
+      : error
+        ? t("store.retry")
+        : undefined;
+    onEmbeddedStateChange({
+      count: visibleItems.length,
+      title: selectedItem?.extension.name ?? t("store.aria"),
+      primaryLabel,
+      actions: embeddedActions,
+      runPrimary,
+    });
+  }, [
+    busy,
+    embedded,
+    embeddedActions,
+    error,
+    handlePrimaryAction,
+    handleRetry,
+    onEmbeddedStateChange,
+    primaryActionLabel,
+    registryUrl,
+    selectedItem,
+    t,
+    visibleItems.length,
+  ]);
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
+      if (embedded) return;
       if (event.key === "Escape" && onBack) {
         event.preventDefault();
+        event.stopPropagation?.();
         onBack();
         return;
       }
       if (event.key === "ArrowDown") {
         event.preventDefault();
-        setSelectedIndex((idx) => Math.min(idx + 1, Math.max(visibleItems.length - 1, 0)));
+        selectIndex(Math.min(clampedIndex + 1, Math.max(visibleItems.length - 1, 0)));
       } else if (event.key === "ArrowUp") {
         event.preventDefault();
-        setSelectedIndex((idx) => Math.max(idx - 1, 0));
+        selectIndex(Math.max(clampedIndex - 1, 0));
       } else if (event.key === "Enter" && selectedItem) {
         event.preventDefault();
         handlePrimaryAction(selectedItem);
       }
     },
-    [handlePrimaryAction, onBack, selectedItem, visibleItems.length],
+    [
+      clampedIndex,
+      embedded,
+      handlePrimaryAction,
+      onBack,
+      selectIndex,
+      selectedItem,
+      visibleItems.length,
+    ],
   );
+
+  const statusChipClass = (status: StoreExtensionView["status"]) => {
+    if (status === "installed") {
+      return "rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success";
+    }
+    if (status === "update_available") {
+      return "rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary";
+    }
+    return "rounded-full bg-foreground/[0.07] px-2 py-0.5 text-[11px] text-muted-foreground dark:bg-white/[0.10]";
+  };
+
+  if (embedded) {
+    return (
+      <section className="flex flex-1 flex-col" aria-label={t("store.aria")}>
+        {error && visibleItems.length > 0 ? (
+          <div
+            className="mb-2 flex items-center justify-between gap-2 rounded-[9px] bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
+            role="alert"
+          >
+            <span className="flex min-w-0 items-center gap-1.5 truncate">
+              <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
+              <span className="truncate">{error}</span>
+            </span>
+            <button
+              type="button"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] bg-destructive/15 px-2 py-1 text-[11.5px] font-medium text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-50"
+              onClick={handleRetry}
+              disabled={busy || !registryUrl}
+            >
+              <RefreshCw size={12} aria-hidden="true" />
+              {t("store.retry")}
+            </button>
+          </div>
+        ) : null}
+
+        <div
+          className="flex flex-1 flex-col gap-px"
+          role="listbox"
+          aria-label={t("store.listAria")}
+        >
+          {busy && visibleItems.length === 0 ? (
+            <LoadingState label={t("store.loading")} />
+          ) : error && visibleItems.length === 0 ? (
+            <div className="flex min-h-[260px] flex-1 flex-col items-center justify-center gap-2.5 px-6 py-10 text-center">
+              <span
+                className="inline-flex size-10 items-center justify-center rounded-full bg-destructive/12 text-destructive"
+                aria-hidden="true"
+              >
+                <AlertCircle size={20} strokeWidth={1.8} />
+              </span>
+              <div className="text-[14px] font-medium text-foreground" role="alert">
+                {error}
+              </div>
+              <p className="max-w-[360px] text-[12px] leading-relaxed text-faint-foreground">
+                {t("store.error.hint")}
+              </p>
+              <div className="mt-1 flex items-center gap-2">
+                <button
+                  type="button"
+                  className="inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-[7px] bg-primary px-3 text-[12.5px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-default disabled:opacity-50"
+                  onClick={handleRetry}
+                  disabled={busy || !registryUrl}
+                >
+                  <RefreshCw size={13} aria-hidden="true" />
+                  {t("store.retry")}
+                </button>
+                {onOpenSettings ? (
+                  <button
+                    type="button"
+                    className="inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-[7px] bg-foreground/[0.07] px-3 text-[12.5px] font-medium text-foreground transition-colors hover:bg-foreground/[0.11] dark:bg-white/[0.10] dark:hover:bg-white/[0.15]"
+                    onClick={onOpenSettings}
+                  >
+                    <Settings size={13} aria-hidden="true" />
+                    {t("store.openSettings")}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : visibleItems.length === 0 ? (
+            <EmptyState artwork="store" title={t("store.empty")} />
+          ) : (
+            <>
+              {visibleItems.map((entry, idx) => {
+                const { extension, status, installedVersion } = entry;
+                const active = idx === clampedIndex;
+                return (
+                  <div
+                    key={extension.id}
+                    role="option"
+                    aria-selected={active}
+                    data-index={idx}
+                    className={
+                      active
+                        ? "flex cursor-pointer items-center gap-3 rounded-[9px] bg-accent px-2.5 py-2 transition-colors"
+                        : "flex cursor-pointer items-center gap-3 rounded-[9px] px-2.5 py-2 transition-colors hover:bg-elevated/60"
+                    }
+                    onMouseEnter={() => selectIndex(idx)}
+                    onClick={() => handlePrimaryAction(entry)}
+                  >
+                    <span
+                      className="flex size-8 shrink-0 items-center justify-center"
+                      aria-hidden="true"
+                    >
+                      <Artwork name="plugins" size={26} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline gap-2">
+                        <span className="truncate text-[13px] font-medium text-foreground">
+                          {extension.name}
+                        </span>
+                        <span className="shrink-0 text-[11px] tabular-nums text-faint-foreground">
+                          v{extension.version}
+                        </span>
+                      </div>
+                      <p className="m-0 truncate text-[12px] text-muted-foreground">
+                        {extension.description}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-0.5">
+                      <span className={statusChipClass(status)}>{statusLabel[status]}</span>
+                      <span className="text-[11px] text-faint-foreground">
+                        {installedVersion
+                          ? t("store.localVersion", { version: installedVersion })
+                          : extension.author}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {visibleCount < items.length ? (
+                <button
+                  type="button"
+                  className="mt-1.5 self-center rounded-[7px] px-3 py-1.5 text-[12px] text-muted-foreground transition-colors hover:bg-elevated/70 hover:text-foreground"
+                  onClick={loadMore}
+                >
+                  {t("store.loadMore", { visible: visibleCount, total: items.length })}
+                </button>
+              ) : null}
+            </>
+          )}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section
-      className={embedded ? "store-shell store-embedded" : "rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm"}
+      className="flex flex-col gap-3"
       aria-label={t("store.aria")}
       onKeyDown={handleKeyDown}
     >
-      <header className="store-header">
-        {!embedded && (
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex h-[32px] min-w-[180px] flex-1 items-center gap-2 rounded-[8px] bg-sunken px-2.5 text-faint-foreground focus-within:ring-2 focus-within:ring-primary/40">
+          <Search size={14} className="shrink-0" aria-hidden="true" />
           <input
-            className="store-search"
+            className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-foreground caret-primary outline-none placeholder:text-faint-foreground"
             aria-label={t("store.searchAria")}
             value={localQuery}
             onChange={(event) => setLocalQuery(event.target.value)}
             placeholder={t("store.searchPlaceholder")}
           />
-        )}
-        <select
-          className="store-category"
-          aria-label={t("store.categoryAria")}
-          value={category}
-          onChange={(event) => setCategory(event.target.value)}
-        >
-          {CATEGORIES.map((cat) => (
-            <option key={cat || "all"} value={cat}>
-              {cat || t("store.allCategories")}
-            </option>
-          ))}
-        </select>
-      </header>
+        </div>
+        <span className="relative inline-flex items-center">
+          <select
+            className="h-[32px] cursor-pointer appearance-none rounded-[8px] border-0 bg-sunken px-2.5 pr-7 text-[12.5px] text-foreground outline-none hover:bg-border/60 focus-visible:ring-2 focus-visible:ring-primary/40"
+            aria-label={t("store.categoryAria")}
+            value={category}
+            onChange={(event) => setLocalCategory(event.target.value as StoreCategoryValue)}
+          >
+            {STORE_CATEGORY_OPTIONS.map((option) => (
+              <option key={option.value || "all"} value={option.value}>
+                {t(option.labelKey)}
+              </option>
+            ))}
+          </select>
+          <ChevronDown
+            size={13}
+            className="pointer-events-none absolute right-2 text-faint-foreground"
+            aria-hidden="true"
+          />
+        </span>
+        <span className="relative inline-flex items-center">
+          <select
+            className="h-[32px] cursor-pointer appearance-none rounded-[8px] border-0 bg-sunken px-2.5 pr-7 text-[12.5px] text-foreground outline-none hover:bg-border/60 focus-visible:ring-2 focus-visible:ring-primary/40"
+            aria-label={t("store.platformAria")}
+            value={platform}
+            onChange={(event) => setPlatform(event.target.value)}
+          >
+            <option value="">{t("store.allPlatforms")}</option>
+            <option value="macos">macOS</option>
+            <option value="windows">Windows</option>
+          </select>
+          <ChevronDown
+            size={13}
+            className="pointer-events-none absolute right-2 text-faint-foreground"
+            aria-hidden="true"
+          />
+        </span>
+      </div>
 
-      {!embedded && (
-        <div className="flex items-center gap-2 rounded-[10px] border border-border bg-elevated/60 p-2">
+      <div className="flex flex-col gap-2 rounded-[10px] border border-border/80 bg-elevated p-3">
+        <div className="flex items-center gap-2">
           <input
             className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-[12px] text-foreground outline-none focus:border-primary/50"
             aria-label={t("store.indexUrlAria")}
@@ -263,126 +597,138 @@ export function ExtensionStoreView({
           />
           <button
             type="button"
-            className="inline-flex h-[26px] shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[6px] border-0 bg-sunken px-3 text-[12.5px] text-foreground hover:not-disabled:bg-border disabled:cursor-default disabled:opacity-50"
+            className="inline-flex h-[30px] shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[6px] border-0 bg-sunken px-3 text-[12.5px] text-foreground transition-colors hover:not-disabled:bg-border disabled:cursor-default disabled:opacity-50"
             onClick={() => void fetchRemote(registryUrl)}
             disabled={busy}
           >
+            <RefreshCw size={12} aria-hidden="true" />
             {t("store.fetchRemote")}
           </button>
-          <select
-            className="rounded-md border border-border bg-background px-2 py-1.5 text-[12px] text-foreground outline-none"
-            aria-label={t("store.platformAria")}
-            value={platform}
-            onChange={(event) => setPlatform(event.target.value)}
-          >
-            <option value="">{t("store.allPlatforms")}</option>
-            <option value="macos">macOS</option>
-            <option value="windows">Windows</option>
-          </select>
         </div>
-      )}
-
-      {!embedded && config && (
-        <p className="text-[12px] text-muted-foreground">
-          {t("store.allowlist", { hosts: config.allowedHosts.join(" / ") })}
-        </p>
-      )}
-
-      {!embedded && (
-        <div className="flex items-center gap-2 rounded-[10px] border border-border bg-elevated/60 p-2">
-          <textarea
-            className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground outline-none focus:border-primary/50"
-            aria-label={t("store.indexJsonAria")}
-            rows={2}
-            value={registryJson}
-            onChange={(event) => setRegistryJson(event.target.value)}
-            placeholder={t("store.indexJsonPlaceholder")}
-          />
-        </div>
-      )}
-
-      {error && (
-        <p className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
-          {error}
-        </p>
-      )}
-
-      <div className="store-list" onScroll={handleScroll} role="listbox" aria-label={t("store.listAria")}>
-        {busy && visibleItems.length === 0 && <LoadingState label={t("store.loading")} />}
-
-        {!busy && visibleItems.length === 0 && (
-          <EmptyState artwork="store" title={t("store.empty")} />
-        )}
-
-        {visibleItems.map((entry, idx) => {
-          const { extension, status, installedVersion } = entry;
-          const active = idx === selectedIndex;
-          return (
-            <article
-              key={extension.id}
-              role="option"
-              aria-selected={active}
-              className={`flex cursor-pointer items-center gap-3 rounded-[10px] border border-transparent px-2.5 py-2 transition-colors ${
-                active ? "bg-accent shadow-[inset_0_0_0_1px_var(--border)]" : "hover:bg-sunken/60"
-              }`}
-              onMouseEnter={() => setSelectedIndex(idx)}
-              onClick={() => handlePrimaryAction(entry)}
-            >
-              <span className="flex size-9 shrink-0 items-center justify-center" aria-hidden="true">
-                <Artwork name="plugins" size={30} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-2">
-                  <strong className="truncate text-[13px] font-medium text-foreground">
-                    {extension.name}
-                  </strong>
-                  <span className="shrink-0 text-[11px] text-faint-foreground">
-                    v{extension.version}
-                  </span>
-                </div>
-                <p className="truncate text-[12px] text-muted-foreground">
-                  {extension.description}
-                </p>
-              </div>
-              <div className="flex shrink-0 flex-col items-end gap-1">
-                <span className="rounded-full bg-sunken px-2 py-0.5 text-[11px] text-muted-foreground">
-                  {statusLabel[status]}
-                </span>
-                <span className="text-[11px] text-faint-foreground">
-                  {installedVersion
-                    ? t("store.localVersion", { version: installedVersion })
-                    : extension.author}
-                </span>
-              </div>
-            </article>
-          );
-        })}
-
-        {visibleCount < items.length && (
-          <p className="store-more text-[12px] text-muted-foreground">
-            {t("store.loadMore", { visible: visibleCount, total: items.length })}
+        {config ? (
+          <p className="m-0 text-[11.5px] text-faint-foreground">
+            {t("store.allowlist", { hosts: config.allowedHosts.join(" / ") })}
           </p>
-        )}
+        ) : null}
+        <textarea
+          className="min-w-0 rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground outline-none focus:border-primary/50"
+          aria-label={t("store.indexJsonAria")}
+          rows={2}
+          value={registryJson}
+          onChange={(event) => setRegistryJson(event.target.value)}
+          placeholder={t("store.indexJsonPlaceholder")}
+        />
       </div>
 
-      <footer className="store-footer">
-        <span className="store-footer-brand">{t("store.aria")}</span>
-        <div className="store-footer-actions">
-          {selectedItem && (
-            <button
-              type="button"
-              onClick={() => handlePrimaryAction(selectedItem)}
-              disabled={busy}
-            >
-              {selectedItem.status === "installed"
-                ? t("plugins.uninstall")
-                : selectedItem.status === "update_available"
-                  ? t("store.update")
-                  : t("store.showDetails")}
-            </button>
-          )}
+      {error ? (
+        <div
+          className="flex items-center justify-between gap-2 rounded-[9px] bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
+          role="alert"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
+            <span className="truncate">{error}</span>
+          </span>
+          <button
+            type="button"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] bg-destructive/15 px-2 py-1 text-[11.5px] font-medium text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-50"
+            onClick={handleRetry}
+            disabled={busy || !registryUrl}
+          >
+            <RefreshCw size={12} aria-hidden="true" />
+            {t("store.retry")}
+          </button>
         </div>
-      </footer>
+      ) : null}
+
+      <div
+        className="flex flex-col gap-px rounded-[10px] border border-border/80 bg-elevated p-1.5"
+        role="listbox"
+        aria-label={t("store.listAria")}
+      >
+        {busy && visibleItems.length === 0 ? (
+          <LoadingState label={t("store.loading")} />
+        ) : visibleItems.length === 0 ? (
+          <EmptyState artwork="store" title={t("store.empty")} />
+        ) : (
+          <>
+            {visibleItems.map((entry, idx) => {
+              const { extension, status, installedVersion } = entry;
+              const active = idx === clampedIndex;
+              return (
+                <div
+                  key={extension.id}
+                  role="option"
+                  aria-selected={active}
+                  data-index={idx}
+                  className={
+                    active
+                      ? "flex cursor-pointer items-center gap-3 rounded-[8px] bg-accent px-2.5 py-2 transition-colors"
+                      : "flex cursor-pointer items-center gap-3 rounded-[8px] px-2.5 py-2 transition-colors hover:bg-sunken/60"
+                  }
+                  onMouseEnter={() => selectIndex(idx)}
+                  onClick={() => handlePrimaryAction(entry)}
+                >
+                  <span
+                    className="flex size-8 shrink-0 items-center justify-center"
+                    aria-hidden="true"
+                  >
+                    <Artwork name="plugins" size={26} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2">
+                      <strong className="truncate text-[13px] font-medium text-foreground">
+                        {extension.name}
+                      </strong>
+                      <span className="shrink-0 text-[11px] tabular-nums text-faint-foreground">
+                        v{extension.version}
+                      </span>
+                    </div>
+                    <p className="m-0 truncate text-[12px] text-muted-foreground">
+                      {extension.description}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex flex-col items-end gap-0.5">
+                      <span className={statusChipClass(status)}>{statusLabel[status]}</span>
+                      <span className="text-[11px] text-faint-foreground">
+                        {installedVersion
+                          ? t("store.localVersion", { version: installedVersion })
+                          : extension.author}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className={
+                        status === "installed"
+                          ? "inline-flex h-[26px] shrink-0 cursor-pointer items-center rounded-[6px] bg-sunken px-2.5 text-[12px] text-destructive transition-colors hover:not-disabled:bg-border disabled:opacity-50"
+                          : "inline-flex h-[26px] shrink-0 cursor-pointer items-center rounded-[6px] bg-primary px-2.5 text-[12px] font-medium text-primary-foreground transition-opacity hover:not-disabled:opacity-90 disabled:opacity-50"
+                      }
+                      disabled={busy}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handlePrimaryAction(entry);
+                      }}
+                    >
+                      {primaryActionLabel(status)}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {visibleCount < items.length ? (
+              <button
+                type="button"
+                className="mt-1 self-center rounded-[6px] px-3 py-1.5 text-[12px] text-muted-foreground transition-colors hover:bg-sunken hover:text-foreground"
+                onClick={loadMore}
+              >
+                {t("store.loadMore", { visible: visibleCount, total: items.length })}
+              </button>
+            ) : null}
+          </>
+        )}
+      </div>
     </section>
   );
 }

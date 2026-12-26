@@ -1,9 +1,10 @@
-import type { DragEvent } from "react";
-import { ArrowUpRight, Blocks, Calculator, FileText, GripVertical, Scissors } from "lucide-react";
+import { memo, type DragEvent } from "react";
+import { FileText, GripVertical } from "lucide-react";
 import { normalizeHost } from "../lib/favicon";
 import { useFavicon } from "../hooks/useFavicon";
-import { t, translateText } from "../i18n/i18n";
-import { BuiltinIcon, builtinIconName } from "./icons/BuiltinIcons";
+import { t, useI18n } from "../i18n/i18n";
+import { ListArtwork, builtinArt, type ArtName } from "./icons/Artwork";
+import { WindowLayoutGlyph, isWindowLayoutCommandId } from "./icons/WindowLayoutGlyph";
 import { Highlighted } from "./Highlighted";
 import type { SearchResult } from "../types";
 
@@ -13,7 +14,6 @@ interface ResultRowProps {
   selected: boolean;
   icon?: string;
   aliases?: string[];
-  primaryActionLabel?: string;
   onPointerMove: (index: number, clientX: number, clientY: number) => void;
   onRun: (result: SearchResult) => void;
   draggableFavorite?: boolean;
@@ -47,32 +47,18 @@ export function kindLabel(kind: string): string {
   }
 }
 
-function defaultRowActionLabel(kind: string): string {
-  switch (kind) {
-    case "calculator":
-      return t("footer.copyResult");
-    case "snippet":
-      return t("footer.previewExpand");
-    case "plugin":
-      return t("footer.run");
-    default:
-      return t("footer.open");
-  }
-}
-
 /**
  * One row of the result list.
  *
  * The icon is only asked for when the row is about to be seen, so a long
  * list does not load the icons of every result.
  */
-export function ResultRow({
+export const ResultRow = memo(function ResultRow({
   result,
   index,
   selected,
   icon,
   aliases,
-  primaryActionLabel,
   onPointerMove,
   onRun,
   draggableFavorite = false,
@@ -83,6 +69,7 @@ export function ResultRow({
   onDropFavorite,
   onDragEndFavorite,
 }: ResultRowProps) {
+  const { t: translate, translateText } = useI18n();
   // The backend marks the positions of the title it sent. A built-in
   // command title is a message key, so the marked text is the key and not
   // the translation; the marks are dropped in that case.
@@ -98,7 +85,7 @@ export function ResultRow({
     <li
       className={
         selected
-          ? `group flex min-h-[38px] cursor-pointer items-center gap-2.5 rounded-[9px] bg-accent px-2.5 py-[5px] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--c-accent)_30%,transparent)] transition-[background-color,box-shadow] duration-[100ms] ease-out motion-reduce:transition-none${isDragging ? " opacity-45" : ""}${dropIndicator}`
+          ? `group flex min-h-[38px] cursor-pointer items-center gap-2.5 rounded-[9px] bg-accent px-2.5 py-[5px] transition-[background-color,box-shadow] duration-[100ms] ease-out motion-reduce:transition-none${isDragging ? " opacity-45" : ""}${dropIndicator}`
           : `group flex min-h-[38px] cursor-pointer items-center gap-2.5 rounded-[9px] px-2.5 py-[5px] transition-[background-color,box-shadow] duration-[100ms] ease-out motion-reduce:transition-none${isDragging ? " opacity-45" : ""}${dropIndicator}`
       }
       role="option"
@@ -134,7 +121,7 @@ export function ResultRow({
             {aliases.slice(0, 3).map((alias) => (
               <span
                 key={alias}
-                className="inline-flex h-[17px] items-center rounded-[4px] border border-border bg-sunken px-1.5 font-mono text-[10px] font-medium text-muted-foreground"
+                className="inline-flex h-[17px] items-center rounded-[4px] bg-foreground/[0.06] px-1.5 font-mono text-[10px] font-medium text-muted-foreground dark:bg-white/[0.09]"
               >
                 {alias}
               </span>
@@ -146,7 +133,7 @@ export function ResultRow({
             className={
               selected
                 ? "min-w-0 truncate text-[12px] text-muted-foreground"
-                : "min-w-0 truncate text-[12px] text-faint-foreground/85"
+                : "min-w-0 truncate text-[12px] text-faint-foreground"
             }
           >
             {translateText(result.subtitle)}
@@ -156,35 +143,50 @@ export function ResultRow({
       {draggableFavorite ? (
         <span
           className="inline-flex shrink-0 cursor-grab items-center text-faint-foreground/70 opacity-0 transition-opacity group-hover:opacity-100 active:cursor-grabbing"
-          title={t("result.favorite.dragAria")}
-          aria-label={t("result.favorite.dragAria")}
+          title={translate("result.favorite.dragAria")}
+          aria-label={translate("result.favorite.dragAria")}
         >
           <GripVertical size={13} aria-hidden="true" />
         </span>
       ) : null}
-      {selected ? (
-        <span className="shrink-0 text-[11.5px] font-medium text-primary">
-          {primaryActionLabel ?? defaultRowActionLabel(result.kind)}
-        </span>
-      ) : (
-        <span className="shrink-0 rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium text-faint-foreground">
-          {kindLabel(result.kind)}
-        </span>
-      )}
+      <span
+        className={
+          selected
+            ? "shrink-0 rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
+            : "shrink-0 rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium text-faint-foreground"
+        }
+      >
+        {kindLabel(result.kind)}
+      </span>
     </li>
   );
-}
+});
 
 const iconBox =
   "inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[6px] text-[11px] font-semibold";
+
+function resultArt(result: SearchResult): ArtName | undefined {
+  switch (result.kind) {
+    case "builtin":
+      return builtinArt(result.id);
+    case "calculator":
+      return "calculator";
+    case "link":
+      return "quicklinks";
+    case "plugin":
+      return "plugins";
+    case "snippet":
+      return "snippets";
+  }
+}
 
 function ResultIcon({ result, icon }: { result: SearchResult; icon?: string }) {
   const favicon = useFavicon(result.kind === "link" ? normalizeHost(result.subtitle) : null);
   if (icon) {
     return <img className="h-[24px] w-[24px] shrink-0 rounded-[6px] object-contain" src={icon} alt="" />;
   }
-  if (result.kind === "builtin") {
-    return <BuiltinGlyph titleKey={result.title} />;
+  if (result.kind === "builtin" && isWindowLayoutCommandId(result.id)) {
+    return <WindowLayoutGlyph commandId={result.id} />;
   }
   if (result.kind === "link" && favicon) {
     return (
@@ -195,34 +197,8 @@ function ResultIcon({ result, icon }: { result: SearchResult; icon?: string }) {
       />
     );
   }
-  if (result.kind === "calculator") {
-    return (
-      <span className={`${iconBox} bg-emerald-500/15 text-emerald-600`} aria-hidden="true">
-        <Calculator size={14} />
-      </span>
-    );
-  }
-  if (result.kind === "link") {
-    return (
-      <span className={`${iconBox} bg-blue-500/15 text-blue-600`} aria-hidden="true">
-        <ArrowUpRight size={14} />
-      </span>
-    );
-  }
-  if (result.kind === "plugin") {
-    return (
-      <span className={`${iconBox} bg-violet-500/15 text-violet-600`} aria-hidden="true">
-        <Blocks size={14} />
-      </span>
-    );
-  }
-  if (result.kind === "snippet") {
-    return (
-      <span className={`${iconBox} bg-rose-500/15 text-rose-600`} aria-hidden="true">
-        <Scissors size={14} />
-      </span>
-    );
-  }
+  const art = resultArt(result);
+  if (art) return <ListArtwork name={art} />;
   if (result.kind === "file") {
     return (
       <span className={`${iconBox} bg-sky-500/15 text-sky-600 dark:text-sky-400`} aria-hidden="true">
@@ -236,8 +212,4 @@ function ResultIcon({ result, icon }: { result: SearchResult; icon?: string }) {
       {label.toUpperCase()}
     </span>
   );
-}
-
-function BuiltinGlyph({ titleKey }: { titleKey: string }) {
-  return <BuiltinIcon name={builtinIconName(titleKey)} size={24} />;
 }

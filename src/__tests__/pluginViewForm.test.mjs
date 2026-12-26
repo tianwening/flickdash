@@ -35,13 +35,15 @@ function node(type, id, props = {}, children = []) {
 const pluginTree = loadTsx("./plugin/pluginTree.ts");
 const pluginActions = loadTsx("./plugin/pluginActions.ts");
 const keyboard = loadTsx("./launcher/keyboard.ts");
+const contract = await import("../interaction/contract.ts");
 
 const i18nMock = await import("../i18n/i18n.ts");
-i18nMock.setLocale("zh-CN");
+await i18nMock.loadLocale("zh-CN");
 const { PluginView, formSubmission } = loadTsx("./components/PluginView.tsx", {
   "../i18n/i18n": i18nMock,
   "../ipc": { pluginDispatch: async () => undefined },
   "../launcher/keyboard": keyboard,
+  "../interaction/contract": contract,
   "../plugin/pluginActions": pluginActions,
   "../plugin/pluginTree": pluginTree,
   "./ui/EmptyState": {

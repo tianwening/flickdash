@@ -1112,6 +1112,7 @@ name = "flickdash"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "flickdash-browser-bridge",
  "flickdash-core",
  "flickdash-packages",
  "flickdash-platform",
@@ -1127,7 +1128,17 @@ dependencies = [
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-opener",
+ "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "flickdash-browser-bridge"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

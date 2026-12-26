@@ -92,7 +92,40 @@
 | M2 | 新增 CSS 规则必须先说明 Tailwind 做不到的原因，并记入 `docs/STATUS.md` |
 | M3 | 关键过渡（选中切换、面板展开、列表进入）必须存在且 ≤ 150ms |
 
-## 10. 验证与记录（强制）
+## 9. 功能图标单一真源与收敛约定
+
+[当前图标总览](ICON_PREVIEW.png) 由实际组件渲染，包含功能、系统、布局预设和部分面板操作。交互验收同时遵循 [交互强约束](INTERACTION_SYSTEM.md)。
+
+| 编号 | 判据 |
+| --- | --- |
+| IC1 | 所有功能与内置命令图标统一收敛在 `src/components/icons/Artwork.tsx`（单一真源）；`BuiltinIcon` 与 `SettingsArtTile` 只委托 `Artwork`，禁止维护第二套平行 SVG 图标 |
+| IC2 | 同一功能在主搜索列表、搜索栏回退态、设置左侧导航、设置子页 Hero 与列表回退、快捷键总览、导入分类等所有位置必须复用同一个 `ArtName`，图形与底色 100% 一致 |
+| IC3 | 禁止在页面内用 `SettingsIconTile` 或手写 Tailwind 彩色底板 + Lucide 图标重复绘制已有功能图标；禁止不同导航项共用同一个图标（如 `general` 与 `privacy` 各自独立） |
+| IC4 | 新增功能/系统图标时统一扩展 `Artwork.tsx` 并保持双轨视觉一致（系统页银灰金属微缩图标，功能页彩色圆角微缩图标）；Lucide 仅用于操作型 UI 控件（搜索/返回/关闭/删除/更多等）与非功能类动态子项 |
+| IC5 | 按稳定命令 ID 精确映射，禁止按标题子串猜测。新增内置命令必须通过 `src/__tests__/artwork.test.mjs` 检查，禁止退回通用占位。系统返回的真实应用图标始终优先 |
+| IC6 | 窗口管理入口用银灰分栏窗。预设共用横向灰阶屏幕，浅底上用深色标出目标区域，半屏、分栏、四分屏按比例绘制。放大、缩小、还原和跨屏用路径画动作符号，禁止再套彩色方块。主面板和设置复用 [同一套图形](WINDOW_ICONS.png)。通用操作通过 `ActionIcon.tsx` 选用 16px 单色线性图标 |
+| IC7 | 侧栏 22px、二级搜索栏功能图标 20px。主搜索与快捷键总览的混排列固定 24px，内置图标用 `ListArtwork` 居中显示 20px 主体，窗口预设用 `WindowLayoutGlyph` 在同等槽位内显示约 19×13px。保留应用原图的透明留白。功能图标用轻拟物材质，系统图标用中性银灰、炭黑。禁止统一套用高光框、蓝灰厚底、重投影或多层描边。浅色、深色背景均需验证 |
+| IC8 | [品牌图标](APP_ICON.md) 在主搜索框、侧栏「关于」、关于页使用同一 `Artwork name="about"`，分别为 28、22、84px。仅主搜索框传入 `brandPlacement="search"`，浅色为黑 F 白底，深色为白 F 深灰底。侧栏和关于页固定白底黑 F。字形必须与 `src/assets/flickdash-mark.svg` 一致。保持主搜索文字起点，禁止浮雕、金属反光、颗粒噪点和另画带速度线的 F |
+
+## 10. 主面板全出血通透滚动与悬浮底栏（P0）
+
+| 编号 | 判据 |
+| --- | --- |
+| B1 | 主页与所有主面板子视图的列表/网格内容必须自然延伸至面板最底部、透在悬浮磨砂 `Footer` 下方，并通过底部渐隐遮罩柔和淡出（与主搜索列表一致），滚动至末尾时通过 `pb-[50px]`/`pb-[52px]` 与 `scroll-pb-[56px]` 让末行越过底栏 |
+| B2 | 单栏子视图（Emoji、书签、进程、卸载、系统监控、包管理等）必须由外层 `.body` 统一承担滚动，禁止在子视图内部再嵌套 `flex-1 overflow-y-auto` 将内容截断在底栏之上 |
+| B3 | 双栏分屏子视图（剪贴板、文件搜索、便签、文本片段）必须将外层 `.body` 设为 `overflow-hidden pb-0`，并由左栏滚动列表独立承接底部渐隐遮罩、`pb-[52px]` 与 `data-scrollbar-inset-bottom="52"` |
+| B4 | 子视图的当前选中项说明或底部状态摘要（如 Emoji 图标、名称与关键词）必须经 `Footer` 的 `leftContent` 插槽展示在面板最底栏左下角，与右下角操作胶囊齐平对齐，禁止在内容区内部底端追加横条 |
+
+## 11. 二级页面返回与防误退出约束（P0）
+
+| 编号 | 判据 |
+| --- | --- |
+| N1 | 全部主面板二级视图（`src/launcher/subviews.ts` 的 `SUBVIEWS`，含扩展商店 `store`）在默认 `clear-or-back` / `navigate-back` 模式下按 `Esc` 必须先清搜索词或返回主页，严禁直接隐藏主面板 |
+| N2 | 全部主面板二级视图与插件视图在搜索框内容为空（且非 IME 组合态、焦点不在内部可编辑控件）时，按无修饰键 `Backspace` 必须返回上一级/主页 |
+| N3 | 搜索栏左上角 `<` 返回按钮始终直接返回上一级/主页，不受 `escapeBehavior` 影响 |
+| N4 | `src/launcher/subviews.ts` 的 `SUBVIEWS` / `isSubview()` 为唯一真源，`keyboard.ts` / `useLauncher.ts` / `App.tsx` 禁止维护重复模式列表；`src/__tests__/keyboard.test.mjs` 必须遍历全量 `SUBVIEWS` 断言 `Esc` 与空搜索框 `Backspace` 返回行为 |
+
+## 12. 验证与记录（强制）
 
 - 每批完成后跑通：`cargo test`、`cargo clippy -- -D warnings`、`npm run check:all`、`npm run build`。
 - 跑 `cargo test` 前先确认没有重负载：Dev 进程（`npm run app:dev`）在跑时，两个 Debug 性能预算用例会假红。

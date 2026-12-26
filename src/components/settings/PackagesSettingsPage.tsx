@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { packagesProviders, type PackageProvider } from "../../ipc";
 import { errorMessage, useI18n } from "../../i18n/i18n";
-import { providerLabel } from "../PackagesView";
+import { providerLabel } from "../../lib/packagesLabels";
 import {
   SegmentedControl,
   SettingsCard,

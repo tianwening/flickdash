@@ -5,6 +5,7 @@ edition = "2021"
 rust-version = "1.77"
 description = "Cross-platform launcher for macOS and Windows"
 publish = false
+default-run = "flickdash"
 
 [lib]
 name = "flickdash"
@@ -14,10 +15,18 @@ path = "src/lib.rs"
 name = "flickdash"
 path = "src/main.rs"
 
+# The native messaging host the browser extension talks to. It is a second
+# binary of this package, so the bundler copies it next to the app and the
+# browser can start it on its own.
+[[bin]]
+name = "flickdash-host"
+path = "src/bin/flickdash-host.rs"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+flickdash-browser-bridge = { path = "crates/browser-bridge" }
 flickdash-core = { path = "crates/core" }
 flickdash-packages = { path = "crates/packages" }
 flickdash-platform = { path = "crates/platform" }
@@ -44,8 +53,17 @@ objc2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
 
+[dev-dependencies]
+tempfile = "3"
+
 [workspace]
-members = ["crates/geom", "crates/packages", "crates/core", "crates/platform"]
+members = [
+  "crates/browser-bridge",
+  "crates/geom",
+  "crates/packages",
+  "crates/core",
+  "crates/platform",
+]
 
 [profile.release]
 opt-level = "z"

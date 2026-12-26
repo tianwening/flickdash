@@ -17,25 +17,54 @@ import {
   recordCalcHistory,
   removeCalcHistory,
 } from "../lib/calculatorHistory";
-import { filterEmojis, type EmojiEntry } from "../lib/emojis";
+import {
+  applySkinTone,
+  buildEmojiSections,
+  flattenEmojiSections,
+  moveEmojiGridSelection,
+  recordRecentEmoji,
+  togglePinnedEmoji,
+  type EmojiEntry,
+  type EmojiFilterId,
+  type EmojiPrimaryAction,
+  type EmojiSection,
+  type EmojiSkinTone,
+} from "../lib/emojiLogic";
+import {
+  appleShortcutFolders,
+  filterAppleShortcuts,
+  parseLightSwitchStatus,
+  parsePowerToysModules,
+  type PowerToysLightSwitchMode,
+  type PowerToysLightSwitchStatus,
+  type PowerToysModuleEntry,
+} from "../lib/integrationsLogic";
 import {
   fallbackSubviewForId,
   isFallbackResult,
+  OPEN_URL_FALLBACK_ID,
   withFallbackResults,
 } from "../lib/fallbackCommands";
 import {
   activate,
   bookmarkOpen,
   bookmarksSearch,
+  browserTabActivate,
+  browserTabClose,
+  browserTabsSearch,
+  type BrowserTabMatch,
   clipHistory,
   clipRestoreAndPaste,
   clipWrite,
+  clipWriteAndPaste,
   clipWriteAndPasteIfFocused,
   commandIcon,
   diagnostics,
   favoritesList,
   favoritesReorder,
   favoriteToggle,
+  fileOpen,
+  fileReveal,
   fileSearch,
   historyList,
   hideWindow,
@@ -49,6 +78,17 @@ import {
   noteOpen,
   noteSetPinned,
   notesList,
+  appleShortcutsList,
+  appleShortcutsRun,
+  appleShortcutsView,
+  powertoysLightSwitchSetMode,
+  powertoysLightSwitchStatus,
+  powertoysLightSwitchToggle,
+  powertoysModules,
+  powertoysSetModuleEnabled,
+  powertoysStatus,
+  type AppleShortcutItem,
+  type PowerToysStatus,
   packagesAction,
   packagesCancel,
   packagesDismissTask,
@@ -70,6 +110,7 @@ import {
   search,
   setKeepAlive,
   settingsGet,
+  settingsSet,
   settingsOpen,
   shownGeneration,
   snippetExpand,
@@ -95,7 +136,12 @@ import {
   searchHandler,
   textProp,
 } from "../plugin/pluginTree";
-import { keyAction, nextIndex, resolveEscapeAction } from "../launcher/keyboard";
+import {
+  keyAction,
+  nextIndex,
+  resolveEmptyBackspaceAction,
+  resolveEscapeAction,
+} from "../launcher/keyboard";
 import { isTextEntryElement, shouldKeepAlive } from "../launcher/keepAlive";
 import { applyQuickLinkPlaceholder, isParameterizedQuickLink } from "../lib/quicklink";
 import { caretOffset, exactSnippetTrigger, mergeSnippetResults } from "../lib/snippetSearch";
@@ -124,11 +170,20 @@ import {
   type ActivationVia,
 } from "../launcher/selection";
 import {
+  DEFAULT_EMOJI_PRIMARY_ACTION,
+  DEFAULT_EMOJI_SKIN_TONE,
   DEFAULT_ESCAPE_BEHAVIOR,
+  EMOJI_PINNED_SETTING,
+  EMOJI_PRIMARY_ACTION_SETTING,
+  EMOJI_RECENT_SETTING,
+  EMOJI_SKIN_TONE_SETTING,
   ESCAPE_BEHAVIOR_SETTING,
   HISTORY_SETTING,
   MATERIAL_SETTING,
   THEME_SETTING,
+  parseEmojiList,
+  parseEmojiPrimaryAction,
+  parseEmojiSkinTone,
   parseEscapeBehavior,
   resolveTheme,
   type EscapeBehavior,
@@ -148,23 +203,35 @@ import {
 import {
   clampSelection as clampClipSelection,
   clipRows,
-} from "../components/ClipboardHistory";
+  type ClipboardTypeFilter,
+} from "../lib/clipboardLogic";
 import {
   activation as fileActivation,
   fileRows,
   isDirectPathQuery,
+  kindKeyOf as fileKindKeyOf,
+  type FileKindFilter,
   type FileRow,
-} from "../components/FileSearch";
+} from "../lib/fileSearchLogic";
 import {
   clampSelection as clampSnippetSelection,
   snippetRows,
-} from "../components/SnippetsView";
-import { layoutPresets, type DisplayScreen } from "../components/WindowLayoutView";
-import type { BookmarkMatchItem } from "../lib/bookmarks";
-import { todayLocalDate } from "../lib/notes";
-import { noteRows } from "../components/NotesView";
+} from "../lib/snippetsLogic";
+import {
+  filterLayoutPresets,
+  layoutPresets,
+  type DisplayScreen,
+  type LayoutGroupFilter,
+  type LayoutPreset,
+} from "../lib/windowLayout";
+import {
+  bookmarkBrowsers,
+  filterBookmarksByBrowser,
+  type BookmarkMatchItem,
+} from "../lib/bookmarks";
+import { noteRows, todayLocalDate, type NoteFilter } from "../lib/notes";
 import { requestPluginPreferences } from "../plugin/pluginPreferencesTarget";
-import { acceptRows, subviewKeyAction, type Subview } from "../launcher/subviews";
+import { acceptRows, isSubview, subviewKeyAction, type Subview } from "../launcher/subviews";
 import {
   createToastQueue,
   dismissToast,
@@ -203,6 +270,8 @@ export interface PanelKeyEvent {
   shiftKey?: boolean;
   target?: EventTarget | null;
   preventDefault: () => void;
+  keyCode?: number;
+  repeat?: boolean;
   /** Set while an input method editor is choosing a candidate. */
   isComposing?: boolean;
   nativeEvent?: { isComposing?: boolean };
@@ -210,7 +279,9 @@ export interface PanelKeyEvent {
 
 /** True while an input method editor owns the key. */
 export function isComposingEvent(event: PanelKeyEvent): boolean {
-  return event.nativeEvent?.isComposing ?? event.isComposing ?? false;
+  return Boolean(
+    event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229,
+  );
 }
 
 /** The pages of the settings view. */
@@ -219,6 +290,9 @@ export type SettingsSection =
   | "commands"
   | "extensions"
   | "clipboard"
+  | "emoji"
+  | "apple-shortcuts"
+  | "powertoys"
   | "files"
   | "privacy"
   | "advanced"
@@ -287,6 +361,10 @@ export interface LauncherController {
   clipEntries: Clip[];
   /** The rows of the injected listing. The page filters them itself. */
   fileEntries: FileRow[];
+  fileKindFilter: FileKindFilter;
+  setFileKindFilter: (value: FileKindFilter) => void;
+  clipTypeFilter: ClipboardTypeFilter;
+  setClipTypeFilter: (value: ClipboardTypeFilter) => void;
   /** The request the file page is waiting for, so a late answer is dropped. */
   fileRequestId: number;
   subviewBusy: boolean;
@@ -304,17 +382,53 @@ export interface LauncherController {
   clearUnpinnedClips: () => void;
   /** Enter on the file page: show the path of the row. A file is never opened. */
   previewFileAt: (index: number) => void;
+  /** Open the visible file at `index` with the system default app. */
+  openFileAt: (index: number) => void;
   snippetEntries: Snippet[];
   noteEntries: import("../types").Note[];
   noteVisible: import("../types").Note[];
+  noteFilter: NoteFilter;
+  setNoteFilter: (filter: NoteFilter) => void;
   openNoteAt: (id?: string) => void;
   createNote: () => void;
   createDailyNote: () => void;
   togglePinNote: (id: string, pinned: boolean) => void;
   deleteNote: (id: string) => void;
   bookmarkEntries: BookmarkMatchItem[];
+  bookmarkBrowserFilter: string;
+  setBookmarkBrowserFilter: (browser: string) => void;
+  bookmarkBrowserOptions: string[];
+  browserTabEntries: BrowserTabMatch[];
+  activateBrowserTab: (tab: BrowserTabMatch) => void;
+  closeBrowserTab: (tab: BrowserTabMatch) => void;
+  emojiSections: EmojiSection[];
   emojiEntries: EmojiEntry[];
+  emojiLoading: boolean;
+  emojiFilter: EmojiFilterId;
+  setEmojiFilter: (filter: EmojiFilterId) => void;
+  emojiSkinTone: EmojiSkinTone;
+  setEmojiSkinTone: (tone: EmojiSkinTone) => void;
+  emojiPrimaryAction: EmojiPrimaryAction;
+  emojiPinned: string[];
+  activateEmojiAt: (entry: EmojiEntry) => void;
+  pasteEmojiAt: (entry: EmojiEntry) => void;
   copyEmojiAt: (entry: EmojiEntry) => void;
+  togglePinEmoji: (entry: EmojiEntry) => void;
+  appleShortcutEntries: AppleShortcutItem[];
+  appleShortcutFolderOptions: string[];
+  appleShortcutFilter: string;
+  setAppleShortcutFilter: (folder: string) => void;
+  runAppleShortcut: (name: string) => void;
+  viewAppleShortcut: (name: string) => void;
+  powerToysStatus: PowerToysStatus | null;
+  powerToysLightSwitch: PowerToysLightSwitchStatus;
+  powerToysModules: PowerToysModuleEntry[];
+  powerToysBusyId: string | null;
+  refreshPowerToys: () => void;
+  openPowerToysDownload: (url: string) => void;
+  togglePowerToysLightSwitch: () => void;
+  setPowerToysLightSwitchMode: (mode: PowerToysLightSwitchMode) => void;
+  togglePowerToysModule: (moduleId: string, enabled: boolean) => void;
   processEntries: ProcessRow[];
   killProcessAt: (entry: ProcessRow, force: boolean) => void;
   /** What the machine uses right now. It is only read while a page asks for it. */
@@ -355,8 +469,13 @@ export interface LauncherController {
   /** Opens a terminal window that checks the health of one manager. */
   diagnosePackages: (provider: string) => void;
   layoutPreviewEnabled: boolean;
+  layoutGroupFilter: LayoutGroupFilter;
+  setLayoutGroupFilter: (group: LayoutGroupFilter) => void;
+  layoutVisiblePresets: LayoutPreset[];
   layoutScreens: DisplayScreen[] | undefined;
-  applyLayoutCommand: (commandId: string) => void;
+  applyLayoutCommand: (commandId: string, options?: { dryRun?: boolean }) => void;
+  previewLayoutCommand: (commandId: string) => void;
+  applyLayoutRealCommand: (commandId: string) => void;
   layoutDrafts: Record<string, string>;
   setLayoutDraft: (commandId: string, shortcut: string) => void;
   expandSnippetAt: (index: number) => void;
@@ -381,6 +500,9 @@ export interface LauncherController {
   runResult: (result: SearchResult, via?: ActivationVia) => Promise<void>;
   runPrimary: () => Promise<void>;
   escape: () => Promise<void>;
+  navigateBack: () => Promise<void>;
+  storeRowCount: number;
+  registerStoreBridge: (count: number, runPrimary: (() => void) | null) => void;
   onKeyDown: (event: PanelKeyEvent) => void;
   onCompositionStart: () => void;
   onCompositionEnd: () => void;
@@ -403,6 +525,15 @@ export function useLauncher(): LauncherController {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [resultsQuery, setResultsQuery] = useState("");
+  const [storeRowCount, setStoreRowCount] = useState(0);
+  const storePrimaryRef = useRef<(() => void) | null>(null);
+  const registerStoreBridge = useCallback(
+    (count: number, runPrimaryFn: (() => void) | null) => {
+      setStoreRowCount(count);
+      storePrimaryRef.current = runPrimaryFn;
+    },
+    [],
+  );
   // The rows the backend sent, without the snippets that answer the query.
   // The rows on screen are the merge of the two, so the order of the
   // applications and the commands is the one the backend chose.
@@ -471,10 +602,22 @@ export function useLauncher(): LauncherController {
   // from — a late answer that replaced the list must not be executable
   // through a selection that was made against the old one.
   const [clips, setClips] = useState<Clip[]>([]);
+  const [clipTypeFilter, setClipTypeFilter] = useState<ClipboardTypeFilter>("all");
   const [fileEntries, setFileEntries] = useState<FileRow[]>([]);
+  const [fileKindFilter, setFileKindFilter] = useState<FileKindFilter>("all");
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [noteEntries, setNoteEntries] = useState<import("../types").Note[]>([]);
+  const [noteFilter, setNoteFilter] = useState<NoteFilter>("all");
+  const [emojiFilter, setEmojiFilter] = useState<EmojiFilterId>("all");
+  const [emojiSkinTone, setEmojiSkinTone] = useState<EmojiSkinTone>(DEFAULT_EMOJI_SKIN_TONE);
+  const [emojiPrimaryAction, setEmojiPrimaryAction] = useState<EmojiPrimaryAction>(
+    DEFAULT_EMOJI_PRIMARY_ACTION,
+  );
+  const [emojiPinned, setEmojiPinned] = useState<string[]>([]);
+  const [emojiRecent, setEmojiRecent] = useState<string[]>([]);
   const [bookmarkEntries, setBookmarkEntries] = useState<BookmarkMatchItem[]>([]);
+  const [bookmarkBrowserFilter, setBookmarkBrowserFilter] = useState<string>("all");
+  const [browserTabEntries, setBrowserTabEntries] = useState<BrowserTabMatch[]>([]);
   const [processes, setProcesses] = useState<ProcessRow[]>([]);
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [uninstallable, setUninstallable] = useState<UninstallRow[]>([]);
@@ -485,8 +628,20 @@ export function useLauncher(): LauncherController {
   // The provider the packages page shows. `all` shows every provider that
   // was read, `duplicate` only the packages another provider owns as well.
   const [packageFilter, setPackageFilter] = useState("all");
+  const [appleShortcutsRaw, setAppleShortcutsRaw] = useState<AppleShortcutItem[]>([]);
+  const [appleShortcutFilter, setAppleShortcutFilter] = useState("all");
+  const [powerToysStatusState, setPowerToysStatusState] = useState<PowerToysStatus | null>(null);
+  const [powerToysLightSwitchState, setPowerToysLightSwitchState] =
+    useState<PowerToysLightSwitchStatus>({
+      enabled: false,
+      mode: "Off",
+      currentTheme: null,
+    });
+  const [powerToysModulesState, setPowerToysModulesState] = useState<PowerToysModuleEntry[]>([]);
+  const [powerToysBusyId, setPowerToysBusyId] = useState<string | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const [layoutScreens, setLayoutScreens] = useState<DisplayScreen[] | undefined>(undefined);
+  const [layoutGroupFilter, setLayoutGroupFilter] = useState<LayoutGroupFilter>("all");
   const [layoutDrafts, setLayoutDrafts] = useState<Record<string, string>>({});
   const [subviewBusy, setSubviewBusy] = useState(false);
   const [subviewError, setSubviewError] = useState<string | null>(null);
@@ -972,6 +1127,10 @@ export function useLauncher(): LauncherController {
       settingsGet(HISTORY_SETTING),
       settingsGet(MATERIAL_SETTING),
       settingsGet(ESCAPE_BEHAVIOR_SETTING),
+      settingsGet(EMOJI_SKIN_TONE_SETTING),
+      settingsGet(EMOJI_PRIMARY_ACTION_SETTING),
+      settingsGet(EMOJI_PINNED_SETTING),
+      settingsGet(EMOJI_RECENT_SETTING),
     ])
       .then(
         ([
@@ -981,6 +1140,10 @@ export function useLauncher(): LauncherController {
           storedHistory,
           storedMaterial,
           storedEscapeBehavior,
+          storedEmojiSkinTone,
+          storedEmojiPrimaryAction,
+          storedEmojiPinned,
+          storedEmojiRecent,
         ]) => {
         if (storedTheme === "light" || storedTheme === "dark" || storedTheme === "auto") {
           setTheme(storedTheme);
@@ -992,6 +1155,10 @@ export function useLauncher(): LauncherController {
           setMaterial(storedMaterial);
         }
         setEscapeBehavior(parseEscapeBehavior(storedEscapeBehavior));
+        setEmojiSkinTone(parseEmojiSkinTone(storedEmojiSkinTone));
+        setEmojiPrimaryAction(parseEmojiPrimaryAction(storedEmojiPrimaryAction));
+        setEmojiPinned(parseEmojiList(storedEmojiPinned, 64));
+        setEmojiRecent(parseEmojiList(storedEmojiRecent, 48));
         },
       )
       .catch(() => undefined);
@@ -1606,20 +1773,83 @@ export function useLauncher(): LauncherController {
   // the very functions the components render with, never by a second copy
   // here: a keyboard action must always act on the row the user can see, and
   // a selection must never point past the end of it.
-  const clipList = useMemo(() => clipRows(clips, query), [clips, query]);
-  const fileVisible = useMemo(() => fileRows(fileEntries, query), [fileEntries, query]);
+  const clipList = useMemo(
+    () => clipRows(clips, query, clipTypeFilter),
+    [clips, query, clipTypeFilter],
+  );
+  const filteredFileEntries = useMemo(
+    () =>
+      fileKindFilter === "all"
+        ? fileEntries
+        : fileEntries.filter((row) => fileKindKeyOf(row) === fileKindFilter),
+    [fileEntries, fileKindFilter],
+  );
+  const fileVisible = useMemo(
+    () => fileRows(filteredFileEntries, query),
+    [filteredFileEntries, query],
+  );
   const snippetVisible = useMemo(() => snippetRows(snippets, query), [snippets, query]);
-  const noteVisible = useMemo(() => noteRows(noteEntries, query), [noteEntries, query]);
+  const noteVisible = useMemo(
+    () => noteRows(noteEntries, query, noteFilter),
+    [noteEntries, query, noteFilter],
+  );
+  const layoutVisiblePresets = useMemo(
+    () => filterLayoutPresets(layoutPresets(), query, layoutGroupFilter),
+    [query, layoutGroupFilter],
+  );
+  const bookmarkBrowserOptions = useMemo(
+    () => bookmarkBrowsers(bookmarkEntries),
+    [bookmarkEntries],
+  );
+  const bookmarkVisibleEntries = useMemo(
+    () => filterBookmarksByBrowser(bookmarkEntries, bookmarkBrowserFilter),
+    [bookmarkEntries, bookmarkBrowserFilter],
+  );
   selectedRef.current = selected;
   clipListRef.current = clipList;
   fileVisibleRef.current = fileVisible;
   snippetListRef.current = snippetVisible;
 
   const layoutPreviewEnabled = (tools?.layouts?.length ?? 0) > 0;
-  const emojiEntries = useMemo(
-    () => (mode === "emoji" ? filterEmojis(query) : []),
-    [mode, query],
+  const [emojiCatalog, setEmojiCatalog] = useState<EmojiEntry[] | null>(null);
+  useEffect(() => {
+    if (mode !== "emoji" || emojiCatalog !== null) return;
+    let cancelled = false;
+    void import("../lib/emojis").then((mod) => {
+      if (!cancelled) {
+        setEmojiCatalog(mod.EMOJI_CATALOG);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, emojiCatalog]);
+  const emojiLoading = mode === "emoji" && emojiCatalog === null;
+  const emojiSections = useMemo(
+    () =>
+      mode === "emoji" && emojiCatalog
+        ? buildEmojiSections(emojiCatalog, query, emojiFilter, emojiPinned, emojiRecent)
+        : [],
+    [mode, emojiCatalog, query, emojiFilter, emojiPinned, emojiRecent],
   );
+  const emojiEntries = useMemo(() => flattenEmojiSections(emojiSections), [emojiSections]);
+  const appleShortcutFolderOptions = useMemo(
+    () => appleShortcutFolders(appleShortcutsRaw),
+    [appleShortcutsRaw],
+  );
+  const appleShortcutEntries = useMemo(
+    () =>
+      mode === "apple-shortcuts"
+        ? filterAppleShortcuts(appleShortcutsRaw, query, appleShortcutFilter)
+        : [],
+    [mode, appleShortcutsRaw, query, appleShortcutFilter],
+  );
+  useEffect(() => {
+    if (mode !== "emoji") return;
+    setSelected((current) =>
+      emojiEntries.length === 0 ? 0 : Math.min(current, emojiEntries.length - 1),
+    );
+  }, [mode, emojiEntries.length]);
   const processEntries = useMemo(() => {
     if (mode !== "processes" && mode !== "monitor") return [];
     const needle = query.trim().toLowerCase();
@@ -1667,12 +1897,18 @@ export function useLauncher(): LauncherController {
               ? noteVisible.length
             : mode === "window-layout"
               ? layoutPreviewEnabled
-                ? layoutPresets().length
+                ? layoutVisiblePresets.length
                 : 0
               : mode === "bookmarks"
-                ? bookmarkEntries.length
+                ? bookmarkVisibleEntries.length
+              : mode === "browser"
+                ? browserTabEntries.length
               : mode === "emoji"
                 ? emojiEntries.length
+              : mode === "apple-shortcuts"
+                ? appleShortcutEntries.length
+              : mode === "powertoys"
+                ? 0
               : mode === "processes"
                 ? processEntries.length
               : mode === "monitor"
@@ -1681,6 +1917,8 @@ export function useLauncher(): LauncherController {
                 ? uninstallEntries.length
               : mode === "packages"
                 ? packageEntries.length
+              : mode === "store"
+                ? storeRowCount
               : items.length;
   const stale = mode === "root" && resultsQuery !== query;
 
@@ -1732,6 +1970,11 @@ export function useLauncher(): LauncherController {
       setBookmarkEntries([]);
       setProcesses([]);
       setUninstallable([]);
+      setStoreRowCount(0);
+      storePrimaryRef.current = null;
+      if (view === "emoji") {
+        setEmojiFilter("all");
+      }
       if (view === "clipboard") {
         void runClip({ op: "list" });
       }
@@ -1817,6 +2060,54 @@ export function useLauncher(): LauncherController {
             if (subviewRequest.current === ticket) setSubviewBusy(false);
           });
       }
+      if (view === "apple-shortcuts") {
+        const ticket = subviewRequest.current;
+        setSubviewBusy(true);
+        setSubviewError(null);
+        void appleShortcutsList()
+          .then((rows) => {
+            if (subviewRequest.current !== ticket) return;
+            setAppleShortcutsRaw(rows);
+            setSubviewError(null);
+          })
+          .catch((error) => {
+            if (subviewRequest.current !== ticket) return;
+            setSubviewError(errorMessage(error));
+          })
+          .finally(() => {
+            if (subviewRequest.current === ticket) setSubviewBusy(false);
+          });
+      }
+      if (view === "powertoys") {
+        const ticket = subviewRequest.current;
+        setSubviewBusy(true);
+        setSubviewError(null);
+        void powertoysStatus()
+          .then(async (nextStatus) => {
+            if (subviewRequest.current !== ticket) return;
+            setPowerToysStatusState(nextStatus);
+            if (!nextStatus.supported || !nextStatus.installed) {
+              setPowerToysModulesState([]);
+              return;
+            }
+            const [modulesRaw, lsRaw] = await Promise.all([
+              nextStatus.hasSettingsCli ? powertoysModules().catch(() => "[]") : Promise.resolve("[]"),
+              nextStatus.hasLightSwitchCli
+                ? powertoysLightSwitchStatus().catch(() => "{}")
+                : Promise.resolve("{}"),
+            ]);
+            if (subviewRequest.current !== ticket) return;
+            setPowerToysModulesState(parsePowerToysModules(modulesRaw));
+            setPowerToysLightSwitchState(parseLightSwitchStatus(lsRaw));
+          })
+          .catch((error) => {
+            if (subviewRequest.current !== ticket) return;
+            setSubviewError(errorMessage(error));
+          })
+          .finally(() => {
+            if (subviewRequest.current === ticket) setSubviewBusy(false);
+          });
+      }
       if (view === "bookmarks") {
         const ticket = subviewRequest.current;
         setSubviewBusy(true);
@@ -1828,6 +2119,25 @@ export function useLauncher(): LauncherController {
           })
           .catch((error) => {
             if (subviewRequest.current !== ticket) return;
+            setSubviewError(errorMessage(error));
+          })
+          .finally(() => {
+            if (subviewRequest.current === ticket) setSubviewBusy(false);
+          });
+      }
+      if (view === "browser") {
+        const ticket = subviewRequest.current;
+        setSubviewBusy(true);
+        setSubviewError(null);
+        void browserTabsSearch("", true, 100)
+          .then((rows) => {
+            if (subviewRequest.current !== ticket) return;
+            setBrowserTabEntries(rows);
+            setSubviewError(null);
+          })
+          .catch((error) => {
+            if (subviewRequest.current !== ticket) return;
+            setBrowserTabEntries([]);
             setSubviewError(errorMessage(error));
           })
           .finally(() => {
@@ -1885,6 +2195,8 @@ export function useLauncher(): LauncherController {
     setClips([]);
     setFileEntries([]);
     setSnippets([]);
+    setStoreRowCount(0);
+    storePrimaryRef.current = null;
     setQuery("");
     setSelected(0);
     setSubviewError(null);
@@ -1973,20 +2285,45 @@ export function useLauncher(): LauncherController {
     setStatus(row.isDir ? t("launcher.dirPrefix", { path: row.path }) : row.path);
   }, []);
 
+  const openFileAt = useCallback(
+    (index: number) => {
+      const chosen = fileActivation(fileVisibleRef.current, index);
+      if (!chosen) return;
+      const row = chosen.row;
+      setStatus(row.isDir ? t("launcher.dirPrefix", { path: row.path }) : row.path);
+      void fileOpen(row.path).catch((error: unknown) => {
+        notify(errorMessage(error), "error");
+      });
+    },
+    [notify],
+  );
+
   const setLayoutDraft = useCallback((commandId: string, shortcut: string) => {
     setLayoutDrafts((prev) => ({ ...prev, [commandId]: shortcut }));
   }, []);
 
   const applyLayoutCommand = useCallback(
-    (commandId: string) => {
+    (commandId: string, options?: { dryRun?: boolean }) => {
+      if (!layoutPreviewEnabled) return;
+      const dryRun = options?.dryRun ?? true;
       void windowLayoutApply({
         commandId,
         currentRect: { x: 0, y: 0, width: 800, height: 600 },
         screens: [],
-        dryRun: false,
+        dryRun,
       }).catch((error) => notify(errorMessage(error), "error"));
     },
-    [notify],
+    [layoutPreviewEnabled, notify],
+  );
+
+  const previewLayoutCommand = useCallback(
+    (commandId: string) => applyLayoutCommand(commandId, { dryRun: true }),
+    [applyLayoutCommand],
+  );
+
+  const applyLayoutRealCommand = useCallback(
+    (commandId: string) => applyLayoutCommand(commandId, { dryRun: false }),
+    [applyLayoutCommand],
   );
 
   const expandSnippetAt = useCallback((index: number) => {
@@ -2036,21 +2373,108 @@ export function useLauncher(): LauncherController {
     return () => window.clearTimeout(timer);
   }, [mode, query]);
 
+  useEffect(() => {
+    if (mode !== "browser") return;
+    const ticket = ++subviewRequest.current;
+    const timer = window.setTimeout(() => {
+      setSubviewBusy(true);
+      void browserTabsSearch(query, false, 100)
+        .then((rows) => {
+          if (subviewRequest.current !== ticket) return;
+          setBrowserTabEntries(rows);
+          setSelected(0);
+          setSubviewError(null);
+        })
+        .catch((error) => {
+          if (subviewRequest.current !== ticket) return;
+          setBrowserTabEntries([]);
+          setSubviewError(errorMessage(error));
+        })
+        .finally(() => {
+          if (subviewRequest.current === ticket) setSubviewBusy(false);
+        });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [mode, query]);
+
   // The backend answers an activation of a builtin subview with an event, the
   // same way it does for the settings page. The listener lives here rather
   // than with the others because it needs the callbacks above.
+  const recordEmojiUsed = useCallback(
+    (char: string) => {
+      const next = recordRecentEmoji(emojiRecent, char);
+      setEmojiRecent(next);
+      void settingsSet(EMOJI_RECENT_SETTING, JSON.stringify(next)).catch(() => undefined);
+    },
+    [emojiRecent],
+  );
+
+  const pasteEmojiAt = useCallback(
+    (entry: EmojiEntry) => {
+      const rendered = applySkinTone(entry.char, emojiSkinTone, entry.supportsSkinTone);
+      recordEmojiUsed(entry.char);
+      void clipWriteAndPaste(rendered)
+        .then(() => {
+          notify(t("emoji.pasted", { emoji: rendered }), "success");
+        })
+        .catch((error) => notify(errorMessage(error), "error"));
+    },
+    [emojiSkinTone, notify, recordEmojiUsed],
+  );
+
   const copyEmojiAt = useCallback(
     (entry: EmojiEntry) => {
-      void navigator.clipboard
-        ?.writeText(entry.char)
+      const rendered = applySkinTone(entry.char, emojiSkinTone, entry.supportsSkinTone);
+      recordEmojiUsed(entry.char);
+      void clipWrite(rendered)
         .then(() => {
-          notify(t("emoji.copied", { emoji: entry.char }), "success");
+          notify(t("emoji.copied", { emoji: rendered }), "success");
           void hideWindow().catch(() => undefined);
         })
-        .catch(() => notify(t("emoji.copyFailed"), "error"));
+        .catch(() => {
+          if (!navigator.clipboard?.writeText) {
+            notify(t("emoji.copyFailed"), "error");
+            return;
+          }
+          void navigator.clipboard
+            .writeText(rendered)
+            .then(() => {
+              notify(t("emoji.copied", { emoji: rendered }), "success");
+              void hideWindow().catch(() => undefined);
+            })
+            .catch(() => notify(t("emoji.copyFailed"), "error"));
+        });
     },
-    [notify],
+    [emojiSkinTone, notify, recordEmojiUsed],
   );
+
+  const activateEmojiAt = useCallback(
+    (entry: EmojiEntry) => {
+      if (emojiPrimaryAction === "copy") {
+        copyEmojiAt(entry);
+      } else {
+        pasteEmojiAt(entry);
+      }
+    },
+    [copyEmojiAt, emojiPrimaryAction, pasteEmojiAt],
+  );
+
+  const togglePinEmoji = useCallback(
+    (entry: EmojiEntry) => {
+      const wasPinned = emojiPinned.includes(entry.char);
+      const next = togglePinnedEmoji(emojiPinned, entry.char);
+      setEmojiPinned(next);
+      void settingsSet(EMOJI_PINNED_SETTING, JSON.stringify(next)).catch(() => undefined);
+      const rendered = applySkinTone(entry.char, emojiSkinTone, entry.supportsSkinTone);
+      notify(t(wasPinned ? "emoji.unpinned" : "emoji.pinned", { emoji: rendered }), "success");
+    },
+    [emojiPinned, emojiSkinTone, notify],
+  );
+
+  const updateEmojiSkinTone = useCallback((tone: EmojiSkinTone) => {
+    setEmojiSkinTone(tone);
+    void settingsSet(EMOJI_SKIN_TONE_SETTING, tone).catch(() => undefined);
+  }, []);
 
   const killProcessAt = useCallback(
     (entry: ProcessRow, force: boolean) => {
@@ -2204,7 +2628,11 @@ export function useLauncher(): LauncherController {
       }),
       onEvent("launcher://window-layout", () => openSubview("window-layout")),
       onEvent("launcher://bookmarks", () => openSubview("bookmarks")),
+      onEvent("launcher://browser", () => openSubview("browser")),
+      onEvent("launcher://settings-browser", () => openSettings("general")),
       onEvent("launcher://emoji", () => openSubview("emoji")),
+      onEvent("launcher://apple-shortcuts", () => openSubview("apple-shortcuts")),
+      onEvent("launcher://powertoys", () => openSubview("powertoys")),
       onEvent("launcher://kill-process", () => openSubview("processes")),
       onEvent("launcher://system-monitor", () => openSubview("monitor")),
       onEvent("launcher://uninstall-app", () => openSubview("uninstall")),
@@ -2259,6 +2687,14 @@ export function useLauncher(): LauncherController {
           setHistoryEnabled(payload.value !== "false");
         } else if (payload.key === ESCAPE_BEHAVIOR_SETTING) {
           setEscapeBehavior(parseEscapeBehavior(payload.value));
+        } else if (payload.key === EMOJI_SKIN_TONE_SETTING) {
+          setEmojiSkinTone(parseEmojiSkinTone(payload.value));
+        } else if (payload.key === EMOJI_PRIMARY_ACTION_SETTING) {
+          setEmojiPrimaryAction(parseEmojiPrimaryAction(payload.value));
+        } else if (payload.key === EMOJI_PINNED_SETTING) {
+          setEmojiPinned(parseEmojiList(payload.value, 64));
+        } else if (payload.key === EMOJI_RECENT_SETTING) {
+          setEmojiRecent(parseEmojiList(payload.value, 48));
         }
       }),
       onEvent<MaterialStatus>("settings://material-changed", (status) => {
@@ -2305,6 +2741,16 @@ export function useLauncher(): LauncherController {
             });
       if (!resolved) return;
       if (isFallbackResult(resolved)) {
+        if (resolved.id === OPEN_URL_FALLBACK_ID && resolved.subtitle) {
+          void bookmarkOpen(resolved.subtitle)
+            .then(() => {
+              setQuery("");
+              setSelected(0);
+              void hideWindow().catch(() => undefined);
+            })
+            .catch((error) => notify(errorMessage(error), "error"));
+          return;
+        }
         const subview = fallbackSubviewForId(resolved.id);
         if (subview) {
           const savedQuery = query;
@@ -2468,7 +2914,7 @@ export function useLauncher(): LauncherController {
     }
 
     if (mode === "files") {
-      previewFileAt(selectedRef.current);
+      openFileAt(selectedRef.current);
       return;
     }
 
@@ -2492,18 +2938,28 @@ export function useLauncher(): LauncherController {
     }
 
     if (mode === "window-layout") {
-      const presets = layoutPresets();
-      const preset = presets[selectedRef.current];
+      if (!layoutPreviewEnabled) return;
+      const preset = layoutVisiblePresets[selectedRef.current];
       if (preset) {
-        applyLayoutCommand(preset.id);
+        applyLayoutCommand(preset.id, { dryRun: true });
       }
       return;
     }
 
     if (mode === "bookmarks") {
-      const entry = bookmarkEntries[selectedRef.current];
+      const entry = bookmarkVisibleEntries[selectedRef.current];
       if (entry) {
         void bookmarkOpen(entry.bookmark.url).catch((error) =>
+          notify(errorMessage(error), "error"),
+        );
+      }
+      return;
+    }
+
+    if (mode === "browser") {
+      const entry = browserTabEntries[selectedRef.current];
+      if (entry) {
+        void browserTabActivate(entry.hostId, entry.id).catch((error) =>
           notify(errorMessage(error), "error"),
         );
       }
@@ -2513,7 +2969,20 @@ export function useLauncher(): LauncherController {
     if (mode === "emoji") {
       const entry = emojiEntries[selectedRef.current];
       if (entry) {
-        copyEmojiAt(entry);
+        activateEmojiAt(entry);
+      }
+      return;
+    }
+
+    if (mode === "apple-shortcuts") {
+      const entry = appleShortcutEntries[selectedRef.current];
+      if (entry) {
+        void appleShortcutsRun(entry.name)
+          .then(() => {
+            notify(t("appleShortcuts.runStarted", { name: entry.name }), "success");
+            void hideWindow();
+          })
+          .catch((error) => notify(errorMessage(error), "error"));
       }
       return;
     }
@@ -2550,6 +3019,11 @@ export function useLauncher(): LauncherController {
       return;
     }
 
+    if (mode === "store") {
+      storePrimaryRef.current?.();
+      return;
+    }
+
     if (!sessionId) return;
     // A hidden panel dispatches nothing: the session was stopped with the
     // hide, and its items are a snapshot of the past.
@@ -2569,20 +3043,24 @@ export function useLauncher(): LauncherController {
     }
   }, [
     activationGuard,
+    activateEmojiAt,
     applyLayoutCommand,
-    bookmarkEntries,
+    bookmarkVisibleEntries,
+    browserTabEntries,
     clearQuickLink,
-    copyEmojiAt,
     emojiEntries,
     expandSnippetAt,
     isVisible,
     items,
     killProcessAt,
+    layoutPreviewEnabled,
+    layoutVisiblePresets,
     mode,
     noteVisible,
     notify,
+    openFileAt,
     packageEntries,
-    previewFileAt,
+    appleShortcutEntries,
     processEntries,
     query,
     quickLinkArg,
@@ -2653,9 +3131,52 @@ export function useLauncher(): LauncherController {
     tree,
   ]);
 
+  const navigateBack = useCallback(async () => {
+    if (quickLinkTarget) {
+      cancelQuickLink();
+      return;
+    }
+    if (mode === "settings") {
+      applyMode("root");
+      setStatus("");
+      focusInput();
+      return;
+    }
+    if (isSubview(mode)) {
+      closeSubview();
+      return;
+    }
+    if (mode === "plugin" && sessionId) {
+      const depth = tree ? navigationDepth(tree) : 0;
+      if (depth > 1) {
+        await pluginPop(sessionId).catch(() => undefined);
+        return;
+      }
+      await pluginStop(sessionId).catch(() => undefined);
+      backToRoot();
+    }
+  }, [
+    applyMode,
+    backToRoot,
+    cancelQuickLink,
+    closeSubview,
+    focusInput,
+    mode,
+    quickLinkTarget,
+    sessionId,
+    tree,
+  ]);
+
   const onKeyDown = useCallback(
     (event: PanelKeyEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === ",") {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.repeat &&
+        !isComposingEvent(event) &&
+        event.key === ","
+      ) {
         event.preventDefault();
         if (mode === "settings") {
           applyMode("root");
@@ -2675,51 +3196,98 @@ export function useLauncher(): LauncherController {
         return;
       }
       if (
-        mode === "clipboard" ||
-        mode === "files" ||
-        mode === "snippets" ||
-        mode === "notes" ||
-        mode === "window-layout" ||
-        mode === "bookmarks" ||
-        mode === "emoji" ||
-        mode === "processes" ||
-        mode === "monitor" ||
-        mode === "uninstall" ||
-        mode === "packages" ||
-        mode === "store"
+        event.key === "Backspace" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !composing &&
+        !isComposingEvent(event)
       ) {
+        const target = event.target;
+        const inOtherEditable =
+          target instanceof HTMLElement &&
+          target !== inputRef.current &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable);
+        const backAction = resolveEmptyBackspaceAction({
+          mode,
+          hasQuery: query.length > 0,
+          pluginDepth: tree ? navigationDepth(tree) : 0,
+          inOtherEditable,
+        });
+        if (backAction === "close-subview") {
+          event.preventDefault();
+          closeSubview();
+          return;
+        }
+        if (backAction === "plugin-pop" || backAction === "plugin-back") {
+          event.preventDefault();
+          void navigateBack();
+          return;
+        }
+      }
+      if (isSubview(mode)) {
         // An IME candidate window owns the key while it is open.
         if (composing || isComposingEvent(event)) return;
         if (
-          event.key === "Backspace" &&
-          !event.metaKey &&
-          !event.ctrlKey &&
-          !event.altKey &&
+          mode === "files" &&
+          (event.metaKey || event.ctrlKey) &&
           !event.shiftKey &&
-          query.length === 0
+          !event.altKey &&
+          !event.repeat &&
+          event.key === "Enter"
         ) {
-          const target = event.target;
-          const isOtherEditable =
-            target instanceof HTMLElement &&
-            target !== inputRef.current &&
-            (target.tagName === "INPUT" ||
-              target.tagName === "TEXTAREA" ||
-              target.tagName === "SELECT" ||
-              target.isContentEditable);
-          if (!isOtherEditable) {
+          const chosen = fileActivation(fileVisibleRef.current, selectedRef.current);
+          if (chosen) {
             event.preventDefault();
-            closeSubview();
+            void fileReveal(chosen.row.path).catch((error: unknown) => {
+              notify(errorMessage(error), "error");
+            });
             return;
           }
         }
-        if (mode === "emoji" && event.key === "ArrowLeft") {
+        if (
+          mode === "files" &&
+          (event.metaKey || event.ctrlKey) &&
+          event.shiftKey &&
+          !event.altKey &&
+          !event.repeat &&
+          event.key.toLowerCase() === "c"
+        ) {
+          const chosen = fileActivation(fileVisibleRef.current, selectedRef.current);
+          if (chosen) {
+            event.preventDefault();
+            void clipWrite(chosen.row.path)
+              .then(() => notify(t("files.action.pathCopied"), "success"))
+              .catch((error: unknown) => notify(errorMessage(error), "error"));
+            return;
+          }
+        }
+        if (
+          mode === "emoji" &&
+          event.key === "ArrowLeft" &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.shiftKey
+        ) {
           event.preventDefault();
-          move(-1);
+          setSelected((current) => moveEmojiGridSelection(emojiSections, current, "left"));
           return;
         }
-        if (mode === "emoji" && event.key === "ArrowRight") {
+        if (
+          mode === "emoji" &&
+          event.key === "ArrowRight" &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.shiftKey
+        ) {
           event.preventDefault();
-          move(1);
+          setSelected((current) => moveEmojiGridSelection(emojiSections, current, "right"));
           return;
         }
         const shortcut = subviewKeyAction(mode, event);
@@ -2755,6 +3323,11 @@ export function useLauncher(): LauncherController {
         {
           key: event.key,
           keyCode: (event as { keyCode?: number }).keyCode ?? 0,
+          metaKey: event.metaKey,
+          ctrlKey: event.ctrlKey,
+          shiftKey: event.shiftKey,
+          altKey: event.altKey,
+          repeat: event.repeat,
           nativeEvent: { isComposing: isComposingEvent(event) },
         },
         composing,
@@ -2768,6 +3341,10 @@ export function useLauncher(): LauncherController {
           return;
         }
         event.preventDefault();
+        if (mode === "emoji") {
+          setSelected((current) => moveEmojiGridSelection(emojiSections, current, "down"));
+          return;
+        }
         move(1);
       } else if (action === "move-up") {
         if (mode === "root" && quickLinkTarget) {
@@ -2778,6 +3355,10 @@ export function useLauncher(): LauncherController {
           return;
         }
         event.preventDefault();
+        if (mode === "emoji") {
+          setSelected((current) => moveEmojiGridSelection(emojiSections, current, "up"));
+          return;
+        }
         move(-1);
       } else if (action === "run") {
         event.preventDefault();
@@ -2793,9 +3374,12 @@ export function useLauncher(): LauncherController {
       cancelQuickLink,
       closeSubview,
       composing,
+      emojiSections,
       escape,
       mode,
       move,
+      navigateBack,
+      notify,
       openSettings,
       pinSelectedClip,
       query.length,
@@ -2805,6 +3389,7 @@ export function useLauncher(): LauncherController {
       results,
       runPrimary,
       selected,
+      tree,
     ],
   );
 
@@ -2900,6 +3485,8 @@ export function useLauncher(): LauncherController {
               ? t("launcher.placeholder.windowLayout")
               : mode === "bookmarks"
                 ? t("launcher.placeholder.bookmarks")
+              : mode === "browser"
+                ? t("launcher.placeholder.browser")
               : mode === "emoji"
                 ? t("launcher.placeholder.emoji")
               : mode === "processes"
@@ -2910,6 +3497,8 @@ export function useLauncher(): LauncherController {
                 ? t("launcher.placeholder.uninstall")
               : mode === "packages"
                 ? t("launcher.placeholder.packages")
+              : mode === "store"
+                ? t("launcher.placeholder.store")
               : t("launcher.placeholder.root");
 
   const removeCalcHistoryEntry = useCallback((expression: string) => {
@@ -2964,10 +3553,16 @@ export function useLauncher(): LauncherController {
     settingsSection,
     status,
     clipEntries: clips,
-    fileEntries,
+    clipTypeFilter,
+    setClipTypeFilter,
+    fileEntries: filteredFileEntries,
+    fileKindFilter,
+    setFileKindFilter,
     snippetEntries: snippets,
     noteEntries,
     noteVisible,
+    noteFilter,
+    setNoteFilter,
     openNoteAt: (id?: string) => {
       void noteOpen(id).catch((error) => notify(errorMessage(error), "error"));
     },
@@ -3000,9 +3595,119 @@ export function useLauncher(): LauncherController {
         })
         .catch((error) => notify(errorMessage(error), "error"));
     },
-    bookmarkEntries,
+    bookmarkEntries: bookmarkVisibleEntries,
+    bookmarkBrowserFilter,
+    setBookmarkBrowserFilter,
+    bookmarkBrowserOptions,
+    browserTabEntries,
+    activateBrowserTab: (tab: BrowserTabMatch) => {
+      void browserTabActivate(tab.hostId, tab.id).catch((error) =>
+        notify(errorMessage(error), "error"),
+      );
+    },
+    closeBrowserTab: (tab: BrowserTabMatch) => {
+      void browserTabClose(tab.hostId, tab.id)
+        .then(() => {
+          setBrowserTabEntries((prev) =>
+            prev.filter((item) => !(item.hostId === tab.hostId && item.id === tab.id)),
+          );
+        })
+        .catch((error) => notify(errorMessage(error), "error"));
+    },
+    emojiSections,
     emojiEntries,
+    emojiLoading,
+    emojiFilter,
+    setEmojiFilter,
+    emojiSkinTone,
+    setEmojiSkinTone: updateEmojiSkinTone,
+    emojiPrimaryAction,
+    emojiPinned,
+    activateEmojiAt,
+    pasteEmojiAt,
     copyEmojiAt,
+    togglePinEmoji,
+    appleShortcutEntries,
+    appleShortcutFolderOptions,
+    appleShortcutFilter,
+    setAppleShortcutFilter,
+    runAppleShortcut: (name: string) => {
+      void appleShortcutsRun(name)
+        .then(() => {
+          notify(t("appleShortcuts.runStarted", { name }), "success");
+          void hideWindow();
+        })
+        .catch((error) => notify(errorMessage(error), "error"));
+    },
+    viewAppleShortcut: (name: string) => {
+      void appleShortcutsView(name)
+        .then(() => void hideWindow())
+        .catch((error) => notify(errorMessage(error), "error"));
+    },
+    powerToysStatus: powerToysStatusState,
+    powerToysLightSwitch: powerToysLightSwitchState,
+    powerToysModules: powerToysModulesState,
+    powerToysBusyId,
+    refreshPowerToys: () => {
+      void powertoysStatus()
+        .then(async (nextStatus) => {
+          setPowerToysStatusState(nextStatus);
+          if (!nextStatus.supported || !nextStatus.installed) {
+            setPowerToysModulesState([]);
+            return;
+          }
+          const [modulesRaw, lsRaw] = await Promise.all([
+            nextStatus.hasSettingsCli ? powertoysModules().catch(() => "[]") : Promise.resolve("[]"),
+            nextStatus.hasLightSwitchCli
+              ? powertoysLightSwitchStatus().catch(() => "{}")
+              : Promise.resolve("{}"),
+          ]);
+          setPowerToysModulesState(parsePowerToysModules(modulesRaw));
+          setPowerToysLightSwitchState(parseLightSwitchStatus(lsRaw));
+        })
+        .catch((error) => notify(errorMessage(error), "error"));
+    },
+    openPowerToysDownload: (url: string) => {
+      void bookmarkOpen(url).catch((error) => notify(errorMessage(error), "error"));
+    },
+    togglePowerToysLightSwitch: () => {
+      setPowerToysBusyId("light-switch-toggle");
+      void powertoysLightSwitchToggle()
+        .then(async () => {
+          notify(t("powertoys.lightSwitch.toggled"), "success");
+          const lsRaw = await powertoysLightSwitchStatus().catch(() => "{}");
+          setPowerToysLightSwitchState(parseLightSwitchStatus(lsRaw));
+        })
+        .catch((error) => notify(errorMessage(error), "error"))
+        .finally(() => setPowerToysBusyId(null));
+    },
+    setPowerToysLightSwitchMode: (nextMode: PowerToysLightSwitchMode) => {
+      setPowerToysBusyId("light-switch-mode");
+      setPowerToysLightSwitchState((prev) => ({
+        ...prev,
+        mode: nextMode,
+        enabled: nextMode !== "Off",
+      }));
+      void powertoysLightSwitchSetMode(nextMode)
+        .then(() => notify(t("powertoys.lightSwitch.modeUpdated"), "success"))
+        .catch((error) => notify(errorMessage(error), "error"))
+        .finally(() => setPowerToysBusyId(null));
+    },
+    togglePowerToysModule: (moduleId: string, enabled: boolean) => {
+      setPowerToysBusyId(moduleId);
+      setPowerToysModulesState((prev) =>
+        prev.map((mod) => (mod.id === moduleId ? { ...mod, enabled } : mod)),
+      );
+      void powertoysSetModuleEnabled(moduleId, enabled)
+        .then(() => notify(t("powertoys.modules.updated"), "success"))
+        .catch((error) => {
+          setPowerToysModulesState((prev) =>
+            prev.map((mod) => (mod.id === moduleId ? { ...mod, enabled: !enabled } : mod)),
+          );
+          notify(errorMessage(error), "error");
+        })
+        .finally(() => setPowerToysBusyId(null));
+    },
     processEntries,
     killProcessAt,
     metrics,
@@ -3028,8 +3733,13 @@ export function useLauncher(): LauncherController {
     dismissPackageTask,
     diagnosePackages,
     layoutPreviewEnabled,
+    layoutGroupFilter,
+    setLayoutGroupFilter,
+    layoutVisiblePresets,
     layoutScreens,
     applyLayoutCommand,
+    previewLayoutCommand,
+    applyLayoutRealCommand,
     layoutDrafts,
     setLayoutDraft,
     expandSnippetAt,
@@ -3045,6 +3755,7 @@ export function useLauncher(): LauncherController {
     removeClip,
     clearUnpinnedClips,
     previewFileAt,
+    openFileAt,
     inputRef,
     listRef,
     quickLinkTarget,
@@ -3061,6 +3772,9 @@ export function useLauncher(): LauncherController {
     removeCalcHistoryEntry,
     clearCalcHistoryEntries,
     escape,
+    navigateBack,
+    storeRowCount,
+    registerStoreBridge,
     onKeyDown,
     onCompositionStart: () => setComposing(true),
     onCompositionEnd: () => setComposing(false),

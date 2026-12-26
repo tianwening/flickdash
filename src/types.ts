@@ -8,6 +8,7 @@ export interface SearchResult {
   positions: number[];
   favorite?: boolean;
   useCount?: number;
+  suggested?: boolean;
 }
 
 export interface Activation {

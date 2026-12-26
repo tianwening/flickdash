@@ -6,7 +6,7 @@ use flickdash_core::registry::Registry;
 use flickdash_core::store_registry::{
     filter_extensions, install_status, parse_and_validate_registry, validate_archive_url,
     verify_archive_bytes, StoreExtensionView, DEFAULT_ALLOWED_HOSTS, DEFAULT_REGISTRY_URL,
-    MAX_ARCHIVE_BYTES,
+    MAX_ARCHIVE_BYTES, MAX_REGISTRY_BYTES,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -115,6 +115,34 @@ fn download_archive(url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+fn fetch_registry(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") {
+        return Err("error.store.https_only".to_string());
+    }
+    let response = ureq::get(trimmed)
+        .timeout(std::time::Duration::from_secs(15))
+        .call()
+        .map_err(|err| format!("error.store.fetch_failed: {err}"))?;
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take((MAX_REGISTRY_BYTES as u64) + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("error.store.fetch_failed: {err}"))?;
+    if bytes.len() > MAX_REGISTRY_BYTES {
+        return Err("error.store.registry_too_large".to_string());
+    }
+    String::from_utf8(bytes).map_err(|err| format!("error.store.fetch_failed: {err}"))
+}
+
+#[tauri::command]
+pub async fn store_fetch_registry(url: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || fetch_registry(&url))
+        .await
+        .map_err(|_| "error.store.fetch_failed".to_string())?
+}
+
 fn write_staging_archive(data_dir: &Path, url: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     let staging = data_dir.join("plugin-staging");
     std::fs::create_dir_all(&staging)
@@ -191,6 +219,18 @@ mod tests {
     fn download_archive_rejects_disallowed_urls_before_connecting() {
         assert!(download_archive("http://github.com/ext.zip").is_err());
         assert!(download_archive("https://evil.example.com/ext.zip").is_err());
+    }
+
+    #[test]
+    fn fetch_registry_rejects_non_https_urls_before_connecting() {
+        assert_eq!(
+            fetch_registry("http://example.com/registry.json"),
+            Err("error.store.https_only".to_string())
+        );
+        assert_eq!(
+            fetch_registry("   "),
+            Err("error.store.https_only".to_string())
+        );
     }
 
     #[test]

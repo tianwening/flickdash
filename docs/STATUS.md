@@ -1,8 +1,328 @@
 # 开发进度
 
-最后更新于 2026-12-25 白天 / 夜间多套配色预设（含浅苔淡绿与林雾深绿）落地之后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
+最后更新于 2026-12-26 交互系统 P0/P1/P2 统一修复之后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
 
 ## 迭代记录
+
+### 2026-12-26 · Browser 浏览器桥接、标签页搜索与设置页落地
+
+- **Rust 桥接层**：新增共享协议 crate `src-tauri/crates/browser-bridge/`（Native Messaging 长度前缀帧编解码、消息协议、域名屏蔽规则、描述符读写与随机令牌）；新增 Native Messaging 代理二进制 `src-tauri/src/bin/flickdash-host.rs`；新增应用侧回环桥接服务 `src-tauri/src/browser_bridge.rs` 与 10 个 Tauri IPC 命令（`browser_status`、`browser_tabs_search`、`browser_tab_activate`、`browser_tab_close`、`browser_host_install`、`browser_host_uninstall`、`browser_forget`、`browser_allow`、`browser_set_nickname`、`browser_set_blocked_sites`）。标签页数据仅驻留内存，不写入历史或日志。
+- **平台与扩展**：扩展 `src-tauri/crates/platform/src/browser_host.rs`（固定 Chromium 扩展 ID `pjabegefgdeklkjdmikjhlickmgajfeg`、安装检测、清单安装/卸载、已安装扩展配置文件扫描）；更新 `browser-extension/manifest.json` 固定公钥与 `browser-extension/background.js`（握手 `hello`、请求/响应封装、断开重连及聚焦标签页自动连接）。
+- **前端与设置**：新增 `src/components/BrowserTabsView.tsx` 与 `src/components/settings/BrowserSettingsPage.tsx`（含扩展连接状态灯、已配对浏览器、本机浏览器桥接清单安装/卸载、昵称、忽略/重新允许、屏蔽网站管理及 `builtin:browser` / `builtin:install-browser-extension` 命令入口）；更新 `src/launcher/subviews.ts`、`src/hooks/useLauncher.ts`、`src/App.tsx`、`src/actions/registry.ts`、`src/components/SettingsView.tsx`、`src/components/settings/ShortcutsOverviewPage.tsx`、`src/components/icons/Artwork.tsx`、`src/ipc.ts` 与双语词典 `src/locales/zh-CN.json`、`src/locales/en-US.json`。
+- **已通过**：本机前端 `npm run check:all`（含 404/404 单测、`typecheck`、`check:ipc` 145/145、`check:i18n` 1666 键、`check:contrast` WCAG AA）与 `npm run build`（352ms）；Rust `cargo test -p flickdash-browser-bridge`（19/19）、`cargo test --lib browser_`（9/9）、`cargo clippy -p flickdash-browser-bridge -- -D warnings`、`cargo clippy -p flickdash --bin flickdash-host -- -D warnings`。
+- **待验**：macOS 原生 WebView 与真实 Chrome/Edge/Brave/Arc/Vivaldi/Firefox 扩展联调、Windows 构建与实机 Native Messaging 路径验证。未打包、未提交推送。
+
+### 2026-12-26 · 交互系统 P0/P1/P2 统一与回归测试
+
+- **P0 修复**：
+  - 剪贴板：`clipTypeFilter` 收敛至 `useLauncher.ts`，`clipList` 与 `clipListRef` 统一按 `clipRows(clips, query, clipTypeFilter)` 筛选。筛选后 `Enter`、行点击、底栏、`Mod+K` 首项、置顶（`Mod+Shift+P`）、移除（`Mod+Backspace`）均作用于同一可见目标；空结果不触碰隐藏项。修复 `ClipboardHistory.tsx` 中 `activeRow === null` 时 `clear-unpinned` / `clear-all` 无法触发的问题，并改为按平台显示键帽。
+  - 浮层与键位：`src/App.tsx` 将 8 个独立布尔状态（6 个 `*FilterOpen`、`rootActionsOpen`、`rootMenuOpen`）合并为单一互斥状态 `overlay: "none" | "actions" | "filter" | "menu"`，通过 `nextOverlayState` 原子切换 `K ↔ P`，弹窗（`confirmRequest` / `localConfirm` / `quicklinkDialog`）打开时自动关闭浮层并拦截 `K`/`P`/`Y`。`ActionPanel.tsx` 与 `FilterDropdown.tsx` 支持 `onSwitchToFilter` / `onSwitchToActions` 与 `skipRestoreFocus`，避免原子切换时焦点回跳。
+  - 精确修饰键与 IME：`src/interaction/contract.ts` 从 `SUBVIEWS` 派生 `VIEW_IDS` 与 `ViewId`，为 `isActionShortcut`、`isFilterShortcut`、`isPinShortcut`、`isRemoveShortcut`、`isPreviewShortcut`、`isModEnterShortcut`、`isCopyPathShortcut`、`isSettingsShortcut`、`isFindShortcut` 补齐精确修饰键、`keyCode !== 229`、`isComposing`、`repeat` 防护。`src/launcher/keyboard.ts` 防止 `Mod+Enter` 或连按 `Enter` 被误判为普通执行。
+  - 窗口布局：`useLauncher.ts` 中 `applyLayoutCommand` 默认 `dryRun: true`（`previewLayoutCommand` 强制只模拟，禁用态不派发），单独提供明确命名的 `applyLayoutRealCommand`（`dryRun: false`）。`src/actions/registry.ts` 新增 `window-layout` 上下文，补齐模拟预览、应用到当前窗口、复制预设 ID、设置入口。
+  - 文件搜索与危险操作：统一 `files` 四入口（`Enter`、行点击、底栏、`Mod+K` 首项）为 `openFileAt`（`fileOpen`），`Footer.tsx` 修正为 `files.action.open`；补齐 `Mod+Enter`（定位）、`Mod+Shift+C`（复制路径）、`Mod+Y`（快速预览）。`uninstall`、`process-force-kill`、`note.delete` 均置入 `destructive` 分组并经 `confirm` 二次确认。
+- **P1 统一**：
+  - `notes` 动作从 `App.tsx` 内联迁移至 `src/actions/registry.ts`；`PluginView.tsx` 与 `SettingsView.tsx` 复用 `isActionShortcut`、`isSettingsShortcut`、`isFindShortcut`、`isShortcutComposing`，并在设置页接通 `K ↔ P` 原子切换。
+  - 保留 `clipboard`、`files`、`packages`、`emoji`、`apple-shortcuts`、`store`、`settings` 既有筛选，补齐 `notes`（全部/已置顶/每日/普通）、`window-layout`（分组）、`bookmarks`（浏览器，有数据时显示）；无可靠维度的页面不显示也不拦截 `Mod+P`。
+  - 同步补充 `src/locales/zh-CN.json` 与 `src/locales/en-US.json` 共 21 个新键。
+- **逐页核对表**：
+  - `root`：主动作打开/运行/展开/复制 · `Mod+K` 有 · `Mod+P` 无 · 已测：单测
+  - `clipboard`：主动作恢复/粘贴 · `Mod+K` 有 · `Mod+P` 类型筛选 · 已测：单测 + 回归
+  - `files`：主动作打开文件 · `Mod+K` 有 · `Mod+P` 文件类型 · 已测：单测 + 回归
+  - `snippets`：主动作展开 · `Mod+K` 有 · `Mod+P` 无 · 已测：单测
+  - `notes`：主动作打开 · `Mod+K` 有 · `Mod+P` 置顶/每日/普通 · 已测：单测 + 回归
+  - `window-layout`：主动作模拟预览（`dryRun: true`） · `Mod+K` 有 · `Mod+P` 分组 · 已测：单测 + 回归
+  - `bookmarks`：主动作打开 URL · `Mod+K` 有 · `Mod+P` 浏览器（按需） · 已测：单测 + 回归
+  - `emoji`：主动作复制/粘贴 · `Mod+K` 有 · `Mod+P` 分类搜索 · 已测：单测
+  - `apple-shortcuts`：主动作运行 · `Mod+K` 有 · `Mod+P` 文件夹 · 已测：单测
+  - `powertoys`：主动作页内操作 · `Mod+K` 刷新/设置 · `Mod+P` 无 · 已测：单测
+  - `processes` / `monitor`：主动作结束进程，强退需确认 · `Mod+K` 有 · `Mod+P` 无 · 已测：单测 + 回归
+  - `uninstall`：卸载需确认 · `Mod+K` 有 · `Mod+P` 无 · 已测：单测 + 回归
+  - `packages`：主动作升级 · `Mod+K` 有 · `Mod+P` 提供商/重复 · 已测：单测
+  - `store`：主动作安装/详情 · `Mod+K` 有 · `Mod+P` 分类 · 已测：单测
+  - `plugin`：主动作由插件决定 · `Mod+K` 快照面板 · `Mod+P` 无 · 已测：单测
+  - `settings`：工具栏 + `Mod+F` 搜索 · `Mod+K` 有 · `Mod+P` 应用/快捷键页筛选 · 已测：单测
+- **门禁与测试结果**：
+  - 前端 `npm run lint`（`eslint src --max-warnings=0`）：已通过
+  - 前端 `npm run check:css`：已通过（`src/styles.css` `346/350` 行）
+  - 前端 `npm test`：已通过（`404/404`，含新增 `src/__tests__/interactionSystem.test.mjs` 7 项回归）
+  - 前端 `npm run typecheck`：已通过
+  - 前端 `npm run check:ipc`：已通过（`135/135` 命令）
+  - 前端 `npm run check:i18n`：已通过（`2` 语言、`1612` 键对齐）
+  - 前端 `npm run check:contrast`：已通过（`550` graded、`270` Tailwind、`980` presets、`70` tokens、`77/77` D4）
+  - 前端 `npm run build`：已通过（`344ms`）
+  - Rust `cargo test --workspace`：已通过（`flickdash` 111、`flickdash-browser-bridge` 19、`flickdash-core` 438、`oauth_offline_fixture` 5、`flickdash-geom` 10、`flickdash-packages` 10、`flickdash-platform` 192，共 785 项 0 失败）
+  - Rust `cargo clippy --workspace --all-targets -- -D warnings`：失败（仅在未触动的既有未提交文件 `src-tauri/src/browser_bridge.rs` 第 176/204 行报 `unused_mut` 与 `clippy::while_let_loop`）
+- **待验项**：
+  - macOS 原生 Dev 窗口（Ghostty `npm run app:dev`）下目视与真机快捷键手感验收（`K ↔ P` 切换焦点、中文 IME 组合、文件打开/预览/定位、浅/深主题）。
+  - Windows 构建与 Ctrl 键帽/快捷键实机验收。
+  - 既有 `src-tauri/src/browser_bridge.rs` clippy 告警留待对应任务处理。
+
+### 2026-12-26 · 品牌图标还原为简约版
+
+- 撤销曲面渲染版本，`Artwork` 内的 `brandMark` 回到最初的白底黑 F：单层明度渐变底板、一条极淡描边、三个矩形拼出的前倾 F 和断开的短横。浅色黑 F 白底，深色白 F 深灰底。32px 及以下仍把 F 放大 10%。立体渲染的素材与脚本移到 `docs/design/mockups/relief/` 作为存档，不再进入构建。
+- 主搜索 28px、设置侧栏「关于」22px、关于页 84px 规则不变，只有主搜索框传入 `brandPlacement="search"`。新增测试比对 `Artwork` 与 `src/assets/flickdash-mark.svg` 的字形，确认两者一致且不含位图、滤镜和投影。
+- 已通过本机前端 `npm run check:all`（396/396）、`npm run build`（独立输出目录）和 `git diff --check`。Chromium 2× 合成数据检查浅色、深色与来回切换，搜索文字起点始终为 51px，输入内容与焦点不变；设置窗口两处标志均为白底黑 F。
+- 未改 Dock、安装资源、引导页及 Rust，未打包。macOS 原生 WebView 与 Windows 构建及实机显示待验。
+
+### 2026-12-26 · 品牌图标立体渲染与小尺寸校准
+
+- `scripts/render-brand.mjs` 离线计算底板和 F 的曲面光照、反射与投影，输出白瓷、石墨各两种尺寸至 `public/brand/`，共 201045 字节。由 `Artwork` 统一选择，32px 及以下单独放大字形、收短阴影。仅主搜索跟随主题。[尺寸与效果](design/APP_ICON.md)
+- 本机前端 `npm run check:all`（396/396）、`npm run build`（独立输出目录）及 `git diff --check` 通过。构建输出含 4 张图标。Chromium 2× 合成数据检查手动和跟随系统切换、搜索焦点与文字位置、二级页返回，侧栏和关于大图在深浅模式均为白瓷。
+- 未改 Dock、安装资源、引导页及 Rust，未打包。macOS 原生 WebView 和 Windows 构建与实机显示待验，下一步复核非整数缩放下的清晰度。
+
+### 2026-12-26 · 仅主搜索框品牌图标随主题切换
+
+- 调整两套图标的边缘高光、金属反射和 F 的厚度，大图柔化投影。主搜索保留 28px 和主题切换，设置侧栏「关于」22px、关于页 84px 均固定白瓷黑钛。更新 [预览与规则](design/APP_ICON.md) 和 IC8。
+- 已通过本机前端 `npm run check:all`（395/395）、`npm run build`（独立输出目录）和 `git diff --check`。Chromium 2× 合成数据验证主搜索手动主题、跟随系统双向切换、焦点、文字位置和返回行为。暖杏切换至石墨后，侧栏和关于页两处图标渐变色值保持一致。
+- 未改系统外观设置、引导页、Dock 或安装资源。未打包。macOS 原生 WebView 与 Windows 构建和缩放仍待验，下一步复核原生显示下的细边缘。
+
+### 2026-12-26 · 统一关于图标，放大主搜索标志
+
+- 主搜索、设置侧栏「关于」和关于页复用 `Artwork name="about"`，尺寸分别为 28、22 和 84px，移除侧栏旧 F 的速度线。小尺寸 F 放大 10%，主搜索图标两侧各收回 2px。结果行、引导页与安装资源未变。[暖杏、石墨预览](design/APP_ICON.md)
+- 本机前端已通过 `npm run check:all`（395/395）、`npm run build`（独立输出目录）、`git diff --check`。Chromium 2× 合成数据检查主搜索手动与跟随系统切换、返回行为，文字起点改动前后均为 51px。设置预览初次用例因模拟快捷键类型不符失败，改用合成字符串后，从通用切换至深色并返回关于页，侧栏及页内图标均已切换。
+- macOS 原生 WebView、Windows 构建与实机缩放仍待验。未改 Rust，未构建安装包。下一步在原生窗口复核不同缩放比例下的短横间距。
+
+### 2026-12-26 · 主搜索框图标跟随外观
+
+- 主搜索框使用 `Artwork.tsx` 的 `FlickdashMark`，24px 槽位，浅色白瓷黑钛、深色石墨亮银。沿用现有主题设置和跟随系统逻辑。保留二级页返回按钮、引导页、关于页与安装图标。[效果对比](design/APP_ICON.md)
+- 已通过本机前端 `npm run check:all`（394/394）、`npm run build`（独立输出目录）、`git diff --check`。Chromium 合成数据验证手动主题覆盖相反的系统外观、跟随系统双向切换、输入值与焦点和文字起点不变，以及二级页进入和返回。
+- macOS 原生 WebView 与 Windows 构建及实机切换待验。未改 Rust 或打包资源，下一步在原生窗口复核缩放和透明背景效果。
+
+### 2026-12-26 · A 轻拟物落地、窗口布局重绘与应用图标选型
+
+- 主搜索与快捷键总览保留 24px 槽位，内置主体缩至 20px，应用原图保持不变。更新剪贴板、文件、片段、便签系列和共用底板。每日便签显示本地日期。[图标总览](design/ICON_PREVIEW.png)
+- 窗口入口换成银灰分栏窗，[22 个预设](design/WINDOW_ICONS.png) 共用横向灰阶示意图，更新 IC6、IC7。保留原命令和交互。
+- [应用图标两版候选与替换计划](design/APP_ICON.md) 仅供选型。保留现版安装图标、面板标记与打包资源。
+- 已通过本机前端 `npm run check:all`（393/393，含 6 项图标测试）、`npm run build`（独立输出目录）和 `git diff --check`。Chromium 合成数据检查浅深主搜索与窗口列表，实测 9 行均为 24px 槽内 20px 主体，22 个预设均已渲染。模拟跨午夜，日历从 29 更新到 30。两套应用图标已在浅深背景对照 16、24、32、64px。
+- 本轮未改 Rust，未构建安装包。macOS 原生 WebView 与 Windows 构建、实际缩放均待验。下一步待品牌选型后统一母版与打包生成路径。
+
+### 2026-12-26 · 主搜索混排图标对比稿（未接入应用）
+
+- 截图校准：24px 槽位内，现版近似最大化和片段主体约 24px，示例应用主体约 20px。两份草稿保留槽位与文字起点，标称可见尺寸约 20px。设置侧栏继续单独评估。
+- 设计样张：[A 轻拟物](design/mockups/icon-study-a.svg) 与 [B 实体拟物](design/mockups/icon-study-b.svg) 各 6 枚。日历数字仅作示意。已检查 SVG 结构和 Chromium 混排预览。截图中的应用只作本机对照，未嵌入 SVG。
+- 待选方向后再改正式图标，macOS、Windows 运行时均待验。本轮未改产品代码，未重新构建。
+
+### 2026-12-26 · 参考设置侧栏重新调整图标
+
+- **改动**：按用户提供的 Raycast 侧栏参考重绘 Artwork，移除高光内框、蓝灰厚底和投影，系统图形使用中性银灰和炭黑双色，功能图形简化轮廓，分屏改用白色目标区域。设置导航图标调整至 22px。保留系统提供的应用原图和原有交互。更新 [图标总览](design/ICON_PREVIEW.png) 与 UI 验收规范 IC7。
+- **已通过**：本机前端 `npm run check:all`（391/391，含 4 项图标回归），`npm run build`（新临时输出目录），`git diff --check`。以合成数据在 Chromium 中检查 2 倍像素密度下的深浅侧栏，以及浅色主搜索和布局预设列表。未使用个人账号或真实应用数据。
+- **波动**：首轮文件搜索万行 P95 为 23.32 ms，超过 20 ms。该测试文件单跑 19/19，随后完整门禁通过，未更改阈值。
+- **待验与下一步**：macOS 原生窗口及 Windows 构建和实机 DPI 缩放待验。未修改 Rust，未打包。交互 P0 仍按上轮任务单处理。
+
+### 2026-12-26 · 内置图标重绘与交互规范
+
+- **已完成**：在 AGENTS.md 接入 [交互强约束](design/INTERACTION_SYSTEM.md)，明确精确键位、浮层互斥、稳定目标、主动作四入口、返回和预览安全。P0 至 P2 另列 [执行提示词](design/INTERACTION_AGENT_PROMPT.md)，交互逻辑修复留给后续迭代。
+- **图标**：Artwork 统一彩色轻拟物功能图标、银灰系统命令与布局示意，按命令 ID 精确映射。主搜索、搜索栏、设置、快捷键总览和布局预设复用。内置操作面板统一使用 ActionIcon 单色线性图标，应用自身图标仍优先。无新增依赖。见 [组件实绘图](design/ICON_PREVIEW.png)。
+- **已通过**：macOS 本机前端 `npm run check:all`（391/391，CSS 346/350，IPC 135/135，双语 1593 键，分级对比度校验通过）及 `npm run build`（输出至仓库内全新临时目录，保留原 dist）。新增 4 项回归，覆盖 Rust 注册的 31 个内置命令、22 个分屏预设、重复图标渐变隔离和应用原图优先。Chromium 用合成数据核对浅色主搜索与文件操作、深色系统命令与分屏列表、剪贴板操作，以及图标合集。
+- **波动**：一次全量校验中文件搜索 1 万行 P95 达到 20.94 ms，超过 20 ms。单独重跑 19/19，通过后重新运行全量检查及构建通过，未调整阈值。
+- **待验**：macOS 原生 WKWebView、Windows 构建与 WebView2 真机图标、缩放及高对比度。未改 Rust、未打包、未提交推送。
+- **下一步**：执行提示词中的 P0。剪贴板类型筛选后回车与移除可能命中其他 ID，主面板 K/P 可叠开，文件回车与面板不一致，布局预览曾发出真实应用请求。上述问题在本次图标迭代中未修复。
+
+### 2026-12-26 · macOS Apple 快捷指令与 Windows Microsoft PowerToys 集成
+
+**目标**：按平台边界补齐 macOS 原生 Apple 快捷指令与 Windows Microsoft PowerToys（含 Light Switch 自动深浅色切换与模块开关）集成，并在设置页提供显式开关与未安装安装引导。
+
+- **已完成**
+  - **平台适配层（`src-tauri/crates/platform/src/apple_shortcuts.rs`、`src-tauri/crates/platform/src/powertoys.rs`、`src-tauri/crates/platform/src/lib.rs`）**：
+    - macOS 通过固定参数直接调用 `/usr/bin/shortcuts`（`list`、`list --folders`、`list --folder-name`、`run`、`view`），带 10s 超时与名称校验，不拼接 Shell 字符串。
+    - Windows 检测 `%LOCALAPPDATA%\PowerToys\bin`、`%ProgramFiles%\PowerToys\bin` 及 `PATH` 下的 `PowerToys.Settings.CLI.exe`、`PowerToys.LightSwitch.CLI.exe`、`PowerToys.Awake.exe`，校验模块 ID 与 Light Switch 模式（`Off` / `FixedHours` / `SunsetToSunrise` / `FollowNightLight`）。
+  - **设置校验与 Tauri 命令（`src-tauri/crates/core/src/settings.rs`、`src-tauri/src/state.rs`、`src-tauri/src/commands.rs`、`src-tauri/src/lib.rs`、`src/ipc.ts`）**：
+    - 新增 `apple_shortcuts.enabled` / `powertoys.enabled` 校验；`platform` 保持零 `serde` 依赖，由 `commands.rs` 输出 camelCase DTO。
+    - 按平台条件注册内置命令 `apple-shortcuts`（macOS）与 `powertoys`（Windows），并暴露 10 个 IPC 命令（已通过 `check:ipc` 135/135 校验）。
+  - **前端视图、设置页与单一图标真源（`src/components/icons/Artwork.tsx`、`src/components/icons/BuiltinIcons.tsx`、`src/launcher/subviews.ts`、`src/lib/integrationsLogic.ts`、`src/components/AppleShortcutsView.tsx`、`src/components/PowerToysView.tsx`、`src/components/settings/AppleShortcutsSettingsPage.tsx`、`src/components/settings/PowerToysSettingsPage.tsx`、`src/components/SettingsView.tsx`、`src/hooks/useLauncher.ts`、`src/App.tsx`、`src/actions/registry.ts`）**：
+    - 在 `Artwork.tsx` 中扩展 `apple-shortcuts` 与 `powertoys` 图标；Apple 快捷指令支持 `⌘P` 文件夹筛选、回车运行及 `⌘K` 打开/复制名称。
+    - PowerToys 在 Windows 设置页始终可见（不隐藏）：已安装时可直接启用并控制 Light Switch 与模块开关；未安装时显示安装引导、官方下载入口与「重新检测」按钮。
+    - 补齐 `zh-CN` / `en-US` 双语文案与纯逻辑单测（`src/__tests__/integrations.test.mjs`）。
+- **验证结果**
+  - **已通过**：
+    - `cargo test --workspace --offline`：`768/768` 通过（`flickdash` 106、`core` 438、`fuzz_and_chaos` 7、`oauth_offline_fixture` 5、`geom` 10、`packages` 10、`platform` 192）。
+    - `cargo clippy --workspace -- -D warnings`：0 警告通过。
+    - `npm run lint`：0 警告。
+    - `npm run check:css`：`src/styles.css` `346/350` 行。
+    - `node --test src/__tests__/integrations.test.mjs`：`4/4` 通过。
+    - `npm run typecheck`：0 错误。
+    - `npm run check:ipc`：`135/135` 一致。
+    - `npm run check:i18n`：`2 locales, 1591 keys aligned, 307 backend keys`。
+    - `npm run check:contrast`：全部 graded pair 通过 WCAG AA。
+    - `npm run build`：`vite build` `460ms` 通过。
+  - **待验（需实机）**：
+    - macOS 真机 dev 模式打开「Apple 快捷指令」核对真实列表读取、文件夹筛选、`run` 与 `view`。
+    - Windows 真机在未安装与已安装 PowerToys 两种状态下核对设置页开关、安装引导、重新检测、Light Switch 即时切换/模式切换与模块开关。
+  - **未纳入本轮改动说明**：`npm run test` 中既有 `src/__tests__/fileSearch.test.mjs` 的 10k 合成行耗时门禁本次跑出 `22.07 ms`（阈值 `20 ms`），属既有性能波动，未修改。
+
+### 2026-12-26 · 扩展商店布局修复、交互并轨与二级页面返回主页强约束入档
+
+**目标**：修复扩展商店进入后布局错乱（失效的旧 `store-*` 类名、重复底栏、原生下拉框、主搜索栏占位符错误与拉取失败文案重复）以及按 `Esc` 直接隐藏/退出软件的问题，并将「所有二级页面通过 `Esc` / 空搜索框 `Backspace` / 左上角 `<` 返回主页」落地为项目强约束与全量单测门禁。
+
+- **定位到的根因**
+  - `src/launcher/keyboard.ts` 维护了一份手写的 `SUBVIEW_MODES` 集合并遗漏 `"store"`，导致商店内按 `Esc` 直接落到 `hide-window`；且 `ExtensionStoreView` 内部 `onKeyDown` 也在捕获 `Escape` 时未阻止冒泡。
+  - `src/components/ExtensionStoreView.tsx` 仍引用已从 `src/styles.css` 清理掉的 `.store-shell` / `.store-header` / `.store-footer` 等私有类名，并自带原生 `<select>` 与重复 `<footer>`，同时未接入主搜索栏占位符、右上角 `⌘P` 筛选下拉、方向键/回车与 `⌘K` 动作面板；拉取失败时对 `errorMessage(err)` 二次拼接 `store.error.fetchFailed` 产生「拉取失败：拉取扩展索引失败」。
+- **已完成**
+  - **二级视图返回单一真源与全量防漏（`src/launcher/subviews.ts`、`src/launcher/keyboard.ts`、`src/hooks/useLauncher.ts`、`src/App.tsx`）**：
+    - 将 `SUBVIEWS` 与 `isSubview()` 固化为唯一真源；`keyboard.ts` 复用 `isSubview()` 并新增 `resolveEmptyBackspaceAction()`（统一覆盖全部 `SUBVIEWS` 与插件视图 `plugin`）；`useLauncher.ts` 与 `App.tsx` 移除手写模式列表并补齐 `navigateBack()` 供搜索栏左上角 `<` 按钮调用（始终返回上一级/主页，不受 `escapeBehavior` 影响）。
+    - `SnippetsView.tsx`、`WindowLayoutView.tsx` 与 `ExtensionStoreView.tsx` 处理 `Escape` 时补齐 `event.stopPropagation?.()`，杜绝双次触发返回。
+  - **扩展商店布局与交互并轨（`src/components/ExtensionStoreView.tsx`、`src/lib/storeCategories.ts`、`src/App.tsx`、`src/components/Footer.tsx`、`src/locales/*.json`）**：
+    - 清除全部失效的 `store-*` 类名、嵌入态 `<header>`/`<select>` 与重复 `<footer>`，改为纯 Tailwind 单栏全出血通透列表，由外层 `.body` 承担滚动与底部渐隐遮罩；设置页非嵌入态同步重构为统一卡片与控件风格。
+    - 接通主搜索栏商店占位符（`launcher.placeholder.store`）、右上角 `⌘P` 分类筛选下拉（`FilterDropdown`）、方向键/回车选中与执行、`⌘K` 动作面板（安装/更新/卸载、复制 ID/链接、重新拉取索引、打开商店设置）以及 `Footer` 主动作文案。
+    - 修正拉取失败文案重复，并在无结果失败态展示居中错误提示、引导说明与「重试 / 打开商店设置」按钮，不再叠加「暂无匹配的扩展。」空状态图。
+  - **强约束入档与回归单测**：在 `AGENTS.md`、`docs/design/INTERACTION_SYSTEM.md`、`docs/design/UI_PARITY_STANDARD.md`（第 11 节 `N1`–`N4`）写入二级页面返回主页强约束；`src/__tests__/keyboard.test.mjs` 遍历全量 `SUBVIEWS`（含 `"store"`）及 `plugin` 校验 `Esc` 与空搜索框 `Backspace`；`src/__tests__/viewsEmptyAndAutostart.test.mjs` 补齐商店嵌入态布局与错误重试态渲染断言。
+- **验证结果**
+  - 已通过：`npm run check:all`（`eslint` 0 警告、`check:css` `346/350` 行、`npm test` `383/383`、`typecheck`、`check:ipc` `125/125`、`check:i18n` `2 locales / 1516 keys`、`check:contrast` 全通过）与 `npm run build`（`vite build`）。
+  - 待验：macOS（`npm run app:dev`）与 Windows 实机点验扩展商店页面布局、右上角 `⌘P` 分类下拉、`Esc` / 空搜索框 `Backspace` / `<` 返回主页，以及网络异常时的重试与跳转商店设置流程。
+
+### 2026-12-26 · 完整 Emoji & Symbols 升级（CLDR 词库、符号分组、粘贴/置顶、肤色与设置页）
+
+**目标**：将内置 Emoji 选择器升级为完整的 **Emoji & Symbols** 工具，补齐完整 Unicode CLDR 中英文词库与常用排版/按键/数学/几何/希腊符号、分类筛选（`⌘P`）、置顶与最近使用、2D 分组网格导航、默认粘贴到当前应用与 `⌘K` 操作面板，以及独立设置页。
+
+- **已完成**
+  - **官方 Unicode CLDR 数据与常用符号（`scripts/generate-emoji-data.mjs`、`src/lib/emojiCatalog.ts`、`src/lib/emojis.ts`、`docs/THIRD_PARTY.md`）**：
+    - 生成并内置 **1,923 条 Emoji**（含 310 条支持肤色修饰符）+ **240 条排版/箭头/按键技术/数学货币/标点/几何/希腊符号**，总计 **2,163 条**中英文双语检索数据（支持按字符、中英文名称、关键词与 `U+XXXX` 编码搜索），并在 `docs/THIRD_PARTY.md` 登记 Unicode Data License 来源。
+    - 保持 `src/lib/emojis.ts` 仅通过动态 `import("../lib/emojis")` 懒加载，独立拆分为 `emojis` chunk（`243.81 kB` / gzip `83.28 kB`），不增加主包体积。
+  - **后端设置校验与直接粘贴 IPC（`src-tauri/crates/core/src/settings.rs`、`src-tauri/src/tools.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/state.rs`、`src/ipc.ts`）**：
+    - 新增并校验 `emoji.skin_tone`（`default|light|medium-light|medium|medium-dark|dark`）、`emoji.primary_action`（`paste|copy`）、`emoji.pinned`（≤ 64 项 JSON 数组）与 `emoji.recent`（≤ 48 项 JSON 数组）。
+    - 新增并注册 `clip_write_and_paste` / `clipWriteAndPaste`（写入剪贴板、隐藏面板并粘贴到前一个前台应用），内置 `emoji` 命令补充 `symbol` / `symbols` / `符号` / `特殊字符` 检索关键词。
+  - **分组 2D 网格、筛选、底栏与 `⌘K` 操作（`src/lib/emojiLogic.ts`、`src/hooks/useLauncher.ts`、`src/components/EmojiPickerView.tsx`、`src/App.tsx`、`src/actions/registry.ts`）**：
+    - 支持按「已置顶 / 最近常用 / 9 类 Emoji / 6 类符号」分组渲染，8 列 2D 方向键跨分组自然移动（上下保持列对齐并钳制到短行末尾，左右跨全表循环）。
+    - 接入搜索栏右上角 `⌘P` `FilterDropdown` 分类筛选；保持全出血通透滚动与悬浮底栏，左下角胶囊展示实时肤色预览、本地化名称、无边框置顶徽章及次级信息（符号展示 `U+XXXX` 编码），右侧主按钮随默认动作和前一个应用动态显示「粘贴到 {name} / 粘贴 / 复制」。
+    - 新增 `"emoji"` 动作上下文（`⌘K`）：主/次动作切换（粘贴 / 复制 `⌘↵`）、置顶/取消置顶（`⌘⇧P`）、复制 Unicode 编码、复制 HTML 实体、复制名称、直达 Emoji 设置页。
+  - **独立设置页与国际化（`src/components/settings/EmojiSettingsPage.tsx`、`src/components/SettingsView.tsx`、`src/settings/settings.ts`、`src/locales/zh-CN.json`、`src/locales/en-US.json`）**：
+    - 在设置「功能」区新增「Emoji 与符号」页（复用单一真源 `<SettingsArtTile name="emoji" />`），支持命令别名/快捷键、默认回车动作（粘贴/复制）、6 档肤色切换以及清空最近使用/清空置顶，并与主面板通过 `settings://changed` 实时同步。
+    - 双语词典同步补齐 `emoji.*`、`settings.nav.emoji`、`settings.page.emoji.*` 及 `error.setting.invalid_emoji_*` 错误码，更新 `src/__tests__/emojis.test.mjs`、`src/__tests__/settings.test.mjs`、`src/__tests__/actionRegistry.test.mjs`。
+- **验证结果**
+  - 已通过：`npm run check:all`（`eslint` 0 警告、`check:css` `346/350` 行、`npm test` `380/380`、`typecheck`、`check:ipc` `125/125`、`check:i18n` `2 locales / 1503 keys / 290 backend keys`、`check:contrast` 全通过）、`npm run build`（`vite build`，`328 ms`，`emojis` 独立懒加载 chunk）、`cargo test --workspace --offline`（`764/764` 通过）与 `cargo clippy --workspace -- -D warnings`（0 警告）。
+  - 待验：macOS（`npm run app:dev`）与 Windows 实机点验 Emoji & Symbols 懒加载首开速度、`⌘P` 分类切换、2D 方向键跨分组导航、`⌘K` 置顶/编码复制、回车粘贴到目标应用以及设置页肤色与默认动作实时同步。
+  - 下一步：待实机验收通过后，按需推进 Apple Shortcuts 集成。
+
+### 2026-12-26 · 表情选择器与主面板子视图全出血通透滚动、悬浮底栏收口及规范入档
+
+**目标**：修复 Emoji 选择器左下角详情条浮在底栏上方、网格被截断在底栏之上未能透到底部的问题，顺带收口其余存在同类内层滚动截断的子视图，并将「主面板全出血通透滚动与悬浮底栏」写入项目强约定与验收标准。
+
+- **已完成**
+  - **悬浮底栏左下角插槽（`src/components/Footer.tsx`、`src/App.tsx`）**：为 `Footer` 新增 `leftContent` 插槽（与右侧 `复制 ↵ 操作 ⌘K` 胶囊同为 `h-[34px]` 磨砂圆角胶囊、底端齐平对齐，`pointer-events-none` 不拦截滚轮，右侧胶囊加 `shrink-0` 防止挤压）；在 `mode === "emoji"` 时将当前选中表情的图标、名称与关键词渲染至最底栏左下角。
+  - **消除子视图多余内层滚动，恢复全出血透底渐隐**：
+    - `src/components/EmojiPickerView.tsx`、`src/components/KillProcessView.tsx`、`src/components/UninstallView.tsx`、`src/components/SystemMonitorView.tsx`、`src/components/PackagesView.tsx`：移除内部 `min-h-0 flex-1 overflow-y-auto` 包裹层，交由 `src/App.tsx` 的 `.body` 统一滚动并应用底部渐隐遮罩、`pb-[50px]`、`scroll-pb-[56px]` 与 `data-scrollbar-inset-bottom="52"`；补齐 `App.tsx` 方向键 `scrollIntoView` 对 `emoji` / `processes` / `uninstall` / `packages` 的依赖。
+    - `src/App.tsx`、`src/components/NotesView.tsx`、`src/components/SnippetsView.tsx`：将 `notes`、`snippets` 归入双栏分屏子视图分支（外层 `.body` 设为 `overflow-hidden pb-0`），由左栏列表自行承接底部渐隐遮罩、`pb-[52px]`、`scroll-pb-[56px]` 与 `data-scrollbar-inset-bottom="52"`，右栏底部避让悬浮 `Footer`。
+  - **规范入档与单测补齐**：在 `AGENTS.md`（UI 强约定）与 `docs/design/UI_PARITY_STANDARD.md`（第 10 节 `B1`–`B4`）补充「主面板全出血通透滚动与悬浮底栏」规范；`src/__tests__/emojis.test.mjs` 新增 2 条渲染单测校验 `EmojiPickerView` 无内层滚动截断与 `Footer` 左下角 `leftContent` 展示。
+- **验证结果**
+  - 已通过：`npm run check:all`（`eslint` 0 警告、`check:css` `346/350` 行、`npm test` `372/372`、`typecheck`、`check:ipc` `124/124`、`check:i18n` `2 locales / 1438 keys`、`check:contrast` 全通过）与 `npm run build`（`vite build`，`261 ms`）。
+  - 待验：macOS（`npm run app:dev` 刷新后）与 Windows 实机点验 Emoji 选择器及进程/卸载/系统监控/包管理/便签/文本片段子视图的底部透出渐隐观感、左下角胶囊对齐及键盘滚动避让效果。
+
+### 2026-12-26 · 全局悬浮滚动条根因排查与单源收口（对齐 Raycast 三态）
+
+**目标**：对齐 Raycast 参考图效果，统一应用内所有滚动区域（首页、文件搜索、剪贴板、设置页等）的滚动条规范：静止时完全隐藏、滚动时浮现细圆角胶囊滑块并在停止后自动淡出、悬停/拖拽时显示半透明圆角轨道并突出深色圆角滑块。
+
+- **定位到的根因**
+  - **双套自定义滚动条并存叠加**：`src/App.tsx` 与 `src/components/ClipboardHistory.tsx` 仍挂载旧 React 组件 `src/components/OverlayScrollbar.tsx`（含全子树 `MutationObserver`），同时 `src/main.tsx` 又启动全局单例 `src/lib/overlayScrollbar.ts`，两套在同侧重叠绘制。
+  - **近右缘误触发与自我锁死**：旧版 `.fd-sb` 的 `EDGE_REVEAL_PX = 20` 会在鼠标划过右侧标签时呼出并开启 `pointer-events: auto`，随即触发自身 `pointerenter` 清除淡出定时器导致常显；旧组件 `OverlayScrollbar.tsx` 隐藏态未关 `pointer-events` 也会误触发 `hovered`。
+  - **轨道默认常显与程序滚动误呼出**：`.fd-sb` 基础态直接画出了灰色轨道与描边；切词/切视图时的 `scrollTop = 0` 程序滚动也被捕获监听唤出。
+- **已完成**
+  - **文件搜索上限提示归位设置页**：移除 `src/components/FileSearch.tsx` 搜索列表底部的「索引已达到数量或深度上限，仅展示部分结果」常驻文字，保持文件搜索列表纯净；在 `src/components/SettingsView.tsx` 接入 `toolsStatus().truncated`（含增删授权目录后的实时刷新），并在 `src/components/settings/FilesSettingsPage.tsx` 授权目录脚注下方按需展示，同步更新 `src/__tests__/fileSearch.test.mjs` 与 `src/__tests__/viewsEmptyAndAutostart.test.mjs`。
+  - **彻底收口为单一全局浮层滚动条**：删除 `src/components/OverlayScrollbar.tsx` 及其在 `src/App.tsx`、`src/components/ClipboardHistory.tsx`、`src/__tests__/subviewFlow.test.mjs` 中的引用，消除双轨叠加与每帧 React 重渲染/全子树 `MutationObserver`。
+  - **重构 `src/lib/overlayScrollbar.ts` 与 `src/styles.css`（`346/350` 行）**：
+    - 严格三态与安全槽收口：静止隐藏且 `pointer-events: none`；真实用户滚动（`wheel` / `touchmove` / 方向与翻页键，支持 macOS 惯性滚动态延续）时仅浮现 `3.5px` 透明轨道细圆角胶囊滑块并在 `750ms` 后淡出；悬停可见滑块或拖拽时展开 `9px` 距右缘 `2px` 无硬边框浅半透明槽轨与 `5px` 加深滑块（总横向占位 `11px`，附加 `data-no-drag` 防止误拖窗口）。同步统一全应用滚动安全槽 `pr-3.5`（`14px`）：主壳 `src/App.tsx` `.body` 改为 `pl-2 pr-3.5`（一次覆盖首页、Emoji、包管理、商店等全部单栏/网格视图），双栏 `ClipboardHistory` / `FileSearch` 改 `gap-0` + 左栏 `pr-3.5` 消除滚动条与中线空缝且不压文字，`NotesView` / `SnippetsView` / `ActionPanel` / 设置侧栏 / `NoteWindowApp` 与各右侧预览区一并补齐 `pr-3.5`。
+    - 性能优化：移除空闲全页面 `pointermove` 探测（仅拖拽期监听），对当前滚动容器缓存几何尺寸（滚动突增与拖拽热路径零 `getComputedStyle` / 零 `getBoundingClientRect` / 零重复写 `transform`，容器尺寸变化或 `resize` / 淡出后自动失效重测），搭配 `contain: layout style`、`requestAnimationFrame` 合帧与 `transform: translate3d(0, y, 0)` 纯合成层位移，在 `blur` / `visibilitychange` 时强制复位并隐藏。
+    - 避让底栏与滑块比例：支持 `data-scrollbar-inset-top` / `data-scrollbar-inset-bottom`，为 `src/App.tsx`、`src/components/FileSearch.tsx`、`src/components/ClipboardHistory.tsx` 声明底部 `52px` 避让悬浮 `Footer` 胶囊；新增 `computeScrollbarMetrics()` / `computeThumbOffset()`（`20px` 下限、`32px` 上限，贴近 Raycast 短胶囊视觉比例，含 macOS 回弹越界钳制）及 `src/__tests__/overlayScrollbar.test.mjs` 单测。
+  - **复盘与规范沉淀**：新增 `docs/OVERLAY_SCROLLBAR.md` 完整记录历史踩坑、定位路径、最终架构与双端兼容/性能设计，并在 `AGENTS.md` 写入全局悬浮滚动条单一真源与防复发红线。
+- **验证结果**
+  - 已通过（最新）：`npm run lint`（0 警告）、`npm run check:css`（`346/350` 行）、`npm test`（`373/373`，含文件搜索无内联提示与 `FilesSettingsPage` 脚注单测）、`npm run check:ipc`（`125/125`）、`npm run check:contrast` 与 `npx vite build`；`tsc --noEmit` 在本次改动文件无报错（工作区另有未完成的 Emoji 并发改动导致 `src/lib/emojiLogic.ts` 类型报错与 `check:i18n` 缺少 3 条 `error.setting.invalid_emoji_*` 键，未触碰）。
+  - macOS 实机（`npm run app:dev`）：滚动条与安全槽**已通过**（用户实测确认无重复叠加、静止不误触、短胶囊比例与底栏避让观感自然）；文件搜索上限提示归位「设置 → 文件」**待验**（刷新 Dev 后点验）。
+  - Windows 实机：**待验**（待后续 Windows 构建实测核对 WebView2 下滚动/拖拽观感）。
+
+### 2026-12-26 · 窗口管理核心项补齐（窗口间隙、多步还原、预设对齐）
+
+**目标**：按效率启动器定位补齐窗口管理最实用的核心能力（不追求全量复刻 Rectangle 的拖边吸附与细分比例）。
+
+- **已完成**
+  - **接通窗口间隙（`window.gap`）**：
+    - `src-tauri/crates/core/src/settings.rs` 新增 `window.gap` 校验（允许 `0 / 4 / 8 / 12 / 16`，错误码 `error.setting.invalid_window_gap`）及单测覆盖。
+    - `src-tauri/src/state.rs` 新增 `WINDOW_GAP_SETTING`；`src-tauri/src/commands.rs` 在 `activate()` 与 `window_layout_apply()` 中读取 `window.gap` 并转换为 `Insets`，替代原先写死的 `Insets::zero()`。
+    - `src/settings/settings.ts`、`src/components/settings/WindowLayoutSettingsPage.tsx`、`src/components/SettingsView.tsx` 接入 `0 / 4 / 8 / 12 / 16 px` 分段选择控件及读取、保存、重置逻辑。
+  - **多步还原历史（每窗口最多 5 步）**：`src-tauri/src/state.rs` 将 `last_window_rects` 改为 `HashMap<u64, Vec<WindowRect>>`（`MAX_WINDOW_RESTORE_HISTORY = 5`）；`src-tauri/src/commands.rs` 新增 `push_window_rect` / `peek_window_rect` / `pop_window_rect`，跳过连续重复位置，支持逐步 `window.restore`。
+  - **对齐全部 22 个预设**：`src/lib/windowLayout.ts` 与 `src/components/WindowLayoutView.tsx` 补齐 `almost-maximize`、`maximize-height`、`larger`、`smaller`、`restore`、`first-two-thirds`、`last-two-thirds` 列表与预览计算；`src/__tests__/windowLayoutView.test.mjs` 更新断言为 22 个预设并覆盖新增动作。
+  - **上下半屏重复按键循环**：`src-tauri/src/window_bridge.rs` 新增 `resolve_vertical_cycle_target()`，连续触发 `window.top-half` / `window.bottom-half` 时在 `1/2 → 2/3 → 1/3` 高度之间循环（保持 22 个命令列表精简），并补充单测。
+  - **辅助功能权限一键跳转**：新增 `window_open_accessibility_settings`（macOS 打开系统辅助功能页，其余平台返回 `error.window.unsupported`），在 `src/components/settings/WindowLayoutSettingsPage.tsx` 接入按钮（仅 macOS 展示）。
+  - **词典同步**：`src/locales/zh-CN.json` 与 `src/locales/en-US.json` 补齐 `error.setting.invalid_window_gap`、`settings.window.gap.*` 及缺失的动作描述键。
+- **验证结果**
+  - `npm run check:all`：已通过（`lint` 0 warnings、`check:css` `345/350` 行、`npm test` `365/365`、`typecheck`、`check:ipc` `124/124`、`check:i18n` `2 locales / 1436 keys`、`check:contrast` 全通过）。
+  - `npm run build`：已通过（`vite build`，`251 ms`）。
+  - `cargo test -p flickdash-core settings`：`6/6` 通过。
+  - `cargo test -p flickdash --lib window_bridge`：`10/10` 通过（含上下半屏高度循环单测）。
+  - `cargo test -p flickdash --lib`：`103/104` 首次通过（含全部 `window_bridge::tests::*`）；`oauth_host::tests::the_full_flow_works_against_a_fake_authorization_server` 偶发 `Connection reset by peer`，单独重跑 `1/1` 通过。
+  - `cargo clippy --workspace -- -D warnings`：已通过，0 警告。
+- **待验项**
+  - macOS 实机（`npm run app:dev`）：切换 `window.gap` 后连续分屏与多步 `还原` 的实际视觉与位置表现。
+  - Windows 实机：`SetWindowPos` 分屏、间隙及多屏 DPI 表现。
+
+### 2026-12-26 · 首页「建议」排序算法与展示约束优化
+
+**目标**：解决首页空查询「建议」区块排序变化不明显、长期被早期高频或一次性维护命令占据，以及无时间窗口和数量上限的问题，同时不增加数据库查询或影响搜索性能。
+
+- **已完成**
+  - **24 小时指数半衰期 Frecency（`src-tauri/crates/core/src/rank.rs`）**：将 `frecency()` 从 `ln(1 + use_count) / (1 + age_hours / 24)` 改为 `(1 + ln(1 + use_count)) * exp(-age_hours * LN_2 / 24)`（`age_hours == 0` 走快速返回分支），并用 `exp()` 替代 `powf()` 保证热路径开销极低。
+  - **建议准入规则与单次分流（`src-tauri/crates/core/src/rank.rs`、`src-tauri/src/commands.rs`）**：新增 `is_suggestion_eligible()`、`SUGGESTION_MAX_AGE_SECONDS = 14 天`、`SUGGESTION_LIMIT = 6`，排除一次性维护命令（`builtin:import`、`builtin:clear-history`、`builtin:rescan`、`builtin:quit`）；`search` 仅取一次 `now_seconds()`，空查询下在已截断结果（最多 50 条）上单次遍历分流 `suggested_items` 与 `other_items`，保证「建议」连续紧跟收藏且不改变表结构。
+  - **前端分组边界对齐（`src/types.ts`、`src/components/ResultList.tsx`）**：`SearchResult` 新增 `suggested?: boolean`，`ResultList` 改用 `item.suggested !== true` 划分「建议」与「结果」分组边界。
+- **验证结果**
+  - `cargo test -p flickdash-core rank`：8/8 通过（含半衰期比例、近期单次胜过老高频、14 天窗口与维护命令过滤测试）。
+  - `cargo clippy -p flickdash-core -p flickdash -- -D warnings`：通过，0 警告。
+  - `npm run check:all`：全部通过（`eslint` 0 warnings、`check:css` `343/350` 行、`npm test` `365/365`、`typecheck`、`check:ipc` `123/123`、`check:i18n` `2 locales / 1416 keys`、`check:contrast` 全通过）。
+  - `npm run build`：零警告通过（`vite build`，`279 ms`）。
+- **待验项**
+  - macOS / Windows 实机（`npm run app:dev`）：连续使用不同应用/命令后，核对首页「建议」区顺序响应速度、最多 6 条上限与一次性维护命令排除效果。
+  - `bookmarks` 与 `store` 内置命令目前未调用 `record_use`，是否纳入「建议」待按需确认。
+
+### 2026-12-26 · 全应用功能图标统一收口（单一真源 `Artwork`）
+
+**目标**：解决设置导航栏、导入页、各设置子页、快捷键总览、主搜索列表与搜索栏之间同一功能出现多种不同颜色/造型图标，以及「通用」与「隐私与数据」导航撞图的问题。
+
+- **已完成**
+  - **单一图标真源（`src/components/icons/Artwork.tsx`、`src/components/icons/BuiltinIcons.tsx`）**：新增系统风格银灰盾牌锁图标 `"privacy"` 与别名图标 `"aliases"`；`BuiltinIcon` 改为直接委托 `<Artwork name={artOfBuiltin(name)} />`，移除重复 SVG 定义并消除主列表与设置页双套图标及 gradient ID 冲突。
+  - **设置页与导入页对齐**：
+    - `src/components/SettingsView.tsx`：`privacy` 导航改用专属 `"privacy"` 图标，不再与 `general` 撞齿轮。
+    - `src/components/settings/ImportPage.tsx`：导入分类（文本片段 / 快捷链接 / 应用别名）改用 `<Artwork name="snippets" | "quicklinks" | "aliases" size={24} />`，不再手写橙色 `{}` 与天蓝链条。
+    - `src/components/settings/QuicklinksSettingsPage.tsx`、`src/components/settings/AppsSettingsPage.tsx`、`src/components/settings/ShortcutsOverviewPage.tsx`：Hero 与列表行回退图标统一改用 `<Artwork />`（快捷键总览的内置命令按命令 ID 映射对应 `Artwork`）。
+  - **主搜索栏与结果列表对齐（`src/components/ResultRow.tsx`、`src/components/SearchBar.tsx`）**：快捷链接无 favicon 回退、文本片段、计算器、插件结果图标统一改用 `<Artwork />`，与设置侧边栏和各子页完全一致。
+- **验证结果**
+  - `npm run check:all`：全部通过（`eslint` 0 warnings、`check:css` `343/350` 行、`npm test` `365/365`、`typecheck`、`check:ipc` `122/122`、`check:i18n` `2 locales / 1413 keys`、`check:contrast` 全通过）。
+  - `npm run build`：零警告通过（`vite build`）。
+- **待验项**
+  - macOS / Windows 实机在设置侧边栏、导入页、快捷链接/应用/快捷键总览页及主面板搜索列表中目视核对图标一致性。
+
+### 2026-12-26 · 多语言词典按需动态加载与零闪烁切换
+
+**目标**：将各语言词典拆分为独立异步 chunk 按需加载，避免未来扩展更多语言时首屏体积线性膨胀；同时确保冷启动、运行期切语言、快速连续切换以及多窗口同步全程无生键闪烁或跳变。
+
+- **已完成**
+  - **语言注册表按需动态加载（`src/locales/index.ts`、`vite.config.ts`）**：移除 `src/locales/index.ts` 对各语言 JSON 的静态导入，保留 `import type zhCN from "./zh-CN.json"` 推导 `MessageKey`，将 `SUPPORTED_LOCALES` 改为 `load: () => import("./<code>.json", { with: { type: "json" } })` 并导出 `loadLocaleMessages()`；同步移除 `vite.config.ts` 中合并语言包的 `locales` chunk 组，让每种语言独立产出异步 chunk，且 `dist/index.html` 不预加载未启用语言。同时在 `vite.config.ts` 增加仅 Dev 生效的 `stripDevJsonImportAttributes` 前置插件，解决 Vite Dev 将 `.json` 转为 `text/javascript` 模块但保留 `{ with: { type: "json" } }` 导致 WKWebView / Chromium 拒载词典的问题（与生产构建 Rolldown 行为一致）。新增语言仍保持两步完成（已同步更新 `AGENTS.md`）。
+  - **零闪烁切换与竞态保护（`src/i18n/i18n.ts`、`src/i18n/locale.ts`、`src/main.tsx`）**：
+    - 新增内存词典缓存、并发去重 `ensureLocaleLoaded()` 与先加载后原子提交的 `loadLocale()`：加载新语言期间界面保持旧语言渲染、不暴露 raw key，加载完成后一次性更新 `currentPreference` / `currentLocale` / `document.documentElement.{lang,dir}` 并单次通知订阅者；通过自增 `activeLoadId` 防止快速连切时慢响应覆盖新选择。
+    - `initLocale()` 将 `settingsGet` 超时收敛在后端 IPC 读取内部（600 ms），始终等待目标语言（失败则沿回退链加载）就绪后再完成 `src/main.tsx` 首次渲染，杜绝冷启动首帧闪烁。
+    - `watchLocale()` 补充监听跨窗口 `settings://changed`（`appearance.locale`），其他已打开窗口先异步加载新语言词典再原子提交；`NoteWindowApp` 与 `PreviewWindowApp` 接入 `useI18n()`，`SettingsView` 改为直接调用 `changeLocale()`（不再硬编码 `zh-CN`/`en-US` 或在词典加载前同步切换）。
+  - **消除启动期模块顶层 `t()` 求值（`src/lib/fileSearchLogic.ts`、`src/lib/clipboardLogic.ts`、`src/components/ClipboardHistory.tsx`、`src/components/PluginView.tsx`）**：将 `KIND_BY_EXTENSION`、`REJECTION_MESSAGE` 改为 `MessageKey` 映射，`CONTENT_TYPE_LABELS` 改为动态 getter，`clipRows()` 实时调用 `pinnedBadge()`，既避免并行初始化竞态，又确保运行期切语言立即刷新文案。
+  - **单元测试补齐（`src/__tests__/i18n.test.mjs` 及 19 个关联测试文件）**：全部测试改为通过 `await loadLocale(...)` 走真实按需加载路径，并在 `i18n.test.mjs` 新增按需加载校验、慢加载期间零闪烁断言、快速连切竞态保护与 `isLocalePreference` 用例。
+- **验证结果**
+  - `npm run check:all`：已通过（`lint` 0 warnings、`check:css` `343/350` 行、`npm test` `365/365`、`typecheck`、`check:ipc` `122/122`、`check:i18n` `2 locales / 1413 keys`、`check:contrast` 全通过）。
+  - `npm run build`：零警告通过（`vite build`）；原 `152.80 kB` 单体 `locales` chunk 拆分为独立异步块 `zh-CN` `75.15 kB`（gzip `22.21 kB`）与 `en-US` `77.33 kB`（gzip `20.20 kB`），公共 `i18n` 运行时仅 `5.40 kB`（gzip `2.41 kB`），入口 `index` 降至 `15.15 kB`，`dist/index.html` 无未用语言 `modulepreload`。
+- **待验项**
+  - macOS / Windows 实机（`npm run app:dev`）：验证首次启动、在设置页切换中/英文（含连续快速切换）以及同时打开主面板/独立设置窗/便签窗/预览窗时的无闪烁与托盘同步表现。
+
+### 2026-12-26 · 前端分层拆包与主列表渲染热路径优化（附 `e5a47c3` 全量基线复核）
+
+**目标**：消除生产构建的单包 `845 kB`（>500 kB 告警）问题，按窗口入口、主面板子视图、设置子页、表情数据集和基础依赖分层拆包以缩短冷启动解析耗时，同时优化主搜索结果列表方向键导航时的重绘开销。
+
+- **已完成**
+  - **纯逻辑抽离与解耦（消除静态回拉）**：新增 `src/lib/packagesLabels.ts`、`src/lib/clipboardLogic.ts`、`src/lib/fileSearchLogic.ts`、`src/lib/snippetsLogic.ts`，并补齐 `src/lib/notes.ts`（`noteRows`）与 `src/lib/windowLayout.ts`（`layoutPresets` 与几何类型）；原视图组件保持全部命名重导出，同步更新 `src/hooks/useLauncher.ts`、`src/components/settings/PackagesSettingsPage.tsx` 及 `src/__tests__/fileSearch.test.mjs`、`src/__tests__/subviewFlow.test.mjs`。
+  - **四窗口入口并行按需拆包（`src/main.tsx`）**：将 `App`、`SettingsWindowApp`、`NoteWindowApp`、`PreviewWindowApp` 改为动态 `import()` 并与 `initLocale()` 并行加载，避免窗口间互相打包且不增加首屏串行等待。
+  - **主面板子视图、弹窗与表情库懒加载（`src/App.tsx`、`src/hooks/useLauncher.ts`）**：根搜索热路径保持同步；14 个子视图、`SettingsView`、`OnboardingView` 及按条件挂载的 `QuicklinkFormDialog` 全部改为模块顶层 `lazy()` 并包裹 150 ms 防闪烁 `Suspense`（`LoadingState`）；`src/App.tsx` 的剪贴板筛选标签改为通过 `t()` 响应语言切换；`src/lib/emojis.ts` 仅在进入 `emoji` 模式时动态加载并缓存。
+  - **设置页子页懒加载（`src/components/SettingsView.tsx`）**：保留默认首页 `GeneralPage` 同步加载，其余 14 个设置子页与 `ExtensionStoreView` 改为模块顶层 `lazy()` + `Suspense`。
+  - **Vite 8 Rolldown 基础分包（`vite.config.ts`）**：配置 `build.rolldownOptions.output.codeSplitting.groups`，拆分共享的 `vendor-react`、`vendor-ui`、`vendor-tauri`、`locales`。
+  - **主列表热路径渲染优化（`src/components/ResultRow.tsx`、`src/components/ResultList.tsx`、`src/App.tsx`）**：`ResultRow` 使用 `memo()` 并接入 `useI18n()`；`ResultList` 将分组/收藏元数据计算收敛到 `useMemo`，并用 `useCallback` + ref 稳定指针与拖拽回调；`App.tsx` 稳定 `onSelect` / `onRun` / `onCopyCalcInsight` 回调引用，方向键切换选中行时不再触发整表重绘。
+- **验证结果**
+  - `e5a47c3` 全量基线复核（停掉后台 Dev 后）：`cargo test --workspace --offline --no-fail-fast -- --test-threads=1` 通过（`757/757`）、`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过（0 warnings）、插件运行时单测通过（`103/103`）。
+  - 本次拆包改动后验证（未修改 Rust 代码）：
+    - `npm run check:all`：全部通过（`eslint` 0 warnings、`check:css` `343/350` 行、`npm test` `360/360`、`typecheck`、`check:ipc` `122/122`、`check:i18n` `1413` keys 对齐、`check:contrast` 全通过）。
+    - `npm run build`：零警告通过（`300 ms`），产物分布：`index` `16.43 kB`（gzip `6.53 kB`）、`App` `130.56 kB`（gzip `39.04 kB`）、`SettingsView` `60.87 kB`、`NoteWindowApp` `9.86 kB`、`PreviewWindowApp` `5.24 kB`、各子视图与设置子页 `1.17–21.46 kB`、`emojis` `10.65 kB`；共享基础块 `vendor-react` `217.83 kB`、`locales` `152.80 kB`、`vendor-ui` `55.44 kB`、`vendor-tauri` `15.59 kB`。主面板/预览窗/便签窗/设置窗首屏 JS 原始体积较单包 `845.04 kB` 分别下降约 `30%` / `45%` / `44%` / `38%`。
+- **待验项**
+  - macOS / Windows 实机（`npm run app:dev` 与 `npm run app:build`）：主面板快速切换各子视图（剪贴板/文件/片段/插件/表情/包管理）、独立设置窗切页、独立预览窗与便签窗冷启动体感及无闪烁验证。
 
 ### 2026-12-25 · 白天 / 夜间多套配色预设（5 浅 + 5 深，含淡绿主题）
 

@@ -31,6 +31,8 @@ pub const APPS_INCLUDE_SYSTEM_SETTINGS_SETTING: &str = "apps.include_system_sett
 pub const PACKAGES_PROVIDER_SETTING: &str = "packages.provider";
 pub const MATERIAL_SETTING: &str = "appearance.material";
 pub const THEME_SETTING: &str = "appearance";
+pub const WINDOW_GAP_SETTING: &str = "window.gap";
+pub const MAX_WINDOW_RESTORE_HISTORY: usize = 5;
 
 /// The bundle identifier of the running application. It is read from the
 /// Tauri configuration so test copies with a different identifier are also
@@ -229,6 +231,35 @@ pub fn builtin_commands() -> Vec<Command> {
             ],
         ),
         Command::builtin(
+            "browser",
+            "builtin.browser.title",
+            Some("builtin.browser.description".to_string()),
+            vec![
+                "browser".to_string(),
+                "tabs".to_string(),
+                "tab".to_string(),
+                "chrome".to_string(),
+                "firefox".to_string(),
+                "edge".to_string(),
+                "浏览器".to_string(),
+                "标签页".to_string(),
+                "搜索标签页".to_string(),
+            ],
+        ),
+        Command::builtin(
+            "install-browser-extension",
+            "builtin.install-browser-extension.title",
+            Some("builtin.install-browser-extension.description".to_string()),
+            vec![
+                "browser".to_string(),
+                "extension".to_string(),
+                "companion".to_string(),
+                "install".to_string(),
+                "浏览器扩展".to_string(),
+                "安装浏览器扩展".to_string(),
+            ],
+        ),
+        Command::builtin(
             "store",
             "builtin.store.title",
             Some("builtin.store.description".to_string()),
@@ -245,9 +276,45 @@ pub fn builtin_commands() -> Vec<Command> {
             Some("builtin.emoji.description".to_string()),
             vec![
                 "emoji".to_string(),
+                "symbol".to_string(),
+                "symbols".to_string(),
                 "emoticon".to_string(),
                 "表情".to_string(),
+                "符号".to_string(),
+                "特殊字符".to_string(),
                 "颜文字".to_string(),
+            ],
+        ),
+        #[cfg(target_os = "macos")]
+        Command::builtin(
+            "apple-shortcuts",
+            "builtin.apple-shortcuts.title",
+            Some("builtin.apple-shortcuts.description".to_string()),
+            vec![
+                "shortcuts".to_string(),
+                "apple shortcuts".to_string(),
+                "siri".to_string(),
+                "automation".to_string(),
+                "快捷指令".to_string(),
+                "苹果快捷指令".to_string(),
+                "自动化".to_string(),
+            ],
+        ),
+        #[cfg(target_os = "windows")]
+        Command::builtin(
+            "powertoys",
+            "builtin.powertoys.title",
+            Some("builtin.powertoys.description".to_string()),
+            vec![
+                "powertoys".to_string(),
+                "light switch".to_string(),
+                "theme".to_string(),
+                "dark mode".to_string(),
+                "light mode".to_string(),
+                "awake".to_string(),
+                "微软工具".to_string(),
+                "深浅色".to_string(),
+                "自动切换".to_string(),
             ],
         ),
         Command::builtin(
@@ -554,7 +621,7 @@ pub struct AppState {
     pub active_session: Mutex<Option<String>>,
     pub previous_app: Mutex<Option<FrontmostApp>>,
     pub previous_pid: Mutex<Option<u32>>,
-    pub last_window_rects: Mutex<HashMap<u64, flickdash_platform::window_ops::WindowRect>>,
+    pub last_window_rects: Mutex<HashMap<u64, Vec<flickdash_platform::window_ops::WindowRect>>>,
     pub previous_input_focused: AtomicBool,
     pub shown_at: Mutex<Option<Instant>>,
     /// Set in the global shortcut callback. It is the start of the latency
@@ -638,6 +705,8 @@ pub struct AppState {
     /// In-memory browser tab session bridge shared across plugin calls.
     /// Tabs are never persisted or logged.
     pub browser_tabs: crate::browser_tabs::BrowserTabSession,
+    /// The loopback bridge the browsers talk to.
+    pub browser_bridge: Arc<crate::browser_bridge::BrowserBridge>,
 }
 
 /// RAII guard that keeps the launcher panel from dismissing on blur while a
@@ -902,6 +971,29 @@ impl AppState {
         let usage = store.usage().unwrap_or_default();
         let cached = store.load_command_cache("app").unwrap_or_default();
 
+        // The bridge to the browsers is opened before the state is built, so
+        // a browser that is already running can pair as soon as the app is
+        // ready.
+        let browser_bridge = match crate::browser_bridge::BrowserBridge::start(&data_dir) {
+            Ok(bridge) => {
+                if let Ok(Some(raw)) =
+                    store.get_setting(crate::browser_bridge::BLOCKED_SITES_SETTING)
+                {
+                    bridge.set_blocked(crate::browser_bridge::parse_string_list(&raw));
+                }
+                if let Ok(Some(raw)) =
+                    store.get_setting(crate::browser_bridge::FORGOTTEN_BROWSERS_SETTING)
+                {
+                    bridge.forbid(&crate::browser_bridge::parse_string_list(&raw));
+                }
+                bridge
+            }
+            Err(error) => {
+                eprintln!("flickdash: the browser bridge did not start: {error}");
+                crate::browser_bridge::BrowserBridge::closed()
+            }
+        };
+
         let plugin_host = PluginHost::new(HostConfig {
             node_path,
             runtime_path: runtime_path.clone(),
@@ -961,6 +1053,7 @@ impl AppState {
             frontmost_override: Mutex::new(None),
             launch_depth: Mutex::new(HashMap::new()),
             browser_tabs: crate::browser_tabs::BrowserTabSession::new(),
+            browser_bridge,
         })
     }
 }

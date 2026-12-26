@@ -1,26 +1,17 @@
-import {
-  ArrowLeft,
-  ArrowRight,
-  Columns3,
-  LayoutGrid,
-  Maximize2,
-  Minimize2,
-  Move,
-  PanelBottom,
-  PanelLeft,
-  PanelRight,
-  PanelTop,
-  Square,
-} from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
+import { windowOpenAccessibilitySettings } from "../../ipc";
+import { WINDOW_GAP_OPTIONS, type WindowGap } from "../../settings/settings";
+import { WindowLayoutGlyph } from "../icons/WindowLayoutGlyph";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
 import {
+  SegmentedControl,
+  SettingsButton,
   SettingsCard,
   SettingsFootnote,
   SettingsGroupTitle,
   SettingsHeroCard,
   SettingsArtTile,
-  SettingsIconTile,
+  SettingsRowC,
 } from "./Controls";
 
 export interface LayoutCommandSummary {
@@ -32,6 +23,8 @@ export interface LayoutCommandSummary {
 interface WindowLayoutSettingsPageProps {
   commands: LayoutCommandSummary[];
   platform: string;
+  windowGap: WindowGap;
+  onWindowGapChange: (value: WindowGap) => void;
   selectedId: string | null;
   aliasMap: Map<string, string>;
   hotkeyMap: Map<string, string>;
@@ -43,26 +36,11 @@ interface WindowLayoutSettingsPageProps {
   onClearHotkey: (commandId: string) => void;
 }
 
-function layoutIconFor(id: string) {
-  if (id.includes("left-half")) return <PanelLeft size={14} aria-hidden="true" />;
-  if (id.includes("right-half")) return <PanelRight size={14} aria-hidden="true" />;
-  if (id.includes("top-half")) return <PanelTop size={14} aria-hidden="true" />;
-  if (id.includes("bottom-half")) return <PanelBottom size={14} aria-hidden="true" />;
-  if (id.includes("maximize")) return <Maximize2 size={14} aria-hidden="true" />;
-  if (id.includes("restore")) return <Minimize2 size={14} aria-hidden="true" />;
-  if (id.includes("center-third") || id.includes("left-third") || id.includes("right-third") || id.includes("two-thirds")) {
-    return <Columns3 size={14} aria-hidden="true" />;
-  }
-  if (id.includes("center")) return <Square size={13} aria-hidden="true" />;
-  if (id.includes("next-screen")) return <ArrowRight size={14} aria-hidden="true" />;
-  if (id.includes("previous-screen")) return <ArrowLeft size={14} aria-hidden="true" />;
-  if (id.includes("quarter")) return <LayoutGrid size={14} aria-hidden="true" />;
-  return <Move size={14} aria-hidden="true" />;
-}
-
 export function WindowLayoutSettingsPage({
   commands,
   platform,
+  windowGap,
+  onWindowGapChange,
   selectedId,
   aliasMap,
   hotkeyMap,
@@ -89,11 +67,7 @@ export function WindowLayoutSettingsPage({
     ...commands.map((cmd) => ({
       id: cmd.id,
       title: cmd.title,
-      icon: (
-        <SettingsIconTile color="indigo" size="md">
-          {layoutIconFor(cmd.id)}
-        </SettingsIconTile>
-      ),
+      icon: <WindowLayoutGlyph commandId={cmd.id} />,
       alias: aliasMap.get(cmd.id) ?? null,
       shortcut: hotkeyMap.get(cmd.id) ?? null,
       conflict: conflictMap.get(cmd.id) ?? null,
@@ -109,6 +83,38 @@ export function WindowLayoutSettingsPage({
         title={t("settings.nav.window")}
         description={t("settings.page.window.subtitle")}
       />
+
+      <SettingsGroupTitle>{t("settings.window.gap.heading")}</SettingsGroupTitle>
+      <SettingsCard>
+        <SettingsRowC
+          label={t("settings.window.gap.label")}
+          sub={t("settings.window.gap.desc")}
+        >
+          <SegmentedControl
+            value={windowGap}
+            ariaLabel={t("settings.window.gap.label")}
+            options={WINDOW_GAP_OPTIONS.map((value) => ({
+              value,
+              label: t("settings.window.gap.px", { value }),
+            }))}
+            onChange={onWindowGapChange}
+          />
+        </SettingsRowC>
+        {platform === "macos" ? (
+          <SettingsRowC
+            label={t("settings.window.permission.label")}
+            sub={t("settings.window.permission.desc")}
+          >
+            <SettingsButton
+              onClick={() => {
+                void windowOpenAccessibilitySettings();
+              }}
+            >
+              {t("settings.window.permission.open")}
+            </SettingsButton>
+          </SettingsRowC>
+        ) : null}
+      </SettingsCard>
 
       <SettingsGroupTitle>{t("settings.page.window.layoutsHeading")}</SettingsGroupTitle>
       <SettingsCard>

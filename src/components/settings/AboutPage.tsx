@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import flickdashMark from "../../assets/flickdash-mark.svg";
+import { Artwork } from "../icons/Artwork";
 import { useI18n } from "../../i18n/i18n";
 import type { Diagnostics } from "../../types";
 import {
@@ -53,12 +53,7 @@ export function AboutPage({
   return (
     <>
       <div className={SET_ABOUT}>
-        <img
-          src={flickdashMark}
-          alt=""
-          aria-hidden="true"
-          className={SET_APPICON}
-        />
+        <Artwork name="about" size={84} className={SET_APPICON} />
         <h1 className={SET_ABOUT_TITLE}>Flickdash</h1>
         <p className={SET_ABOUT_TEXT}>
           {t("settings.about.version")} {diagnosticsInfo?.version ?? "0.1.0"}

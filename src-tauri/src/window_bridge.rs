@@ -379,6 +379,74 @@ pub fn resolve_cycle_command(
     cycle[0].as_str()
 }
 
+fn split_vertical_thirds(length: i32) -> (i32, i32, i32) {
+    let base = length / 3;
+    let rem = length % 3;
+    let first = base + i32::from(rem > 0);
+    let second = base + i32::from(rem > 1);
+    let third = base;
+    (first.max(1), second.max(1), third.max(1))
+}
+
+/// Rectangle-style repeat-to-cycle for Top Half / Bottom Half:
+/// cycles height `1/2 -> 2/3 -> 1/3 -> 1/2` within the inset work area.
+pub fn resolve_vertical_cycle_target(
+    screens: &[Screen],
+    current: WindowRect,
+    command_id: &str,
+    insets: Insets,
+) -> Option<WindowRect> {
+    if !matches!(command_id, "window.top-half" | "window.bottom-half") {
+        return None;
+    }
+    let current_core = to_core_rect(current);
+    let screen_index = window_layout::screen_of(screens, &current_core)?;
+    let area = insets.apply(screens[screen_index].usable_area());
+    let half_top = area.height - area.height / 2;
+    let half_bottom = (area.height / 2).max(1);
+    let (first_third, second_third, third_third) = split_vertical_thirds(area.height);
+    let candidates = if command_id == "window.top-half" {
+        [
+            Rect::new(area.x, area.y, area.width, half_top.max(1)),
+            Rect::new(
+                area.x,
+                area.y,
+                area.width,
+                first_third.saturating_add(second_third),
+            ),
+            Rect::new(area.x, area.y, area.width, first_third),
+        ]
+    } else {
+        [
+            Rect::new(
+                area.x,
+                area.bottom().saturating_sub(half_bottom),
+                area.width,
+                half_bottom,
+            ),
+            Rect::new(
+                area.x,
+                area.y.saturating_add(first_third),
+                area.width,
+                second_third.saturating_add(third_third),
+            ),
+            Rect::new(
+                area.x,
+                area.bottom().saturating_sub(third_third),
+                area.width,
+                third_third,
+            ),
+        ]
+    };
+    let rects = candidates.map(to_window_rect);
+    for (index, candidate) in rects.iter().enumerate() {
+        if rect_matches(current, *candidate, 4) {
+            return Some(rects[(index + 1) % rects.len()]);
+        }
+    }
+    Some(rects[0])
+}
+
 /// Computes the target rectangle from the real target window's current bounds
 /// and applies it directly. Returns `(original_bounds, op_result)` so callers
 /// can persist `original_bounds` for `window.restore`.
@@ -400,7 +468,13 @@ pub fn apply_active_layout_command_for_target(
     } else {
         command_id
     };
-    let target = apply_layout_command_id(screens, original, effective_id, previous_rect, insets)?;
+    let target = if let Some(cycled) =
+        resolve_vertical_cycle_target(screens, original, command_id, insets)
+    {
+        cycled
+    } else {
+        apply_layout_command_id(screens, original, effective_id, previous_rect, insets)?
+    };
     let target_core = to_core_rect(target);
     let screen_index = window_layout::screen_of(screens, &target_core)
         .ok_or_else(|| ERR_NO_SCREENS.to_string())?;
@@ -547,6 +621,57 @@ mod tests {
         assert!(planned.dry_run);
         assert!(!planned.applied);
         assert_eq!(planned.target, WindowRect::new(0, 24, 720, 876));
+    }
+
+    #[test]
+    fn top_and_bottom_half_cycle_through_vertical_thirds() {
+        let screens = single_screen();
+        let initial = WindowRect::new(100, 120, 800, 500);
+        let top_half =
+            resolve_vertical_cycle_target(&screens, initial, "window.top-half", Insets::zero())
+                .expect("top half");
+        assert_eq!(top_half, WindowRect::new(0, 24, 1440, 438));
+        let top_two_thirds =
+            resolve_vertical_cycle_target(&screens, top_half, "window.top-half", Insets::zero())
+                .expect("top two thirds");
+        assert_eq!(top_two_thirds, WindowRect::new(0, 24, 1440, 584));
+        let top_third = resolve_vertical_cycle_target(
+            &screens,
+            top_two_thirds,
+            "window.top-half",
+            Insets::zero(),
+        )
+        .expect("top third");
+        assert_eq!(top_third, WindowRect::new(0, 24, 1440, 292));
+        let wrapped =
+            resolve_vertical_cycle_target(&screens, top_third, "window.top-half", Insets::zero())
+                .expect("wrap to top half");
+        assert_eq!(wrapped, top_half);
+
+        let bottom_half =
+            resolve_vertical_cycle_target(&screens, initial, "window.bottom-half", Insets::zero())
+                .expect("bottom half");
+        assert_eq!(bottom_half, WindowRect::new(0, 462, 1440, 438));
+        let bottom_two_thirds = resolve_vertical_cycle_target(
+            &screens,
+            bottom_half,
+            "window.bottom-half",
+            Insets::zero(),
+        )
+        .expect("bottom two thirds");
+        assert_eq!(bottom_two_thirds, WindowRect::new(0, 316, 1440, 584));
+        let bottom_third = resolve_vertical_cycle_target(
+            &screens,
+            bottom_two_thirds,
+            "window.bottom-half",
+            Insets::zero(),
+        )
+        .expect("bottom third");
+        assert_eq!(bottom_third, WindowRect::new(0, 608, 1440, 292));
+    }
+
+    #[test]
+    fn maps_window_op_errors_to_stable_codes() {
         assert_eq!(map_window_op_error(WindowOpError::Disabled), ERR_DISABLED);
         assert_eq!(map_window_op_error(WindowOpError::EmptyRect), ERR_INVALID_RECT);
         assert_eq!(

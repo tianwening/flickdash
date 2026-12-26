@@ -13,45 +13,11 @@ import {
   X,
 } from "lucide-react";
 import type { PackageProvider, PackageRow, PackageTask } from "../ipc";
-import { errorMessage, t, useI18n } from "../i18n/i18n";
-import type { MessageKey } from "../locales/index.ts";
+import { errorMessage, useI18n } from "../i18n/i18n";
+import { formatBytes, kindLabel, providerLabel } from "../lib/packagesLabels";
 import { LoadingState } from "./ui/LoadingState";
 
-/** The name of every package manager, in the dictionary. */
-const PROVIDER_LABEL: Record<string, MessageKey> = {
-  brew: "packages.provider.brew",
-  winget: "packages.provider.winget",
-  scoop: "packages.provider.scoop",
-  choco: "packages.provider.choco",
-};
-
-/** The kind of a package, in the dictionary. */
-const KIND_LABEL: Record<string, MessageKey> = {
-  formula: "packages.kind.formula",
-  cask: "packages.kind.cask",
-  program: "packages.kind.program",
-};
-
-/** The name of a package manager, or the id when it has no name yet. */
-export function providerLabel(provider: string): string {
-  const key = PROVIDER_LABEL[provider];
-  return key ? t(key) : provider;
-}
-
-/** The kind of a package, or the id when it has no name yet. */
-export function kindLabel(kind: string): string {
-  const key = KIND_LABEL[kind];
-  return key ? t(key) : kind;
-}
-
-/** A size in bytes, the way a person reads it. */
-export function formatBytes(bytes: number): string {
-  if (bytes <= 0) return "0 MB";
-  if (bytes >= 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-  }
-  return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
-}
+export { formatBytes, kindLabel, providerLabel };
 
 interface PackagesViewProps {
   rows: PackageRow[];
@@ -101,7 +67,7 @@ function PackageRowIcon({ row }: { row: PackageRow }) {
 function LoadingSkeleton() {
   const { t } = useI18n();
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto py-2.5">
+    <div className="py-2.5">
       <div className="grid grid-cols-3 gap-2">
         {[0, 1, 2].map((card) => (
           <div
@@ -253,7 +219,7 @@ export function PackagesView({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto py-2.5">
+    <div className="py-2.5">
       <div className="grid grid-cols-3 gap-2">
         <SummaryCard
           label={t("packages.summary.upgradable")}

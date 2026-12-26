@@ -3,6 +3,33 @@ import type { SearchResult } from "../types";
 import { looksLikeMathExpression } from "./calculatorDisplay";
 
 export const FALLBACK_ID_PREFIX = "fallback:";
+export const OPEN_URL_FALLBACK_ID = "fallback:open-url";
+
+/**
+ * Parses a launcher query into a normalized `http://` or `https://` URL when
+ * the user types a web address, bare domain, or `localhost` target.
+ */
+export function parseDirectUrl(query: string): string | null {
+  const trimmed = query.trim();
+  if (!trimmed || /\s/.test(trimmed) || trimmed.includes("\\")) return null;
+  if (/^(?:https?:\/\/)/i.test(trimmed)) {
+    const rest = trimmed.replace(/^https?:\/\//i, "");
+    const host = rest.split(/[/?#]/, 1)[0] ?? "";
+    return host.length > 0 ? trimmed : null;
+  }
+  if (/^(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:[/?#].*)?$/i.test(trimmed)) {
+    return `http://${trimmed}`;
+  }
+  if (/^(?:\.\/|\/|~)/.test(trimmed)) return null;
+  const match = /^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)(?::\d{1,5})?(?:[/?#].*)?$/i.exec(
+    trimmed,
+  );
+  if (!match) return null;
+  const host = match[1] ?? "";
+  const tld = host.split(".").pop() ?? "";
+  if (!/^[a-z]{2,24}$/i.test(tld)) return null;
+  return `https://${trimmed}`;
+}
 
 const FALLBACK_SUBVIEWS: Record<string, Subview> = {
   "fallback:files": "files",
@@ -62,8 +89,22 @@ export function buildFallbackResults(query: string): SearchResult[] {
 }
 
 export function withFallbackResults(items: SearchResult[], query: string): SearchResult[] {
-  if (items.length > 0) return items;
   const trimmed = query.trim();
   if (!trimmed || looksLikeMathExpression(trimmed)) return items;
-  return buildFallbackResults(trimmed);
+  const directUrl = parseDirectUrl(trimmed);
+  const urlItem: SearchResult | null = directUrl
+    ? {
+        id: OPEN_URL_FALLBACK_ID,
+        kind: "builtin",
+        title: "fallback.openUrl.title",
+        subtitle: directUrl,
+        positions: [],
+      }
+    : null;
+  if (items.length > 0) {
+    if (!urlItem || items.some((item) => item.id === OPEN_URL_FALLBACK_ID)) return items;
+    return [urlItem, ...items];
+  }
+  const fallbacks = buildFallbackResults(trimmed);
+  return urlItem ? [urlItem, ...fallbacks] : fallbacks;
 }

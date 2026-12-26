@@ -1,55 +1,26 @@
 import { useMemo, useState } from "react";
-import { ArrowRightLeft, PanelLeft } from "lucide-react";
 import { t } from "../i18n/i18n";
 import type { KeyboardEvent } from "react";
+import { WindowLayoutGlyph } from "./icons/WindowLayoutGlyph";
+import {
+  filterLayoutPresets,
+  layoutPresets,
+  type DisplayScreen,
+  type LayoutCommandId,
+  type LayoutGroupFilter,
+  type LayoutPreset,
+  type LayoutRect,
+} from "../lib/windowLayout";
 import { Button } from "./ui/button";
 import { EmptyState } from "./ui/EmptyState";
 
-export interface LayoutRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface DisplayScreen {
-  id: number;
-  name: string;
-  frame: LayoutRect;
-  workArea: LayoutRect;
-  scaleFactor: number;
-  isPrimary: boolean;
-}
+export { layoutPresets, type DisplayScreen, type LayoutCommandId, type LayoutPreset, type LayoutRect };
 
 export interface LayoutInsets {
   left: number;
   top: number;
   right: number;
   bottom: number;
-}
-
-export type LayoutCommandId =
-  | "window.left-half"
-  | "window.right-half"
-  | "window.top-half"
-  | "window.bottom-half"
-  | "window.top-left-quarter"
-  | "window.top-right-quarter"
-  | "window.bottom-left-quarter"
-  | "window.bottom-right-quarter"
-  | "window.left-third"
-  | "window.center-third"
-  | "window.right-third"
-  | "window.maximize"
-  | "window.center"
-  | "window.next-screen"
-  | "window.previous-screen";
-
-export interface LayoutPreset {
-  id: LayoutCommandId;
-  title: string;
-  group: "half" | "quarter" | "third" | "general" | "screen";
-  description: string;
 }
 
 export interface ShortcutConflict {
@@ -85,6 +56,8 @@ export interface LayoutKeyAction {
 
 export interface WindowLayoutViewProps {
   enabled: boolean;
+  query?: string;
+  groupFilter?: LayoutGroupFilter;
   screens?: DisplayScreen[];
   windowRect?: LayoutRect;
   insets?: LayoutInsets;
@@ -138,33 +111,6 @@ export const DEFAULT_SCREENS: DisplayScreen[] = [
     isPrimary: false,
   },
 ];
-
-/**
- * The window layout presets.
- *
- * The titles come from the dictionary, so the list is built when it is
- * asked for and not once at import time; a language change is then visible
- * right away.
- */
-export function layoutPresets(): LayoutPreset[] {
-  return [
-    { id: "window.left-half", title: t("window.action.leftHalf"), group: "half", description: t("window.action.leftHalfDesc") },
-    { id: "window.right-half", title: t("window.action.rightHalf"), group: "half", description: t("window.action.rightHalfDesc") },
-    { id: "window.top-half", title: t("window.action.topHalf"), group: "half", description: t("window.action.topHalfDesc") },
-    { id: "window.bottom-half", title: t("window.action.bottomHalf"), group: "half", description: t("window.action.bottomHalfDesc") },
-    { id: "window.top-left-quarter", title: t("window.action.topLeftQuarter"), group: "quarter", description: t("window.action.topLeftQuarterDesc") },
-    { id: "window.top-right-quarter", title: t("window.action.topRightQuarter"), group: "quarter", description: t("window.action.topRightQuarterDesc") },
-    { id: "window.bottom-left-quarter", title: t("window.action.bottomLeftQuarter"), group: "quarter", description: t("window.action.bottomLeftQuarterDesc") },
-    { id: "window.bottom-right-quarter", title: t("window.action.bottomRightQuarter"), group: "quarter", description: t("window.action.bottomRightQuarterDesc") },
-    { id: "window.left-third", title: t("window.action.leftThird"), group: "third", description: t("window.action.leftThirdDesc") },
-    { id: "window.center-third", title: t("window.action.centerThird"), group: "third", description: t("window.action.centerThirdDesc") },
-    { id: "window.right-third", title: t("window.action.rightThird"), group: "third", description: t("window.action.rightThirdDesc") },
-    { id: "window.maximize", title: t("window.action.maximize"), group: "general", description: t("window.action.maximizeDesc") },
-    { id: "window.center", title: t("window.action.center"), group: "general", description: t("window.action.centerDesc") },
-    { id: "window.next-screen", title: t("window.action.nextScreen"), group: "screen", description: t("window.action.nextScreenDesc") },
-    { id: "window.previous-screen", title: t("window.action.prevScreen"), group: "screen", description: t("window.action.prevScreenDesc") },
-  ];
-}
 
 const presetTitle = (id: string): string =>
   layoutPresets().find((preset) => preset.id === id)?.title ?? id;
@@ -433,10 +379,42 @@ function tileOnArea(area: LayoutRect, commandId: LayoutCommandId, insets: Layout
       return { x: inner.x + firstThird, y: inner.y, width: secondThird, height: inner.height };
     case "window.right-third":
       return { x: inner.x + inner.width - thirdThird, y: inner.y, width: thirdThird, height: inner.height };
+    case "window.first-two-thirds":
+      return { x: inner.x, y: inner.y, width: firstThird + secondThird, height: inner.height };
+    case "window.last-two-thirds":
+      return { x: inner.x + firstThird, y: inner.y, width: secondThird + thirdThird, height: inner.height };
+    case "window.almost-maximize": {
+      const width = Math.max(1, Math.round(inner.width * 0.9));
+      const height = Math.max(1, Math.round(inner.height * 0.9));
+      return {
+        x: inner.x + Math.floor((inner.width - width) / 2),
+        y: inner.y + Math.floor((inner.height - height) / 2),
+        width,
+        height,
+      };
+    }
     case "window.maximize":
     default:
       return inner;
   }
+}
+
+function scaleAroundCenter(area: LayoutRect, windowRect: LayoutRect, factor: number): LayoutRect {
+  const minWidth = Math.max(1, Math.min(200, area.width));
+  const minHeight = Math.max(1, Math.min(150, area.height));
+  const width = Math.max(minWidth, Math.min(area.width, Math.round(windowRect.width * factor)));
+  const height = Math.max(minHeight, Math.min(area.height, Math.round(windowRect.height * factor)));
+  const centerX = windowRect.x + Math.round(windowRect.width / 2);
+  const centerY = windowRect.y + Math.round(windowRect.height / 2);
+  return clampRectToArea(
+    {
+      x: centerX - Math.floor(width / 2),
+      y: centerY - Math.floor(height / 2),
+      width,
+      height,
+    },
+    area,
+  );
 }
 
 export function computeLayoutRect(
@@ -470,7 +448,21 @@ export function computeLayoutRect(
       width,
       height,
     };
-  } else if (commandId === "window.next-screen" || commandId === "window.previous-screen") {
+  } else if (commandId === "window.maximize-height") {
+    const inner = applyInsets(targetArea, insets);
+    const width = Math.max(1, Math.min(windowRect.width, inner.width));
+    const maxX = inner.x + Math.max(0, inner.width - width);
+    const x = Math.max(inner.x, Math.min(windowRect.x, maxX));
+    placed = { x, y: inner.y, width, height: inner.height };
+  } else if (commandId === "window.larger") {
+    placed = scaleAroundCenter(targetArea, windowRect, 1.1);
+  } else if (commandId === "window.smaller") {
+    placed = scaleAroundCenter(targetArea, windowRect, 0.9);
+  } else if (
+    commandId === "window.restore" ||
+    commandId === "window.next-screen" ||
+    commandId === "window.previous-screen"
+  ) {
     placed = { ...windowRect };
   } else {
     placed = tileOnArea(targetArea, commandId, insets);
@@ -630,6 +622,8 @@ function formatRect(rect: LayoutRect): string {
 export function WindowLayoutView(props: WindowLayoutViewProps) {
   const {
     enabled,
+    query = "",
+    groupFilter = "all",
     screens = DEFAULT_SCREENS,
     windowRect = DEFAULT_WINDOW_RECT,
     insets = DEFAULT_INSETS,
@@ -646,27 +640,31 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
   const [internalIndex, setInternalIndex] = useState(0);
   const [internalDrafts, setInternalDrafts] = useState<Record<string, string>>({});
 
-  const presets = layoutPresets();
+  const allPresets = layoutPresets();
+  const presets = filterLayoutPresets(allPresets, query, groupFilter);
   const activeIndex = moveSelectionIndex(selectedIndex ?? internalIndex, 0, presets.length);
-  const activePreset = presets[activeIndex];
+  const activePreset = presets[activeIndex] ?? null;
   const drafts = shortcutDrafts ?? internalDrafts;
 
   const preview = useMemo(
-    () => (enabled === true ? computeLayoutRect(screens, windowRect, activePreset.id, insets) : null),
-    [enabled, screens, windowRect, activePreset.id, insets],
+    () =>
+      enabled === true && activePreset
+        ? computeLayoutRect(screens, windowRect, activePreset.id, insets)
+        : null,
+    [enabled, screens, windowRect, activePreset, insets],
   );
 
   const shortcutChecks = useMemo(() => {
     const checks = new Map<string, ShortcutCheckResult>();
     if (enabled !== true) return checks;
-    for (const preset of presets) {
+    for (const preset of allPresets) {
       checks.set(
         preset.id,
         detectShortcutConflicts(preset.id, drafts[preset.id] ?? "", globalHotkeys, drafts),
       );
     }
     return checks;
-  }, [enabled, presets, drafts, globalHotkeys]);
+  }, [enabled, allPresets, drafts, globalHotkeys]);
 
   if (!isPreviewEnabled(enabled)) {
     return (
@@ -675,6 +673,23 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
           artwork="layout"
           title={t("window.preview.disabledTitle")}
           hint={t("window.preview.disabledHint")}
+        />
+      </section>
+    );
+  }
+
+  if (!activePreset) {
+    return (
+      <section className={className ? `space-y-3 rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm ${className}` : "space-y-3 rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm"} aria-label={t("window.preview.simAria")}>
+        <div className="flex items-center gap-2">
+          <span className="text-[12px] text-muted-foreground">
+            {t("window.preview.banner", { count: screens.length })}
+          </span>
+        </div>
+        <EmptyState
+          artwork="layout"
+          title={t("window.preview.emptyTitle")}
+          hint={t("window.preview.emptyHint")}
         />
       </section>
     );
@@ -708,22 +723,28 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
     if (event.target instanceof HTMLInputElement) {
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation?.();
         onBack?.();
       }
       return;
     }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const outcome = handleLayoutKeyDown(event.key, activeIndex, presets.length);
     if (outcome.action === "move") {
       event.preventDefault();
+      event.stopPropagation?.();
       selectRow(outcome.nextIndex);
     } else if (outcome.action === "apply") {
       event.preventDefault();
+      event.stopPropagation?.();
       applyRow(outcome.nextIndex);
     } else if (outcome.action === "back") {
       event.preventDefault();
+      event.stopPropagation?.();
       onBack?.();
     }
   }
@@ -760,13 +781,7 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
                 applyRow(index);
               }}
             >
-              <span className="row-icon" aria-hidden="true">
-                {preset.group === "screen" ? (
-                  <ArrowRightLeft size={13} strokeWidth={1.9} />
-                ) : (
-                  <PanelLeft size={13} strokeWidth={1.9} />
-                )}
-              </span>
+              <WindowLayoutGlyph commandId={preset.id} />
               <div className="row-main">
                 <span className="row-title">{preset.title}</span>
                 <span className="row-subtitle">{preset.description}</span>

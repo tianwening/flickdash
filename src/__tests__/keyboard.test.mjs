@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isComposing, keyAction, nextIndex, resolveEscapeAction } from "../launcher/keyboard.ts";
+import {
+  isComposing,
+  keyAction,
+  nextIndex,
+  resolveEmptyBackspaceAction,
+  resolveEscapeAction,
+} from "../launcher/keyboard.ts";
+import { SUBVIEWS } from "../launcher/subviews.ts";
 
 function keyEvent(key, overrides = {}) {
   return {
@@ -210,5 +217,106 @@ test("escape supports navigate-back and close-window modes", () => {
       pluginDepth: 0,
     }),
     "cancel-quick-link",
+  );
+});
+
+test("every subview (including store) returns to root on Escape instead of hiding the panel", () => {
+  assert.ok(SUBVIEWS.includes("store"));
+  for (const mode of SUBVIEWS) {
+    assert.equal(
+      resolveEscapeAction({
+        behavior: "clear-or-back",
+        hasQuery: true,
+        hasQuickLinkTarget: false,
+        mode,
+        pluginDepth: 0,
+      }),
+      "clear-query",
+      `${mode}: clear-or-back with query should clear query first`,
+    );
+    assert.equal(
+      resolveEscapeAction({
+        behavior: "clear-or-back",
+        hasQuery: false,
+        hasQuickLinkTarget: false,
+        mode,
+        pluginDepth: 0,
+      }),
+      "close-subview",
+      `${mode}: clear-or-back without query must close subview, never hide window`,
+    );
+    assert.equal(
+      resolveEscapeAction({
+        behavior: "navigate-back",
+        hasQuery: true,
+        hasQuickLinkTarget: false,
+        mode,
+        pluginDepth: 0,
+      }),
+      "close-subview",
+      `${mode}: navigate-back must close subview directly`,
+    );
+  }
+});
+
+test("empty-query Backspace navigates back from every subview and plugin view", () => {
+  for (const mode of SUBVIEWS) {
+    assert.equal(
+      resolveEmptyBackspaceAction({
+        mode,
+        hasQuery: false,
+        pluginDepth: 0,
+        inOtherEditable: false,
+      }),
+      "close-subview",
+      `${mode}: empty Backspace must return to root`,
+    );
+    assert.equal(
+      resolveEmptyBackspaceAction({
+        mode,
+        hasQuery: true,
+        pluginDepth: 0,
+        inOtherEditable: false,
+      }),
+      "none",
+      `${mode}: Backspace with non-empty query edits search text`,
+    );
+    assert.equal(
+      resolveEmptyBackspaceAction({
+        mode,
+        hasQuery: false,
+        pluginDepth: 0,
+        inOtherEditable: true,
+      }),
+      "none",
+      `${mode}: Backspace inside an inner form field must not exit subview`,
+    );
+  }
+  assert.equal(
+    resolveEmptyBackspaceAction({
+      mode: "plugin",
+      hasQuery: false,
+      pluginDepth: 2,
+      inOtherEditable: false,
+    }),
+    "plugin-pop",
+  );
+  assert.equal(
+    resolveEmptyBackspaceAction({
+      mode: "plugin",
+      hasQuery: false,
+      pluginDepth: 1,
+      inOtherEditable: false,
+    }),
+    "plugin-back",
+  );
+  assert.equal(
+    resolveEmptyBackspaceAction({
+      mode: "root",
+      hasQuery: false,
+      pluginDepth: 0,
+      inOtherEditable: false,
+    }),
+    "none",
   );
 });

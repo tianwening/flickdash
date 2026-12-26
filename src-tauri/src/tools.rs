@@ -737,6 +737,36 @@ pub fn clip_write_and_paste_if_focused(
     Ok(true)
 }
 
+/// Writes text to the clipboard, hides the panel, and pastes it straight into
+/// the frontmost application. Used by Emoji & Symbols when primary action is paste.
+#[tauri::command]
+pub fn clip_write_and_paste(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<(), String> {
+    if text.len() > 1_048_576 {
+        return Err("error.clipboard.content_too_long".into());
+    }
+    crate::commands::write_clipboard(&app, &state, text)
+        .map_err(|_| "error.clipboard.unavailable".to_string())?;
+    if state.simulated_clipboard {
+        return Ok(());
+    }
+    crate::hide_window(&app, true, true);
+    std::thread::spawn(|| {
+        #[cfg(target_os = "macos")]
+        let settle = std::time::Duration::from_millis(20);
+        #[cfg(not(target_os = "macos"))]
+        let settle = std::time::Duration::from_millis(80);
+        std::thread::sleep(settle);
+        if let Err(error) = flickdash_platform::paste::paste_into_frontmost_app() {
+            eprintln!("flickdash: emoji paste failed: {error}");
+        }
+    });
+    Ok(())
+}
+
 /// Starts a lightweight background loop that polls the system clipboard via
 /// `NSPasteboard::changeCount` and stores new text entries in SQLite.
 pub fn start_clipboard_watcher(handle: tauri::AppHandle) {

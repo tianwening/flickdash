@@ -43,6 +43,7 @@
 | 数据 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
 | Unicode Unihan Database · `Unihan_Readings.txt`（仅取 `kHanyuPinlu` / `kMandarin` / `kXHC1983` / `kTGHZ2013` 字段） | Unicode 18.0.0 | Unicode Terms of Use / Unicode Data License（允许再分发，非 copyleft） | 生成 `src-tauri/crates/core/src/index/pinyin_table.rs`：GB2312 6763 个汉字的无声调音节表（约 62 KB rodata），供中文应用名的全拼与首字母匹配。派生表只存 ASCII 音节，不含词典原文；生成脚本 `scripts/generate_pinyin_table.py`。未引入任何第三方 crate。 |
+| Unicode CLDR · `emoji-test.txt` 与 `annotations/{en,zh}.xml`、`annotationsDerived/{en,zh}.xml` | CLDR main（Unicode 16+） | Unicode Terms of Use / Unicode Data License（允许再分发，非 copyleft） | 由 `scripts/generate-emoji-data.mjs` 生成前端按需懒加载模块 `src/lib/emojiCatalog.ts`（1,923 条完整 Emoji 含肤色支持标记与中英文名称/关键词，并合并 240 条常用排版/技术/数学/箭头/几何/希腊符号）。未引入第三方运行时依赖。 |
 
 ## 仅参考、未复制代码
 

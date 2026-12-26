@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -23,6 +25,7 @@ import {
   commandHotkeyClear,
   commandHotkeySave,
   commandHotkeysList,
+  commandsList,
   diagnostics,
   fileRootsAdd,
   fileRootsList,
@@ -36,22 +39,34 @@ import {
   linkUpdate,
   listPlugins,
   rescan,
-  search,
   setPluginEnabled,
   settingsGet,
   settingsSet,
   settingsRevealDir,
+  appleShortcutsAvailable,
+  powertoysStatus,
+  bookmarkOpen,
   snippetList,
   storeGetConfig,
+  storeFetchRegistry,
   storeInstallRemote,
   storeSearchExtensions,
+  toolsStatus,
   uninstallPlugin,
   windowLayoutCommands,
+  type PowerToysStatus,
   type StoreExtensionView,
 } from "../ipc";
 import {
   AUTHORIZED_ROOTS_SETTING,
+  DEFAULT_EMOJI_PRIMARY_ACTION,
+  DEFAULT_EMOJI_SKIN_TONE,
   DEFAULT_ESCAPE_BEHAVIOR,
+  DEFAULT_WINDOW_GAP,
+  EMOJI_PINNED_SETTING,
+  EMOJI_PRIMARY_ACTION_SETTING,
+  EMOJI_RECENT_SETTING,
+  EMOJI_SKIN_TONE_SETTING,
   ESCAPE_BEHAVIOR_SETTING,
   HISTORY_SETTING,
   HOTKEY_SETTING,
@@ -59,13 +74,21 @@ import {
   PACKAGES_PROVIDER_SETTING,
   SENSITIVITY_SETTING,
   THEME_SETTING,
+  WINDOW_GAP_SETTING,
   formatShortcut,
+  parseEmojiList,
+  parseEmojiPrimaryAction,
+  parseEmojiSkinTone,
   parseEscapeBehavior,
+  parseWindowGap,
   validateHotkey,
   validateLink,
+  type EmojiPrimaryActionSetting,
+  type EmojiSkinToneSetting,
   type EscapeBehavior,
   type Material,
   type Theme,
+  type WindowGap,
 } from "../settings/settings";
 import {
   DARK_THEME_SETTING,
@@ -89,10 +112,19 @@ import { isEditorOpen, subscribeEditorFocus } from "../settings/editorFocus";
 import {
   isActionShortcut,
   isFilterShortcut,
+  isFindShortcut,
+  isShortcutComposing,
   platformModifier,
   sortActionsBySection,
 } from "../interaction/contract";
-import { errorMessage, translateText, useI18n, type LocalePreference } from "../i18n/i18n";
+import {
+  errorMessage,
+  getLocalePreference,
+  isLocalePreference,
+  translateText,
+  useI18n,
+  type LocalePreference,
+} from "../i18n/i18n";
 import { changeLocale as persistLocale } from "../i18n/locale";
 import type { MessageKey } from "../locales";
 import { configFromSnapshot, policyFromConfig, type PrivacyPolicyConfig } from "../settings/privacyPolicy";
@@ -112,10 +144,9 @@ import { onPluginPreferencesRequest } from "../plugin/pluginPreferencesTarget";
 import { ActionPanel, type ActionItem } from "./ActionPanel";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { ExtensionStoreView } from "./ExtensionStoreView";
 import { FilterDropdown, type FilterOption } from "./FilterDropdown";
 import { GeneralPage } from "./settings/GeneralPage";
-import { PackagesSettingsPage } from "./settings/PackagesSettingsPage";
+import { LoadingState } from "./ui/LoadingState";
 import { Artwork, type ArtName } from "./icons/Artwork";
 import {
   SET_DRAG_TOP,
@@ -150,27 +181,77 @@ import {
   SET_TOOLBAR_TITLE,
   SET_WINDOW,
 } from "./settings/styles";
-import {
-  ShortcutsOverviewPage,
-  type OverviewCommandEntry,
-  type ShortcutsFilter,
+import type {
+  OverviewCommandEntry,
+  ShortcutsFilter,
 } from "./settings/ShortcutsOverviewPage";
-import { AppsSettingsPage, type AppCommandEntry, type AppsFilter } from "./settings/AppsSettingsPage";
-import { clearCommandIconCache } from "./settings/CommandIcon";
-import { ClipboardSettingsPage } from "./settings/ClipboardSettingsPage";
-import { QuicklinksSettingsPage } from "./settings/QuicklinksSettingsPage";
-import { SnippetsSettingsPage } from "./settings/SnippetsSettingsPage";
-import { FilesSettingsPage } from "./settings/FilesSettingsPage";
-import {
-  WindowLayoutSettingsPage,
-  type LayoutCommandSummary,
-} from "./settings/WindowLayoutSettingsPage";
-import { BookmarksSettingsPage } from "./settings/BookmarksSettingsPage";
-import { ExtensionDetailPage } from "./settings/ExtensionDetailPage";
-import { ImportPage } from "./settings/ImportPage";
-import { PrivacyDataPage } from "./settings/PrivacyDataPage";
-import { AdvancedPage } from "./settings/AdvancedPage";
-import { AboutPage } from "./settings/AboutPage";
+import type { AppCommandEntry, AppsFilter } from "./settings/AppsSettingsPage";
+import { CommandIcon, clearCommandIconCache } from "./settings/CommandIcon";
+import type { LayoutCommandSummary } from "./settings/WindowLayoutSettingsPage";
+
+const AboutPage = lazy(() =>
+  import("./settings/AboutPage").then((mod) => ({ default: mod.AboutPage })),
+);
+const AdvancedPage = lazy(() =>
+  import("./settings/AdvancedPage").then((mod) => ({ default: mod.AdvancedPage })),
+);
+const AppsSettingsPage = lazy(() =>
+  import("./settings/AppsSettingsPage").then((mod) => ({ default: mod.AppsSettingsPage })),
+);
+const BookmarksSettingsPage = lazy(() =>
+  import("./settings/BookmarksSettingsPage").then((mod) => ({ default: mod.BookmarksSettingsPage })),
+);
+const BrowserSettingsPage = lazy(() =>
+  import("./settings/BrowserSettingsPage").then((mod) => ({ default: mod.BrowserSettingsPage })),
+);
+const ClipboardSettingsPage = lazy(() =>
+  import("./settings/ClipboardSettingsPage").then((mod) => ({ default: mod.ClipboardSettingsPage })),
+);
+const EmojiSettingsPage = lazy(() =>
+  import("./settings/EmojiSettingsPage").then((mod) => ({ default: mod.EmojiSettingsPage })),
+);
+const AppleShortcutsSettingsPage = lazy(() =>
+  import("./settings/AppleShortcutsSettingsPage").then((mod) => ({
+    default: mod.AppleShortcutsSettingsPage,
+  })),
+);
+const PowerToysSettingsPage = lazy(() =>
+  import("./settings/PowerToysSettingsPage").then((mod) => ({
+    default: mod.PowerToysSettingsPage,
+  })),
+);
+const ExtensionDetailPage = lazy(() =>
+  import("./settings/ExtensionDetailPage").then((mod) => ({ default: mod.ExtensionDetailPage })),
+);
+const ExtensionStoreView = lazy(() =>
+  import("./ExtensionStoreView").then((mod) => ({ default: mod.ExtensionStoreView })),
+);
+const FilesSettingsPage = lazy(() =>
+  import("./settings/FilesSettingsPage").then((mod) => ({ default: mod.FilesSettingsPage })),
+);
+const ImportPage = lazy(() =>
+  import("./settings/ImportPage").then((mod) => ({ default: mod.ImportPage })),
+);
+const PackagesSettingsPage = lazy(() =>
+  import("./settings/PackagesSettingsPage").then((mod) => ({ default: mod.PackagesSettingsPage })),
+);
+const PrivacyDataPage = lazy(() =>
+  import("./settings/PrivacyDataPage").then((mod) => ({ default: mod.PrivacyDataPage })),
+);
+const QuicklinksSettingsPage = lazy(() =>
+  import("./settings/QuicklinksSettingsPage").then((mod) => ({ default: mod.QuicklinksSettingsPage })),
+);
+const ShortcutsOverviewPage = lazy(() =>
+  import("./settings/ShortcutsOverviewPage").then((mod) => ({ default: mod.ShortcutsOverviewPage })),
+);
+const SnippetsSettingsPage = lazy(() =>
+  import("./settings/SnippetsSettingsPage").then((mod) => ({ default: mod.SnippetsSettingsPage })),
+);
+const WindowLayoutSettingsPage = lazy(() =>
+  import("./settings/WindowLayoutSettingsPage").then((mod) => ({
+    default: mod.WindowLayoutSettingsPage,
+  })),
+);
 
 interface SettingsViewProps {
   standalone?: boolean;
@@ -194,11 +275,15 @@ export type CanonicalSection =
   | "about"
   | "apps"
   | "clipboard"
+  | "emoji"
+  | "apple-shortcuts"
+  | "powertoys"
   | "quicklinks"
   | "snippets"
   | "files"
   | "window"
   | "bookmarks"
+  | "browser"
   | "packages"
   | "extension"
   | "store"
@@ -283,6 +368,30 @@ const FEATURE_SECTIONS: SectionMeta[] = [
     area: "feature",
   },
   {
+    id: "emoji",
+    labelKey: "settings.nav.emoji",
+    subtitleKey: "settings.page.emoji.subtitle",
+    keywords: "emoji symbols skin tone paste copy pin 表情 符号 肤色 粘贴 复制 置顶",
+    tileClass: "bg-gradient-to-br from-yellow-400 to-amber-500",
+    area: "feature",
+  },
+  {
+    id: "apple-shortcuts",
+    labelKey: "settings.nav.appleShortcuts",
+    subtitleKey: "settings.page.appleShortcuts.subtitle",
+    keywords: "apple shortcuts siri automation 快捷指令 苹果 自动化",
+    tileClass: "bg-gradient-to-br from-rose-500 to-indigo-500",
+    area: "feature",
+  },
+  {
+    id: "powertoys",
+    labelKey: "settings.nav.powertoys",
+    subtitleKey: "settings.page.powertoys.subtitle",
+    keywords: "powertoys light switch dark mode awake microsoft 微软 深浅色 自动切换",
+    tileClass: "bg-gradient-to-br from-sky-400 to-blue-600",
+    area: "feature",
+  },
+  {
     id: "quicklinks",
     labelKey: "settings.nav.quicklinks",
     subtitleKey: "settings.page.quicklinks.subtitle",
@@ -323,6 +432,14 @@ const FEATURE_SECTIONS: SectionMeta[] = [
     area: "feature",
   },
   {
+    id: "browser",
+    labelKey: "settings.nav.browser",
+    subtitleKey: "settings.page.browser.subtitle",
+    keywords: "browser tabs extension companion blocked 浏览器 标签页 扩展 屏蔽",
+    tileClass: "bg-gradient-to-br from-sky-500 to-blue-600",
+    area: "feature",
+  },
+  {
     id: "packages",
     labelKey: "settings.nav.packages",
     subtitleKey: "settings.page.packages.subtitle",
@@ -354,6 +471,10 @@ const SETTING_SEARCH_ITEMS: SearchIndexEntry[] = [
   { section: "clipboard", labelKey: "settings.clipboard.retentionLabel", sectionLabelKey: "settings.nav.clipboard", keywords: "retention days 保留 时间 天" },
   { section: "clipboard", labelKey: "settings.privacy.maxItemsLabel", sectionLabelKey: "settings.nav.clipboard", keywords: "max items count 最大 条数" },
   { section: "clipboard", labelKey: "settings.privacy.excludedHeading", sectionLabelKey: "settings.nav.clipboard", keywords: "excluded sensitive app 排除 敏感 应用" },
+  { section: "emoji", labelKey: "settings.page.emoji.primaryActionLabel", sectionLabelKey: "settings.nav.emoji", keywords: "emoji symbols paste copy enter 表情 符号 粘贴 复制 回车" },
+  { section: "emoji", labelKey: "settings.page.emoji.skinToneLabel", sectionLabelKey: "settings.nav.emoji", keywords: "emoji skin tone modifier 表情 肤色" },
+  { section: "apple-shortcuts", labelKey: "settings.page.appleShortcuts.enableLabel", sectionLabelKey: "settings.nav.appleShortcuts", keywords: "apple shortcuts siri 快捷指令 苹果" },
+  { section: "powertoys", labelKey: "settings.page.powertoys.enableLabel", sectionLabelKey: "settings.nav.powertoys", keywords: "powertoys light switch dark mode 深浅色 自动切换" },
   { section: "files", labelKey: "settings.privacy.rootsHeading", sectionLabelKey: "settings.nav.files", keywords: "folder root directory authorize 目录 文件夹 授权" },
   { section: "apps", labelKey: "settings.page.apps.indexedTitle", sectionLabelKey: "settings.nav.apps", keywords: "apps rescan index 应用 索引 重新扫描" },
   { section: "packages", labelKey: "settings.page.packages.providerLabel", sectionLabelKey: "settings.nav.packages", keywords: "packages provider brew winget scoop choco 包管理 包管理器" },
@@ -363,6 +484,12 @@ const SETTING_SEARCH_ITEMS: SearchIndexEntry[] = [
   { section: "advanced", labelKey: "settings.about.pluginDir", sectionLabelKey: "settings.section.advanced.label", keywords: "plugin dir 插件 目录" },
   { section: "about", labelKey: "settings.about.version", sectionLabelKey: "settings.section.about.label", keywords: "version platform 关于 版本 平台" },
 ];
+
+function isSectionAvailableOnPlatform(id: CanonicalSection, platform: string): boolean {
+  if (id === "apple-shortcuts") return platform === "macos";
+  if (id === "powertoys") return platform === "windows";
+  return true;
+}
 
 function resolveRoute(requested: Section): CanonicalSection {
   switch (requested) {
@@ -394,7 +521,7 @@ function sectionArt(id: CanonicalSection): ArtName {
     case "shortcuts":
       return "shortcuts";
     case "privacy":
-      return "general";
+      return "privacy";
     case "advanced":
       return "advanced";
     case "about":
@@ -403,6 +530,12 @@ function sectionArt(id: CanonicalSection): ArtName {
       return "apps";
     case "clipboard":
       return "clipboard";
+    case "emoji":
+      return "emoji";
+    case "apple-shortcuts":
+      return "apple-shortcuts";
+    case "powertoys":
+      return "powertoys";
     case "quicklinks":
       return "quicklinks";
     case "snippets":
@@ -410,9 +543,11 @@ function sectionArt(id: CanonicalSection): ArtName {
     case "files":
       return "files";
     case "window":
-      return "window";
+      return "layout";
     case "bookmarks":
       return "bookmarks";
+    case "browser":
+      return "browser";
     case "packages":
       return "packages";
     case "store":
@@ -464,7 +599,7 @@ export default function SettingsView({
   onClose,
   notify,
 }: SettingsViewProps) {
-  const { preference: localePreference, setLocale: applyLocale, t } = useI18n();
+  const { preference: localePreference, loadLocale, t } = useI18n();
   const [section, setSection] = useState<CanonicalSection>(() => resolveRoute(requestedSection));
   const [activeExtensionId, setActiveExtensionId] = useState<string | null>(null);
   const [navHistory, setNavHistory] = useState<NavHistoryEntry[]>(() => [
@@ -475,6 +610,8 @@ export default function SettingsView({
   const navSearchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
+  const pendingScrollRowId = useRef<string | null>(null);
+  const navSearchTimer = useRef<number | null>(null);
 
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const [focusZone, setFocusZone] = useState<SettingsFocusZone>("nav");
@@ -494,6 +631,17 @@ export default function SettingsView({
   const [layoutCommands, setLayoutCommands] = useState<LayoutCommandSummary[]>([]);
   const [sensitivity, setSensitivity] = useState<Sensitivity>("medium");
   const [escapeBehavior, setEscapeBehavior] = useState<EscapeBehavior>(DEFAULT_ESCAPE_BEHAVIOR);
+  const [windowGap, setWindowGap] = useState<WindowGap>(DEFAULT_WINDOW_GAP);
+  const [emojiSkinTone, setEmojiSkinTone] = useState<EmojiSkinToneSetting>(DEFAULT_EMOJI_SKIN_TONE);
+  const [emojiPrimaryAction, setEmojiPrimaryAction] = useState<EmojiPrimaryActionSetting>(
+    DEFAULT_EMOJI_PRIMARY_ACTION,
+  );
+  const [emojiPinned, setEmojiPinned] = useState<string[]>([]);
+  const [emojiRecent, setEmojiRecent] = useState<string[]>([]);
+  const [appleShortcutsEnabled, setAppleShortcutsEnabled] = useState(true);
+  const [appleShortcutsAvailableState, setAppleShortcutsAvailableState] = useState(false);
+  const [powerToysEnabled, setPowerToysEnabled] = useState(false);
+  const [powerToysStatusState, setPowerToysStatusState] = useState<PowerToysStatus | null>(null);
   const [packagesProvider, setPackagesProvider] = useState("auto");
   const [historyEnabled, setHistoryEnabled] = useState(true);
   const [lightThemePreset, setLightThemePreset] = useState<LightThemePreset>("default");
@@ -512,6 +660,7 @@ export default function SettingsView({
   const [privacyBase, setPrivacyBase] = useState<ClipboardPolicy | null>(null);
   const [privacyPaused, setPrivacyPaused] = useState(false);
   const [privacyError, setPrivacyError] = useState("");
+  const [filesTruncated, setFilesTruncated] = useState(false);
   const [availableUpdates, setAvailableUpdates] = useState<Map<string, StoreExtensionView>>(
     () => new Map(),
   );
@@ -625,6 +774,9 @@ export default function SettingsView({
         settingsSet(DARK_THEME_SETTING, "default"),
         settingsSet(SENSITIVITY_SETTING, "medium"),
         settingsSet(ESCAPE_BEHAVIOR_SETTING, DEFAULT_ESCAPE_BEHAVIOR),
+        settingsSet(WINDOW_GAP_SETTING, DEFAULT_WINDOW_GAP),
+        settingsSet(EMOJI_SKIN_TONE_SETTING, DEFAULT_EMOJI_SKIN_TONE),
+        settingsSet(EMOJI_PRIMARY_ACTION_SETTING, DEFAULT_EMOJI_PRIMARY_ACTION),
         settingsSet(HISTORY_SETTING, "true"),
         hotkeySet(DEFAULT_HOTKEY),
       ]);
@@ -634,6 +786,9 @@ export default function SettingsView({
       onMaterialChange("glass");
       setSensitivity("medium");
       setEscapeBehavior(DEFAULT_ESCAPE_BEHAVIOR);
+      setWindowGap(DEFAULT_WINDOW_GAP);
+      setEmojiSkinTone(DEFAULT_EMOJI_SKIN_TONE);
+      setEmojiPrimaryAction(DEFAULT_EMOJI_PRIMARY_ACTION);
       setHistoryEnabled(true);
       onHistoryChange(true);
       setAppliedHotkey(DEFAULT_HOTKEY);
@@ -666,9 +821,7 @@ export default function SettingsView({
     try {
       const config = await storeGetConfig();
       if (!config.defaultRegistryUrl.startsWith("https://")) return;
-      const response = await fetch(config.defaultRegistryUrl);
-      if (!response.ok) return;
-      const registryJson = await response.text();
+      const registryJson = await storeFetchRegistry(config.defaultRegistryUrl);
       const results = await storeSearchExtensions(registryJson);
       const next = new Map<string, StoreExtensionView>();
       for (const entry of results) {
@@ -684,12 +837,14 @@ export default function SettingsView({
 
   const loadPrivacy = useCallback(async () => {
     try {
-      const [snapshot, stored, live] = await Promise.all([
+      const [snapshot, stored, live, status] = await Promise.all([
         clipPrivacyGet(),
         settingsGet(AUTHORIZED_ROOTS_SETTING),
         fileRootsList(),
+        toolsStatus().catch(() => null),
       ]);
       let roots = live;
+      let truncated = Boolean(status?.truncated);
       if (stored) {
         try {
           const parsed: unknown = JSON.parse(stored);
@@ -701,6 +856,8 @@ export default function SettingsView({
               if (!live.includes(root)) await fileRootsAdd(root);
             }
             roots = await fileRootsList();
+            const refreshed = await toolsStatus().catch(() => null);
+            if (refreshed) truncated = Boolean(refreshed.truncated);
           }
         } catch {
           // ignore damaged setting
@@ -709,6 +866,7 @@ export default function SettingsView({
       setPrivacyBase(snapshot.policy);
       setPrivacyPaused(snapshot.paused === true);
       setPrivacy(configFromSnapshot(snapshot, roots));
+      setFilesTruncated(truncated);
       setPrivacyError("");
     } catch (failure) {
       setPrivacyError(errorMessage(failure));
@@ -732,6 +890,11 @@ export default function SettingsView({
         layoutEntries,
         storedSensitivity,
         storedEscapeBehavior,
+        storedWindowGap,
+        storedEmojiSkinTone,
+        storedEmojiPrimaryAction,
+        storedEmojiPinned,
+        storedEmojiRecent,
         storedTheme,
         storedLightThemePreset,
         storedDarkThemePreset,
@@ -743,12 +906,17 @@ export default function SettingsView({
         linkList(),
         aliasList().catch(() => [] as AliasView[]),
         commandHotkeysList().catch(() => [] as CommandHotkeyBinding[]),
-        search("").catch(() => [] as SearchResult[]),
+        commandsList().catch(() => [] as SearchResult[]),
         listPlugins().catch(() => [] as LocalPlugin[]),
         snippetList().catch(() => [] as Snippet[]),
         windowLayoutCommands().catch(() => []),
         settingsGet(SENSITIVITY_SETTING),
         settingsGet(ESCAPE_BEHAVIOR_SETTING),
+        settingsGet(WINDOW_GAP_SETTING),
+        settingsGet(EMOJI_SKIN_TONE_SETTING),
+        settingsGet(EMOJI_PRIMARY_ACTION_SETTING),
+        settingsGet(EMOJI_PINNED_SETTING),
+        settingsGet(EMOJI_RECENT_SETTING),
         settingsGet(THEME_SETTING),
         settingsGet(LIGHT_THEME_SETTING),
         settingsGet(DARK_THEME_SETTING),
@@ -776,13 +944,18 @@ export default function SettingsView({
         setSensitivity(storedSensitivity);
       }
       setEscapeBehavior(parseEscapeBehavior(storedEscapeBehavior));
+      setWindowGap(parseWindowGap(storedWindowGap));
+      setEmojiSkinTone(parseEmojiSkinTone(storedEmojiSkinTone));
+      setEmojiPrimaryAction(parseEmojiPrimaryAction(storedEmojiPrimaryAction));
+      setEmojiPinned(parseEmojiList(storedEmojiPinned, 64));
+      setEmojiRecent(parseEmojiList(storedEmojiRecent, 48));
       if (storedTheme === "light" || storedTheme === "dark" || storedTheme === "auto") {
         onThemeChange(storedTheme);
       }
       setLightThemePreset(parseLightThemePreset(storedLightThemePreset));
       setDarkThemePreset(parseDarkThemePreset(storedDarkThemePreset));
-      if (storedLocale === "system" || storedLocale === "zh-CN" || storedLocale === "en-US") {
-        applyLocale(storedLocale);
+      if (isLocalePreference(storedLocale) && storedLocale !== getLocalePreference()) {
+        void loadLocale(storedLocale);
       }
       if (storedPackagesProvider) {
         setPackagesProvider(storedPackagesProvider);
@@ -792,7 +965,7 @@ export default function SettingsView({
     } catch (failure) {
       setError(errorMessage(failure));
     }
-  }, [applyLocale, onThemeChange]);
+  }, [loadLocale, onThemeChange]);
 
   useEffect(() => {
     void refresh();
@@ -964,6 +1137,9 @@ export default function SettingsView({
         const roots = await fileRootsAdd(root);
         setPrivacy((current) => (current ? { ...current, authorizedRoots: roots } : current));
         await settingsSet(AUTHORIZED_ROOTS_SETTING, JSON.stringify(roots));
+        void toolsStatus()
+          .then((status) => setFilesTruncated(Boolean(status.truncated)))
+          .catch(() => undefined);
         notify(t("settings.toast.rootAuthorized"), "success");
       } catch (failure) {
         setPrivacyError(errorMessage(failure));
@@ -977,6 +1153,9 @@ export default function SettingsView({
       const roots = await fileRootsRemove(root);
       setPrivacy((current) => (current ? { ...current, authorizedRoots: roots } : current));
       await settingsSet(AUTHORIZED_ROOTS_SETTING, JSON.stringify(roots));
+      void toolsStatus()
+        .then((status) => setFilesTruncated(Boolean(status.truncated)))
+        .catch(() => undefined);
     } catch (failure) {
       setPrivacyError(errorMessage(failure));
     }
@@ -1044,6 +1223,117 @@ export default function SettingsView({
     }
   }, []);
 
+  const changeWindowGap = useCallback(async (value: WindowGap) => {
+    setWindowGap(value);
+    try {
+      await settingsSet(WINDOW_GAP_SETTING, value);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, []);
+
+  const changeEmojiSkinTone = useCallback(async (value: EmojiSkinToneSetting) => {
+    setEmojiSkinTone(value);
+    try {
+      await settingsSet(EMOJI_SKIN_TONE_SETTING, value);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, []);
+
+  const changeEmojiPrimaryAction = useCallback(async (value: EmojiPrimaryActionSetting) => {
+    setEmojiPrimaryAction(value);
+    try {
+      await settingsSet(EMOJI_PRIMARY_ACTION_SETTING, value);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, []);
+
+  const clearEmojiRecent = useCallback(async () => {
+    setEmojiRecent([]);
+    try {
+      await settingsSet(EMOJI_RECENT_SETTING, "[]");
+      notify(t("settings.page.emoji.recentCleared"), "success");
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, [notify, t]);
+
+  const clearEmojiPinned = useCallback(async () => {
+    setEmojiPinned([]);
+    try {
+      await settingsSet(EMOJI_PINNED_SETTING, "[]");
+      notify(t("settings.page.emoji.pinnedCleared"), "success");
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, [notify, t]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      settingsGet("apple_shortcuts.enabled").catch(() => null),
+      settingsGet("powertoys.enabled").catch(() => null),
+      appleShortcutsAvailable().catch(() => false),
+      powertoysStatus().catch(() => null),
+    ]).then(([scEnabled, ptEnabled, scAvail, ptStatus]) => {
+      if (cancelled) return;
+      if (scEnabled !== null) setAppleShortcutsEnabled(scEnabled !== "false");
+      if (ptEnabled !== null) setPowerToysEnabled(ptEnabled === "true");
+      setAppleShortcutsAvailableState(Boolean(scAvail));
+      if (ptStatus) setPowerToysStatusState(ptStatus);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const changeAppleShortcutsEnabled = useCallback(async (next: boolean) => {
+    setAppleShortcutsEnabled(next);
+    try {
+      await settingsSet("apple_shortcuts.enabled", next ? "true" : "false");
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, []);
+
+  const changePowerToysEnabled = useCallback(
+    async (next: boolean) => {
+      if (next && !powerToysStatusState?.installed) {
+        setPowerToysEnabled(false);
+        notify(t("settings.page.powertoys.installFirstNotice"), "info");
+        return;
+      }
+      setPowerToysEnabled(next);
+      try {
+        await settingsSet("powertoys.enabled", next ? "true" : "false");
+      } catch (failure) {
+        setError(errorMessage(failure));
+      }
+    },
+    [notify, powerToysStatusState?.installed, t],
+  );
+
+  const redetectPowerToys = useCallback(async () => {
+    try {
+      const next = await powertoysStatus();
+      setPowerToysStatusState(next);
+      notify(
+        next.installed
+          ? t("settings.page.powertoys.detectedNotice")
+          : t("settings.page.powertoys.notDetectedNotice"),
+        next.installed ? "success" : "info",
+      );
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, [notify, t]);
+
+  const openPowerToysDownload = useCallback((url: string) => {
+    void bookmarkOpen(url).catch((failure) => setError(errorMessage(failure)));
+  }, []);
+
   const changePackagesProvider = useCallback(async (value: string) => {
     setPackagesProvider(value);
     try {
@@ -1055,14 +1345,13 @@ export default function SettingsView({
 
   const changeLocale = useCallback(
     async (value: LocalePreference) => {
-      applyLocale(value);
       try {
         await persistLocale(value);
       } catch (failure) {
         setError(errorMessage(failure));
       }
     },
-    [applyLocale],
+    [],
   );
 
   const saveLink = useCallback(async (nextTitle?: string, nextTarget?: string) => {
@@ -1142,6 +1431,11 @@ export default function SettingsView({
   const overviewEntries = useMemo<OverviewCommandEntry[]>(() => {
     const list: OverviewCommandEntry[] = [];
     const seen = new Set<string>();
+    const linkTargetMap = new Map<string, string>();
+    for (const link of links) {
+      const commandId = link.id.startsWith("link:") ? link.id : `link:${link.id}`;
+      linkTargetMap.set(commandId, link.target);
+    }
     const classify = (id: string, kind?: string): OverviewCommandEntry["group"] => {
       if (kind === "app" || id.startsWith("app:")) return "app";
       if (id === "builtin:clipboard-history" || id === "builtin:clipboard") return "clipboard";
@@ -1150,16 +1444,19 @@ export default function SettingsView({
       if (id === "builtin:file-search" || id === "builtin:files") return "files";
       if (id === "builtin:window-layout" || id.startsWith("layout:")) return "window";
       if (id === "builtin:bookmarks") return "bookmarks";
+      if (id === "builtin:browser" || id === "builtin:install-browser-extension") return "browser";
       if (kind === "plugin" || id.startsWith("plugin:")) return "extension";
       return "builtin";
     };
     for (const item of allCommands) {
       if (item.kind === "calculator" || seen.has(item.id)) continue;
       seen.add(item.id);
+      const group = classify(item.id, item.kind);
       list.push({
         id: item.id,
         title: item.title,
-        group: classify(item.id, item.kind),
+        group,
+        target: group === "quicklinks" ? (linkTargetMap.get(item.id) ?? item.subtitle ?? undefined) : undefined,
         alias: aliasMap.get(item.id) ?? null,
         shortcut: hotkeyMap.get(item.id) ?? null,
         conflict: conflictMap.get(item.id) ?? null,
@@ -1173,6 +1470,7 @@ export default function SettingsView({
         id: commandId,
         title: link.title,
         group: "quicklinks",
+        target: link.target,
         alias: aliasMap.get(commandId) ?? null,
         shortcut: hotkeyMap.get(commandId) ?? null,
         conflict: conflictMap.get(commandId) ?? null,
@@ -1215,6 +1513,7 @@ export default function SettingsView({
   const searchMatches = useMemo(() => {
     if (!trimmedNavQuery) return [];
     return SETTING_SEARCH_ITEMS.filter((entry) => {
+      if (!isSectionAvailableOnPlatform(entry.section, platform)) return false;
       const label = t(entry.labelKey).toLowerCase();
       const sectionLabel = t(entry.sectionLabelKey).toLowerCase();
       return (
@@ -1223,7 +1522,7 @@ export default function SettingsView({
         entry.keywords.toLowerCase().includes(trimmedNavQuery)
       );
     });
-  }, [t, trimmedNavQuery]);
+  }, [platform, t, trimmedNavQuery]);
 
   const activeFilterOptions = useMemo<FilterOption<string>[] | null>(() => {
     if (section === "shortcuts") {
@@ -1257,13 +1556,14 @@ export default function SettingsView({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+      if (isShortcutComposing(event)) return;
+      if (isFindShortcut(event)) {
         event.preventDefault();
         navSearchRef.current?.focus();
         navSearchRef.current?.select();
         return;
       }
+      if (editorOpen) return;
       if (isActionShortcut(event)) {
         event.preventDefault();
         event.stopPropagation();
@@ -1279,9 +1579,6 @@ export default function SettingsView({
         return;
       }
       if (actionsOpen || filterOpen) return;
-      // An open editor owns the keyboard: Escape cancels the edit and the
-      // arrow keys stay in the field.
-      if (editorOpen) return;
       if (focusZone === "content") {
         // The page owns the keyboard once a row of it has been picked. A
         // text field or a running hotkey recorder keeps it for itself.
@@ -1368,6 +1665,7 @@ export default function SettingsView({
     else if (entry.group === "files") setSection("files");
     else if (entry.group === "window") setSection("window");
     else if (entry.group === "bookmarks") setSection("bookmarks");
+    else if (entry.group === "browser") setSection("browser");
     else if (entry.group === "extension") {
       const parts = entry.id.split(":");
       if (parts.length >= 2) {
@@ -1384,6 +1682,7 @@ export default function SettingsView({
       if (match) {
         actions.push({
           id: "jump",
+          icon: "jump",
           title: t("settings.action.goToPage"),
           shortcut: ["↵"],
           section: "primary",
@@ -1392,6 +1691,7 @@ export default function SettingsView({
         if (match.shortcut) {
           actions.push({
             id: "clear-hotkey",
+            icon: "clear",
             title: t("settings.action.clearHotkey"),
             destructive: true,
             section: "item",
@@ -1403,6 +1703,7 @@ export default function SettingsView({
     if (section === "apps") {
       actions.push({
         id: "rescan",
+        icon: "refresh",
         title: t("settings.page.apps.rescan"),
         section: "page",
         onSelect: () => void handleRescan(),
@@ -1419,6 +1720,7 @@ export default function SettingsView({
         actions.push(
           {
             id: "quicklink-edit",
+            icon: "edit",
             title: t("settings.links.editHeading"),
             shortcut: ["↵"],
             section: "primary",
@@ -1433,6 +1735,7 @@ export default function SettingsView({
           },
           {
             id: "quicklink-duplicate",
+            icon: "duplicate",
             title: t("action.duplicateLink"),
             shortcut: [platformModifier(platform), "D"],
             section: "item",
@@ -1447,6 +1750,7 @@ export default function SettingsView({
           },
           {
             id: "quicklink-copy",
+            icon: "link",
             title: t("settings.links.action.copyUrl"),
             section: "item",
             onSelect: () => {
@@ -1461,6 +1765,7 @@ export default function SettingsView({
           },
           {
             id: "quicklink-delete",
+            icon: "remove",
             title: t("common.delete"),
             destructive: true,
             section: "item",
@@ -1470,6 +1775,7 @@ export default function SettingsView({
       }
       actions.push({
         id: "quicklink-new",
+        icon: "add",
         title: t("settings.links.action.new"),
         section: "page",
         onSelect: () => {
@@ -1485,6 +1791,7 @@ export default function SettingsView({
     if (section === "general") {
       actions.push({
         id: "restore-hotkey",
+        icon: "restore",
         title: t("settings.action.restoreDefaultHotkey"),
         section: "page",
         onSelect: () => void restoreDefaultHotkey(),
@@ -1493,18 +1800,21 @@ export default function SettingsView({
     actions.push(
       {
         id: "open-store",
+        icon: "store",
         title: t("settings.extensions.tabStore"),
         section: "page",
         onSelect: () => setSection("store"),
       },
       {
         id: "open-import",
+        icon: "install",
         title: t("settings.extensions.tabImport"),
         section: "page",
         onSelect: () => setSection("import"),
       },
       {
         id: "close-settings",
+        icon: "close",
         title: t("settings.close"),
         shortcut: ["esc"],
         section: "app",
@@ -1541,21 +1851,184 @@ export default function SettingsView({
             : "";
   const toolbarTitle = TOOLBAR_TITLE_SECTIONS.has(section) && activeMeta ? t(activeMeta.labelKey) : "";
 
+  const scrollToRow = useCallback((rowId: string, smooth = true) => {
+    const container = scrollRef.current;
+    if (!container) return false;
+    const rows = container.querySelectorAll<HTMLElement>("[data-row-id]");
+    for (const row of rows) {
+      if (row.dataset.rowId === rowId) {
+        const containerRect = container.getBoundingClientRect();
+        const rowRect = row.getBoundingClientRect();
+        const margin = 56;
+        const alreadyVisible =
+          rowRect.top >= containerRect.top + margin &&
+          rowRect.bottom <= containerRect.bottom - margin;
+        if (!alreadyVisible) {
+          row.scrollIntoView({
+            block: "center",
+            behavior: smooth ? "smooth" : "auto",
+          });
+        }
+        return true;
+      }
+    }
+    return false;
+  }, []);
+
+  const revealApp = useCallback(
+    (appId: string, push = false) => {
+      setSelectedRowId(appId);
+      pendingScrollRowId.current = appId;
+      if (section !== "apps") {
+        setSection("apps");
+        setActiveExtensionId(null);
+        setError("");
+        if (push) {
+          setNavHistory((prev) => {
+            const current = prev[navPos];
+            if (current && current.section === "apps" && current.extensionId === null) {
+              return prev;
+            }
+            const next = [...prev.slice(0, navPos + 1), { section: "apps" as const, extensionId: null }];
+            setNavPos(next.length - 1);
+            return next;
+          });
+        }
+      } else if (scrollToRow(appId)) {
+        pendingScrollRowId.current = null;
+      }
+    },
+    [navPos, scrollToRow, section],
+  );
+
+  useEffect(() => {
+    const targetId = pendingScrollRowId.current;
+    if (!targetId || section !== "apps") return;
+    let cancelled = false;
+    let attempts = 0;
+    const tryScroll = () => {
+      if (cancelled || pendingScrollRowId.current !== targetId) return;
+      if (scrollToRow(targetId, true)) {
+        pendingScrollRowId.current = null;
+        return;
+      }
+      attempts += 1;
+      if (attempts < 20) {
+        window.requestAnimationFrame(tryScroll);
+      }
+    };
+    tryScroll();
+    return () => {
+      cancelled = true;
+    };
+  }, [appEntries.length, scrollToRow, section, selectedRowId]);
+
+  useEffect(() => {
+    return () => {
+      if (navSearchTimer.current !== null) {
+        window.clearTimeout(navSearchTimer.current);
+      }
+    };
+  }, []);
+
   const filteredSystem = trimmedNavQuery
     ? SYSTEM_SECTIONS.filter((entry) =>
         `${t(entry.labelKey)} ${entry.keywords}`.toLowerCase().includes(trimmedNavQuery.toLowerCase()),
       )
     : SYSTEM_SECTIONS;
+  const platformFeatures = FEATURE_SECTIONS.filter((entry) =>
+    isSectionAvailableOnPlatform(entry.id, platform),
+  );
   const filteredFeatures = trimmedNavQuery
-    ? FEATURE_SECTIONS.filter((entry) =>
+    ? platformFeatures.filter((entry) =>
         `${t(entry.labelKey)} ${entry.keywords}`.toLowerCase().includes(trimmedNavQuery.toLowerCase()),
       )
-    : FEATURE_SECTIONS;
+    : platformFeatures;
   const filteredPlugins = trimmedNavQuery
     ? plugins.filter((plugin) =>
         plugin.id.toLowerCase().includes(trimmedNavQuery.toLowerCase()),
       )
     : plugins;
+  const filteredApps = trimmedNavQuery
+    ? appEntries
+        .filter((entry) =>
+          `${entry.title} ${entry.subtitle ?? ""} ${entry.alias ?? ""}`
+            .toLowerCase()
+            .includes(trimmedNavQuery.toLowerCase()),
+        )
+        .slice(0, 8)
+    : [];
+
+  const autoSelectNavMatch = useCallback(
+    (rawQuery: string) => {
+      const needle = rawQuery.trim().toLowerCase();
+      if (!needle) return;
+      const sysTitleMatch = SYSTEM_SECTIONS.find((entry) =>
+        t(entry.labelKey).toLowerCase().includes(needle),
+      );
+      if (sysTitleMatch) {
+        if (section !== sysTitleMatch.id) navigateTo(sysTitleMatch.id, null, false);
+        return;
+      }
+      const featTitleMatch = platformFeatures.find((entry) =>
+        t(entry.labelKey).toLowerCase().includes(needle),
+      );
+      if (featTitleMatch) {
+        if (section !== featTitleMatch.id) navigateTo(featTitleMatch.id, null, false);
+        return;
+      }
+      const appWordMatch = appEntries.find((entry) => {
+        const title = entry.title.toLowerCase();
+        return title === needle || title.startsWith(needle) || title.split(/[\s\-_.]+/).some((part) => part.startsWith(needle));
+      });
+      if (appWordMatch) {
+        revealApp(appWordMatch.id, false);
+        return;
+      }
+      const pluginMatch = plugins.find((plugin) =>
+        plugin.id.toLowerCase().includes(needle),
+      );
+      if (pluginMatch) {
+        if (section !== "extension" || (activePlugin?.id ?? activeExtensionId) !== pluginMatch.id) {
+          navigateTo("extension", pluginMatch.id, false);
+        }
+        return;
+      }
+      const appAnyMatch = appEntries.find((entry) =>
+        `${entry.title} ${entry.subtitle ?? ""} ${entry.alias ?? ""}`
+          .toLowerCase()
+          .includes(needle),
+      );
+      if (appAnyMatch) {
+        revealApp(appAnyMatch.id, false);
+        return;
+      }
+      const sysKeywordMatch = SYSTEM_SECTIONS.find((entry) =>
+        entry.keywords.toLowerCase().includes(needle),
+      );
+      if (sysKeywordMatch) {
+        if (section !== sysKeywordMatch.id) navigateTo(sysKeywordMatch.id, null, false);
+        return;
+      }
+      const featKeywordMatch = platformFeatures.find((entry) =>
+        entry.keywords.toLowerCase().includes(needle),
+      );
+      if (featKeywordMatch) {
+        if (section !== featKeywordMatch.id) navigateTo(featKeywordMatch.id, null, false);
+      }
+    },
+    [
+      activeExtensionId,
+      activePlugin?.id,
+      appEntries,
+      navigateTo,
+      platformFeatures,
+      plugins,
+      revealApp,
+      section,
+      t,
+    ],
+  );
 
   useEffect(() => {
     void refreshAvailableUpdates(plugins);
@@ -1572,14 +2045,17 @@ export default function SettingsView({
         className={`${SET_NAV_ITEM} ${active ? SET_NAV_ITEM_ACTIVE : SET_NAV_ITEM_IDLE}`}
         onClick={() => navigateTo(entry.id, null)}
       >
-        <Artwork name={sectionArt(entry.id)} size={20} />
+        <Artwork name={sectionArt(entry.id)} size={22} />
         <span className={SET_GROW}>{renderHighlightedLabel(t(entry.labelKey), navQuery)}</span>
       </button>
     );
   };
 
   const noNavHits =
-    filteredSystem.length === 0 && filteredFeatures.length === 0 && filteredPlugins.length === 0;
+    filteredSystem.length === 0 &&
+    filteredFeatures.length === 0 &&
+    filteredPlugins.length === 0 &&
+    filteredApps.length === 0;
 
   return (
     <div className={SET_WINDOW}>
@@ -1597,44 +2073,36 @@ export default function SettingsView({
             onChange={(event) => {
               const nextQuery = event.target.value;
               setNavQuery(nextQuery);
-              const needle = nextQuery.trim().toLowerCase();
-              if (!needle) return;
-              const sysMatches = SYSTEM_SECTIONS.filter((entry) =>
-                `${t(entry.labelKey)} ${entry.keywords}`.toLowerCase().includes(needle),
-              );
-              const featMatches = FEATURE_SECTIONS.filter((entry) =>
-                `${t(entry.labelKey)} ${entry.keywords}`.toLowerCase().includes(needle),
-              );
-              const pluginMatches = plugins.filter((plugin) =>
-                plugin.id.toLowerCase().includes(needle),
-              );
-              const currentVisible =
-                sysMatches.some((entry) => entry.id === section) ||
-                featMatches.some((entry) => entry.id === section) ||
-                (section === "extension" &&
-                  pluginMatches.some(
-                    (plugin) => plugin.id === (activePlugin?.id ?? activeExtensionId),
-                  ));
-              if (currentVisible) return;
-              if (sysMatches.length > 0) {
-                navigateTo(sysMatches[0].id, null, false);
-              } else if (featMatches.length > 0) {
-                navigateTo(featMatches[0].id, null, false);
-              } else if (pluginMatches.length > 0) {
-                navigateTo("extension", pluginMatches[0].id, false);
+              if (navSearchTimer.current !== null) {
+                window.clearTimeout(navSearchTimer.current);
               }
+              navSearchTimer.current = window.setTimeout(() => {
+                navSearchTimer.current = null;
+                autoSelectNavMatch(nextQuery);
+              }, 110);
             }}
             onKeyDown={(event) => {
               if (event.key === "Escape" && navQuery) {
                 event.preventDefault();
                 event.stopPropagation();
+                if (navSearchTimer.current !== null) {
+                  window.clearTimeout(navSearchTimer.current);
+                  navSearchTimer.current = null;
+                }
                 setNavQuery("");
                 navSearchRef.current?.blur();
                 return;
               }
               if (event.key === "Enter") {
                 event.preventDefault();
-                if (filteredSystem.length > 0) {
+                if (navSearchTimer.current !== null) {
+                  window.clearTimeout(navSearchTimer.current);
+                  navSearchTimer.current = null;
+                }
+                if (filteredApps.length > 0) {
+                  revealApp(filteredApps[0].id, true);
+                  setNavQuery("");
+                } else if (filteredSystem.length > 0) {
                   navigateTo(filteredSystem[0].id, null);
                 } else if (filteredFeatures.length > 0) {
                   navigateTo(filteredFeatures[0].id, null);
@@ -1691,7 +2159,7 @@ export default function SettingsView({
                         className={`${SET_NAV_ITEM} ${active ? SET_NAV_ITEM_ACTIVE : SET_NAV_ITEM_IDLE}`}
                         onClick={() => navigateTo("extension", plugin.id)}
                       >
-                        <Artwork name="plugins" size={20} />
+                        <Artwork name="plugins" size={22} />
                         <span className={SET_GROW}>
                           {renderHighlightedLabel(plugin.id, navQuery)}
                         </span>
@@ -1711,10 +2179,39 @@ export default function SettingsView({
                       className={`${SET_NAV_ITEM} ${SET_NAV_MORE}${section === "store" ? ` ${SET_NAV_ITEM_ACTIVE}` : ` ${SET_NAV_ITEM_IDLE}`}`}
                       onClick={() => navigateTo("store", null)}
                     >
-                      <Artwork name="store" size={20} />
+                      <Artwork name="store" size={22} />
                       <span className={SET_GROW}>{t("settings.nav.browseStore")}</span>
                     </button>
                   ) : null}
+                </>
+              ) : null}
+
+              {filteredApps.length > 0 ? (
+                <>
+                  <div className={SET_NAV_LABEL}>{t("settings.nav.apps")}</div>
+                  {filteredApps.map((entry) => {
+                    const active = section === "apps" && selectedRowId === entry.id;
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        aria-current={active ? "true" : undefined}
+                        className={`${SET_NAV_ITEM} ${active ? SET_NAV_ITEM_ACTIVE : SET_NAV_ITEM_IDLE}`}
+                        onClick={() => {
+                          revealApp(entry.id, true);
+                        }}
+                      >
+                        <CommandIcon
+                          id={entry.id}
+                          size={20}
+                          fallback={<Artwork name="apps" size={20} />}
+                        />
+                        <span className={SET_GROW}>
+                          {renderHighlightedLabel(entry.title, navQuery)}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </>
               ) : null}
             </>
@@ -1733,7 +2230,7 @@ export default function SettingsView({
               title={t("settings.toolbar.back")}
               onClick={goBack}
             >
-              <ChevronLeft size={14} strokeWidth={2.2} aria-hidden="true" />
+              <ChevronLeft size={16} strokeWidth={1.9} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -1743,7 +2240,7 @@ export default function SettingsView({
               title={t("settings.toolbar.forward")}
               onClick={goForward}
             >
-              <ChevronRight size={14} strokeWidth={2.2} aria-hidden="true" />
+              <ChevronRight size={16} strokeWidth={1.9} aria-hidden="true" />
             </button>
           </div>
           <div className={SET_TOOLBAR_TITLE}>{toolbarTitle}</div>
@@ -1755,7 +2252,14 @@ export default function SettingsView({
                 options={activeFilterOptions}
                 ariaLabel={t("filterDropdown.aria")}
                 platform={platform}
-                onToggle={() => setFilterOpen((prev) => !prev)}
+                onSwitchToActions={() => {
+                  setFilterOpen(false);
+                  setActionsOpen(true);
+                }}
+                onToggle={() => {
+                  setActionsOpen(false);
+                  setFilterOpen((prev) => !prev);
+                }}
                 onClose={() => setFilterOpen(false)}
                 onChange={(next) => {
                   if (section === "shortcuts") setShortcutsFilter(next as ShortcutsFilter);
@@ -1802,6 +2306,7 @@ export default function SettingsView({
             ) : null}
 
             <ErrorBoundary scope="settings" resetKey={`${section}:${activePlugin?.id ?? ""}`}>
+              <Suspense fallback={<LoadingState />}>
               {section === "general" ? (
                 <GeneralPage
                   platform={platform}
@@ -1887,6 +2392,67 @@ export default function SettingsView({
             />
           ) : null}
 
+          {section === "emoji" ? (
+            <EmojiSettingsPage
+              platform={platform}
+              skinTone={emojiSkinTone}
+              primaryAction={emojiPrimaryAction}
+              pinnedCount={emojiPinned.length}
+              recentCount={emojiRecent.length}
+              selectedId={selectedRowId}
+              aliasMap={aliasMap}
+              hotkeyMap={hotkeyMap}
+              conflictMap={conflictMap}
+              onSkinToneChange={(value) => void changeEmojiSkinTone(value)}
+              onPrimaryActionChange={(value) => void changeEmojiPrimaryAction(value)}
+              onClearPinned={() => void clearEmojiPinned()}
+              onClearRecent={() => void clearEmojiRecent()}
+              onSelect={handleRowSelect}
+              onSaveAlias={(id, alias) => void saveAlias(id, alias)}
+              onClearAlias={(id) => void clearAlias(id)}
+              onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
+              onClearHotkey={(id) => void clearCommandHotkey(id)}
+            />
+          ) : null}
+
+          {section === "apple-shortcuts" ? (
+            <AppleShortcutsSettingsPage
+              platform={platform}
+              enabled={appleShortcutsEnabled}
+              available={appleShortcutsAvailableState}
+              selectedId={selectedRowId}
+              aliasMap={aliasMap}
+              hotkeyMap={hotkeyMap}
+              conflictMap={conflictMap}
+              onEnabledChange={(value) => void changeAppleShortcutsEnabled(value)}
+              onSelect={handleRowSelect}
+              onSaveAlias={(id, alias) => void saveAlias(id, alias)}
+              onClearAlias={(id) => void clearAlias(id)}
+              onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
+              onClearHotkey={(id) => void clearCommandHotkey(id)}
+            />
+          ) : null}
+
+          {section === "powertoys" ? (
+            <PowerToysSettingsPage
+              platform={platform}
+              enabled={powerToysEnabled}
+              status={powerToysStatusState}
+              selectedId={selectedRowId}
+              aliasMap={aliasMap}
+              hotkeyMap={hotkeyMap}
+              conflictMap={conflictMap}
+              onEnabledChange={(value) => void changePowerToysEnabled(value)}
+              onRedetect={() => void redetectPowerToys()}
+              onOpenDownload={openPowerToysDownload}
+              onSelect={handleRowSelect}
+              onSaveAlias={(id, alias) => void saveAlias(id, alias)}
+              onClearAlias={(id) => void clearAlias(id)}
+              onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
+              onClearHotkey={(id) => void clearCommandHotkey(id)}
+            />
+          ) : null}
+
           {section === "quicklinks" ? (
             <QuicklinksSettingsPage
               links={links}
@@ -1953,6 +2519,7 @@ export default function SettingsView({
           {section === "files" ? (
             <FilesSettingsPage
               authorizedRoots={(privacy ?? configFromSnapshot(null)).authorizedRoots}
+              truncated={filesTruncated}
               onAuthorizeRoot={(root) => void authorizeRoot(root)}
               onRevokeRoot={(root) => void revokeRoot(root)}
               error={privacyError}
@@ -1973,6 +2540,8 @@ export default function SettingsView({
             <WindowLayoutSettingsPage
               commands={layoutCommands}
               platform={platform}
+              windowGap={windowGap}
+              onWindowGapChange={(value) => void changeWindowGap(value)}
               selectedId={selectedRowId}
               aliasMap={aliasMap}
               hotkeyMap={hotkeyMap}
@@ -1987,6 +2556,21 @@ export default function SettingsView({
 
           {section === "bookmarks" ? (
             <BookmarksSettingsPage
+              platform={platform}
+              selectedId={selectedRowId}
+              aliasMap={aliasMap}
+              hotkeyMap={hotkeyMap}
+              conflictMap={conflictMap}
+              onSelect={handleRowSelect}
+              onSaveAlias={(id, alias) => void saveAlias(id, alias)}
+              onClearAlias={(id) => void clearAlias(id)}
+              onSaveHotkey={(id, shortcut) => void saveCommandHotkey(id, shortcut)}
+              onClearHotkey={(id) => void clearCommandHotkey(id)}
+            />
+          ) : null}
+
+          {section === "browser" ? (
+            <BrowserSettingsPage
               platform={platform}
               selectedId={selectedRowId}
               aliasMap={aliasMap}
@@ -2107,6 +2691,7 @@ export default function SettingsView({
                   onCheckUpdates={() => notify(t("settings.about.upToDate"), "info")}
             />
           ) : null}
+              </Suspense>
         </ErrorBoundary>
       </div>
         </div>
@@ -2116,6 +2701,14 @@ export default function SettingsView({
         open={actionsOpen}
         title={headerTitle}
         actions={panelActions}
+        onSwitchToFilter={
+          activeFilterOptions
+            ? () => {
+                setActionsOpen(false);
+                setFilterOpen(true);
+              }
+            : undefined
+        }
         onClose={() => setActionsOpen(false)}
       />
       <ConfirmDialog

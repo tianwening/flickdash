@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { AppWindow, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { errorMessage, useI18n } from "../../i18n/i18n";
 import { settingsGet, settingsSet } from "../../ipc";
+import { Artwork } from "../icons/Artwork";
 import { CommandIcon } from "./CommandIcon";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
 import {
@@ -10,7 +11,6 @@ import {
   SettingsFootnote,
   SettingsGroupTitle,
   SettingsHeroCard,
-  SettingsIconTile,
   SettingsRowC,
   SettingsSwitch,
 } from "./Controls";
@@ -112,8 +112,8 @@ export function AppsSettingsPage({
   };
 
   const filtered = apps.filter((entry) => {
-    if (filter === "no-alias") return !entry.alias;
-    if (filter === "recent") return entry.recent !== false;
+    if (filter === "no-alias" && entry.alias) return false;
+    if (filter === "recent" && entry.recent === false) return false;
     if (needle) {
       const hay = `${entry.title} ${entry.subtitle ?? ""} ${entry.alias ?? ""}`.toLowerCase();
       if (!hay.includes(needle)) return false;
@@ -129,9 +129,7 @@ export function AppsSettingsPage({
         id={entry.id}
         size={24}
         fallback={
-          <SettingsIconTile color="blue" size="md">
-            <AppWindow size={14} aria-hidden="true" />
-          </SettingsIconTile>
+          <Artwork name="apps" size={24} />
         }
       />
     ),
@@ -143,11 +141,7 @@ export function AppsSettingsPage({
   return (
     <>
       <SettingsHeroCard
-        icon={
-          <SettingsIconTile color="blue" size="lg">
-            <AppWindow size={24} aria-hidden="true" />
-          </SettingsIconTile>
-        }
+        icon={<Artwork name="apps" size={34} />}
         title={t("settings.nav.apps")}
         description={t("settings.page.apps.subtitle")}
         trailing={

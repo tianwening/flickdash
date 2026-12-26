@@ -4,16 +4,17 @@ import { EmptyState } from "./ui/EmptyState";
 import { getLocale, t } from "../i18n/i18n";
 import {
   filterNotes,
+  filterNotesByCategory,
   flattenNoteGroups,
   formatNoteTimestamp,
   groupNotes,
   noteDisplayTitle,
+  noteRows,
+  type NoteFilter,
 } from "../lib/notes";
 import type { Note } from "../types";
 
-export function noteRows(notes: Note[], query: string): Note[] {
-  return flattenNoteGroups(groupNotes(filterNotes(notes, query)));
-}
+export { noteRows };
 
 export function clampNoteSelection(index: number, count: number): number {
   if (count <= 0) return 0;
@@ -26,6 +27,7 @@ export interface NotesViewProps {
   notes: Note[];
   query: string;
   selected: number;
+  filter?: NoteFilter;
   onSelect: (index: number) => void;
   onOpen: (note: Note) => void;
 }
@@ -34,10 +36,11 @@ export function NotesView({
   notes,
   query,
   selected,
+  filter = "all",
   onSelect,
   onOpen,
 }: NotesViewProps) {
-  const filtered = filterNotes(notes, query);
+  const filtered = filterNotesByCategory(filterNotes(notes, query), filter);
   const groups = groupNotes(filtered);
   const rows = flattenNoteGroups(groups);
   const safeSelected = clampNoteSelection(selected, rows.length);
@@ -45,7 +48,7 @@ export function NotesView({
   const locale = getLocale();
 
   if (rows.length === 0) {
-    const hasQuery = query.trim().length > 0;
+    const hasQuery = query.trim().length > 0 || filter !== "all";
     return (
       <EmptyState
         artwork="notes"
@@ -67,7 +70,11 @@ export function NotesView({
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
-      <div className="flex w-[42%] flex-col overflow-y-auto border-r border-[var(--c-border)] py-2 pr-2">
+      <div
+        data-scrollbar-inset-top="4"
+        data-scrollbar-inset-bottom="52"
+        className="flex w-[42%] flex-col overflow-y-auto border-r border-[var(--c-border)] py-2 pr-3.5 pb-[52px] scroll-pb-[56px] [mask-image:linear-gradient(to_bottom,black_0%,black_calc(100%-48px),rgba(0,0,0,0.45)_calc(100%-20px),transparent_100%)]"
+      >
         {groups.map((group) => (
           <div key={group.key} className="mb-2 last:mb-0">
             <div className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-[var(--c-text-muted)]">
@@ -81,6 +88,7 @@ export function NotesView({
                 <button
                   key={note.id}
                   type="button"
+                  data-index={index}
                   onMouseEnter={() => onSelect(index)}
                   onClick={() => onOpen(note)}
                   className={`flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] transition-colors ${
@@ -114,7 +122,7 @@ export function NotesView({
                 </span>
               )}
             </div>
-            <div className="shrink-0 border-t border-[var(--c-border)] px-4 py-3 text-[12px]">
+            <div className="shrink-0 border-t border-[var(--c-border)] px-4 pt-3 pb-[54px] text-[12px]">
               <div className="mb-1.5 text-[11px] font-medium text-[var(--c-text-muted)]">
                 {t("notes.info.heading")}
               </div>

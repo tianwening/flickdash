@@ -11,7 +11,7 @@ import {
   previewClose,
   type FileTextPreview,
 } from "./ipc";
-import { t } from "./i18n/i18n";
+import { useI18n } from "./i18n/i18n";
 
 const IMAGE_EXTENSIONS = new Set([
   "png",
@@ -53,6 +53,7 @@ function isImagePath(path: string): boolean {
 }
 
 export default function PreviewWindowApp() {
+  const { t } = useI18n();
   const [target, setTarget] = useState<PreviewTarget>(() => {
     const path = readInitialPath();
     return { path, name: nameOfPath(path) };

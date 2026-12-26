@@ -7,7 +7,7 @@ import { loadTsx } from "./tsxHarness.mjs";
 
 const noop = () => {};
 const i18nMock = await import("../i18n/i18n.ts");
-i18nMock.setLocale("en-US");
+await i18nMock.loadLocale("en-US");
 const { UninstallView } = loadTsx("./components/UninstallView.tsx", {
   "../i18n/i18n": i18nMock,
 });

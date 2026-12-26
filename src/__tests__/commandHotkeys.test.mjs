@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { loadLocale } from "../i18n/i18n.ts";
+await loadLocale("en-US");
+
 import {
   buildUnifiedCommandGroups,
   classifyCommandGroup,
@@ -44,6 +47,22 @@ test("shortcutFromKeyEvent builds canonical shortcut from recorder event", () =>
   assert.equal(
     shortcutFromKeyEvent({ key: "k", metaKey: true, shiftKey: true }),
     "cmd+shift+k",
+  );
+  assert.equal(
+    shortcutFromKeyEvent({ key: "ç", code: "KeyC", altKey: true }),
+    "alt+c",
+  );
+  assert.equal(
+    shortcutFromKeyEvent({ key: "\u00a0", code: "Space", altKey: true }),
+    "alt+space",
+  );
+  assert.equal(
+    shortcutFromKeyEvent({ key: "¡", code: "Digit1", altKey: true, shiftKey: true }),
+    "alt+shift+1",
+  );
+  assert.equal(
+    shortcutFromKeyEvent({ key: "Process", code: "KeyG", ctrlKey: true, altKey: true }),
+    "ctrl+alt+g",
   );
   assert.equal(shortcutFromKeyEvent({ key: "Shift", shiftKey: true }), null);
   assert.equal(shortcutFromKeyEvent({ key: "a" }), null);

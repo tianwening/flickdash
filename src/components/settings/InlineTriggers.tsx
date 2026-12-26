@@ -167,7 +167,7 @@ export function HotkeyTrigger({
     if (!recording) return;
     const closeEditor = openEditor();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
+      if (event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();

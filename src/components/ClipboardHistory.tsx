@@ -1,11 +1,27 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, Code2, File, FileText, Image as ImageIcon, Link2, Mail } from "lucide-react";
 import { t } from "../i18n/i18n";
+import { isActionShortcut, platformModifierKeys } from "../interaction/contract";
 import * as ipc from "../ipc";
 import { dateGroupKey } from "../lib/dateGroup";
+import {
+  CONTENT_TYPE_LABELS,
+  PREVIEW_MAX_CHARS,
+  clampSelection,
+  classifyClipText,
+  clipRows,
+  contentTypeOf,
+  filterClips,
+  idOf,
+  isPinned,
+  pinnedBadge,
+  previewOf,
+  type ClipRow,
+  type ClipboardContentType,
+  type ClipboardTypeFilter,
+} from "../lib/clipboardLogic";
 import type { Clip } from "../types";
 import { ActionPanel, type ActionItem } from "./ActionPanel";
-import { OverlayScrollbar } from "./OverlayScrollbar";
 import { EmptyState } from "./ui/EmptyState";
 import { LoadingState } from "./ui/LoadingState";
 
@@ -19,33 +35,22 @@ import { LoadingState } from "./ui/LoadingState";
  * URL or a search history entry — content is only ever rendered as text.
  */
 
-/** How many code points a row preview keeps before it is cut with "…". */
-export const PREVIEW_MAX_CHARS = 64;
+export const PINNED_BADGE = pinnedBadge();
 
-/** The badge a pinned row carries. `null` for a row that is not pinned. */
-export const PINNED_BADGE = t("clipboard.pinnedBadge");
-
-export type ClipboardContentType = "text" | "link" | "email" | "code" | "color" | "file" | "image";
-export type ClipboardTypeFilter = "all" | ClipboardContentType;
-
-export const CONTENT_TYPE_LABELS: Record<ClipboardTypeFilter, string> = {
-  all: t("clipboard.filter.all"),
-  text: t("clipboard.filter.text"),
-  link: t("clipboard.filter.link"),
-  email: t("clipboard.filter.email"),
-  code: t("clipboard.filter.code"),
-  color: t("clipboard.filter.color"),
-  file: t("clipboard.filter.file"),
-  image: t("clipboard.filter.image"),
+export {
+  CONTENT_TYPE_LABELS,
+  PREVIEW_MAX_CHARS,
+  clampSelection,
+  classifyClipText,
+  clipRows,
+  contentTypeOf,
+  filterClips,
+  pinnedBadge,
+  previewOf,
+  type ClipRow,
+  type ClipboardContentType,
+  type ClipboardTypeFilter,
 };
-
-export interface ClipRow {
-  clip: Clip;
-  preview: string;
-  pinned: boolean;
-  contentType: ClipboardContentType;
-  badge: string | null;
-}
 
 /**
  * One row of the action panel of the clipboard view.
@@ -57,7 +62,7 @@ export interface ClipRow {
 export interface ClipActionDescriptor {
   id: string;
   title: string;
-  icon: string;
+  icon: ActionItem["icon"];
   section: string;
   shortcut?: string[];
   disabled: boolean;
@@ -82,15 +87,18 @@ export function clipboardActionPlan(input: {
   running: boolean;
   /** True when the view may clear every entry, pinned ones included. */
   hasClearAll: boolean;
+  /** Platform name for shortcut labels (`"macos"` or `"windows"`). */
+  platform?: string;
 }): ClipActionDescriptor[] {
-  const { active, unpinned, total, running, hasClearAll } = input;
+  const { active, unpinned, total, running, hasClearAll, platform = "macos" } = input;
+  const mod = platformModifierKeys(platform);
   const rows: ClipActionDescriptor[] = [];
   if (active) {
     rows.push({
       id: "restore",
       title: t("clipboard.restore"),
-      icon: "↩",
-      section: "item",
+      icon: "open",
+      section: "primary",
       shortcut: ["↩"],
       disabled: running,
       destructive: false,
@@ -98,17 +106,18 @@ export function clipboardActionPlan(input: {
     rows.push({
       id: "toggle-pin",
       title: active.pinned ? t("clipboard.unpin") : t("clipboard.pin"),
-      icon: "📌",
-      section: "item",
+      icon: active.pinned ? "unpin" : "pin",
+      section: "manage",
+      shortcut: [...mod, "⇧", "P"],
       disabled: running,
       destructive: false,
     });
     rows.push({
       id: "remove",
       title: t("clipboard.remove"),
-      icon: "⌫",
+      icon: "remove",
       section: "danger",
-      shortcut: ["⌘", "⌫"],
+      shortcut: [...mod, "⌫"],
       disabled: running,
       destructive: true,
     });
@@ -116,7 +125,7 @@ export function clipboardActionPlan(input: {
   rows.push({
     id: "clear-unpinned",
     title: t("clipboard.clearUnpinned"),
-    icon: "🧹",
+    icon: "clear",
     section: "danger",
     disabled: running || unpinned === 0,
     destructive: false,
@@ -125,7 +134,7 @@ export function clipboardActionPlan(input: {
     rows.push({
       id: "clear-all",
       title: t("clipboard.clearAll"),
-      icon: "🗑",
+      icon: "remove",
       section: "danger",
       disabled: running || total === 0,
       destructive: true,
@@ -161,6 +170,8 @@ export interface ClipboardHistoryProps {
   externalActions?: boolean;
   /** Reports the current action panel title and items to the root host. */
   onActionStateChange?: (title: string | undefined, actions: ActionItem[]) => void;
+  /** Platform name for shortcut labels (`"macos"` or `"windows"`). */
+  platform?: string;
 }
 
 /** Entries can arrive without text (an image placeholder in core). */
@@ -169,18 +180,6 @@ function textOf(clip: Clip | null | undefined): string {
   return typeof clip.text === "string" ? clip.text : "";
 }
 
-function idOf(clip: Clip | null | undefined): string {
-  if (!clip || typeof clip !== "object") return "";
-  return typeof clip.id === "string" ? clip.id : "";
-}
-
-function isPinned(clip: Clip): boolean {
-  return clip?.pinned === true;
-}
-
-const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const FUNC_COLOR = /^(?:rgb|rgba|hsl|hsla)\(.+\)$/i;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const WORD_TOKEN_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu;
 
@@ -213,50 +212,6 @@ function formatCopiedTime(epochSeconds: number): string | null {
   const dd = String(date.getDate()).padStart(2, "0");
   return `${yyyy}/${mon}/${dd} ${time}`;
 }
-const CODE_MARKERS = [
-  "fn ",
-  "pub fn ",
-  "let ",
-  "const ",
-  "function ",
-  "class ",
-  "import ",
-  "export ",
-  "def ",
-  "return ",
-  "SELECT ",
-  "FROM ",
-  "=>",
-  "::",
-  "->",
-];
-
-/** Classifies clipboard text into link, color, code, or plain text. */
-export function classifyClipText(text: string): Exclude<ClipboardContentType, "image"> {
-  const trimmed = (typeof text === "string" ? text : "").trim();
-  if (trimmed === "") return "text";
-  if (!/\s/.test(trimmed) && /^https?:\/\//i.test(trimmed)) return "link";
-  if (!/\s/.test(trimmed) && EMAIL_RE.test(trimmed)) return "email";
-  if (HEX_COLOR.test(trimmed) || FUNC_COLOR.test(trimmed)) return "color";
-  const lines = trimmed.split("\n").map((line) => line.trim()).filter(Boolean);
-  if (lines.length > 0 && lines.every((line) => line.startsWith("/") || line.startsWith("file://"))) {
-    return "file";
-  }
-  const hasMultiline = trimmed.includes("\n");
-  const hasMarker = CODE_MARKERS.some((marker) => trimmed.includes(marker));
-  const hasBraces = trimmed.includes("{") && trimmed.includes("}");
-  const hasSemicolon = hasMultiline && trimmed.split("\n").some((line) => line.trimEnd().endsWith(";"));
-  if (hasMarker || (hasMultiline && hasBraces) || hasSemicolon) return "code";
-  return "text";
-}
-
-/** Returns the logical content category of a clipboard entry. */
-export function contentTypeOf(clip: Clip): ClipboardContentType {
-  const extra = clip as { kind?: unknown };
-  if (extra?.kind === "image") return "image";
-  return classifyClipText(textOf(clip));
-}
-
 /**
  * The label of an entry that carries no text.
  *
@@ -272,138 +227,6 @@ function placeholderLabel(clip: Clip): string {
   return Number.isFinite(size) && size > 0
     ? t("clipboard.imageSize", { size })
     : t("clipboard.imagePlaceholder");
-}
-
-/** Characters that would break the single-line row or stay invisible. */
-const FLATTEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
-
-/**
- * One single-line preview of a clipboard entry.
- *
- * Newlines, tabs and other control or format characters become spaces so a row
- * can never grow taller or hide content, and the result is cut to `maxChars`
- * code points with a trailing ellipsis. A `maxChars` of zero (or anything that
- * is not a usable number) means "do not cut", which keeps the helper available
- * for a full-text view later on. Surrogate pairs are never split.
- */
-export function previewOf(text: string, maxChars: number): string {
-  const source = typeof text === "string" ? text : "";
-  const flat = source.replace(FLATTEN, " ").trim();
-  const chars = Array.from(flat);
-  const limit = Number.isFinite(maxChars) ? Math.trunc(maxChars as number) : 0;
-  if (limit <= 0 || chars.length <= limit) return flat;
-  return `${chars.slice(0, limit - 1).join("")}…`;
-}
-
-/**
- * The identity used to drop a duplicate row.
- *
- * Core derives the id from the content hash, so equal content already shares
- * one id and repeated copies move to the top instead of being stored twice.
- * The text is used as the key as well: two rows that show the same content are
- * one row for the user, even if a caller ever handed over two ids. Entries
- * without text fall back to the id, so two different images are never merged.
- */
-function contentKey(clip: Clip): string {
-  const text = textOf(clip);
-  return text === "" ? `id:${idOf(clip)}` : `text:${text}`;
-}
-
-/**
- * The entries with duplicates removed, keeping the position of the first one.
- *
- * Should a caller ever hand over the same content twice, the pinned copy is
- * the one that stays: the user's explicit "keep this" must not be hidden by an
- * unpinned twin of the same text.
- */
-function withoutDuplicates(clips: Clip[]): Clip[] {
-  const positionOf = new Map<string, number>();
-  const rows: Clip[] = [];
-  for (const clip of clips) {
-    const key = contentKey(clip);
-    const position = positionOf.get(key);
-    if (position === undefined) {
-      positionOf.set(key, rows.length);
-      rows.push(clip);
-      continue;
-    }
-    if (isPinned(clip) && !isPinned(rows[position])) rows[position] = clip;
-  }
-  return rows;
-}
-
-/**
- * The entries that match a query, in display order.
- *
- * Matching is a case-insensitive substring test against both the full text and
- * the preview, so a hit behind the cut is still found. An empty query returns
- * everything; a non-empty one is used exactly as typed, because a space can be
- * part of the content the user is looking for.
- *
- * Pinned entries come first, and inside both groups the order core sent is
- * kept: core already sorts by pinned and last use, so re-sorting here would
- * only fight the backend. The partition is stable, never a re-order.
- */
-export function filterClips(
-  clips: Clip[],
-  query: string,
-  typeFilter: ClipboardTypeFilter = "all",
-): Clip[] {
-  const all = Array.isArray(clips)
-    ? clips.filter((clip) => clip !== null && clip !== undefined)
-    : [];
-  const unique = withoutDuplicates(all);
-  const byType =
-    typeFilter === "all" ? unique : unique.filter((clip) => contentTypeOf(clip) === typeFilter);
-  const needle = (typeof query === "string" ? query : "").toLowerCase();
-  const matched =
-    needle === ""
-      ? byType
-      : byType.filter((clip) => {
-          const text = textOf(clip).toLowerCase();
-          if (text.includes(needle)) return true;
-          return previewOf(textOf(clip), PREVIEW_MAX_CHARS).toLowerCase().includes(needle);
-        });
-  const pinned: Clip[] = [];
-  const rest: Clip[] = [];
-  for (const clip of matched) (isPinned(clip) ? pinned : rest).push(clip);
-  return [...pinned, ...rest];
-}
-
-/** The rows to render: the filtered entries plus their preview and badge. */
-export function clipRows(
-  clips: Clip[],
-  query: string,
-  typeFilter: ClipboardTypeFilter = "all",
-): ClipRow[] {
-  return filterClips(clips, query, typeFilter).map((clip) => {
-    const pinned = isPinned(clip);
-    return {
-      clip,
-      preview: previewOf(textOf(clip), PREVIEW_MAX_CHARS),
-      pinned,
-      contentType: contentTypeOf(clip),
-      badge: pinned ? PINNED_BADGE : null,
-    };
-  });
-}
-
-/**
- * The row index that is safe to highlight.
- *
- * Removing an entry shrinks the list under the launcher's selection, so an
- * index that points past the end is pulled back to the last row instead of
- * leaving nothing selected. A negative or unusable index selects the first
- * row, and an empty list always selects row zero.
- */
-export function clampSelection(index: number, count: number): number {
-  const total = Number.isFinite(count) ? Math.trunc(count as number) : 0;
-  if (total <= 0) return 0;
-  const raw = Number(index);
-  if (Number.isNaN(raw) || raw <= 0) return 0;
-  // Covers Infinity as well as any index past the end of the list.
-  if (raw >= total) return total - 1;
-  return Math.trunc(raw);
 }
 
 /** One row of the list, with the pointer actions next to it. */
@@ -485,6 +308,7 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
     onClearAll,
     externalActions = false,
     onActionStateChange,
+    platform = "macos",
   } = props;
   const [localFilter] = useState<ClipboardTypeFilter>("all");
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -503,10 +327,7 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
   useEffect(() => {
     if (!enabled || externalActions) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
-      if (!(event.metaKey || event.ctrlKey)) return;
-      const key = event.key.toLowerCase();
-      if (key === "k") {
+      if (isActionShortcut(event)) {
         event.preventDefault();
         event.stopPropagation();
         setActionsOpen((prev) => !prev);
@@ -697,15 +518,16 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
     total: totalCount,
     running,
     hasClearAll: typeof onClearAll === "function",
+    platform,
   }).map((action) => ({
     ...action,
     onSelect: () => {
-      if (!activeRow) return;
-      if (action.id === "restore") onRun(activeRow.clip, active);
+      if (action.id === "clear-unpinned") onClearUnpinned();
+      else if (action.id === "clear-all") onClearAll?.();
+      else if (!activeRow) return;
+      else if (action.id === "restore") onRun(activeRow.clip, active);
       else if (action.id === "toggle-pin") onTogglePin(activeRow.clip);
       else if (action.id === "remove") onRemove(activeRow.clip);
-      else if (action.id === "clear-unpinned") onClearUnpinned();
-      else if (action.id === "clear-all") onClearAll?.();
     },
   }));
 
@@ -755,14 +577,16 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
           />
         )
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] grid-rows-[minmax(0,1fr)] gap-3 pt-1.5">
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] grid-rows-[minmax(0,1fr)] gap-0 pt-1.5">
           <div className="relative flex min-h-0 min-w-0 flex-col">
             <ul
               ref={listScrollRef}
+              data-scrollbar-inset-top="4"
+              data-scrollbar-inset-bottom="52"
               className={
                 running
-                  ? "results stale flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pr-1 pb-[52px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_bottom,black_0%,black_calc(100%-48px),rgba(0,0,0,0.45)_calc(100%-20px),transparent_100%)]"
-                  : "results flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pr-1 pb-[52px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_bottom,black_0%,black_calc(100%-48px),rgba(0,0,0,0.45)_calc(100%-20px),transparent_100%)]"
+                  ? "results stale flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pr-3.5 pb-[52px] [mask-image:linear-gradient(to_bottom,black_0%,black_calc(100%-48px),rgba(0,0,0,0.45)_calc(100%-20px),transparent_100%)]"
+                  : "results flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pr-3.5 pb-[52px] [mask-image:linear-gradient(to_bottom,black_0%,black_calc(100%-48px),rgba(0,0,0,0.45)_calc(100%-20px),transparent_100%)]"
               }
               role="listbox"
               aria-label={t("clipboard.listAria")}
@@ -821,7 +645,6 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
                 );
               })}
             </ul>
-            <OverlayScrollbar scrollRef={listScrollRef} resetKey={activeFilter} bottomInset={52} topInset={4} />
           </div>
           {activeRow ? (
             <aside
@@ -848,7 +671,9 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
                 <div className="relative flex min-h-0 flex-1 flex-col">
                   <div
                     ref={textPreviewRef}
-                    className={`min-h-0 flex-1 overflow-y-auto px-1 pt-1.5 pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+                    data-scrollbar-inset-top="4"
+                    data-scrollbar-inset-bottom="8"
+                    className={`min-h-0 flex-1 overflow-y-auto pl-1 pr-3.5 pt-1.5 pb-3 ${
                       previewHasMoreBelow
                         ? "[mask-image:linear-gradient(to_bottom,black_0%,black_calc(100%-34px),transparent_100%)]"
                         : ""
@@ -870,12 +695,6 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
                       {activeText || placeholderLabel(activeRow.clip)}
                     </div>
                   </div>
-                  <OverlayScrollbar
-                    scrollRef={textPreviewRef}
-                    resetKey={activeClipId}
-                    bottomInset={8}
-                    topInset={4}
-                  />
                 </div>
               )}
               <div className="flex max-h-[46%] shrink-0 flex-col pt-1.5">
@@ -885,7 +704,9 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
                 <div className="relative flex min-h-0 flex-1 flex-col">
                   <div
                     ref={infoScrollRef}
-                    className="flex min-h-0 flex-col gap-0.5 overflow-y-auto text-[12px] tabular-nums [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    data-scrollbar-inset-top="2"
+                    data-scrollbar-inset-bottom="2"
+                    className="flex min-h-0 flex-col gap-0.5 overflow-y-auto pr-3.5 text-[12px] tabular-nums"
                   >
                     {activeInfoRows.map((item, rowIndex) => (
                       <div
@@ -909,12 +730,6 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
                       </div>
                     ))}
                   </div>
-                  <OverlayScrollbar
-                    scrollRef={infoScrollRef}
-                    resetKey={activeClipId}
-                    bottomInset={2}
-                    topInset={2}
-                  />
                 </div>
               </div>
             </aside>

@@ -10,6 +10,16 @@ use thiserror::Error;
 pub const DEFAULT_NATIVE_HOST_NAME: &str = "dev.flickdash.tabs";
 pub const DEFAULT_FIREFOX_EXTENSION_ID: &str = "flickdash-bridge@local";
 
+/// The id of the Chromium extension that may talk to the host.
+///
+/// The extension carries a fixed public key, so its id is the same on every
+/// machine. That is what lets the app write the allow list of the native
+/// host without asking the user for anything.
+pub const CHROMIUM_EXTENSION_ID: &str = "pjabegefgdeklkjdmikjhlickmgajfeg";
+
+/// The name of the host binary that sits next to the app.
+pub const HOST_BINARY_NAME: &str = "flickdash-host";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrowserKind {
     Chrome,
@@ -44,6 +54,18 @@ impl BrowserKind {
             BrowserKind::Arc => "arc",
             BrowserKind::Vivaldi => "vivaldi",
             BrowserKind::Firefox => "firefox",
+        }
+    }
+
+    /// The name the user sees for this browser.
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Chrome => "Google Chrome",
+            Self::Edge => "Microsoft Edge",
+            Self::Brave => "Brave",
+            Self::Arc => "Arc",
+            Self::Vivaldi => "Vivaldi",
+            Self::Firefox => "Firefox",
         }
     }
 }
@@ -206,6 +228,214 @@ pub fn uninstall_manifest(target_dir: &Path, host_name: &str) -> Result<bool, Br
     }
     fs::remove_file(&path).map_err(|error| BrowserHostError::Io(error.to_string()))?;
     Ok(true)
+}
+
+/// The origin the Chromium extension connects from.
+pub fn chromium_allowed_origin() -> String {
+    format!("chrome-extension://{CHROMIUM_EXTENSION_ID}/")
+}
+
+/// The home directory of the user.
+pub fn user_home() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(PathBuf::from)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("USERPROFILE").map(PathBuf::from)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        None
+    }
+}
+
+/// The operating system the app runs on.
+pub const fn current_os() -> TargetOs {
+    #[cfg(target_os = "macos")]
+    {
+        TargetOs::MacOs
+    }
+    #[cfg(target_os = "windows")]
+    {
+        TargetOs::Windows
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        TargetOs::MacOs
+    }
+}
+
+/// The directory where a browser keeps its profiles.
+///
+/// The directory only exists when the browser is installed, so it also
+/// tells the app which browsers are on the machine.
+pub fn user_data_dir(browser: BrowserKind, home: &Path, os: TargetOs) -> PathBuf {
+    match os {
+        TargetOs::MacOs => {
+            let base = home.join("Library/Application Support");
+            match browser {
+                BrowserKind::Chrome => base.join("Google/Chrome"),
+                BrowserKind::Edge => base.join("Microsoft Edge"),
+                BrowserKind::Brave => base.join("BraveSoftware/Brave-Browser"),
+                BrowserKind::Arc => base.join("Arc/User Data"),
+                BrowserKind::Vivaldi => base.join("Vivaldi"),
+                BrowserKind::Firefox => base.join("Firefox"),
+            }
+        }
+        TargetOs::Windows => {
+            let local = home.join("AppData/Local");
+            let roaming = home.join("AppData/Roaming");
+            match browser {
+                BrowserKind::Chrome => local.join("Google/Chrome/User Data"),
+                BrowserKind::Edge => local.join("Microsoft/Edge/User Data"),
+                BrowserKind::Brave => local.join("BraveSoftware/Brave-Browser/User Data"),
+                BrowserKind::Arc => local.join("Arc/User Data"),
+                BrowserKind::Vivaldi => local.join("Vivaldi/User Data"),
+                BrowserKind::Firefox => roaming.join("Mozilla/Firefox"),
+            }
+        }
+    }
+}
+
+/// The directory the manifests of a browser live in.
+pub fn manifest_dir(browser: BrowserKind) -> Option<PathBuf> {
+    let home = user_home()?;
+    Some(manifest_dir_for(browser, &home, current_os()))
+}
+
+/// The host binary that sits next to the running app.
+pub fn host_binary_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let folder = exe.parent()?;
+    let mut path = folder.join(HOST_BINARY_NAME);
+    if cfg!(target_os = "windows") {
+        path.set_extension("exe");
+    }
+    Some(path)
+}
+
+/// The browsers of the machine and the state of their native host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserHostState {
+    /// The browser.
+    pub browser: BrowserKind,
+    /// Whether the browser is installed on this machine.
+    pub installed: bool,
+    /// Whether the manifest of the native host is in place.
+    pub host_installed: bool,
+}
+
+/// Looks at every browser the app knows about.
+pub fn browser_host_states() -> Vec<BrowserHostState> {
+    let Some(home) = user_home() else {
+        return Vec::new();
+    };
+    let os = current_os();
+    BrowserKind::all()
+        .into_iter()
+        .map(|browser| {
+            let installed = user_data_dir(browser, &home, os).is_dir();
+            let host_installed = manifest_dir(browser)
+                .map(|dir| dir.join(format!("{DEFAULT_NATIVE_HOST_NAME}.json")).is_file())
+                .unwrap_or(false);
+            BrowserHostState {
+                browser,
+                installed,
+                host_installed,
+            }
+        })
+        .collect()
+}
+
+/// The allow list of a browser for the native host.
+fn allow_list(browser: BrowserKind) -> Vec<String> {
+    if browser.is_firefox() {
+        vec![DEFAULT_FIREFOX_EXTENSION_ID.to_string()]
+    } else {
+        vec![chromium_allowed_origin()]
+    }
+}
+
+/// Writes the manifest of the native host for one browser.
+pub fn install_host_manifest(
+    browser: BrowserKind,
+    binary_path: &Path,
+    host_name: &str,
+) -> Result<PathBuf, BrowserHostError> {
+    let dir = manifest_dir(browser)
+        .ok_or_else(|| BrowserHostError::Io("the home directory is unknown".to_string()))?;
+    install_manifest(
+        &dir,
+        browser,
+        host_name,
+        binary_path,
+        &allow_list(browser),
+    )
+}
+
+/// Removes the manifest of the native host for one browser.
+pub fn remove_host_manifest(browser: BrowserKind, host_name: &str) -> Result<bool, BrowserHostError> {
+    let Some(dir) = manifest_dir(browser) else {
+        return Ok(false);
+    };
+    uninstall_manifest(&dir, host_name)
+}
+
+/// Parses a browser name string into a [`BrowserKind`].
+pub fn parse_browser_kind(name: &str) -> Option<BrowserKind> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "chrome" => Some(BrowserKind::Chrome),
+        "edge" => Some(BrowserKind::Edge),
+        "brave" => Some(BrowserKind::Brave),
+        "arc" => Some(BrowserKind::Arc),
+        "vivaldi" => Some(BrowserKind::Vivaldi),
+        "firefox" => Some(BrowserKind::Firefox),
+        _ => None,
+    }
+}
+
+/// The profiles of a browser that have the extension installed.
+pub fn extension_profiles(browser: BrowserKind, extension_id: &str) -> Vec<String> {
+    let Some(home) = user_home() else {
+        return Vec::new();
+    };
+    let os = current_os();
+    let root = user_data_dir(browser, &home, os);
+    let mut profiles = Vec::new();
+    if browser.is_firefox() {
+        let needle = extension_id.as_bytes();
+        if let Ok(entries) = std::fs::read_dir(root.join("Profiles")) {
+            for entry in entries.flatten() {
+                let path = entry.path().join("prefs.js");
+                if let Ok(content) = std::fs::read(path) {
+                    if content.windows(needle.len()).any(|part| part == needle) {
+                        profiles.push(entry.file_name().to_string_lossy().to_string());
+                    }
+                }
+            }
+        }
+        return profiles;
+    }
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return profiles;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name != "Default" && !name.starts_with("Profile ") {
+            continue;
+        }
+        let preferences = entry.path().join("Preferences");
+        let Ok(content) = std::fs::read_to_string(&preferences) else {
+            continue;
+        };
+        let needle = format!("\"{extension_id}\"");
+        if content.contains(&needle) {
+            profiles.push(name);
+        }
+    }
+    profiles
 }
 
 #[cfg(test)]

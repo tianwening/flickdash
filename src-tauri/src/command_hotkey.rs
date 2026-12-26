@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 
 use flickdash_core::command_hotkey::{normalize_shortcut, validate_binding, CommandHotkey};
+use flickdash_core::model::{CommandPayload, PluginMode};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::hotkey::HotkeyRegistry;
 
@@ -126,42 +129,196 @@ pub fn command_hotkeys_list(
     store.list_command_hotkeys().map_err(|err| err.to_string())
 }
 
+fn should_show_window_before_activate(app: &AppHandle, command_id: &str) -> bool {
+    let state = app.state::<crate::state::AppState>();
+    let Ok(index) = state.index.read() else {
+        return false;
+    };
+    let Some(command) = index.find(command_id) else {
+        return false;
+    };
+    match &command.payload {
+        CommandPayload::Builtin { action } => matches!(
+            action.as_str(),
+            "clipboard-history"
+                | "file-search"
+                | "snippets"
+                | "window-layout"
+                | "bookmarks"
+                | "emoji"
+                | "kill-process"
+                | "system-monitor"
+                | "uninstall-app"
+                | "packages"
+                | "create-quicklink"
+                | "search-notes"
+                | "store"
+                | "rescan"
+                | "clear-history"
+        ),
+        CommandPayload::Plugin { mode, .. } => *mode == PluginMode::View,
+        CommandPayload::App { .. } | CommandPayload::Link { .. } => false,
+    }
+}
+
+fn dispatch_command_hotkey(app: &AppHandle, command_id: &str) {
+    if crate::builtin_preview() {
+        return;
+    }
+    let show_first = should_show_window_before_activate(app, command_id);
+    if show_first {
+        crate::show_window(app);
+    }
+    let state = app.state::<crate::state::AppState>();
+    if let Err(err) = crate::commands::activate(app.clone(), state, command_id.to_string(), None) {
+        eprintln!("flickdash: command hotkey activation failed for {command_id}: {err}");
+    }
+}
+
+fn register_command_hotkey(
+    app: &AppHandle,
+    spec: &str,
+    command_id: String,
+) -> Result<(), String> {
+    let (modifiers, code) = crate::hotkey::parse(spec)?;
+    let shortcut = Shortcut::new(Some(modifiers), code);
+    app.global_shortcut()
+        .on_shortcut(shortcut, move |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                dispatch_command_hotkey(app, &command_id);
+            }
+        })
+        .map_err(|error| error.to_string())
+}
+
+fn unregister_command_hotkey(app: &AppHandle, spec: &str) -> Result<(), String> {
+    let (modifiers, code) = crate::hotkey::parse(spec)?;
+    app.global_shortcut()
+        .unregister(Shortcut::new(Some(modifiers), code))
+        .map_err(|error| error.to_string())
+}
+
+/// Registers all persisted enabled command hotkeys at startup.
+/// Individual failures are logged and never block the launcher hotkey.
+pub fn install_command_hotkeys(app: &AppHandle) {
+    let (launcher_hotkey, bindings) = {
+        let state = app.state::<crate::state::AppState>();
+        let Ok(store) = state.store.lock() else {
+            return;
+        };
+        let launcher_hotkey = store
+            .get_setting("hotkey")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| crate::DEFAULT_HOTKEY.to_string());
+        let bindings = store.list_command_hotkeys().unwrap_or_default();
+        (launcher_hotkey, bindings)
+    };
+    let main_norm = normalize_shortcut(&launcher_hotkey).ok();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for binding in bindings {
+        if !binding.enabled {
+            continue;
+        }
+        let Ok(norm) = normalize_shortcut(&binding.shortcut) else {
+            continue;
+        };
+        if main_norm.as_deref() == Some(norm.as_str()) || !seen.insert(norm.clone()) {
+            continue;
+        }
+        if let Err(err) = register_command_hotkey(app, &norm, binding.command_id.clone()) {
+            eprintln!(
+                "flickdash: failed to register command hotkey {} ({}): {err}",
+                binding.command_id, norm
+            );
+        }
+    }
+}
+
 #[tauri::command]
 pub fn command_hotkey_save(
+    app: AppHandle,
     state: tauri::State<'_, crate::state::AppState>,
     command_id: String,
     shortcut: String,
 ) -> Result<CommandHotkey, String> {
-    let store = state.store.lock().map_err(|_| "store poisoned".to_string())?;
-    let launcher_hotkey = store
-        .get_setting("hotkey")
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| crate::DEFAULT_HOTKEY.to_string());
-    let existing = store.list_command_hotkeys().map_err(|err| err.to_string())?;
-    let normalized = validate_binding(&command_id, &shortcut, &launcher_hotkey, &existing)
-        .map_err(|err| err.to_string())?;
+    let (normalized, previous) = {
+        let store = state.store.lock().map_err(|_| "store poisoned".to_string())?;
+        let launcher_hotkey = store
+            .get_setting("hotkey")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| crate::DEFAULT_HOTKEY.to_string());
+        let existing = store.list_command_hotkeys().map_err(|err| err.to_string())?;
+        let normalized = validate_binding(&command_id, &shortcut, &launcher_hotkey, &existing)
+            .map_err(|err| err.to_string())?;
+        let previous = existing
+            .iter()
+            .find(|b| b.command_id == command_id && b.enabled)
+            .map(|b| b.shortcut.clone());
+        (normalized, previous)
+    };
+    let same_shortcut = previous
+        .as_deref()
+        .and_then(|prev| normalize_shortcut(prev).ok())
+        .as_deref()
+        == Some(normalized.as_str());
+    let mut registered_new = false;
+    if !same_shortcut && !crate::builtin_preview() {
+        register_command_hotkey(&app, &normalized, command_id.clone())
+            .map_err(|err| format!("error.hotkey.register_failed: {err}"))?;
+        registered_new = true;
+    }
     let binding = CommandHotkey {
         command_id,
         shortcut: normalized,
         enabled: true,
         updated_at: now_epoch_secs(),
     };
-    store
-        .upsert_command_hotkey(&binding)
-        .map_err(|err| err.to_string())?;
+    let persist_result = {
+        let store = state.store.lock().map_err(|_| "store poisoned".to_string())?;
+        store
+            .upsert_command_hotkey(&binding)
+            .map_err(|err| err.to_string())
+    };
+    if let Err(err) = persist_result {
+        if registered_new {
+            let _ = unregister_command_hotkey(&app, &binding.shortcut);
+        }
+        return Err(err);
+    }
+    if registered_new {
+        if let Some(prev) = previous {
+            let _ = unregister_command_hotkey(&app, &prev);
+        }
+    }
     Ok(binding)
 }
 
 #[tauri::command]
 pub fn command_hotkey_clear(
+    app: AppHandle,
     state: tauri::State<'_, crate::state::AppState>,
     command_id: String,
 ) -> Result<(), String> {
-    let store = state.store.lock().map_err(|_| "store poisoned".to_string())?;
-    store
-        .delete_command_hotkey(&command_id)
-        .map_err(|err| err.to_string())?;
+    let previous = {
+        let store = state.store.lock().map_err(|_| "store poisoned".to_string())?;
+        let existing = store.list_command_hotkeys().map_err(|err| err.to_string())?;
+        let prev = existing
+            .iter()
+            .find(|b| b.command_id == command_id && b.enabled)
+            .map(|b| b.shortcut.clone());
+        store
+            .delete_command_hotkey(&command_id)
+            .map_err(|err| err.to_string())?;
+        prev
+    };
+    if !crate::builtin_preview() {
+        if let Some(prev) = previous {
+            let _ = unregister_command_hotkey(&app, &prev);
+        }
+    }
     Ok(())
 }
 

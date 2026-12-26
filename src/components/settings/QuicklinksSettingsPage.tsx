@@ -1,8 +1,9 @@
-import { Link2, MoreHorizontal } from "lucide-react";
+import { MoreHorizontal } from "lucide-react";
 import { useFavicon } from "../../hooks/useFavicon";
 import { useI18n } from "../../i18n/i18n";
 import { normalizeHost } from "../../lib/favicon";
 import type { LinkView } from "../../types";
+import { Artwork } from "../icons/Artwork";
 import { QuicklinkFormDialog } from "../QuicklinkFormDialog";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
 import {
@@ -12,10 +13,9 @@ import {
   SettingsGroupTitle,
   SettingsHeroCard,
   SettingsIconButton,
-  SettingsIconTile,
 } from "./Controls";
 
-function QuicklinkIcon({ target }: { target: string }) {
+export function QuicklinkIcon({ target }: { target: string }) {
   const favicon = useFavicon(normalizeHost(target));
   if (favicon) {
     return (
@@ -28,9 +28,7 @@ function QuicklinkIcon({ target }: { target: string }) {
     );
   }
   return (
-    <SettingsIconTile color="purple" size="md">
-      <Link2 size={14} aria-hidden="true" />
-    </SettingsIconTile>
+    <Artwork name="quicklinks" size={24} />
   );
 }
 
@@ -127,11 +125,7 @@ export function QuicklinksSettingsPage({
   return (
     <>
       <SettingsHeroCard
-        icon={
-          <SettingsIconTile color="purple" size="lg">
-            <Link2 size={24} aria-hidden="true" />
-          </SettingsIconTile>
-        }
+        icon={<Artwork name="quicklinks" size={34} />}
         title={t("settings.nav.quicklinks")}
         description={t("settings.page.quicklinks.subtitle")}
       />

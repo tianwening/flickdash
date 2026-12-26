@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { loadLocale } from "../i18n/i18n.ts";
+await loadLocale("en-US");
 
 import {
   authorizeActionRun,

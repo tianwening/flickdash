@@ -42,7 +42,7 @@
 - 词典是**唯一**的文案来源：组件、Hook、工具函数里不得出现面向用户的中文或英文句子，连 `aria-label`、`placeholder`、`title` 这类属性也不例外。
 - 新增语言时只需两步：
   1. 添加 `src/locales/<code>.json`（键集合必须与基准语言完全一致）；
-  2. 在 `src/locales/index.ts` 的 `SUPPORTED_LOCALES` 中加一条 `{ code, displayName, messages, fallback }`，并 import 该 JSON。
+  2. 在 `src/locales/index.ts` 的 `SUPPORTED_LOCALES` 中加一条 `{ code, displayName, load: () => import("./<code>.json", { with: { type: "json" } }), fallback }`。
   - 回退链、语言前缀映射（如 `ja` → `ja-JP`）、语言选择器、键类型全部由该数组自动推导，不需要再改别处。
   - 基准语言 `zh-CN` 永远不变，因此新增语言不会影响 `MessageKey` 类型。
 - Rust 核心与平台层一律返回稳定 ID 或错误码，**不得**返回面向用户的中文/英文句子；展示文案由前端用 `t()` 映射。
@@ -67,7 +67,24 @@
 
 ## UI 强约定
 
+- **交互必读与验收**：新增或修改视图、键位、浮层、列表、底栏、设置或插件 UI 前必须阅读并遵守 [docs/design/INTERACTION_SYSTEM.md](docs/design/INTERACTION_SYSTEM.md)，逐项核对第 5 节。⌘K / Ctrl+K 只开操作，⌘P / Ctrl+P 只开筛选，两者互斥并精确匹配修饰键。显示与执行共用筛选后的稳定 ID，普通主动作四入口一致，预览禁止真实副作用。交互修改须有回归测试。
+
+- **克制边框（默认无硬边框）**：快捷键提示（`<kbd>`）、计数徽章、别名/标签、行内状态芯片等小元素**默认禁止**使用 `border` / `border-border-strong` 或底部凸起投影（如 `shadow-[0_1px_0_0_var(--border)]`）；优先用纯文字（`text-muted-foreground`）或无边框轻底色（如 `bg-foreground/[0.07]` / `dark:bg-white/[0.10]` 或 `bg-sunken`）区分层级。列表选中态同样只用背景高亮（`bg-accent`），禁止叠加 `inset` 1px 描边。仅在确实需要强视觉边界的交互容器（输入框聚焦态、弹窗、下拉菜单、复选框、主/次描边按钮、待验证的特殊控件）中按需加边框。
+
+- **功能图标单一真源与全端一致**：全应用的功能图标与内置命令图标统一收敛到 `src/components/icons/Artwork.tsx`（唯一真源，`BuiltinIcon` 与 `SettingsArtTile` 仅作委托封装）。同一功能在主搜索列表（`ResultRow`）、搜索栏回退态（`SearchBar`）、设置侧边栏（`SettingsView`）、设置子页 Hero 与列表回退、快捷键总览（`ShortcutsOverviewPage`）、导入分类（`ImportPage`）等所有位置**必须**复用同一个 `ArtName`，确保配色与图形 100% 一致；禁止在单个页面里用 `SettingsIconTile` 或手写彩色方块 + Lucide 图标另起一套，也禁止不同设置导航项共用同一图标。新增功能/导航图标时直接扩展 `Artwork.tsx`（系统类沿用银灰金属风格，功能类沿用彩色圆角微缩图形）；Lucide 图标仅用于通用交互控件（搜索、返回、开关、删除、更多等操作按钮）及外部实体默认占位（如单个文件、具体窗口方向、未提供图标的第三方插件）。
+
+- **主面板全出血通透滚动与悬浮底栏约定**：主面板所有列表/网格视图（主页及全部子视图）必须允许滚动内容自然延伸至面板最底部、透在悬浮磨砂 `Footer` 下方并通过底部渐隐遮罩柔和淡出，同时在滚动容器末尾留足底部滚动内边距（`pb-[50px]` / `pb-[52px]`、`scroll-pb-[56px]`）及 `data-scrollbar-inset-bottom="52"` 避让悬浮胶囊。单栏视图（主页、Emoji、书签、进程、卸载、系统监控、包管理、商店等）直接由外层 `.body` 承担滚动，**禁止**在子视图内部再包一层 `flex-1 overflow-y-auto` 截断底栏区域；双栏分屏视图（剪贴板、文件搜索、便签、文本片段）将外层 `.body` 设为 `overflow-hidden pb-0`，由左栏滚动列表自行承接底部渐隐遮罩与 `pb-[52px]`。子视图的底部选中项信息或状态摘要（如 Emoji 名称与关键词）必须通过 `Footer` 的 `leftContent` 插槽展示在最底栏左下角，与右下角操作胶囊齐平对齐，**禁止**在内容区底端另起横条把列表/网格顶离底栏。
+
 - **筛选统一走 `⌘P`（Command + P）下拉菜单**：在剪贴板历史等已有右上角 `⌘P` 筛选下拉的视图中，**禁止**在搜索栏或标题栏下方再新增/恢复横向筛选标签栏（如 `全部 / 文本 / 链接 / 代码 / 颜色 / 文件 / 图片`），避免双份入口和占用垂直空间。
+
+- **二级页面返回主页强约束（`Esc` / 空搜索框 `Backspace` / 左上角 `<` 返回按钮）**：
+  - 所有主面板二级页面（`src/launcher/subviews.ts` 中 `SUBVIEWS` 定义的全部子视图，含剪贴板、文件搜索、文本片段、便签、窗口布局、书签、Emoji、进程、系统监控、卸载、包管理、扩展商店等，以及插件视图 `plugin`、内嵌设置页 `settings`）在默认键位模式下**严禁**按一次 `Esc` 直接隐藏/退出主面板。
+  - **`Esc` 行为**：浮层（动作面板 `⌘K`、筛选下拉 `⌘P`、确认弹窗等）打开时先关浮层；否则默认 `clear-or-back` 模式下，搜索框有内容先清空搜索词，搜索框为空时返回上一级/主页（`navigate-back` 模式下直接返回上一级/主页；仅当用户在设置中显式选择 `close-window` 时才直接隐藏主面板）。
+  - **`Backspace`（删除键）行为**：在任意二级页面或插件视图中，当搜索框内容已清空（`query.length === 0`）、未处于输入法组合态且焦点不在子视图内部其他可编辑控件（`input` / `textarea` / `select` / `contenteditable`）时，按下无修饰键的 `Backspace` 必须返回上一级/主页。
+  - **左上角 `<` 返回按钮**：始终直接返回上一级/主页（不受 `escapeBehavior` 影响）。
+  - **单一真源与防复发红线**：二级视图集合以 `src/launcher/subviews.ts` 的 `SUBVIEWS` / `isSubview()` 为唯一真源，`src/launcher/keyboard.ts`（`resolveEscapeAction`、`resolveEmptyBackspaceAction`）、`src/hooks/useLauncher.ts`、`src/App.tsx` 必须统一复用 `isSubview()`，**禁止**各自手写硬编码列表；嵌入主面板的子视图不得私自监听未 `stopPropagation` 的 `Escape` 导致双次触发返回并误隐藏窗口。新增任何二级视图时必须纳入 `SUBVIEWS`，并由 `src/__tests__/keyboard.test.mjs` 遍历全量校验。
+
+- **全局悬浮滚动条单一真源与安全槽**：全应用滚动条统一由 `src/lib/overlayScrollbar.ts`（在 `src/main.tsx` 单例挂载）与 `src/styles.css` 中的 `.fd-sb` / `.fd-sb-thumb` 负责，对标 Raycast 三态（静止完全隐藏且 `pointer-events: none`、真实滚动浮现 `3.5px` 无轨道短胶囊 `20–32px` 并自动淡出、悬停可见滑块或拖拽才展开 `9px` 无硬边框浅槽轨与 `5px` 滑块，横向占位 `11px`）。**严禁**在组件中另写独立自定义滚动条、局部覆写 `::-webkit-scrollbar` 视觉样式或恢复空闲全页面 `pointermove` 近边呼出；所有独立纵向滚动容器必须保留 `≥ pr-3.5`（`14px`）右安全槽，带中线的双栏左侧列表采用 `gap-0` + `pr-3.5` 让滚动条贴线不压字，带底部悬浮底栏的容器通过 `data-scrollbar-inset-bottom` 声明避让。完整复盘与防复发红线见 `docs/OVERLAY_SCROLLBAR.md`。
 
 - **样式预算**：`src/styles.css` 只保留核心必要样式，**总行数不超过 350 行**（当前 301 行，由 `npm run check:css` 自动门禁校验）。禁止为单个页面 / 控件新增私有 CSS 类，禁止另起平行设计令牌族（曾经的 `--sc-*` 已下线，令牌统一用主应用 `--c-*`），禁止用行内 `style` 硬编码颜色、边框等视觉细节（仅允许一次性几何值，如宽度）。
 - **新样式走 Tailwind**：新 UI 一律用 Tailwind 原子类或 `src/components/ui/` 的基础原语；多个组件共用的原子类字符串集中在 `src/components/settings/styles.ts` 这类 TS 常量文件里，不落成 CSS。确需在 `src/styles.css` 新增规则时，先说明为什么 Tailwind 做不到，并在 `docs/STATUS.md` 记录原因，同时保证文件仍在预算内。

@@ -17,6 +17,7 @@ import {
 
 interface FilesSettingsPageProps {
   authorizedRoots: string[];
+  truncated?: boolean;
   onAuthorizeRoot: (root: string) => void;
   onRevokeRoot: (root: string) => void;
   error?: string;
@@ -34,6 +35,7 @@ interface FilesSettingsPageProps {
 
 export function FilesSettingsPage({
   authorizedRoots,
+  truncated = false,
   onAuthorizeRoot,
   onRevokeRoot,
   error = "",
@@ -131,6 +133,9 @@ export function FilesSettingsPage({
       </SettingsCard>
 
       <SettingsFootnote>{t("settings.files.footnote")}</SettingsFootnote>
+      {truncated && authorizedRoots.length > 0 ? (
+        <SettingsFootnote>{t("files.notice.truncated")}</SettingsFootnote>
+      ) : null}
     </>
   );
 }

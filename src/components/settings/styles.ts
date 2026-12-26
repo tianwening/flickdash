@@ -200,7 +200,7 @@ export const SET_SIDE_SEARCH_KBD =
   "shrink-0 text-[11px] text-faint-foreground [font-family:inherit]";
 
 export const SET_NAV =
-  "flex-1 overflow-y-auto px-2.5 pb-3 pt-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
+  "flex-1 overflow-y-auto pl-2.5 pr-3.5 pb-3 pt-0.5";
 
 export const SET_NAV_LABEL =
   "flex items-center justify-between px-2 pb-1.5 pt-4 text-[11px] font-semibold text-faint-foreground";
@@ -232,26 +232,21 @@ export const SET_TOOLBAR =
 export const SET_TOOLBAR_TITLE = "text-[13px] font-semibold text-foreground";
 
 export const SET_NAV_BUTTONS =
-  "flex overflow-hidden rounded-[7px] bg-sunken [-webkit-app-region:no-drag] " +
-  "[&>button:first-child]:border-r [&>button:first-child]:border-border";
+  "flex items-center gap-0.5 [-webkit-app-region:no-drag]";
 
 export const SET_NAV_BUTTON =
-  "grid h-[26px] w-7 place-items-center border-0 bg-transparent text-muted-foreground " +
-  "hover:not-disabled:bg-border hover:not-disabled:text-foreground " +
-  `disabled:cursor-default disabled:text-faint-foreground disabled:opacity-45 ${SET_FOCUS_RING}`;
+  "grid h-7 w-7 cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent text-muted-foreground transition-colors " +
+  "hover:not-disabled:bg-sunken hover:not-disabled:text-foreground " +
+  `disabled:cursor-default disabled:text-faint-foreground disabled:opacity-35 ${SET_FOCUS_RING}`;
 
 export const SET_SCROLL =
-  "flex-1 overflow-y-auto px-6 pb-10 pt-1 [&::-webkit-scrollbar]:w-2 " +
-  "[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:border-2 " +
-  "[&::-webkit-scrollbar-thumb]:border-transparent [&::-webkit-scrollbar-thumb]:bg-border";
+  "flex-1 overflow-y-auto px-6 pb-10 pt-1";
 
 export const SET_PAGE = "mx-auto max-w-[530px]";
 
 /** About page block. */
 export const SET_ABOUT = "px-0 pb-[18px] pt-6 text-center";
-export const SET_APPICON =
-  "mx-auto mb-3.5 block size-[84px] select-none rounded-[20px] " +
-  "[box-shadow:0_10px_28px_rgba(var(--c-shadow),0.18)]";
+export const SET_APPICON = "mx-auto mb-3.5 select-none";
 export const SET_ABOUT_TITLE = "m-0 text-[20px] font-semibold text-foreground";
 export const SET_ABOUT_TEXT = "mb-3.5 mt-1 text-muted-foreground";
 

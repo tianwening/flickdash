@@ -1,16 +1,25 @@
 import type { ActionItem } from "../components/ActionPanel";
 import type { FilterOption } from "../components/FilterDropdown";
+import { SUBVIEWS, type Subview } from "../launcher/subviews.ts";
 
-export type ViewId =
-  | "root"
-  | "clipboard"
-  | "files"
-  | "snippets"
-  | "window-layout"
-  | "bookmarks"
-  | "store"
-  | "plugin"
-  | "settings";
+export const VIEW_IDS = ["root", ...SUBVIEWS, "plugin", "settings"] as const;
+export type ViewId = Subview | "root" | "plugin" | "settings";
+
+/** Views that declare a meaningful Mod+P filter dropdown. */
+export const FILTERABLE_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
+  "clipboard",
+  "files",
+  "notes",
+  "window-layout",
+  "bookmarks",
+  "emoji",
+  "apple-shortcuts",
+  "packages",
+  "store",
+  "settings",
+]);
+
+export type OverlayState = "none" | "actions" | "filter" | "menu";
 
 export type ActionSection =
   | "primary"
@@ -57,24 +66,99 @@ export function platformModifierKeys(platform: string): string[] {
   return platform === "windows" ? ["Ctrl"] : ["⌘"];
 }
 
-export function isActionShortcut(event: {
+export interface ShortcutLikeEvent {
   key: string;
   metaKey?: boolean;
   ctrlKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  keyCode?: number;
   isComposing?: boolean;
-}): boolean {
-  if (event.isComposing) return false;
-  return Boolean((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k");
+  nativeEvent?: { isComposing?: boolean };
+  repeat?: boolean;
 }
 
-export function isFilterShortcut(event: {
-  key: string;
-  metaKey?: boolean;
-  ctrlKey?: boolean;
-  isComposing?: boolean;
-}): boolean {
-  if (event.isComposing) return false;
-  return Boolean((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p");
+export function isShortcutComposing(event: ShortcutLikeEvent): boolean {
+  return Boolean(event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229);
+}
+
+function matchesExactMod(
+  event: ShortcutLikeEvent,
+  options?: { shift?: boolean; alt?: boolean },
+): boolean {
+  const wantShift = Boolean(options?.shift);
+  const wantAlt = Boolean(options?.alt);
+  const hasMod = Boolean(event.metaKey || event.ctrlKey);
+  if (!hasMod) return false;
+  return Boolean(event.shiftKey) === wantShift && Boolean(event.altKey) === wantAlt;
+}
+
+export function isActionShortcut(event: ShortcutLikeEvent): boolean {
+  if (isShortcutComposing(event) || event.repeat) return false;
+  return matchesExactMod(event) && event.key.toLowerCase() === "k";
+}
+
+export function isFilterShortcut(event: ShortcutLikeEvent): boolean {
+  if (isShortcutComposing(event) || event.repeat) return false;
+  return matchesExactMod(event) && event.key.toLowerCase() === "p";
+}
+
+export function isPinShortcut(event: ShortcutLikeEvent): boolean {
+  if (isShortcutComposing(event) || event.repeat) return false;
+  return matchesExactMod(event, { shift: true }) && event.key.toLowerCase() === "p";
+}
+
+export function isRemoveShortcut(event: ShortcutLikeEvent): boolean {
+  if (isShortcutComposing(event) || event.repeat) return false;
+  return matchesExactMod(event) && event.key === "Backspace";
+}
+
+export function isPreviewShortcut(event: ShortcutLikeEvent): boolean {
+  if (isShortcutComposing(event) || event.repeat) return false;
+  return matchesExactMod(event) && event.key.toLowerCase() === "y";
+}
+
+export function isModEnterShortcut(event: ShortcutLikeEvent): boolean {
+  if (isShortcutComposing(event) || event.repeat) return false;
+  return matchesExactMod(event) && event.key === "Enter";
+}
+
+export function isCopyPathShortcut(event: ShortcutLikeEvent): boolean {
+  if (isShortcutComposing(event) || event.repeat) return false;
+  return matchesExactMod(event, { shift: true }) && event.key.toLowerCase() === "c";
+}
+
+export function isSettingsShortcut(event: ShortcutLikeEvent): boolean {
+  if (isShortcutComposing(event) || event.repeat) return false;
+  return matchesExactMod(event) && event.key === ",";
+}
+
+export function isFindShortcut(event: ShortcutLikeEvent): boolean {
+  if (isShortcutComposing(event) || event.repeat) return false;
+  return matchesExactMod(event) && event.key.toLowerCase() === "f";
+}
+
+/**
+ * Single state transition helper for mutually exclusive overlays (`none`,
+ * `actions`, `filter`, `menu`). Opening one layer atomically closes the other.
+ */
+export function nextOverlayState(
+  current: OverlayState,
+  intent:
+    | { type: "toggle-actions"; available?: boolean }
+    | { type: "toggle-filter"; available?: boolean }
+    | { type: "toggle-menu"; available?: boolean }
+    | { type: "close" },
+): OverlayState {
+  if (intent.type === "close") return "none";
+  if (intent.available === false) return current;
+  if (intent.type === "toggle-actions") {
+    return current === "actions" ? "none" : "actions";
+  }
+  if (intent.type === "toggle-filter") {
+    return current === "filter" ? "none" : "filter";
+  }
+  return current === "menu" ? "none" : "menu";
 }
 
 export function sortActionsBySection(actions: ActionItem[]): ActionItem[] {
