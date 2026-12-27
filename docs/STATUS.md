@@ -4,6 +4,18 @@
 
 ## 迭代记录
 
+### 2026-12-27 · 应用图标接入 macOS 分层图标与 16–64px 小尺寸母版
+
+**改动前实测**（1024 画布，取中心行 y=512 量「断开的短横」与竖笔之间的空隙）：1024→38px、512→19、256→9、128→5、64→2、32→1，16px 按几何约 0.6px。断口是这套图形的识别特征，32px 以下基本消失。圆角、砖宽和字形占比本轮按约定不动。
+
+- **小尺寸母版**：新增 `src-tauri/icons/app-icon-small.svg`，供 16–64px 使用。笔画 96→112、断口 38→64，字形放大到 433×464（标准母版 387×424）。`icon.icns` 的 16/32/64 档与 `icon.ico` 的 16/24/32/48/64 档改用小尺寸母版，128 及以上仍用标准母版。
+- **分层图标**：新增 `src-tauri/icons/icon.icon/`（`icon.json` + `Assets/art-light.png`、`art-dark.png`、`mono.png`，均 1024×1024 RGBA）与源文件 `src-tauri/icons/layers/*.svg`。图层满铺方角、无圆角无阴影，字形按 `1024 / 824` 放大；实测字形高 528px（占画布 51.6%）、中心 (511.5, 511.5)、四边无像素。外观为浅色白底黑 F、深色 `#35363B` 底白 F、着色用 `mono.png`；`specular`、`translucency`、`shadow` 全关，保持扁平。
+- **生成流程**：新增 `scripts/make-app-icons.mjs` 与 `npm run icon:app`，用 `tauri icon -p` 光栅化两个母版、`iconutil` 组装 icns，并写出 ico 与分层图层。`bundle.icon` 增加 `icons/icon.icon`。
+- **实测结果**：64px 断口 2→4px、32px 断口 1→2px，128px 及以上不变（38 / 19 / 9 / 5）。`icon.icns` 77,256→133,845 B（16px 档为 iconutil 的无损 ARGB），`icon.ico` 12,313→10,812 B（16/24/32/48/64/256 六档、32bpp）。
+- **已通过**：`actool` 单独编译分层包成功（`Assets.car` 1,070,440 B，assetutil 显示 Aqua / DarkAqua / Tintable 三类外观）。调试打包 `npx tauri build --debug --bundles app` 成功，`src-tauri/target/debug/bundle/macos/Flickdash.app` 内 `Contents/Resources/Assets.car` 1,070,440 B、`CFBundleIconName=Icon`、`CFBundleIconFile=icon.icns`（133,845 B，仍是全分辨率而非 actool 的 256px 兜底）。
+- **已通过（深色与着色外观）**：临时用 `lsregister` 注册调试包，再用 Swift 调 `NSWorkspace` 渲染系统图标。默认样式为均匀 `#F8F8F8` 底黑 F；深色样式为 `#343539` 底白 F；色调样式为近黑底加系统强调色 F（来自 `mono.png`）。三种样式的砖框（412/512）、圆角曲线与系统阴影完全一致，与系统计算器逐点相差 1–2px；字形占砖 11.6%，与扁平版 11.4% 持平，说明按 `1024 / 824` 放大字形的换算正确。背景是均匀色而非 `icon.icns` 的 255→233 渐变，确认系统走的是分层图标。样式已恢复为「默认」，调试包已从 LaunchServices 注销。
+- **待验和下一步**：Release 包与 DMG 卷标图标、Windows CI 在 `bundle.icon` 多出 `.icon` 条目后是否受影响、「透明」样式（未提供 clear 变体，由系统推导）均未实测。**Release 打包必须带 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`**：当前 `xcode-select` 指向 CommandLineTools，actool 找不到时 Tauri 只记一条日志就退回纯 icns，不会报错。提交前门禁：`npm run lint`、`check:css`（346/350）、串行全量 `node --test --test-concurrency=1`（423/423，`fileSearch` 万条 p95 1.76 ms）、`typecheck`、`check:ipc`（155/155）、`check:i18n`（1726 键）、`check:contrast`、`npm run build`、`cargo test`（122 项）、`cargo clippy -- -D warnings` 全部通过。默认并发的 `npm test` 下 `fileSearch` 万条性能用例会因并发抢占假红（22.58 / 29.93 ms，预算 20 ms），单独复测 2.17–4.34 ms，未改规模与预算。未提交或推送。
+
 ### 2026-12-26 · Browser 浏览器桥接、标签页搜索与设置页落地
 
 - **Rust 桥接层**：新增共享协议 crate `src-tauri/crates/browser-bridge/`（Native Messaging 长度前缀帧编解码、消息协议、域名屏蔽规则、描述符读写与随机令牌）；新增 Native Messaging 代理二进制 `src-tauri/src/bin/flickdash-host.rs`；新增应用侧回环桥接服务 `src-tauri/src/browser_bridge.rs` 与 10 个 Tauri IPC 命令（`browser_status`、`browser_tabs_search`、`browser_tab_activate`、`browser_tab_close`、`browser_host_install`、`browser_host_uninstall`、`browser_forget`、`browser_allow`、`browser_set_nickname`、`browser_set_blocked_sites`）。标签页数据仅驻留内存，不写入历史或日志。
