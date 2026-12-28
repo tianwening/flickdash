@@ -23,6 +23,7 @@ CLI `package` 产出：
 - 签名格式：`signature: { algorithm: "ed25519", keyId, value }`，`value` 为 64 字节签名的 base64。
 - 签名载荷（`canonical_registry_payload`）：去掉顶层 `signature` 后，对象键按 UTF-8 字节序递归排序，紧凑 JSON 序列化（`serde_json::Value` 的默认 BTreeMap 输出）。`cli/lib/sign.mjs` 的 `canonicalJsonText` 与之一致：键按 `Buffer.compare`（UTF-8 字节序）排序，数字只接受安全整数，与 `JSON.stringify` 的转义规则一致（注册表 schema 键均为 ASCII）。互通测试 `cli_signs_registry_and_rust_verifies_the_same_canonical_payload` 用 Node 签、Rust 验证明字节一致。
 - 签名工具：`node cli/bin/flickdash-plugin.mjs sign <registry.json> [--out <path>] [--key-id <id>]`，私钥只从 `FLICKDASH_REGISTRY_PRIVATE_KEY`（base64 32 字节种子）读取，`keyId` 取 `--key-id` 或 `FLICKDASH_REGISTRY_KEY_ID`。不会把私钥写入任何文件或日志。`keygen` 生成一对密钥并提醒私钥只进密钥库 / CI secret，禁止入库。
+- 扩展仓库自包含签名（2026-12-28，`main = 90b5749`）：`node scripts/sign-registry.mjs` 读取同一环境变量，默认原地签 `dist/registry.json`，可用 `--in` / `--out` / `--key-id`；不依赖相邻桌面仓库，签完立即用派生公钥复验。`node scripts/rotation-drill.mjs` 用一次性密钥做纯内存轮换演练，不落盘。
 - 客户端信任公钥：`src-tauri/src/store_cmd.rs` 的 `PRODUCTION_REGISTRY_PUBLIC_KEY` 内置生产公钥（Ed25519，base64 32 字节；公钥不是机密；SHA-256 指纹 `478817b868cb4c8423bce30f9125c44d974b601edb5a1e2adca19d775bd0b029`，与扩展仓库 `registry-public-key.txt` 相同）；`FLICKDASH_REGISTRY_PUBLIC_KEY` 仍可经 `option_env!` 编译期覆盖或运行期同名环境变量覆盖（仅接受 32 字节公钥）。
 - 生产密钥托管：`keyId` = `flickdash-store-2026`；私钥种子（base64 32 字节）只存本机 macOS Keychain（login keychain，service `flickdash-registry-signing`，account `flickdash-store-2026`），从未写入仓库或日志。需要 CI 自动签名时，用 `security find-generic-password -a ... -s flickdash-registry-signing -w` 取出后放入 CI secret；导出与轮换前需同步更新 `PRODUCTION_REGISTRY_PUBLIC_KEY` 与扩展仓库 `registry-public-key.txt`。
 - 强制策略（`flickdash_core::store_registry::signature_required`，优先级从高到低）：
@@ -31,6 +32,7 @@ CLI `package` 产出：
   3. 否则（debug 且未绑定公钥，仅在移除了内置公钥的自定义构建里可能出现）→ 允许未签名。
 - 错误码：未签名但要求签名 → `error.store.signature_required`；带签名但无可信公钥 → `error.store.signature_unverified`；签名/算法/keyId 不合法 → `error.store.signature_invalid`。
 - 已执行的发布流程：`keygen` 生成密钥（私钥进 Keychain）→ 扩展仓库构建并提交原生 `hello-flickdash` 与 `dist/` → 用 Keychain 私钥 `sign dist/registry.json --key-id flickdash-store-2026` → `node scripts/verify-dist.mjs` → 推送扩展仓库 `main` → raw URL 核对 200 且字节一致；`gh run list` 确认扩展仓库 CI 成功（含 `verify-dist` 签名校验）。重新发布时按扩展仓库 README 的命令重复构建、签名、`verify-dist`、提交推送。
+- CI 自动签名（准备完成、secret 待配置）：扩展仓库 `.github/workflows/publish-registry.yml` 支持手动 `workflow_dispatch`，接收 `key_id`，使用仓库 secret `FLICKDASH_REGISTRY_PRIVATE_KEY` 签名；随后 `verify-dist`，只在 `dist/` 有变化时提交并推送 `main`。2026-12-28 已用当前 Keychain 私钥在临时文件上验证重签字节一致，但 GitHub secret 尚未配置，因此远端签名发布未实际运行。
 
 ## 安装、更新、回滚与权限
 
@@ -57,5 +59,5 @@ CLI `package` 产出：
 
 - 真机客户端验证：macOS Tauri Dev / release 包打开商店 → 拉取已签名索引 → 安装 `hello-flickdash` → 运行 `Say Hello`；以及未签名/篡改索引被 `error.store.signature_*` 拒绝的界面表现（自动化侧已用真实发布索引做过 Rust 解析 + 生产公钥验签 + 归档 digest 校验）。
 - macOS/Windows 真机下载、安装、更新、失败回滚、卸载与系统凭证清理。
-- 生产密钥轮换演练（更新 `store_cmd.rs` 与扩展仓库 `registry-public-key.txt` 后重新签名）与 CI 自动签名（需把私钥写入 CI secret）。
+- 真实生产密钥轮换（更新 `store_cmd.rs` 与扩展仓库 `registry-public-key.txt` 后重新签名）；纯内存轮换演练脚本已完成并通过。CI 自动签名工作流已准备，仍需用户确认后才能把私钥写入 GitHub Actions secret 并实跑。
 - 真实登记扩展的审核流程；在双端隔离验证完成前仅允许受信插件进入索引。

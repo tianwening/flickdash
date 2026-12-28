@@ -4,6 +4,15 @@
 
 ## 迭代记录
 
+### 2026-12-28 · 商店自包含签名、轮换演练与签名发布工作流（扩展仓库 main = 90b5749）
+
+- **自包含签名**。扩展仓库新增 `scripts/sign-registry.mjs`，不再依赖相邻的桌面仓库 CLI：只从 `FLICKDASH_REGISTRY_PRIVATE_KEY` 读取 32 字节 Ed25519 种子，拒绝落盘或输出私钥，签名前校验 keyId，签完立即用派生公钥复验。与桌面端 `canonical_registry_payload` / `verifyRegistrySignature` 保持一致。
+- **轮换演练**。新增 `scripts/rotation-drill.mjs`：先在内存中验证当前索引与当前公钥，再用一次性新密钥重签，断言新公钥通过、旧公钥拒绝，全程不落盘、不持久化临时私钥。当前已发布索引运行该方法通过。
+- **CI 发布工作流**。新增 `.github/workflows/publish-registry.yml`（手动 `workflow_dispatch`）：校验扩展与自测 → 重建索引 → 用 `FLICKDASH_REGISTRY_PRIVATE_KEY` secret 签名 → `verify-dist` → 仅在 `dist/` 有变化时提交并推送 `main`；不会打印密钥。CI 的只读校验工作流保持不变。
+- **已通过**。扩展仓库自测 5/5、`validate-extensions`、`verify-dist`、`rotation-drill` 通过；使用本机 Keychain 生产私钥在临时文件上重签，结果与已提交 `dist/registry.json` 逐字节一致（执行后已删除单个临时文件）；工作流 YAML 解析通过；已推送 `90b5749`，远端 CI run `52282283298` 成功。
+- **仍待**。GitHub 仓库尚未配置 `FLICKDASH_REGISTRY_PRIVATE_KEY` secret，因此手动发布工作流尚未实际端到端运行；真实生产密钥替换还需同步更新扩展仓库 `registry-public-key.txt` 与桌面端 `PRODUCTION_REGISTRY_PUBLIC_KEY`。私钥上传到 GitHub secret 需用户明确确认。
+- **Windows 真机前提**。本轮重新检查 `192.168.1.0/24`：仅路由器（80/445/8080）、`192.168.1.89`（SSH/SMB）、NAS `192.168.1.223`、`192.168.1.15`（80/443）；无 3389 / 5985 / 5986 / 135 / 22 的 Windows 主机，mDNS 只见 NAS SSH。需要 Windows 开机并告知 IP/主机名及 SSH/RDP/WinRM 入口后才能连接实测。
+
 ### 2026-12-28 · P0–P2 审查修复与 Network.fetch 宿主侧取消收口
 
 - **代码落地**。上一轮代码审查列出的 P0–P2 风险已全部落到代码与回归用例：剪贴板采集与隐私策略统一、文件授权世代与直输路径校验、锁顺序与主线程异步化、系统动作一次性确认票据、卸载与自动粘贴目标复核、商店安装绑定验签条目、凭证清理与卸载互斥、模块拆分，以及新增 `scripts/check-main-thread.mjs` 主线程门禁。详见下一条「审查项 P0–P2 全部落地」。
