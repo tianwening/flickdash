@@ -9,7 +9,7 @@
 | P0.1 | [数据迁移](RAYCAST_IMPORT.md) | 设置和首次引导均先预览八类数据。快捷键、剪贴板历史默认不选。便签写入本地，布局存为工作区。只写确认的类别，重复不增量。合成回归、两端真实导出与系统注册分开验收 |
 | P0.2 ✅(本地) | [原生 SDK 预览](SDK.md) | 类型、运行时、Rust 能力校验与测试同步；`List/Grid/Detail/Form/ActionPanel/Action`、Clipboard/Storage/Selection/Preferences/Navigation/Toast/Confirm/Open、Network/Secrets/OAuth 已有契约与正反测试；见 [SDK_API_MATRIX.md](SDK_API_MATRIX.md) |
 | P1.1 ✅(模拟) | 开发者工具、翻译、GitHub 三个自研样本 | `official-plugins/` 下三个原生插件完成 CLI 创建/构建/验证/测试/打包；翻译与 GitHub 使用模拟宿主/模拟 API 验证，真实服务与系统凭证待验 |
-| P1.2 ◐(本地) | 作者工具与商店 | 见 [PLUGIN_CLI.md](PLUGIN_CLI.md) 与 [STORE_RELEASE.md](STORE_RELEASE.md)：三模板、源码→产物清单、确定性归档、隔离开发目录、权限差异确认、签名校验、更新失败回滚已完成本地验证；真实商店仓库发布、统一索引路径、生产密钥与双端安装仍待验 |
+| P1.2 ◐(索引已发布) | 作者工具与商店 | 见 [PLUGIN_CLI.md](PLUGIN_CLI.md) 与 [STORE_RELEASE.md](STORE_RELEASE.md)：三模板、源码→产物清单、确定性归档、隔离开发目录、权限差异确认、签名校验、更新失败回滚已完成本地验证；扩展仓库 `main` 已发布签名索引与原生合约 `hello-flickdash`，客户端内置生产公钥；双端真机安装与生产密钥轮换/CI 自动签名仍待验 |
 | P1.3 | 可选迁移 | 验证独立搜索模板和更多布局格式。按插件和命令稳定 ID 维护人工审核的替代表，安装后再次确认绑定。禁止按相似名称安装 |
 | P2 | 外部开发者与官网 | 双端隔离及隐私验收后逐步放开第三方安装。网站文档可提前准备，发布独立排期 |
 
@@ -19,7 +19,7 @@
 - 客户端主仓库维护类型、运行时、协议、Rust 能力校验及交互规范。扩展仓库维护源码、作者说明、制品清单、审核与索引。SDK 主版本、商店索引 schemaVersion 和插件版本互相独立。
 - 当前运行器可加载 Node 模块，审核和类型检查不能提供沙箱。仅运行受信源码。宿主对每条消息检查会话、参数、权限表及目标，过期事件作废；默认不启动 Node，插件脚本不得进入主 WebView，派生运行时前清空继承环境变量。macOS 默认使用 Seatbelt + Node 20+ 权限模型（读取限运行时/Node/插件根目录，拒绝写入与网络，权限模型同时拒绝子进程与 Worker）；Windows 已接入 Job Object 强制容器（单活动进程、1 GiB 内存上限、句柄关闭即回收进程树，挂接失败则拒绝启动；见 `windows_sandbox.rs`）并叠加 Node 20+ 权限模型，但 Job 不限制文件/注册表/网络，AppContainer 或受限令牌隔离尚未实现，因此开放第三方安装前仍只允许受信插件。详见 [PLUGIN_SECURITY.md](PLUGIN_SECURITY.md)。
 - 开放安装的门槛包括双端验证文件、网络、子进程、环境变量和跨插件数据隔离，拒绝未授权访问、可撤销授权（撤销即停会话）、超时取消与崩溃回收。凭证只进系统凭证库，日志不含内容。
-- 商店 v1 构建输出 dist/registry.json，客户端默认 URL 已对齐 `main/dist/registry.json`（`main/registry.json` 仅作 404 回退）。CLI `keygen`/`sign` 可按与 Rust 校验一致的规范化载荷签名索引，客户端 release 构建默认要求签名（`FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 为显式开发豁免）。CLI 归档与 Rust 解析/校验/安装、v1→v2 更新权限保留与篡改/截断回滚已通过本地互操作测试；生产密钥与远端 `dist/` 发布尚未完成（需扩展仓库写权限），当前 CI 产物不代表线上发布。
+- 商店 v1 构建输出 dist/registry.json，客户端默认 URL 已对齐 `main/dist/registry.json`（`main/registry.json` 仅作 404 回退）；扩展仓库已将 `dist/registry.json`（Ed25519 签名）与 `dist/archives/` 提交到 `main` 并由 CI `verify-dist` 校验签名与哈希。CLI `keygen`/`sign` 与 Rust 校验逐字节互通；客户端内置生产公钥（`store_cmd.rs` `PRODUCTION_REGISTRY_PUBLIC_KEY`），私钥只存维护者 Keychain（`FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 为显式本地豁免）。CLI 归档与 Rust 解析/校验/安装、v1→v2 更新权限保留与篡改/截断回滚已通过本地互操作测试；双端真机安装、密钥轮换与 CI 自动签名仍待验。
 
 ## 官网 TODO（尚未建站）
 

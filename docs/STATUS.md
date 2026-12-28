@@ -4,6 +4,15 @@
 
 ## 迭代记录
 
+### 2026-12-28 · 商店签名索引与原生示例插件发布（扩展仓库 main = 0533d8e）
+
+- **生产密钥**。生成 Ed25519 密钥对（`keyId` `flickdash-store-2026`）；私钥种子只写入本机 macOS login Keychain（service `flickdash-registry-signing`，account `flickdash-store-2026`），未写入任何仓库或日志；公钥（base64 32 字节，SHA-256 指纹 `478817b868cb4c8423bce30f9125c44d974b601edb5a1e2adca19d775bd0b029`）写入扩展仓库 `registry-public-key.txt`，并作为 `PRODUCTION_REGISTRY_PUBLIC_KEY` 内置进 `src-tauri/src/store_cmd.rs`（`FLICKDASH_REGISTRY_PUBLIC_KEY` 仍可编译期 `option_env!` 或运行期覆盖）。所有构建因此默认要求有效签名。
+- **扩展仓库重构**。`hello-flickdash` 重建为原生 SDK 合约：`name = id = hello-flickdash`、`title = Hello Flickdash`、`sdk = "@flickdash/api"`、`permissions`/`network` 显式 `[]`、根入口 `hello.js`（仅 `require("@flickdash/api")` 的 `showHUD`）。可读源码与合成测试放 `sources/hello-flickdash/`（`tsc --noEmit` 通过、CLI `test` 2/2、`npm run check:sdk` 同源 SDK 类型），`extensions/hello-flickdash/` 只含 `package.json` + `hello.js`；旧嵌套 `extensions/hello-flickdash/dist/hello.js` 删除。`validate-extensions.mjs` 强制原生合约（`name == id`、`sdk`、权限/域名数组、根目录 `<command>.js`、敏感文件与大小限制）；`build-registry.mjs` 的 registry entry 补 `sdk` / `permissions` / `network`，显示名取 `title`；新增 `verify-dist.mjs`（从 `extensions/` 重建归档对照 `dist/` 字节与哈希、校对 registry 字段、Ed25519 验签）并接入 CI；`.gitignore` 改为忽略 `sources/*/dist/`，`dist/` 纳入提交；扩展自测 4/4。
+- **发布与远端核对**。`dist/registry.json`（带 `signature`）与 `dist/archives/hello-flickdash-0.1.0.zip`（1019 B，sha256 `349694497d623c1f…`）提交并推送 `main`（`0533d8e`）。推送后 `https://raw.githubusercontent.com/tianwening/flickdash-extensions/main/dist/registry.json` 与归档均 HTTP 200 且与提交字节一致；扩展仓库 GitHub Actions `CI` 成功（17s，含 `verify-dist` 签名校验，run `52235791530`）。
+- **互通验证**。临时 Rust 集成测试（验证后已删除）读取远端同字节文件，在 `flickdash-core` 用 `parse_and_validate_registry` + 生产公钥 `verify_registry_signature`（`SignatureStatus::Verified`）+ `verify_archive_bytes` 全通过；`store_cmd` 新增「内置公钥为 32 字节」单测。
+- **门禁与已知环境问题**。`npm run check:all`（前端 553、i18n 1877 键、IPC 161、SDK 10、CLI 10）与 `npm run build` 通过；`cargo test --workspace --offline -- --test-threads=1 --skip recognizes_synthetic_image_with_apple_vision` 908 项全通过（app 160、browser-bridge 19、core 478 + 7 + 5 + 3、geom 10、packages 10、platform 216）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过。唯一失败项 `flickdash-platform screenshot_ocr::tests::recognizes_synthetic_image_with_apple_vision` 为 macOS 27 系统 Vision/E5RT 环境问题：系统日志 `Could not initialize orientation corrector! TextRecognition.CRImageReaderError 1` + `e5rt_e5_compiler_compile call failed (Code: 11)`，同一测试当天早些时候在同一代码上通过，本轮未改 `screenshot_ocr.rs`；期间磁盘一度 100%（`src-tauri/target` 89 GB），已按规则逐个删除旧测试目录中的少量明确构建产物文件腾出约 1.8 GB，但该测试仍失败，留待重启/系统恢复后复跑。
+- **待验**。macOS/Windows 真机客户端打开商店拉取签名索引并安装/运行 `hello-flickdash`、未签名/篡改索引的界面报错展示、密钥轮换演练、把 Keychain 私钥导入 CI secret 后的自动签名、审核流程与双端隔离完成前的受信门禁。
+
 ### 2026-12-28 · 双端验收收口：macOS 自动化全量复验与剩余真机清单
 
 - **已复验（本机 macOS，Windows 隔离与商店链路合并后的最终状态）**：

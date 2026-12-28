@@ -107,18 +107,22 @@ fn installed_permission_metadata(
     (manifest.permissions, Some(manifest.network))
 }
 
-/// Public key compiled into the binary for production store indexes.
+/// Ed25519 public key of the production store index (`flickdash-extensions`).
 ///
-/// Release builds bake it in with
-/// `FLICKDASH_REGISTRY_PUBLIC_KEY=<base64 32-byte key>` at compile time; the
-/// private key never enters the repository.
-const BUILTIN_REGISTRY_PUBLIC_KEY: Option<&str> = option_env!("FLICKDASH_REGISTRY_PUBLIC_KEY");
+/// Public keys are not secret. The matching private seed (key id
+/// `flickdash-store-2026`) lives only in the maintainer's macOS Keychain and
+/// CI secret storage; it never enters either repository.
+const PRODUCTION_REGISTRY_PUBLIC_KEY: &str = "YxO5rvLQ+7wST3zDWTwqyEYAZ/lzZXgYrezH1aWKt/k=";
+
+/// Optional compile-time override of the trusted store public key.
+const BUILD_TIME_REGISTRY_PUBLIC_KEY: Option<&str> = option_env!("FLICKDASH_REGISTRY_PUBLIC_KEY");
 
 fn registry_public_key() -> Option<Vec<u8>> {
     use base64::Engine as _;
     let raw = std::env::var("FLICKDASH_REGISTRY_PUBLIC_KEY")
         .ok()
-        .or_else(|| BUILTIN_REGISTRY_PUBLIC_KEY.map(str::to_string))?;
+        .or_else(|| BUILD_TIME_REGISTRY_PUBLIC_KEY.map(str::to_string))
+        .unwrap_or_else(|| PRODUCTION_REGISTRY_PUBLIC_KEY.to_string());
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(raw.trim())
         .ok()?;
@@ -155,7 +159,7 @@ fn verify_registry(raw: &str) -> Result<(), String> {
         std::env::var("FLICKDASH_ALLOW_UNSIGNED_REGISTRY")
             .ok()
             .as_deref(),
-        public_key.is_some() || BUILTIN_REGISTRY_PUBLIC_KEY.is_some(),
+        public_key.is_some(),
         !cfg!(debug_assertions),
     );
     verify_registry_with(raw, public_key.as_deref(), required)
@@ -409,6 +413,12 @@ mod tests {
             verify_registry_with(signed, Some(&[0u8; 32]), true),
             Err("error.store.signature_invalid".into())
         );
+    }
+
+    #[test]
+    fn production_registry_public_key_is_a_32_byte_ed25519_key() {
+        let key = registry_public_key().expect("production public key");
+        assert_eq!(key.len(), 32);
     }
 
     #[test]

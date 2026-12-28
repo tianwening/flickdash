@@ -23,7 +23,7 @@
 
 - [ ] **P0 Windows 强制隔离**：Job Object 强制容器已落地（`KILL_ON_JOB_CLOSE`、`ACTIVE_PROCESS=1`、1 GiB 内存上限、失败即拒绝启动；`flickdash-platform` Windows 目标 clippy 通过）。**仍待**：AppContainer/受限令牌（文件/注册表/网络隔离，Job 不限制这些；Node 权限模型在 Windows 也不限网络）、Windows 真机验证 `windows_job_containment_tracks_and_terminates_the_child` 与真机 Node 在 Job 内运行、整仓 Windows 目标编译；在此之前保持第三方插件仅受信、商店不开放。
 - [ ] **P0 双端实机验收**：macOS Tauri Dev 的 Seatbelt 插件启动（品牌、路径、真实 UI 加载）、Windows 真机全链路、真实系统钥匙串、真实粘贴与选区权限。
-- [ ] **P0 商店真实链路**：客户端侧已完成——默认索引统一为 `main/dist/registry.json`（`main/registry.json` 仅作 404 回退）、CLI `keygen`/`sign` 与 Rust 校验逐字节互通、release 默认强制签名（`FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 显式豁免）、v1→v2 更新权限保留与篡改/截断回滚互操作测试。**仍待**：在有写权限的扩展仓库任务中发布 `dist/registry.json` 与归档、重建符合原生合约的 `hello-flickdash`、更新商店 schema/审核流程；生成并托管生产密钥（不得提交）并在真实 release 包验证。
+- [x] **P0 商店真实链路（客户端 + 索引发布）**：默认索引 `main/dist/registry.json`；CLI `keygen`/`sign` 与 Rust 校验逐字节互通；客户端内置生产公钥并默认强制签名（`FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 显式豁免）；v1→v2 更新权限保留与篡改/截断回滚互操作测试。扩展仓库 `main` = `0533d8e` 已发布签名 `dist/registry.json` 与原生合约 `hello-flickdash-0.1.0.zip`（raw URL 200、字节一致、CI `verify-dist` 通过）；私钥仅在本机 Keychain（service `flickdash-registry-signing`，account `flickdash-store-2026`）。**仍待**：双端真机安装/更新/回滚、密钥轮换演练、CI 自动签名与审核流程。
 - [ ] **P1 真实服务验收**：DeepL（Translate）与 GitHub OAuth/API（GitHub）的真实账号/回调/分页验收；未授权前保持“待验”。
 - [ ] **P1 取消/超时增强**：Network.fetch 的宿主侧取消或请求取消令牌，避免运行时取消后宿主线程继续等待。
 - [x] **P1 商店更新 UI 回归**：`extensionUpdateConfirmation` 单元测试与 `extensionUpdateUi.test.mjs` 组件级回归（更新确认只授权新增权限、详情页展示权限差异、商店更新行使用升级动作）；交互式点击确认仍待真实 Tauri Dev 人工验收。
