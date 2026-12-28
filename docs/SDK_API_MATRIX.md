@@ -35,7 +35,7 @@
 | `open` | `open` | 已实现 | 宿主校验目标，不允许 Shell 拼接或未授权协议 |
 | `environment` | 无 | 已实现 | 每会话隔离快照（平台、主题、locale、命令、扩展名/版本、assets/extension/support 路径）；并发会话互不覆盖 |
 | `FlickdashError` / `cancelledError` | 无 | 已实现 | `code` 为稳定错误码，`: ` 后为诊断文本；会话停止后旧回调失效 |
-| `Network.fetch` | `network` + 域名声明 | 部分实现 | Rust 宿主发起 HTTPS 请求，域名白名单、禁止重定向、默认 15s 超时、2 MiB 响应上限；`AbortSignal` 在运行时侧拒绝并忽略迟到响应，但宿主线程不会中断已发出的套接字操作 |
+| `Network.fetch` | `network` + 域名声明 | 已实现（真实网络待验） | Rust 宿主在独立线程发起 HTTPS 请求：域名白名单、禁止重定向、默认 15s 超时、2 MiB 响应上限、`rustls` 证书校验；`AbortSignal` 与会话结束发送 `cancelHostCall`，宿主按调用/会话取消并关闭底层 socket，TLS 握手与响应读取立即中断，取消后不回复迟到结果 |
 | `Secrets.get/set/delete/list` | `secrets` | 已实现（系统钥匙串实机待验） | 宿主按插件命名空间调用系统凭证存储；不进入 Storage/SQLite/日志/渲染树；系统存储不可用时返回稳定错误 |
 | `OAuth.PKCEClient` | `oauth` | 部分实现 | 宿主生成 state/PKCE verifier、校验回调并存储/清除令牌（系统凭证库）；令牌交换由插件经 `Network.fetch` 完成；宿主尚未提供浏览器回调拦截/自动换票 |
 
@@ -43,7 +43,7 @@
 
 - 宿主拒绝的错误使用 `error.<域>.<原因>`：`error.permission.denied`、`error.permission.network_domain`、`error.network.*`、`error.storage.*`、`error.secret.*`、`error.oauth.*`、`error.plugin.session_stopped`、`error.plugin.unsupported`、`error.cancelled` 等；前端词典与 `check:i18n` 同步校验。
 - 每次插件启动是独立会话；停止/关闭/权限撤销会清理该会话的未决宿主调用、form 草稿与回调入口。旧会话的回调即使被插件代码捕获，也只会得到 `error.plugin.session_stopped`，不会命中新会话。
-- Node 运行时只在首个插件命令启动时派生；没有启用插件时不会启动 Node 子进程。插件脚本不进入 Tauri 主 WebView。运行时启动前清空宿主环境变量（Windows 仅保留 `SystemRoot`/`WINDIR`）；macOS 默认叠加 Seatbelt 与 Node 20+ 权限模型，Windows 目前仅有 Node 20+ 权限模型（运行时级，不含网络拒绝），第三方安装仍不开放。
+- Node 运行时只在首个插件命令启动时派生；没有启用插件时不会启动 Node 子进程。插件脚本不进入 Tauri 主 WebView。运行时启动前清空宿主环境变量（Windows 仅保留 `SystemRoot`/`WINDIR`）；macOS 默认叠加 Seatbelt 与 Node 20+ 权限模型；Windows 已叠加 Job Object 强制容器（单活动进程、1 GiB 内存上限、句柄关闭即回收进程树）与 Node 20+ 权限模型，但 AppContainer/受限令牌尚未实现，文件、注册表与网络隔离仍未达到开放第三方安装的标准，第三方安装保持关闭。
 
 ## 尚未进入原生 SDK 的能力
 

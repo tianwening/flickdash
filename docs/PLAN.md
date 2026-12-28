@@ -141,6 +141,8 @@ Tinycast 是另一个仓库，只允许查阅，禁止向其中写入或提交�
 
 2026-12-28 · 推进三个重点：Windows 插件运行时落地 Job Object 强制容器（进程树回收、单活动进程、1 GiB 内存上限，AppContainer/令牌隔离仍待做）、商店链路客户端侧收口（默认索引统一 `main/dist/registry.json`、CLI `keygen`/`sign`、release 默认强制签名、v1→v2 更新与回滚互操作），并完成 macOS 自动化全量复验；远端商店发布、生产密钥与双端真机验收仍待用户在有权限的环境完成，见 [STATUS.md](STATUS.md)。
 
+2026-12-28 · 收口本轮发布前风险并继续不依赖真机的后续项：P0–P2 审查修复和 `Network.fetch` 宿主侧取消已提交；扩展仓库完成自包含签名器、纯内存轮换演练、审核/发布/回滚流程与手动签名发布工作流；macOS 隐藏自检与 Release 性能基线通过（索引 1 万条 P95 4.58 ms、文件 1 万条 P95 2.55 ms）。当前重点仍是 Windows AppContainer/受限令牌隔离与双端真机验收，其次是真实服务验收、GitHub signing secret 配置后实跑，以及官网开发者中心内容；现状见 [STATUS.md](STATUS.md)。
+
 ## 7. 如何判断做得好不好
 
 - **包体**：以单平台、单架构的 Release 安装包为准，首版争取 ≤15 MB。分别记录主安装包、首次下载量、安装后磁盘占用、Node 和插件增量。Windows 默认使用已有 WebView2，缺失时另计下载量。

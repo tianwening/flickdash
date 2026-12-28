@@ -11,9 +11,10 @@ M0/M1 架构复核见 [阶段审查](ARCHITECTURE_REVIEW.md)。以下功能的�
 | 项目 | 代码 | 自动测试 | 真机 |
 | --- | --- | --- | --- |
 | Windows 插件运行时 Job Object 容器 | 完成 | 通过。`windows_sandbox.rs`（`KILL_ON_JOB_CLOSE`、`ACTIVE_PROCESS=1`、1 GiB 内存上限）、`sandbox.rs` 纯逻辑 `JobLimits`/`runtime_containment`、`host.rs` `HostConfig::containment` 与 `error.plugin.sandbox_unavailable`；core host 新增 2 项、platform 217 项；`flickdash-platform` Windows 目标 clippy 通过 | 待验（Windows-only `windows_job_containment_tracks_and_terminates_the_child`、真机 Node 在 Job 内运行、整仓 Windows 目标编译） |
-| 商店索引发布、生产密钥与 Ed25519 签名 | 完成 | 通过。默认 URL 对齐 `main/dist/registry.json`；客户端内置生产公钥（私钥仅本机 Keychain）并默认强制签名；扩展仓库 `main` = `0533d8e` 已发布签名 `dist/registry.json` 与原生合约 `hello-flickdash-0.1.0.zip`（raw URL 200、字节一致、CI `verify-dist` 通过）；`store_registry`/`store_cmd` 单测、`store_interop` 3/3、CLI 10/10 | 待验（macOS/Windows 真机商店安装与运行、未签名/篡改索引的界面拒绝、密钥轮换、CI 自动签名） |
-| macOS 自动化全量复验 | — | 通过。`cargo test --workspace` 908 项、clippy 0 警告、`npm run check:all`（前端 553、i18n 1877 键、IPC 161、SDK 10、CLI 10）、`npm run build`、runtime 111/111、官方插件 16/10/10、plugin-compat 11 entries、raycast-import-e2e 21/21、verify-windows-parity 76 passed、隔离 `HOME` 的隐藏自检 `SELFTEST OK`（exit 0，Seatbelt 插件链路真实跑通） | 待验（物理热键与 P95、输入法、Esc 还原焦点、热键冲突、Tauri Dev 窗体目视、真实 Keychain/粘贴/选区/OAuth/DeepL/GitHub） |
-| Windows 真机验收 | — | — | 待验（构建产物、WebView2、热键与输入、窗口/多屏 DPI、剪贴板/凭证、Job Object、商店签名链路；清单见 `docs/WINDOWS_CHECKLIST.md`） |
+| 商店索引发布、生产密钥与 Ed25519 签名 | 完成 | 通过。默认 URL 对齐 `main/dist/registry.json`；客户端内置生产公钥（私钥仅本机 Keychain）并默认强制签名；扩展仓库 `main = 4013a83` 已发布签名 `dist/registry.json` 与原生合约 `hello-flickdash-0.1.0.zip`，内置自包含签名器、纯内存轮换演练、审核/发布/回滚流程和手动签名发布工作流；当前 Keychain 私钥重签结果与已发布字节一致，扩展自测 5/5，扩展 CI `52282283298` / `52282852236` 通过；`store_interop` 3/3、CLI 10/10 | 待验（双端真机安装/更新/回滚、未签名/篡改索引的界面拒绝、真实密钥替换、配置 GitHub secret 后实跑签名发布） |
+| macOS 自动化全量复验 | — | 通过。`cargo test --workspace` 924 项、workspace 与 Windows 目标 clippy 0 警告、`npm run check:all`（前端 557、i18n 1888 键、IPC 162、SDK 10、CLI 10）、`npm run build`、runtime 111/111、plugin-compat 11 entries、raycast-import-e2e 21/21、verify-windows-parity 72 passed / 1 warned、隔离 `HOME` 的隐藏自检 `SELFTEST OK`（exit 0，Seatbelt 插件链路真实跑通），无残留进程 | 待验（物理热键与 P95、输入法、Esc 还原焦点、热键冲突、Tauri Dev 窗体目视、真实 Keychain/粘贴/选区/OAuth/DeepL/GitHub） |
+| Release 性能基线（无窗口） | — | 通过。`scripts/perf-report.sh --skip-build`：索引 1 万条 P95 4.58 ms、文件 1 万条 P95 2.55 ms（预算 ≤20 ms）、空查询 P95 2.08 ms；`latency-run.sh --self-test` 通过；本轮无 DMG，体积待验 | 待验（真实物理热键到可输入 P95、可见窗口交互、安装包体积） |
+| Windows 真机验收 | — | — | 待验（当前 `192.168.1.0/24` 扫描未见可达 Windows 主机；构建产物、WebView2、热键与输入、窗口/多屏 DPI、剪贴板/凭证、Job Object、商店签名链路均待验；清单见 `docs/WINDOWS_CHECKLIST.md`） |
 
 本轮未显示主面板、未抢焦点；GUI 项需用户在场时验收。Windows 无实机，全部 Windows 真机项保持待验。
 

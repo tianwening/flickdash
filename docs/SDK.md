@@ -22,7 +22,7 @@
 | getSelectedText | 请求当前选区文本（需 `selection.read`），未选中时返回 null，平台不支持或权限不足时拒绝；支持 `AbortSignal` |
 | getPreferenceValues | 读取本次启动的偏好副本（结构化克隆），未知字段先检查类型 |
 | showHUD、showToast、confirmAlert、open | 宿主提示、确认和目标打开；`open` 需 `open` 权限。确认失败按取消处理。调用前验证目标，不拼 Shell |
-| Network.fetch | 宿主发起 HTTPS 请求；需 `network` 权限并声明 `network` 域名白名单；禁止重定向、默认 15s 超时、2 MiB 响应上限；`AbortSignal` 在运行时侧拒绝，宿主线程不中断已发起的套接字操作 |
+| Network.fetch | 宿主发起 HTTPS 请求；需 `network` 权限并声明 `network` 域名白名单；禁止重定向、默认 15s 超时、2 MiB 响应上限；TLS 校验证书；`AbortSignal` 与会话结束会发送 `cancelHostCall`，Rust 按调用/会话取消并关闭在途 socket，TLS 握手与响应读取可立即中断，取消后不回复迟到结果 |
 | Secrets | get/set/delete/list；需 `secrets`；只存系统凭证库，按插件命名空间隔离，不进入 Storage/SQLite/日志/渲染树 |
 | OAuth.PKCEClient | authorizationRequest / authorize / getTokens / setTokens / removeTokens；需 `oauth`；宿主管理 state/verifier 与令牌存储，换票由插件经 Network 完成 |
 | environment / FlickdashError / cancelledError | 环境是每会话隔离快照（主题、locale、命令、扩展名/版本、路径）；错误带稳定 `code`，`: ` 后诊断文本不稳定 |
