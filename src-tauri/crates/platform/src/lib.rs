@@ -31,6 +31,9 @@ mod windows_keyring_logic;
 mod windows_logic;
 pub mod window_ops;
 
+#[cfg(target_os = "windows")]
+pub(crate) mod windows_sandbox;
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]

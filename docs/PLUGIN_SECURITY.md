@@ -59,12 +59,20 @@
 - 诊断时可用 `FLICKDASH_PLUGIN_SANDBOX=off` 显式关闭；默认开启。关闭或 `/usr/bin/sandbox-exec` 不存在时，Node 20+ 退回仅 Node 权限模型（失去网络层拒绝），Node <20 则不包装沙箱。
 - 自动化测试用合成临时目录并实际派生 Node 探测进程验证：允许读取插件文件；写入被拒绝；插件根目录外文件与主目录读取/列目录被拒绝；Node 权限模型可用时 `child_process` 与 `worker_threads` 被拒绝；对本机监听端口的 TCP 连接被拒绝。真实 Flickdash Dev 窗体下的插件启动路径仍为待验。
 
-### Windows（未实现操作系统级强制隔离，必须继续仅受信插件）
+### Windows（Job Object 已实现并通过 Windows 目标编译；AppContainer/令牌隔离未实现，必须继续仅受信插件）
 
-- 现有 Windows 构建沿用同一 Node 子进程 + Rust 权限校验 + Node 20+ 权限模型，并在启动时清空继承环境（仅补回 `SystemRoot`、`WINDIR`）。
-- Node 权限模型在 Windows 上只限制文件读写、子进程、Worker 与原生 addon，**不限制网络**，也不等同于 AppContainer/受限令牌/Job Object 的操作系统级隔离。Node <20 时 Windows 上没有任何进程级权限模型。
-- 计划评估：AppContainer 或受限令牌降低文件/注册表/网络权限，Job Object 限制子进程树与内存/CPU，并在 Windows 真机验证 Node 兼容性与能力边界。上述探测测试仅在 macOS 运行，Windows 侧全部为待验。
-- 在完成 Windows 强制隔离和双端安全验收前，**第三方插件不得开放安装**；商店只允许经审核的受信条目。
+- 进程内边界沿用同一 Node 子进程 + Rust 权限校验 + Node 20+ 权限模型，并在启动时清空继承环境（仅补回 `SystemRoot`、`WINDIR`）；宿主为 GUI 子系统，派生 Node 时附加 `CREATE_NO_WINDOW`，不会弹出控制台窗口。
+- **已实现：Job Object 强制容器**（`crates/platform/src/windows_sandbox.rs`，由 `crates/core/src/host.rs` 在 `spawn()` 之后立即通过 `HostConfig::containment` 挂接）。每个运行时进程独占一个 Job：
+  - `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`：宿主退出、崩溃或回收运行时（关闭最后一个 Job 句柄）时，内核终止 Job 内所有进程；
+  - `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` + `ActiveProcessLimit = 1`：Job 内只允许运行时自身一个活动进程，运行时试图派生常驻或辅助进程会被内核拒绝，不依赖 Node 权限模型（Node <20 同样生效）；
+  - `JOB_OBJECT_LIMIT_PROCESS_MEMORY` / `JOB_OBJECT_LIMIT_JOB_MEMORY` 各 1 GiB：失控插件耗尽内存时由内核终止，不再无限增长。
+  - 挂接失败（无法创建/配置 Job 或 `AssignProcessToJobObject` 失败）时**拒绝启动**并终止已派生子进程，返回稳定错误码 `error.plugin.sandbox_unavailable: <detail>`，不会悄悄降级为无容器运行。`FLICKDASH_PLUGIN_SANDBOX=off|0|false|none` 是与 macOS 同一语义的诊断开关，关闭后不挂接 Job（Node 20+ 的权限模型参数仍会附加）。
+  - 已知窗口：Job 在 `spawn()` 之后挂接，存在一个极短窗口（Node 刚启动、尚未执行插件代码）。后续可用启动属性列表 `PROC_THREAD_ATTRIBUTE_JOB_LIST`（Windows 10 2004+）在创建时原子入 Job 消除这一窗口。
+- **仍未实现（继续阻止开放第三方安装）**：
+  - 最小权限令牌 / AppContainer：Job Object 不限制文件读取、注册表访问与网络套接字。Node 权限模型在 Windows 上不限制网络，Node <20 连文件读写与子进程限制也没有。计划用 AppContainer（不授予 `internetClient` 能力 → 默认拒绝出站网络；通过 `ALL APPLICATION PACKAGES` 或容器 SID 的 ACE 仅授权读取 Node 安装目录、运行时与插件根目录，写入留在宿主侧）+ `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` + `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 自建 `CreateProcessW` 启动路径；这需要把 `crates/core/src/host.rs` 的子进程句柄抽象成可插拔实现，作为下一阶段。
+  - 受限令牌（`CreateRestrictedToken`）+ 低完整性级别只能限制写入与提权、不能默认拒绝网络，因此不作为网络隔离的主方案。
+- **验证状态**：`cargo check --tests` 与 `cargo clippy --all-targets -- -D warnings` 的 `-p flickdash-platform --target x86_64-pc-windows-msvc` 已在本机通过（rustup toolchain 内已装该 target；整个 workspace 的 Windows 目标因 `libsqlite3-sys` 需要 Windows C 头文件未能在 macOS 上跑通，交由 Windows CI）。macOS 侧可跑纯逻辑测试（`sandbox_enabled`、`runtime_job_limits`）与 host 容器挂接/失败拒绝测试；Windows 专属实测（`windows_job_containment_tracks_and_terminates_the_child`，以及真机 Node 在 Job 内的启动、响应与回收）记为**待 Windows 真机/CI 验证**。
+- 在 AppContainer/令牌隔离落地并完成 Windows 真机验收前，**第三方插件不得开放安装**；商店只允许经审核的受信条目。
 
 ## 必须保持的门禁
 

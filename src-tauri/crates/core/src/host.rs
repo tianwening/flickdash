@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -16,6 +17,12 @@ use crate::tree;
 
 pub type MessageSink = Arc<dyn Fn(RuntimeMessage) + Send + Sync>;
 
+/// Operating-system containment hook attached to a freshly spawned runtime.
+///
+/// It returns an opaque guard that releases the containment when dropped, or a
+/// technical detail when the runtime cannot be contained.
+pub type RuntimeContainment = fn(&Child) -> Result<Box<dyn Any + Send>, String>;
+
 const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 const WATCHDOG_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -27,6 +34,8 @@ pub enum HostError {
     Spawn(#[source] std::io::Error),
     #[error("failed to start plugin runtime: {0}")]
     SpawnDetail(String),
+    #[error("error.plugin.sandbox_unavailable: {0}")]
+    SandboxUnavailable(String),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("serialization error: {0}")]
@@ -51,12 +60,19 @@ pub struct HostConfig {
     pub boot: BootConfig,
     /// Optional operating-system sandbox wrapper around the Node runtime.
     pub launcher: Option<RuntimeLauncher>,
+    /// Operating-system containment attached to a freshly spawned runtime.
+    ///
+    /// The returned guard is kept for as long as the process runs. A failure
+    /// aborts the spawn instead of running the runtime uncontained.
+    pub containment: Option<RuntimeContainment>,
 }
 
 struct Process {
     child: Child,
     stdin: ChildStdin,
     generation: u64,
+    /// Opaque OS containment handle; dropping it releases the containment.
+    _containment: Option<Box<dyn Any + Send>>,
 }
 
 struct Session {
@@ -280,6 +296,14 @@ impl Inner {
                 command.env(key, value);
             }
         }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            // Flickdash is a GUI-subsystem process; without this flag Windows
+            // would create a console window for the console-subsystem Node.
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -295,6 +319,17 @@ impl Inner {
                     self.config.runtime_path.display()
                 ))
             })?;
+        let containment = match self.config.containment {
+            Some(adopt) => match adopt(&child) {
+                Ok(guard) => Some(guard),
+                Err(detail) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(HostError::SandboxUnavailable(detail));
+                }
+            },
+            None => None,
+        };
         let mut stdin = match child.stdin.take() {
             Some(stdin) => stdin,
             None => {
@@ -349,6 +384,7 @@ impl Inner {
             child,
             stdin,
             generation,
+            _containment: containment,
         });
         drop(guard);
 
@@ -794,6 +830,7 @@ impl PluginHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::{self, Receiver};
 
     const FAKE_RUNTIME: &str = r#"
@@ -898,6 +935,7 @@ lines.on("line", (line) => {
             session_timeout,
             boot: BootConfig::default(),
             launcher: None,
+            containment: None,
         });
         let (sender, receiver) = mpsc::channel();
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
@@ -981,6 +1019,7 @@ lines.on("line", (line) => {
             session_timeout: Duration::from_secs(30),
             boot: BootConfig::default(),
             launcher: None,
+            containment: None,
         });
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
         let sink_target = Arc::clone(&collected);
@@ -1156,6 +1195,7 @@ lines.on("line", (line) => {
             session_timeout: Duration::from_secs(30),
             boot: BootConfig::default(),
             launcher: None,
+            containment: None,
         });
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
         let sink_target = Arc::clone(&collected);
@@ -1228,6 +1268,7 @@ lines.on("line", (line) => {
             session_timeout: Duration::from_secs(30),
             boot: BootConfig::default(),
             launcher: None,
+            containment: None,
         });
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
         let sink_target = Arc::clone(&collected);
@@ -1266,6 +1307,7 @@ lines.on("line", (line) => {
             session_timeout: Duration::from_secs(30),
             boot: BootConfig::default(),
             launcher: None,
+            containment: None,
         });
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
         let sink_target = Arc::clone(&collected);
@@ -1606,5 +1648,77 @@ lines.on("line", (line) => {
             collected.lock().expect("collected").len(),
             count_after_shutdown
         );
+    }
+
+    static CONTAINED_SPAWNS: AtomicUsize = AtomicUsize::new(0);
+    static RELEASED_CONTAINMENTS: AtomicUsize = AtomicUsize::new(0);
+
+    struct ReleaseCounter;
+
+    impl Drop for ReleaseCounter {
+        fn drop(&mut self) {
+            RELEASED_CONTAINMENTS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn counting_containment(_child: &Child) -> Result<Box<dyn Any + Send>, String> {
+        CONTAINED_SPAWNS.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(ReleaseCounter))
+    }
+
+    fn refusing_containment(_child: &Child) -> Result<Box<dyn Any + Send>, String> {
+        Err("synthetic denial".into())
+    }
+
+    fn containment_host(
+        node: PathBuf,
+        runtime: PathBuf,
+        containment: RuntimeContainment,
+    ) -> PluginHost {
+        PluginHost::new(HostConfig {
+            node_path: node,
+            runtime_path: runtime,
+            session_timeout: Duration::from_secs(30),
+            boot: BootConfig::default(),
+            launcher: None,
+            containment: Some(containment),
+        })
+    }
+
+    #[test]
+    fn spawned_runtime_is_contained_and_the_guard_ends_with_the_process() {
+        let Some(node) = node_path() else {
+            return;
+        };
+        let directory = crate::fixture_dir();
+        let runtime = directory.path().join("runtime.cjs");
+        std::fs::write(&runtime, FAKE_RUNTIME).expect("write runtime");
+        let before = CONTAINED_SPAWNS.load(Ordering::SeqCst);
+        let host = containment_host(node, runtime, counting_containment);
+        host.inner.ensure_process().expect("spawn");
+        assert_eq!(CONTAINED_SPAWNS.load(Ordering::SeqCst), before + 1);
+        let released = RELEASED_CONTAINMENTS.load(Ordering::SeqCst);
+        host.shutdown();
+        assert_eq!(RELEASED_CONTAINMENTS.load(Ordering::SeqCst), released + 1);
+    }
+
+    #[test]
+    fn a_refused_containment_aborts_the_spawn_with_a_stable_code() {
+        let Some(node) = node_path() else {
+            return;
+        };
+        let directory = crate::fixture_dir();
+        let runtime = directory.path().join("runtime.cjs");
+        std::fs::write(&runtime, FAKE_RUNTIME).expect("write runtime");
+        let host = containment_host(node, runtime, refusing_containment);
+        let error = host
+            .inner
+            .ensure_process()
+            .expect_err("must refuse to run uncontained");
+        assert_eq!(
+            error.to_string(),
+            "error.plugin.sandbox_unavailable: synthetic denial"
+        );
+        assert!(!host.is_running());
     }
 }

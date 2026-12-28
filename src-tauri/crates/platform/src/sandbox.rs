@@ -16,6 +16,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::process::Child;
+
+#[cfg(target_os = "windows")]
+use crate::windows_sandbox;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeSandbox {
@@ -91,7 +95,7 @@ pub fn runtime_sandbox(
     let runtime = canonical(runtime);
     let permission = node_permission_args(&node, &runtime, read_roots);
     let program = PathBuf::from("/usr/bin/sandbox-exec");
-    if !seatbelt_enabled(std::env::var("FLICKDASH_PLUGIN_SANDBOX").ok().as_deref())
+    if !sandbox_enabled(std::env::var("FLICKDASH_PLUGIN_SANDBOX").ok().as_deref())
         || !program.is_file()
     {
         if permission.is_empty() {
@@ -138,13 +142,54 @@ pub fn runtime_sandbox(
     })
 }
 
-/// The sandbox is on by default on macOS and can be turned off explicitly for
-/// diagnostics with `FLICKDASH_PLUGIN_SANDBOX=off`.
-pub fn seatbelt_enabled(value: Option<&str>) -> bool {
+/// The sandbox is on by default on every platform and can be turned off
+/// explicitly for diagnostics with `FLICKDASH_PLUGIN_SANDBOX=off`.
+pub fn sandbox_enabled(value: Option<&str>) -> bool {
     !matches!(
         value.map(|raw| raw.trim().to_ascii_lowercase()).as_deref(),
         Some("off") | Some("0") | Some("false") | Some("none")
     )
+}
+
+/// Limits applied to the Windows Job Object that contains the runtime.
+///
+/// Kept as plain data so the policy can be checked on every platform; the
+/// Win32 binding in `windows_sandbox` only translates it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobLimits {
+    /// At most one process may be active in the job: the runtime itself.
+    pub active_process_limit: u32,
+    /// Process and job memory ceiling in bytes; zero would disable it.
+    pub memory_limit_bytes: usize,
+}
+
+/// The single source of the Windows containment limits.
+pub fn runtime_job_limits() -> JobLimits {
+    JobLimits {
+        active_process_limit: 1,
+        memory_limit_bytes: 1024 * 1024 * 1024,
+    }
+}
+
+/// Attaches operating-system containment to a freshly spawned runtime process.
+///
+/// The returned guard is opaque and must be kept alive for as long as the
+/// process runs: dropping it releases the containment (on Windows, closing
+/// the Job Object terminates whatever is left inside). On platforms whose
+/// sandbox is applied before `exec` there is nothing to attach and the guard
+/// is empty.
+#[cfg(target_os = "windows")]
+pub fn runtime_containment(child: &Child) -> Result<Box<dyn std::any::Any + Send>, String> {
+    if !sandbox_enabled(std::env::var("FLICKDASH_PLUGIN_SANDBOX").ok().as_deref()) {
+        return Ok(Box::new(()));
+    }
+    windows_sandbox::adopt(child).map(|job| Box::new(job) as Box<dyn std::any::Any + Send>)
+}
+
+/// See the Windows variant; this platform has no post-spawn containment.
+#[cfg(not(target_os = "windows"))]
+pub fn runtime_containment(_child: &Child) -> Result<Box<dyn std::any::Any + Send>, String> {
+    Ok(Box::new(()))
 }
 
 /// Builds the Seatbelt profile used for the plugin runtime process.
@@ -227,10 +272,11 @@ fn escape_path(path: &Path) -> String {
         .replace('"', "\\\"")
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
     fn node_binary() -> Option<PathBuf> {
         let candidate = Command::new("which").arg("node").output().ok()?;
         if !candidate.status.success() {
@@ -240,6 +286,7 @@ mod tests {
         path.is_file().then_some(path)
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn seatbelt_profile_denies_network_writes_and_user_data_by_default() {
         let profile = seatbelt_profile(
@@ -260,13 +307,54 @@ mod tests {
     }
 
     #[test]
-    fn seatbelt_can_only_be_disabled_explicitly() {
-        assert!(seatbelt_enabled(None));
-        assert!(seatbelt_enabled(Some("seatbelt")));
-        assert!(seatbelt_enabled(Some("on")));
-        assert!(!seatbelt_enabled(Some("off")));
-        assert!(!seatbelt_enabled(Some("0")));
-        assert!(!seatbelt_enabled(Some("false")));
+    fn sandbox_can_only_be_disabled_explicitly() {
+        assert!(sandbox_enabled(None));
+        assert!(sandbox_enabled(Some("on")));
+        assert!(!sandbox_enabled(Some("off")));
+        assert!(!sandbox_enabled(Some("0")));
+        assert!(!sandbox_enabled(Some("false")));
+        assert!(!sandbox_enabled(Some("none")));
+    }
+
+    #[test]
+    fn windows_runtime_job_limits_allow_one_process_and_cap_memory() {
+        let limits = runtime_job_limits();
+        assert_eq!(limits.active_process_limit, 1);
+        assert!(limits.memory_limit_bytes >= 256 * 1024 * 1024);
+        assert!(limits.memory_limit_bytes <= 4 * 1024 * 1024 * 1024);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_job_containment_tracks_and_terminates_the_child() {
+        use std::process::Stdio;
+        use std::time::{Duration, Instant};
+
+        let mut child = Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 > NUL"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn synthetic child");
+        let containment = crate::windows_sandbox::adopt(&child).expect("job containment");
+        assert!(containment.contains(&child), "child must be a job member");
+        assert!(child.try_wait().expect("poll").is_none());
+        drop(containment);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut exited = false;
+        while Instant::now() < deadline {
+            if child.try_wait().expect("poll").is_some() {
+                exited = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if !exited {
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+        assert!(exited, "closing the last job handle must terminate the child");
     }
 
     #[test]
@@ -281,6 +369,7 @@ mod tests {
         assert_eq!(parse_node_version("v24.14.1"), Some((24, 14)));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn seatbelt_child_can_read_plugin_files_but_cannot_write_or_reach_home() {
         let Some(node) = node_binary() else {

@@ -376,6 +376,7 @@
   "error.plugin.not_found": "未找到该扩展",
   "error.plugin.path_not_absolute": "需要本地绝对路径",
   "error.plugin.recursive_launch": "不能递归启动同一扩展的命令",
+  "error.plugin.sandbox_unavailable": "插件沙箱不可用",
   "error.plugin.session_unavailable": "插件会话状态不可用",
   "error.plugin.session_stopped": "插件会话已结束",
   "error.plugin.unavailable": "插件不可用",

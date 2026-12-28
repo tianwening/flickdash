@@ -376,6 +376,7 @@
   "error.plugin.not_found": "The extension was not found",
   "error.plugin.path_not_absolute": "A local absolute path is required",
   "error.plugin.recursive_launch": "A command of the same extension cannot be launched recursively",
+  "error.plugin.sandbox_unavailable": "The plugin sandbox is unavailable",
   "error.plugin.session_unavailable": "Plugin session state is unavailable",
   "error.plugin.session_stopped": "The plugin session has ended",
   "error.plugin.unavailable": "The plugin is unavailable",

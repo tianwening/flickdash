@@ -1060,6 +1060,7 @@ impl AppState {
                 data_dir: Some(data_dir.to_string_lossy().to_string()),
             },
             launcher,
+            containment: Some(flickdash_platform::sandbox::runtime_containment),
         });
 
         let index = Arc::new(RwLock::new(CommandIndex::new(cached)));
