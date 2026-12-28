@@ -4,6 +4,19 @@ M0/M1 架构复核见 [阶段审查](ARCHITECTURE_REVIEW.md)。以下功能的�
 
 环境：macOS 27.3（26C62）arm64 / Tauri 2.13.1 / React 19.3 / Rust 1.100.1。Windows 无实机。交叉目标检查使用 rustup 工具链，格式化使用 Homebrew rustfmt。
 
+## 2026-12-28 验收 · Windows Job 容器、商店索引/签名收口、macOS 自动化复验
+
+本节优先于下方历史记录。所有自动化验证均使用合成夹具与隔离目录；未实测项一律标为真机待验。
+
+| 项目 | 代码 | 自动测试 | 真机 |
+| --- | --- | --- | --- |
+| Windows 插件运行时 Job Object 容器 | 完成 | 通过。`windows_sandbox.rs`（`KILL_ON_JOB_CLOSE`、`ACTIVE_PROCESS=1`、1 GiB 内存上限）、`sandbox.rs` 纯逻辑 `JobLimits`/`runtime_containment`、`host.rs` `HostConfig::containment` 与 `error.plugin.sandbox_unavailable`；core host 新增 2 项、platform 217 项；`flickdash-platform` Windows 目标 clippy 通过 | 待验（Windows-only `windows_job_containment_tracks_and_terminates_the_child`、真机 Node 在 Job 内运行、整仓 Windows 目标编译） |
+| 商店索引路径统一与 Ed25519 签名工具 | 完成 | 通过。默认 URL 对齐 `main/dist/registry.json`（`main/registry.json` 仅作 404 回退、自定义 URL 不替换）；`cli` `keygen`/`sign` 与 Rust `canonical_registry_payload` 逐字节互通，release 默认强制签名（`FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 显式豁免）；`store_registry`/`store_cmd` 单测、`store_interop` 3/3（Node 签→Rust 验、v1→v2 权限保留、篡改/截断归档回滚、卸载清理）、CLI 10/10 | 待验（远端 `dist/registry.json` 发布、生产密钥、真实 release 包） |
+| macOS 自动化全量复验 | — | 通过。`cargo test --workspace` 908 项、clippy 0 警告、`npm run check:all`（前端 553、i18n 1877 键、IPC 161、SDK 10、CLI 10）、`npm run build`、runtime 111/111、官方插件 16/10/10、plugin-compat 11 entries、raycast-import-e2e 21/21、verify-windows-parity 76 passed、隔离 `HOME` 的隐藏自检 `SELFTEST OK`（exit 0，Seatbelt 插件链路真实跑通） | 待验（物理热键与 P95、输入法、Esc 还原焦点、热键冲突、Tauri Dev 窗体目视、真实 Keychain/粘贴/选区/OAuth/DeepL/GitHub） |
+| Windows 真机验收 | — | — | 待验（构建产物、WebView2、热键与输入、窗口/多屏 DPI、剪贴板/凭证、Job Object、商店签名链路；清单见 `docs/WINDOWS_CHECKLIST.md`） |
+
+本轮未显示主面板、未抢焦点；GUI 项需用户在场时验收。Windows 无实机，全部 Windows 真机项保持待验。
+
 ## 2026-12-24 第二十三批验收 · 几何原语收口、偏好 manifest 独立 IPC、对比度审计面扩展
 
 本节优先于下方历史记录。所有自动化验证均使用合成夹具与隔离目录；未实测项一律标为真机待验。

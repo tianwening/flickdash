@@ -15,15 +15,15 @@
 - [x] 官方插件 `official-plugins/developer-tools`、`translate`、`github` 的源码、双语、单元与模拟端到端测试、CLI 打包。
 - [x] 商店清单/归档互操作、Ed25519 可选签名校验、更新失败回滚、安装/更新权限差异 UI。
 - [x] 商店更新确认逻辑共享（`extensionUpdateConfirmation`）与组件级回归：新增权限/域名差异、仅授权新增项、已安装权限不重复授权、详情页缺失元数据时禁用更新、商店更新主动作。
-- [x] macOS Seatbelt + Node 20+ 权限模型（默认开启）、派生运行时前清空宿主环境变量与安全边界文档；Windows 仅 Node 20+ 运行时级权限模型，操作系统级强制隔离仍未实现。
+- [x] macOS Seatbelt + Node 20+ 权限模型（默认开启）、派生运行时前清空宿主环境变量与安全边界文档；Windows Job Object 强制容器已实现并通过 Windows 目标 clippy（见下，AppContainer/令牌隔离仍待做）。
 - [x] Raycast 导入端到端脚本 21/21 与 Rust 迁移测试通过（仅合成数据）。
 - [x] 文档：[SDK_API_MATRIX](SDK_API_MATRIX.md)、[PLUGIN_CLI](PLUGIN_CLI.md)、[PLUGIN_SECURITY](PLUGIN_SECURITY.md)、[PLUGIN_DEVELOPMENT](PLUGIN_DEVELOPMENT.md)、[STORE_RELEASE](STORE_RELEASE.md)。
 
 未完成 / 下一步（按优先级）：
 
-- [ ] **P0 Windows 强制隔离**：AppContainer/受限令牌与 Job Object 的实际实现 + Windows 真机验证；在此之前保持第三方插件仅受信、商店不开放。
+- [ ] **P0 Windows 强制隔离**：Job Object 强制容器已落地（`KILL_ON_JOB_CLOSE`、`ACTIVE_PROCESS=1`、1 GiB 内存上限、失败即拒绝启动；`flickdash-platform` Windows 目标 clippy 通过）。**仍待**：AppContainer/受限令牌（文件/注册表/网络隔离，Job 不限制这些；Node 权限模型在 Windows 也不限网络）、Windows 真机验证 `windows_job_containment_tracks_and_terminates_the_child` 与真机 Node 在 Job 内运行、整仓 Windows 目标编译；在此之前保持第三方插件仅受信、商店不开放。
 - [ ] **P0 双端实机验收**：macOS Tauri Dev 的 Seatbelt 插件启动（品牌、路径、真实 UI 加载）、Windows 真机全链路、真实系统钥匙串、真实粘贴与选区权限。
-- [ ] **P0 商店真实链路**：统一扩展仓库 `dist/registry.json` 与客户端默认路径；在有权写入的独立任务中更新商店 schema/审核流程；配置生产公钥与强制签名（不得提交生产密钥）。
+- [ ] **P0 商店真实链路**：客户端侧已完成——默认索引统一为 `main/dist/registry.json`（`main/registry.json` 仅作 404 回退）、CLI `keygen`/`sign` 与 Rust 校验逐字节互通、release 默认强制签名（`FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 显式豁免）、v1→v2 更新权限保留与篡改/截断回滚互操作测试。**仍待**：在有写权限的扩展仓库任务中发布 `dist/registry.json` 与归档、重建符合原生合约的 `hello-flickdash`、更新商店 schema/审核流程；生成并托管生产密钥（不得提交）并在真实 release 包验证。
 - [ ] **P1 真实服务验收**：DeepL（Translate）与 GitHub OAuth/API（GitHub）的真实账号/回调/分页验收；未授权前保持“待验”。
 - [ ] **P1 取消/超时增强**：Network.fetch 的宿主侧取消或请求取消令牌，避免运行时取消后宿主线程继续等待。
 - [x] **P1 商店更新 UI 回归**：`extensionUpdateConfirmation` 单元测试与 `extensionUpdateUi.test.mjs` 组件级回归（更新确认只授权新增权限、详情页展示权限差异、商店更新行使用升级动作）；交互式点击确认仍待真实 Tauri Dev 人工验收。

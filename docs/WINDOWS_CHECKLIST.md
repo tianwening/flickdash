@@ -42,3 +42,21 @@
 - [ ] 未启用插件时不启动 Node.js 子进程。
 - [ ] 启用插件并跑通 1–2 个双端常用插件主流程（列表、表单、动作、HUD/Toast）。
 - [ ] 退出插件或主程序后无残留 Node.js 子进程。
+
+## 7. 插件运行时隔离（Job Object，2026-12-28 新增）
+
+- [ ] `cargo test -p flickdash-platform --target x86_64-pc-windows-msvc` 中 `windows_job_containment_tracks_and_terminates_the_child` 通过（macOS 上无法运行）。
+- [ ] 启用插件后任务管理器确认 Node 子进程无控制台窗口（`CREATE_NO_WINDOW`），功能正常、无卡顿。
+- [ ] 关闭插件 / 强制结束宿主进程后，`tasklist` 无残留 Node 子进程（`KILL_ON_JOB_CLOSE`）。
+- [ ] 插件代码尝试派生进程（`child_process` 或 Node <20 的等价路径）时被拒绝且主程序不崩溃。
+- [ ] 在 Windows Terminal / VS Code 终端等嵌套 Job 环境启动 Flickdash 时，插件仍能启动；失败时界面显示 `error.plugin.sandbox_unavailable` 而不是静默放行。
+- [ ] 设置 `FLICKDASH_PLUGIN_SANDBOX=off` 后 Job 不挂接（诊断开关）。
+- [ ] AppContainer / 受限令牌（文件、注册表、网络隔离）仍未实现：确认商店 / 第三方插件入口仍保持仅受信状态。
+
+## 8. 商店签名与更新回滚（2026-12-28 新增）
+
+- [ ] release 构建（编译期 `FLICKDASH_REGISTRY_PUBLIC_KEY`）拉取已签名索引成功；未签名索引返回 `error.store.signature_required`；篡改签名返回 `error.store.signature_invalid`。
+- [ ] `FLICKDASH_ALLOW_UNSIGNED_REGISTRY=1` 仅作本地验收豁免，能读取未签名索引。
+- [ ] 真实归档从签名索引下载 → 校验 sha256 → 安装成功；安装后能看到权限清单。
+- [ ] 更新失败（断网 / 截断归档 / 摘要不符）后旧版本仍可运行，权限与已撤销状态保持。
+- [ ] 卸载清理插件目录与凭证，无残留。

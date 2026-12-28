@@ -4,6 +4,38 @@
 
 ## 迭代记录
 
+### 2026-12-28 · 双端验收收口：macOS 自动化全量复验与剩余真机清单
+
+- **已复验（本机 macOS，Windows 隔离与商店链路合并后的最终状态）**：
+  - `cargo test --workspace --offline -- --test-threads=1` **908 项**全通过（app 159、browser-bridge 19、core 478 + fuzz 7 + oauth 5 + store_interop 3、geom 10、packages 10、platform 217）。
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings` 零警告；`~/.cargo/bin/cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings` 通过。
+  - `npm run check:all`：lint 0 警告、CSS 330/350、前端 **553/553**、typecheck、IPC 161/161、i18n 2 语言 1877 键 / 371 后端键 / 26 运行时键、对比度（D4 77/77）、SDK 10/10、CLI 10/10；`npm run build` 通过。
+  - `npm run runtime:build` + `node --test --test-concurrency=1 plugin-runtime/test/*.test.mjs` **111/111**；官方插件 developer-tools 16/16、translate 10/10、github 10/10；`node scripts/plugin-compat.mjs` 11 entries / unexpectedFailures=0 / activeChildCount=0；`node scripts/raycast-import-e2e.mjs` 21/21；`node scripts/verify-windows-parity.mjs` 76 passed / 1 warned（Windows 原生探针需 Windows）/ 0 failed。
+  - 隐藏自检（fresh debug 构建）：`FLICKDASH_SELFTEST=1 FLICKDASH_SELFTEST_INSTALL="$PWD/../plugins/hello-world,$PWD/../plugins/other-world"` 加独立 `FLICKDASH_DATA_DIR` / `FLICKDASH_PLUGIN_DIR` / `HOME` / `FLICKDASH_CLIPBOARD=memory`，输出 `SELFTEST OK`、`exit requested, code=Some(0)`；插件会话经 macOS Seatbelt 沙箱真实启动，渲染→动作→剪贴板→Toast→no-view→存储→跨扩展派发→本地安装/禁用/卸载/重扫→偏好与 OAuth 状态机全链路通过。
+  - 发现（既有行为，非本轮回归）：仅隔离 `FLICKDASH_DATA_DIR` 而**不隔离 `HOME`** 时，自检会失败于 `file rows do not match the injected listing`——新数据目录默认把用户主目录登记为授权根并索引，与注入列表计数不一致。自检请同时设置隔离的 `HOME`。
+- **仍未实测（不得视为通过）**：
+  - macOS 真机人工交互：物理热键呼出与 P95、中文输入法组合/选词、Esc 还原焦点、热键冲突与保存失败恢复、Tauri Dev 窗体中插件 UI 目视、真实 Keychain / 粘贴 / 选区 / OAuth / DeepL / GitHub、剪贴板图片与授权目录。
+  - Windows 真机全部：安装包、WebView2、热键与输入、窗口/多屏 DPI、剪贴板/凭证、Job Object 真机行为与商店签名链路。
+  - 本轮**未显示主面板、未抢焦点**（遵守 `BUILTIN_PREVIEW.md`；用户当时已有 `tauri dev` 实例在运行）。GUI 验收需用户在场，清单见第 8 节与 `docs/WINDOWS_CHECKLIST.md`。
+
+### 2026-12-28 · 商店链路收口：索引路径统一、Ed25519 签名工具与更新回滚互操作
+
+- **索引路径**。`flickdash_core::store_registry::DEFAULT_REGISTRY_URL` 统一为扩展仓库实际构建输出 `main/dist/registry.json`；旧 `main/registry.json` 仅作默认 URL 404 时的唯一回退（`LEGACY_REGISTRY_URL`），自定义 URL 不替换路径；`ExtensionStoreView` 索引输入框占位 URL 同步。
+- **签名**。`cli` 新增 `keygen` 与 `sign <registry.json> [--out] [--key-id]`（`cli/lib/sign.mjs`）：去掉顶层 `signature` 后按对象键 UTF-8 字节序递归排序的紧凑 JSON 与 Rust `canonical_registry_payload` 逐字节一致（仅接受安全整数）；私钥只从 `FLICKDASH_REGISTRY_PRIVATE_KEY` 读取，不落盘不入日志。客户端 `signature_required` 策略（`store_registry.rs`）：`FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 显式豁免 → `FLICKDASH_REQUIRE_REGISTRY_SIGNATURE` / 编译期公钥 `FLICKDASH_REGISTRY_PUBLIC_KEY`（`option_env!`，运行期同名 env 可覆盖）/ release 构建默认强制；沿用既有 `error.store.signature_*` 稳定错误码。
+- **回归**。`store_interop` 新增：Node 签 → Rust 验（篡改、错公钥、缺公钥均拒绝）；CLI 真打包 v1→v2 更新（已撤销权限保持撤销、新增权限未授权）、篡改摘要拒绝、截断归档更新失败时旧版本与权限完整保留、卸载清理。`store_registry` 与 `store_cmd` 新增策略矩阵与默认 URL 单测；`npm run test:cli` 10/10。
+- **已通过**。见上一条的合并后全量门禁。
+- **待办（本仓库无写权限，需用户在有权限环境执行）**：`tianwening/flickdash-extensions` 远端发布 `dist/registry.json` 与归档（当前 main 上两个索引路径均 404、`.gitignore` 忽略 `/dist/`、CI 只上传 artifact），并重建符合原生合约的 `hello-flickdash`；生成并托管生产 Ed25519 密钥（公钥编译进发布构建），在真实 release 包上验收签名通过与未签名拒绝；macOS/Windows 真机下载/安装/更新/回滚/卸载。
+- **注意**。release 构建默认强制签名；远端发布签名索引前，release 包打开商店会得到 `error.store.signature_required`（门禁的预期行为；本地验收可用 `FLICKDASH_ALLOW_UNSIGNED_REGISTRY=1`）。
+
+### 2026-12-28 · Windows 插件运行时：Job Object 强制容器落地
+
+- **范围与取舍**。实现 **Job Object 强制容器**（不依赖 Node 版本的 OS 级进程树与资源边界）；AppContainer 或最小权限令牌隔离本轮未实现，未假装完成。本机 `~/.cargo/bin/rustup` 工具链带 `x86_64-pc-windows-msvc` 标准库，`flickdash-platform` 的 Windows 目标 `cargo check/clippy --all-targets` 真实通过；整仓 Windows 目标仍受 `libsqlite3-sys` 需 Windows C 头文件限制，交由 Windows CI。
+- **改动**。新增 `crates/platform/src/windows_sandbox.rs`（`CreateJobObjectW` / `SetInformationJobObject` / `AssignProcessToJobObject` / `IsProcessInJob`）：`KILL_ON_JOB_CLOSE`、`ACTIVE_PROCESS=1`、`PROCESS_MEMORY` / `JOB_MEMORY` 各 1 GiB；句柄由 `JobContainment` 持有，Drop 关闭句柄即内核回收进程树。`sandbox.rs` 增跨平台纯逻辑 `JobLimits` / `runtime_job_limits()` / `runtime_containment()`（与 macOS 同一 `FLICKDASH_PLUGIN_SANDBOX` 诊断开关，`seatbelt_enabled` 更名 `sandbox_enabled`）。`crates/core/src/host.rs` 增 `HostConfig::containment` 与 `Process._containment`，在 `spawn()` 后立即挂接，失败则杀子进程并返回 `error.plugin.sandbox_unavailable: <detail>`（不静默降级）；Windows 派生 Node 追加 `CREATE_NO_WINDOW`；`src-tauri/src/state.rs` 生产路径接入；中英词典同步新增错误码。
+- **能保证 / 不能保证**。保证：运行时进程树随宿主退出/崩溃/回收被内核终止；运行时不能派生额外活动进程（Node <20 也生效）；1 GiB 内存上限。不能保证：文件读取、注册表、网络套接字（Job 不限制，Node 权限模型在 Windows 也不限网络）；Node <20 时连文件/子进程权限模型也没有（只剩 Job 容器）。AppContainer 方案（无 `internetClient`、仅授权读取 Node/运行时/插件目录、`PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` 自建 `CreateProcessW`）已写入 `docs/PLUGIN_SECURITY.md`，留待下一阶段。
+- **已通过**。core 新增 2 项 host 测试（挂接且随回收释放、拒绝时稳定错误码）；platform 纯逻辑单测；合并后全量门禁；Windows 目标 platform clippy 零警告。
+- **待验**。`windows_job_containment_tracks_and_terminates_the_child`（Windows-only 未运行）；真机 Node 在 Job 内启动/通信/回收、`ActiveProcessLimit=1` 与 `CREATE_NO_WINDOW` 的实际表现、嵌套 Job 环境下的 `AssignProcessToJobObject`、`error.plugin.sandbox_unavailable` 的端到端展示；`crates/core` / `flickdash` 的 Windows 目标编译（由 Windows CI）。
+- **门禁不变**。AppContainer/令牌隔离与 Windows 真机验收完成前，第三方插件仍仅限受信，商店不开放。
+
 ### 2026-12-28 · 规范补充：主线程不阻塞与异步命令
 
 - **改动**。`AGENTS.md` 的「技术约定」新增「主线程不阻塞与异步命令（强约束）」：明确同步 `#[tauri::command]` 与 `activate` 跑在窗口主线程；禁止在同步命令或主线程回调里等待外部进程（`.output()` / `.status()` / `.wait()` / 轮询 / `osascript` / Finder / System Events / `launchctl` 等）、扫描目录、读大文件、网络与跨应用 AX；会阻塞的命令一律 `async` + `spawn_blocking`；清空废纸篓、系统动作、用户脚本、重扫等触发型操作采用「校验并启动 → 记录 → 立即隐藏 → 后台等待 / 迟到失败走 `launcher://notice`」的即发即走模式；并写明可保留同步的有界范围、错误码与文案约定、复核五项与测试边界。只改规范文档，未改代码。
@@ -2629,7 +2661,16 @@ FLICKDASH_PLUGIN_DIR="$PWD/plugins" npm run app:dev
 
 ```sh
 cd src-tauri
-FLICKDASH_SELFTEST=1 FLICKDASH_PLUGIN_DIR="$PWD/../plugins" ./target/debug/flickdash
+# 同时隔离 HOME：新数据目录默认把用户主目录登记为授权根，不隔离会让列表计数与注入列表不一致
+t=$(date +%s); dir="target/selftest-$t"
+mkdir -p "$dir/data" "$dir/plugins" "$dir/home"
+HOME="$PWD/$dir/home" \
+FLICKDASH_DATA_DIR="$PWD/$dir/data" \
+FLICKDASH_PLUGIN_DIR="$PWD/$dir/plugins" \
+FLICKDASH_CLIPBOARD=memory \
+FLICKDASH_SELFTEST=1 \
+FLICKDASH_SELFTEST_INSTALL="$PWD/../plugins/hello-world,$PWD/../plugins/other-world" \
+  ./target/debug/flickdash
 ```
 
 内建屏位置检查（默认不显示窗口）：

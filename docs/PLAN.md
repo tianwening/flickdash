@@ -139,6 +139,8 @@ Tinycast 是另一个仓库，只允许查阅，禁止向其中写入或提交�
 
 2026-12-28 · 补齐窗口页「移动到显示器」（跨屏保留相对位置与 DPI）、进程结束前的启动身份校验、Windows 进程 CPU 数据，并把 macOS 面板手动位置持久化到本机 SQLite。Windows 与 macOS 真机验收项见 [STATUS.md](STATUS.md)。
 
+2026-12-28 · 推进三个重点：Windows 插件运行时落地 Job Object 强制容器（进程树回收、单活动进程、1 GiB 内存上限，AppContainer/令牌隔离仍待做）、商店链路客户端侧收口（默认索引统一 `main/dist/registry.json`、CLI `keygen`/`sign`、release 默认强制签名、v1→v2 更新与回滚互操作），并完成 macOS 自动化全量复验；远端商店发布、生产密钥与双端真机验收仍待用户在有权限的环境完成，见 [STATUS.md](STATUS.md)。
+
 ## 7. 如何判断做得好不好
 
 - **包体**：以单平台、单架构的 Release 安装包为准，首版争取 ≤15 MB。分别记录主安装包、首次下载量、安装后磁盘占用、Node 和插件增量。Windows 默认使用已有 WebView2，缺失时另计下载量。
