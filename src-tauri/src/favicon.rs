@@ -758,14 +758,12 @@ mod tests {
 
     #[test]
     fn writes_and_reads_the_cached_icon() {
-        let dir = std::env::temp_dir().join(format!("flickdash-favicon-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tempfile::Builder::new().disable_cleanup(true).tempdir().unwrap().keep();
         let host = "example.com";
         let icon = "data:image/png;base64,iVBORw0KGgo=";
         write_cache(&dir, host, icon);
         let read = read_cache(&dir, host).expect("the cached icon is read back");
         assert!(read.starts_with("data:image/png;base64,"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn test_png(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {

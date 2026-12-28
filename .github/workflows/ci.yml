@@ -14,33 +14,32 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install dependencies
         run: |
-          npm.cmd install
-          npm.cmd --prefix plugin-runtime install
+          npm.cmd ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd --prefix plugin-runtime ci
       - name: Build plugin runtime and example plugin
         run: |
           npm.cmd run runtime:build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/build-example-plugin.mjs
       - name: Frontend checks
         run: |
-          npm.cmd run typecheck
+          npm.cmd run check:all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm.cmd run build
-          npm.cmd test
-      - name: Check IPC consistency
-        run: node scripts/check-ipc.mjs
-      - name: Check color contrast
-        run: node scripts/contrast-check.mjs
-      - name: Check i18n
-        run: node scripts/check-i18n.mjs
       - name: Rust checks
         working-directory: src-tauri
         run: |
           cargo test --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy --workspace --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Lint the Windows platform layer
         working-directory: src-tauri
         shell: pwsh
         run: |
           cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test -p flickdash-platform
       - name: Windows platform parity check
         run: node scripts/verify-windows-parity.mjs

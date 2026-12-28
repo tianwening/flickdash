@@ -34,7 +34,7 @@
 
 - **偏好**：SQLite `plugins.preferences` 按插件 ID 存储；运行时按会话注入，`getPreferenceValues()` 返回克隆，跨插件不可见。
 - **存储**：`plugin-storage/<id>.json`，Rust 强制键/值/条目/配额上限；卸载时归档并清理。跨插件文件隔离由宿主路径决定，不依赖插件自觉。
-- **凭证**：`Secrets` 与 OAuth 令牌只进系统凭证库（macOS Keychain / Windows Credential Manager，或显式选择的隔离后端），不写入 Storage、SQLite、日志、渲染树或磁盘明文。
+- **凭证**：`Secrets` 与 OAuth 令牌只进系统凭证库（macOS Keychain / Windows Credential Manager，或显式选择的隔离后端），不写入 Storage、SQLite、日志、渲染树或磁盘明文。清理按命名空间逐键删除并复查：macOS Keychain 只取该服务的键、逐个擦除后复查是否仍有残留；Windows Credential Manager 只枚举本程序写入的通用凭据，任一条删除失败即整体报错。清理失败时保留「已禁用」的安装，用户可重试卸载，不会出现凭证还在、插件却已消失的状态。
 - **网络**：运行时无网络对象；请求由 Rust `ureq` 发起，仅允许清单域名（精确或 `*.` 通配），拒绝重定向、`@`/控制字符/非法端口；响应不写日志。
 - **日志**：运行时错误只输出异常堆栈/稳定错误码，不记录用户内容；示例插件测试扫描 `console.`、Storage 与直接 `fetch`。
 
@@ -43,6 +43,7 @@
 - 每次命令启动为独立 session，基于 generation 令牌隔离；停止会话后清除未决 `hostCall`、表单草稿与回调。
 - 运行时 watch 超时会回收子进程并让挂起的会话失败；进程崩溃/EOF 自动重启并只影响相关会话（见 `crates/core/src/host.rs` 测试）。
 - 权限撤销时 `plugin_set_permission` 立即写入 SQLite 并停止该插件所有活动会话；后续旧动作/旧回调调用宿主会被论为未授权或会话已结束。超时确认弹窗在到期后按取消回复。
+- 凭证写入与 OAuth 令牌写入与卸载流程互斥（同一把插件生命周期锁），不会出现卸载已经删掉插件、随后又写进一条凭证的窗口。
 - 关闭插件、卸载或禁用后不保留旧会话回调入口；`plugin_host` 在无活动会话时仍会保留空闲子进程直到应用退出或 watchdog 回收，后续可进一步按空闲时间回收。
 
 ## 操作系统层隔离
@@ -73,6 +74,7 @@
   - 受限令牌（`CreateRestrictedToken`）+ 低完整性级别只能限制写入与提权、不能默认拒绝网络，因此不作为网络隔离的主方案。
 - **验证状态**：`cargo check --tests` 与 `cargo clippy --all-targets -- -D warnings` 的 `-p flickdash-platform --target x86_64-pc-windows-msvc` 已在本机通过（rustup toolchain 内已装该 target；整个 workspace 的 Windows 目标因 `libsqlite3-sys` 需要 Windows C 头文件未能在 macOS 上跑通，交由 Windows CI）。macOS 侧可跑纯逻辑测试（`sandbox_enabled`、`runtime_job_limits`）与 host 容器挂接/失败拒绝测试；Windows 专属实测（`windows_job_containment_tracks_and_terminates_the_child`，以及真机 Node 在 Job 内的启动、响应与回收）记为**待 Windows 真机/CI 验证**。
 - 在 AppContainer/令牌隔离落地并完成 Windows 真机验收前，**第三方插件不得开放安装**；商店只允许经审核的受信条目。
+- Windows 额外门禁（2026-12-28）：只允许从商店安装经验签的扩展，本地目录安装被拒绝（debug + 自检环境除外）；安装时记录整包指纹，启用与每次执行前复核指纹，文件被改动即拒绝启动。**这只是受信门禁，不是强隔离**：Job Object 不限制文件、注册表与网络，AppContainer/受限令牌仍未实现。
 
 ## 必须保持的门禁
 

@@ -26,7 +26,7 @@ CLI `package` 产出：
 - 客户端信任公钥：`src-tauri/src/store_cmd.rs` 的 `PRODUCTION_REGISTRY_PUBLIC_KEY` 内置生产公钥（Ed25519，base64 32 字节；公钥不是机密；SHA-256 指纹 `478817b868cb4c8423bce30f9125c44d974b601edb5a1e2adca19d775bd0b029`，与扩展仓库 `registry-public-key.txt` 相同）；`FLICKDASH_REGISTRY_PUBLIC_KEY` 仍可经 `option_env!` 编译期覆盖或运行期同名环境变量覆盖（仅接受 32 字节公钥）。
 - 生产密钥托管：`keyId` = `flickdash-store-2026`；私钥种子（base64 32 字节）只存本机 macOS Keychain（login keychain，service `flickdash-registry-signing`，account `flickdash-store-2026`），从未写入仓库或日志。需要 CI 自动签名时，用 `security find-generic-password -a ... -s flickdash-registry-signing -w` 取出后放入 CI secret；导出与轮换前需同步更新 `PRODUCTION_REGISTRY_PUBLIC_KEY` 与扩展仓库 `registry-public-key.txt`。
 - 强制策略（`flickdash_core::store_registry::signature_required`，优先级从高到低）：
-  1. `FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 为真值（`1/true/yes/on`）→ 不强制（本地夹具/开发构建的显式逃生开关）。
+  1. `FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 为真值（`1/true/yes/on`）**且不是 release 构建** → 不强制（本地夹具/开发构建的显式逃生开关；release 构建无法关闭强制签名）。
   2. `FLICKDASH_REQUIRE_REGISTRY_SIGNATURE` 为真值、有可信公钥（内置生产公钥默认存在）、或 release 构建（`!debug_assertions`）→ 强制签名。
   3. 否则（debug 且未绑定公钥，仅在移除了内置公钥的自定义构建里可能出现）→ 允许未签名。
 - 错误码：未签名但要求签名 → `error.store.signature_required`；带签名但无可信公钥 → `error.store.signature_unverified`；签名/算法/keyId 不合法 → `error.store.signature_invalid`。
@@ -35,7 +35,8 @@ CLI `package` 产出：
 ## 安装、更新、回滚与权限
 
 1. `store_fetch_registry` 仅允许 HTTPS；`store_search_extensions` 校验签名（若要求）并解析索引。
-2. `store_install_remote` 下载归档 → 校验 `sha256` 与 `sizeBytes` → 写入 `plugin-staging` → `Registry::install_or_update`。
+2. `store_install_remote` 下载归档 → 校验 `sha256` 与 `sizeBytes` → 写入 `plugin-staging` → `Registry::stage_verified` → `Registry::commit_verified`。
+2a. **安装与索引条目绑定（2026-12-28）**：安装请求必须携带已验签索引条目（`id` / `version` / `sha256` 与整份索引 JSON），Rust 重新验签并据此确定安装对象，调用方不能再指定安装目录或条目。解包后逐项核对包内清单与索引条目：ID、版本、SDK、权限、域名、平台（忽略大小写与顺序）、命令名/标题/模式/入口，任一不符返回 `error.store.package_mismatch`。提交前复核整包指纹，提交后指纹不一致同样拒绝。
 3. 新装：目录原子重命名、写插件表、初始化权限表（安装确认后授予声明权限）。
 4. 更新：旧包先移入 `plugin-archive`，切换新包，更新版本，再同步权限；任一步失败回滚目录与版本，保留旧版本与既有授权/撤销状态，新增权限默认未授权。
 5. 搜索结果附带已安装版本（`installedVersion`）及 `installedPermissions` / `installedNetwork`；安装/更新确认框展示完整权限与新增权限 + 新增域名。用户确认更新后，前端仅对本次新增权限调用 `pluginSetPermission` 授予；旧权限若已撤销保持撤销。
@@ -49,6 +50,7 @@ CLI `package` 产出：
 - `cargo test -p flickdash-core --offline --test store_interop -- --test-threads=1`：CLI 生成插件 → package 归档 → Rust registry 解析 → sha256 校验/篡改拒绝 → 归档安装；CLI v1→v2 更新（已撤销权限保持撤销、新增权限未授权）→ 截断归档更新失败旧版本与权限保持 → 卸载清理；Node 签名的索引由 Rust 校验通过，篡改/错公钥/缺公钥被拒。
 - `cargo test -p flickdash-core --offline store_registry:: -- --test-threads=1`：签名策略矩阵（显式豁免、强开、编译期公钥、release 构建）与默认索引 URL。
 - `cargo test -p flickdash --offline --lib store_cmd:: -- --test-threads=1`：默认索引候选顺序与回退、未签名索引按策略接受/拒绝。
+- `cargo test -p flickdash-core --offline --test store_interop -- --test-threads=1`（2026-12-28 更新）：CLI 归档经 `stage_verified` + `commit_verified` 安装；用 v1 条目安装 v2 归档被拒；清单任一字段（权限、域名、平台、命令入口）与索引不符时拒绝安装；解包后被改动的包在提交前指纹复核失败，数据库不留安装记录。
 - `npm run test:cli` 与 `npm run check:all`：清单转换、确定性归档、keygen/sign 规范化与签名验证、前端权限摘要/更新差异。
 
 ## 待验与发布前门禁

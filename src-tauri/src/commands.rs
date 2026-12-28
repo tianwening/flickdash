@@ -1,7 +1,7 @@
-use std::collections::HashMap;
 use flickdash_core::model::{CommandKind, CommandPayload, PluginMode};
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
@@ -129,40 +129,77 @@ fn notice_code(message: &str) -> String {
 
 #[tauri::command]
 pub async fn search(
+    app: AppHandle,
+    query: String,
+    kind: Option<CommandKind>,
+) -> Result<Vec<flickdash_core::index::HomeRow>, String> {
+    tauri::async_runtime::spawn_blocking(move || search_now(app.state(), query, kind))
+        .await
+        .map_err(|_| "error.search.unavailable".to_string())?
+}
+
+fn search_now(
     state: State<'_, AppState>,
     query: String,
     kind: Option<CommandKind>,
 ) -> Result<Vec<flickdash_core::index::HomeRow>, String> {
     let (exclude_apps, favorites) = {
         let store = state.store.lock().map_err(|_| "error.search.unavailable")?;
-        let disabled = store.get_setting(crate::state::APPS_ENABLED_SETTING)
-            .map_err(|_| "error.search.unavailable")?.as_deref() == Some("false");
-        (disabled, store.favorites().map_err(|_| "error.search.unavailable")?)
+        let disabled = store
+            .get_setting(crate::state::APPS_ENABLED_SETTING)
+            .map_err(|_| "error.search.unavailable")?
+            .as_deref()
+            == Some("false");
+        (
+            disabled,
+            store.favorites().map_err(|_| "error.search.unavailable")?,
+        )
     };
-    let sensitivity = *state.sensitivity.read().map_err(|_| "error.search.unavailable")?;
+    let sensitivity = *state
+        .sensitivity
+        .read()
+        .map_err(|_| "error.search.unavailable")?;
     let usage = state.usage.read().map_err(|_| "error.search.unavailable")?;
     let index = state.index.read().map_err(|_| "error.search.unavailable")?;
-    Ok(index.home(&query, sensitivity, &usage, now_seconds(), flickdash_core::index::HomeScope {
-        kind, exclude_apps, favorites: &favorites,
-    }))
+    Ok(index.home(
+        &query,
+        sensitivity,
+        &usage,
+        now_seconds(),
+        flickdash_core::index::HomeScope {
+            kind,
+            exclude_apps,
+            favorites: &favorites,
+        },
+    ))
 }
 
 #[tauri::command]
-pub fn commands_list(state: State<'_, AppState>) -> Result<Vec<SearchResult>, String> {
-    let usage = state
-        .usage
-        .read()
-        .map_err(|_| "usage is poisoned".to_string())?;
-    let index = state
-        .index
-        .read()
-        .map_err(|_| "index is poisoned".to_string())?;
-    let favorite_ids = state
-        .store
-        .lock()
-        .ok()
-        .and_then(|store| store.favorites().ok())
-        .unwrap_or_default();
+pub async fn commands_list(app: AppHandle) -> Result<Vec<SearchResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        commands_list_now(&state.index, &state.usage, || {
+            state
+                .store
+                .lock()
+                .ok()
+                .and_then(|store| store.favorites().ok())
+                .unwrap_or_default()
+        })
+    })
+    .await
+    .map_err(|_| "error.search.unavailable".to_string())?
+}
+
+fn commands_list_now(
+    index: &std::sync::RwLock<flickdash_core::index::CommandIndex>,
+    usage: &std::sync::RwLock<flickdash_core::index::UsageMap>,
+    read_favorites: impl FnOnce() -> Vec<String>,
+) -> Result<Vec<SearchResult>, String> {
+    // The writer may be holding the database while it waits to publish.
+    let favorite_ids = read_favorites();
+    let usage = usage.read().map_err(|_| "error.search.unavailable")?;
+    let index = index.read().map_err(|_| "error.search.unavailable")?;
     let favorite_set: std::collections::HashSet<&str> =
         favorite_ids.iter().map(String::as_str).collect();
 
@@ -183,6 +220,8 @@ pub fn commands_list(state: State<'_, AppState>) -> Result<Vec<SearchResult>, St
             }
         })
         .collect();
+    drop(index);
+    drop(usage);
     items.sort_by(|left, right| {
         left.title
             .to_lowercase()
@@ -245,7 +284,13 @@ pub struct CommandDetails {
 /// Returns lazily-fetched metadata for a single command when the action panel opens.
 /// Keeping this out of `search` protects the 10k-row latency budget.
 #[tauri::command]
-pub fn command_details(
+pub async fn command_details(app: AppHandle, id: String) -> Result<Option<CommandDetails>, String> {
+    tauri::async_runtime::spawn_blocking(move || command_details_now(app.state(), id))
+        .await
+        .map_err(|_| "error.search.unavailable".to_string())?
+}
+
+fn command_details_now(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<Option<CommandDetails>, String> {
@@ -277,15 +322,9 @@ pub fn command_details(
             let run_key = bundle_id.as_deref().unwrap_or(path.as_str());
             details.is_running = flickdash_platform::is_application_running(run_key);
             if let Ok(entries) = flickdash_platform::uninstall::list_applications() {
-                let matched = entries.into_iter().find(|entry| {
-                    if let Some(ref bid) = bundle_id {
-                        if &entry.id == bid {
-                            return true;
-                        }
-                    }
-                    entry.id == path || entry.name.eq_ignore_ascii_case(&details.title)
-                });
-                details.uninstall_id = matched.map(|entry| entry.id);
+                details.uninstall_id =
+                    flickdash_platform::uninstall::match_installation(&entries, &path)
+                        .map(|entry| entry.id.clone());
             }
             details.path = Some(path);
             details.bundle_id = bundle_id;
@@ -297,9 +336,7 @@ pub fn command_details(
             details.action = Some(action);
         }
         flickdash_core::model::CommandPayload::Plugin {
-            extension,
-            command,
-            ..
+            extension, command, ..
         } => {
             details.extension = Some(extension);
             details.command = Some(command);
@@ -357,46 +394,139 @@ pub async fn app_control(
     .map_err(|_| "error.app.control_failed".to_string())?
 }
 
+#[derive(Debug)]
+pub(crate) struct PendingSystem {
+    ticket: u64,
+    generation: u64,
+    created: std::time::Instant,
+    command_id: String,
+    action: flickdash_platform::system::SystemAction,
+    query: Option<String>,
+}
+
+impl PendingSystem {
+    fn consume(
+        slot: &mut Option<Self>,
+        ticket: u64,
+        generation: u64,
+        confirmed: bool,
+    ) -> Option<Self> {
+        if slot.as_ref()?.ticket != ticket {
+            return None;
+        }
+        let request = slot.take()?;
+        (confirmed && request.generation == generation && request.created.elapsed().as_secs() < 30)
+            .then_some(request)
+    }
+}
+
+#[tauri::command]
+pub fn system_confirm_reply(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ticket: u64,
+    confirmed: bool,
+) -> Result<(), String> {
+    let generation = state
+        .show_generation
+        .load(std::sync::atomic::Ordering::SeqCst);
+    let request = PendingSystem::consume(
+        &mut *state
+            .pending_system
+            .lock()
+            .map_err(|_| "error.command.unavailable")?,
+        ticket,
+        generation,
+        confirmed,
+    );
+    if !confirmed {
+        return Ok(());
+    }
+    let request = request.ok_or("error.command.unavailable")?;
+    if crate::builtin_preview() || crate::main_window_visibility_and_focus(&app) != (true, true) {
+        return Err("error.command.unavailable".into());
+    }
+    activate_inner(
+        app,
+        state,
+        request.command_id,
+        request.query,
+        Some(request.action),
+    )
+    .map(|_| ())
+}
+
 /// Runs a command.
 ///
 /// The query that produced the result travels with the command, so the
 /// backend decides whether the search belongs in the history. The interface
 /// never writes the history itself.
 #[tauri::command]
-pub fn activate(
+pub async fn activate(
+    app: AppHandle,
+    command_id: String,
+    query: Option<String>,
+) -> Result<Activation, String> {
+    if command_id.starts_with("plugin:") || command_id.starts_with("window.") {
+        return tauri::async_runtime::spawn_blocking(move || {
+            activate_inner(app.clone(), app.state(), command_id, query, None)
+        })
+        .await
+        .map_err(|_| "error.plugin.unavailable".to_string())?;
+    }
+    // Window and native panel operations remain on the UI thread. Only the
+    // asynchronous caller waits for a reply.
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let result = activate_inner(handle.clone(), handle.state(), command_id, query, None);
+        let _ = sender.try_send(result);
+    })
+    .map_err(|_| "error.command.unavailable")?;
+    receiver.recv().await.ok_or("error.command.unavailable")?
+}
+
+fn hide_after_work(
+    app: &AppHandle,
+    generation: u64,
+    restore: bool,
+    stop: bool,
+) -> Result<(), String> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if handle
+            .state::<AppState>()
+            .show_generation
+            .load(std::sync::atomic::Ordering::SeqCst)
+            == generation
+        {
+            crate::hide_window(&handle, restore, stop);
+        }
+    })
+    .map_err(|_| "error.command.unavailable".into())
+}
+
+fn activate_inner(
     app: AppHandle,
     state: State<'_, AppState>,
     command_id: String,
     query: Option<String>,
+    approved: Option<flickdash_platform::system::SystemAction>,
 ) -> Result<Activation, String> {
+    let generation = state
+        .show_generation
+        .load(std::sync::atomic::Ordering::SeqCst);
     if let Some(expression) = command_id.strip_prefix("calculator:") {
         let result = flickdash_core::calculator::evaluate_text(expression)
             .ok_or_else(|| format!("cannot evaluate {expression}"))?;
         write_clipboard(&app, &state, result)?;
-        // A calculation is a copy action, not a search. It never becomes
-        // part of the history.
-        record_history(
-            &state,
-            "calculator",
-            &command_id,
-            query.as_deref().unwrap_or(""),
-        );
+        // Calculator output must never be included in search history.
         let should_paste = !state.simulated_clipboard
             && state
                 .previous_input_focused
                 .load(std::sync::atomic::Ordering::Relaxed);
         if should_paste {
-            crate::hide_window(&app, true, true);
-            std::thread::spawn(|| {
-                #[cfg(target_os = "macos")]
-                let settle = std::time::Duration::from_millis(20);
-                #[cfg(not(target_os = "macos"))]
-                let settle = std::time::Duration::from_millis(80);
-                std::thread::sleep(settle);
-                if let Err(error) = flickdash_platform::paste::paste_into_frontmost_app() {
-                    eprintln!("flickdash: calculator paste failed: {error}");
-                }
-            });
+            crate::tools::schedule_paste(&app, crate::tools::paste_target(&state))?;
         }
         return Ok(Activation {
             kind: "calculator".into(),
@@ -415,6 +545,12 @@ pub fn activate(
             .cloned()
             .ok_or_else(|| "error.command.not_found".to_string())?
     };
+    if let Some(expected) = approved {
+        if !matches!(&command.payload, CommandPayload::Builtin { action } if action == expected.as_str())
+        {
+            return Err("error.command.unavailable".into());
+        }
+    }
     match command.payload {
         CommandPayload::App { path, .. } => {
             flickdash_platform::launch_application(&path)
@@ -481,7 +617,7 @@ pub fn activate(
             }
             let hidden = mode == PluginMode::NoView;
             if hidden {
-                crate::hide_window(&app, false, false);
+                hide_after_work(&app, generation, false, false)?;
             }
             Ok(Activation {
                 kind: "plugin".into(),
@@ -726,40 +862,7 @@ pub fn activate(
                 })
             }
             action if action.starts_with("window.") => {
-                flickdash_core::window_layout::LayoutCommand::parse(action).ok_or_else(|| {
-                    format!("{}: {action}", crate::window_bridge::ERR_UNKNOWN_COMMAND)
-                })?;
-                let screens = crate::workspaces::native_screens(&app)?;
-                let target_pid = state.previous_pid.lock().ok().and_then(|guard| *guard);
-                let insets = window_gap_insets(&state);
-                let previous_rect = if action == "window.restore" {
-                    let windows = flickdash_platform::window_ops::list_windows(true).ok();
-                    windows
-                        .as_deref()
-                        .and_then(|list| {
-                            crate::window_bridge::pick_target_window(
-                                list,
-                                target_pid,
-                                std::process::id(),
-                            )
-                        })
-                        .and_then(|win| peek_window_rect(&state, win.id))
-                } else {
-                    None
-                };
-                let (window_id, original, _result) = crate::window_bridge::apply_active_layout_command_for_target(
-                    &screens,
-                    action,
-                    target_pid,
-                    std::process::id(),
-                    previous_rect,
-                    insets,
-                )?;
-                if action == "window.restore" {
-                    pop_window_rect(&state, window_id);
-                } else {
-                    push_window_rect(&state, window_id, original);
-                }
+                layouts::apply_builtin(&app, &state, action)?;
                 record_use(&state, &command.id)?;
                 record_history(
                     &state,
@@ -767,7 +870,7 @@ pub fn activate(
                     &command.id,
                     query.as_deref().unwrap_or(""),
                 );
-                crate::hide_window(&app, true, true);
+                hide_after_work(&app, generation, true, true)?;
                 Ok(Activation {
                     kind: "builtin".into(),
                     session_id: None,
@@ -809,6 +912,42 @@ pub fn activate(
             action if action.starts_with("system.") => {
                 let system_action = flickdash_platform::system::SystemAction::parse(action)
                     .ok_or_else(|| format!("error.system.unknown_command: {action}"))?;
+                if crate::builtin_preview() {
+                    return Err("error.command.unavailable".into());
+                }
+                if system_action.requires_confirmation() && approved != Some(system_action) {
+                    use std::sync::atomic::{AtomicU64, Ordering};
+                    static NEXT: AtomicU64 = AtomicU64::new(1);
+                    let ticket = NEXT.fetch_add(1, Ordering::Relaxed);
+                    let generation = state.show_generation.load(Ordering::SeqCst);
+                    let mut pending = state
+                        .pending_system
+                        .lock()
+                        .map_err(|_| "error.command.unavailable")?;
+                    if pending.as_ref().is_some_and(|p| {
+                        p.generation == generation && p.created.elapsed().as_secs() < 30
+                    }) {
+                        return Err("error.command.unavailable".into());
+                    }
+                    *pending = Some(PendingSystem {
+                        ticket,
+                        generation,
+                        created: std::time::Instant::now(),
+                        command_id,
+                        action: system_action,
+                        query,
+                    });
+                    if app.emit_to("main", "launcher://system-confirm", json!({ "ticket": ticket, "title": command.title, "generation":generation })).is_err() {
+                        *pending = None;
+                        return Err("error.command.unavailable".into());
+                    }
+                    return Ok(Activation {
+                        kind: "confirmation".into(),
+                        session_id: None,
+                        mode: None,
+                        hidden: false,
+                    });
+                }
                 // The helper keeps running after the panel closes: Finder
                 // emptying a large Trash, System Events waiting on its own
                 // prompt. Start it, release the panel, and report a late
@@ -847,516 +986,10 @@ pub fn activate(
     }
 }
 
-#[tauri::command]
-pub async fn process_list() -> Result<Vec<ProcessRow>, String> {
-    // The list is polled while the process monitor is open; collecting it
-    // spawns `ps` / `tasklist` and reads kernel counters, so it runs on the
-    // blocking pool instead of stalling the window thread every poll.
-    tauri::async_runtime::spawn_blocking(|| {
-        flickdash_platform::processes::list_processes()
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|row| ProcessRow {
-                        pid: row.pid,
-                        name: row.name,
-                        cpu_percent: row.cpu_percent,
-                        cpu_value: row.cpu_value,
-                        memory: row.memory,
-                        memory_kb: row.memory_kb,
-                        start_time: row.start_time,
-                        icon_path: row.icon_path,
-                    })
-                    .collect()
-            })
-            .map_err(|error| match error {
-                flickdash_platform::PlatformError::Unsupported(detail) => {
-                    format!("error.process.unsupported: {detail}")
-                }
-                other => format!("error.process.list_failed: {other}"),
-            })
-    })
-    .await
-    .map_err(|_| "error.process.list_failed".to_string())?
-}
-
-#[tauri::command]
-pub async fn process_kill(pid: u32, force: bool, start_time: Option<u64>) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        flickdash_platform::processes::kill_process_checked(pid, force, start_time).map_err(
-            |error| match error {
-                flickdash_platform::PlatformError::Unsupported(detail) => {
-                    format!("error.process.unsupported: {detail}")
-                }
-                flickdash_platform::PlatformError::ApplicationNotRunning(_) => {
-                    "error.process.target_unavailable".to_string()
-                }
-                other => format!("error.process.kill_failed: {other}"),
-            },
-        )
-    })
-    .await
-    .map_err(|_| "error.process.kill_failed".to_string())?
-}
-
-/// Returns a data URL for the icon of the application behind a process.
-///
-/// Processes share icons by application bundle, so requests are keyed by
-/// their path and reuse the bounded icon cache and extraction limiter.
-/// Extraction runs on the blocking pool; the window thread stays free.
-#[tauri::command]
-pub async fn process_icon(
-    state: State<'_, AppState>,
-    path: String,
-) -> Result<Option<String>, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() || trimmed.len() > 1024 {
-        return Ok(None);
-    }
-    let key = format!("process:{trimmed}");
-    let icon_path = trimmed.to_string();
-    let mut retried = false;
-    loop {
-        if let Some(cached) = state.icon_cache.get(&key) {
-            return Ok(cached);
-        }
-        let generation = state.icon_cache.generation();
-        if let Some(waiter) = state.icon_cache.subscribe(&key) {
-            let icon = tauri::async_runtime::spawn_blocking(move || waiter.recv().unwrap_or(None))
-                .await
-                .unwrap_or(None);
-            if icon.is_some() || state.icon_cache.generation() == generation {
-                return Ok(icon);
-            }
-            if retried {
-                return Ok(state.icon_cache.get(&key).unwrap_or(None));
-            }
-            retried = true;
-            continue;
-        }
-        let limiter = state.icon_limiter.clone();
-        let extraction_path = icon_path.clone();
-        let bytes = tauri::async_runtime::spawn_blocking(move || {
-            let _slot = limiter.acquire();
-            flickdash_platform::application_icon(&extraction_path)
-        })
-        .await
-        .ok()
-        .flatten();
-        let icon = bytes.map(|bytes| {
-            const PREFIX: &str = "data:image/png;base64,";
-            use base64::Engine;
-            format!(
-                "{PREFIX}{}",
-                base64::engine::general_purpose::STANDARD.encode(bytes)
-            )
-        });
-        state.icon_cache.store_at(&key, generation, icon.clone());
-        return Ok(icon);
-    }
-}
-
-/// A snapshot of the machine: CPU, memory and disk usage.
-#[tauri::command]
-pub async fn system_metrics() -> Result<SystemMetricsView, String> {
-    // Polled every two seconds by the monitor page; the kernel calls and the
-    // disk statfs stay off the window thread.
-    tauri::async_runtime::spawn_blocking(|| {
-        let metrics = flickdash_platform::metrics::sample().map_err(|error| match error {
-            flickdash_platform::PlatformError::Unsupported(detail) => {
-                format!("error.metrics.unsupported: {detail}")
-            }
-            other => format!("error.metrics.sample_failed: {other}"),
-        })?;
-        Ok(SystemMetricsView {
-            cpu_percent: metrics.cpu_percent,
-            cpu_user_percent: metrics.cpu_user_percent,
-            cpu_system_percent: metrics.cpu_system_percent,
-            cpu_cores: metrics.cpu_cores,
-            memory_used: format_kb(metrics.memory_used_kb),
-            memory_total: format_kb(metrics.memory_total_kb),
-            memory_percent: flickdash_platform::metrics::memory_percent(
-                metrics.memory_used_kb,
-                metrics.memory_total_kb,
-            ),
-            disk_used: format_kb(metrics.disk_used_kb),
-            disk_total: format_kb(metrics.disk_total_kb),
-            disk_percent: flickdash_platform::metrics::disk_percent(
-                metrics.disk_used_kb,
-                metrics.disk_total_kb,
-            ),
-        })
-    })
-    .await
-    .map_err(|_| "error.metrics.sample_failed".to_string())?
-}
-
-/// Formats a size in kilobytes the way the process list does.
-fn format_kb(kb: u64) -> String {
-    if kb >= 1024 * 1024 {
-        format!("{:.1} GB", kb as f64 / (1024.0 * 1024.0))
-    } else if kb >= 1024 {
-        format!("{:.0} MB", kb as f64 / 1024.0)
-    } else {
-        format!("{kb} KB")
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProcessRow {
-    pub pid: u32,
-    pub name: String,
-    pub cpu_percent: String,
-    pub cpu_value: f64,
-    pub memory: String,
-    pub memory_kb: u64,
-    pub start_time: Option<u64>,
-    pub icon_path: Option<String>,
-}
-
-/// The applications that can be uninstalled.
-#[tauri::command]
-pub async fn uninstall_list() -> Result<Vec<UninstallRow>, String> {
-    // Enumerating application bundles reads and parses every Info.plist.
-    tauri::async_runtime::spawn_blocking(|| {
-        flickdash_platform::uninstall::list_applications()
-            .map(|entries| {
-                entries
-                    .into_iter()
-                    .map(|entry| UninstallRow {
-                        id: entry.id,
-                        name: entry.name,
-                        version: entry.version,
-                        location: entry.location,
-                    })
-                    .collect()
-            })
-            .map_err(|error| match error {
-                flickdash_platform::PlatformError::Unsupported(detail) => {
-                    format!("error.uninstall.unsupported: {detail}")
-                }
-                other => format!("error.uninstall.list_failed: {other}"),
-            })
-    })
-    .await
-    .map_err(|_| "error.uninstall.list_failed".to_string())?
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UninstallResult {
-    /// False means the platform only handed off to its uninstaller so far.
-    pub verified: bool,
-}
-
-/// Removes an application by its id.
-#[tauri::command]
-pub async fn uninstall_run(id: String) -> Result<UninstallResult, String> {
-    let outcome = tauri::async_runtime::spawn_blocking(move || {
-        flickdash_platform::uninstall::uninstall(&id)
-    })
-        .await
-        .map_err(|_| "error.uninstall.failed".to_string())?
-        .map_err(|error| match error {
-            flickdash_platform::PlatformError::ApplicationStillRunning(detail) => {
-                format!("error.uninstall.running: {detail}")
-            }
-            flickdash_platform::PlatformError::Unsupported(detail) => {
-                format!("error.uninstall.unsupported: {detail}")
-            }
-            other => format!("error.uninstall.failed: {other}"),
-        })?;
-    Ok(UninstallResult {
-        verified: outcome.verified,
-    })
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SystemMetricsView {
-    pub cpu_percent: f32,
-    pub cpu_user_percent: f32,
-    pub cpu_system_percent: f32,
-    pub cpu_cores: u32,
-    pub memory_used: String,
-    pub memory_total: String,
-    pub memory_percent: f32,
-    pub disk_used: String,
-    pub disk_total: String,
-    pub disk_percent: f32,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UninstallRow {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub location: String,
-}
-
-#[tauri::command]
-pub fn window_layout_commands() -> Vec<crate::window_bridge::WindowCommandDescriptor> {
-    crate::window_bridge::list_window_layout_commands()
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WindowScreenView {
-    pub id: u32,
-    pub name: String,
-    pub frame: flickdash_core::window_layout::Rect,
-    pub work_area: flickdash_core::window_layout::Rect,
-    pub scale_factor: f64,
-    pub is_primary: bool,
-}
-
-fn collect_screen_views(app: &AppHandle) -> Vec<WindowScreenView> {
-    let primary_name = app
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .and_then(|monitor| monitor.name().cloned());
-    let primary_pos = app
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .map(|monitor| *monitor.position());
-    let monitors = app.available_monitors().unwrap_or_default();
-    monitors
-        .into_iter()
-        .enumerate()
-        .map(|(index, monitor)| {
-            let scale = monitor.scale_factor();
-            let safe_scale = if scale.is_finite() && scale > 0.0 {
-                scale
-            } else {
-                1.0
-            };
-            let pos = monitor.position();
-            let size = monitor.size();
-            let work = monitor.work_area();
-            let frame = flickdash_core::window_layout::Rect::new(
-                (f64::from(pos.x) / safe_scale).round() as i32,
-                (f64::from(pos.y) / safe_scale).round() as i32,
-                (f64::from(size.width) / safe_scale).round() as i32,
-                (f64::from(size.height) / safe_scale).round() as i32,
-            );
-            let work_area = flickdash_core::window_layout::Rect::new(
-                (f64::from(work.position.x) / safe_scale).round() as i32,
-                (f64::from(work.position.y) / safe_scale).round() as i32,
-                (f64::from(work.size.width) / safe_scale).round() as i32,
-                (f64::from(work.size.height) / safe_scale).round() as i32,
-            );
-            let name = monitor
-                .name()
-                .cloned()
-                .unwrap_or_else(|| format!("Display {}", index + 1));
-            let is_primary = match (&primary_name, primary_pos) {
-                (Some(p_name), _) => monitor.name() == Some(p_name),
-                (None, Some(p_pos)) => *pos == p_pos,
-                (None, None) => index == 0,
-            };
-            WindowScreenView {
-                id: (index + 1) as u32,
-                name,
-                frame,
-                work_area,
-                scale_factor: safe_scale,
-                is_primary,
-            }
-        })
-        .collect()
-}
-
-pub(crate) fn collect_screens(app: &AppHandle) -> Vec<flickdash_core::window_layout::Screen> {
-    collect_screen_views(app)
-        .into_iter()
-        .map(|view| {
-            flickdash_core::window_layout::Screen::new(
-                view.id,
-                view.frame,
-                view.work_area,
-                view.scale_factor,
-                view.is_primary,
-            )
-        })
-        .collect()
-}
-
-#[tauri::command]
-pub fn window_layout_screens(app: AppHandle) -> Vec<WindowScreenView> {
-    collect_screen_views(&app)
-}
-
-#[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WindowRectInput {
-    pub x: i32,
-    pub y: i32,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WindowLayoutResultView {
-    pub applied: bool,
-    pub dry_run: bool,
-    pub x: i32,
-    pub y: i32,
-    pub width: u32,
-    pub height: u32,
-}
-
-fn window_gap_insets(state: &AppState) -> flickdash_core::window_layout::Insets {
-    let gap = state
-        .store
-        .lock()
-        .ok()
-        .and_then(|store| store.get_setting(crate::state::WINDOW_GAP_SETTING).ok().flatten())
-        .and_then(|raw| raw.parse::<i32>().ok())
-        .filter(|value| matches!(value, 0 | 4 | 8 | 12 | 16))
-        .unwrap_or(0);
-    flickdash_core::window_layout::Insets::new(gap, gap, gap, gap)
-}
-
-fn push_window_rect(
-    state: &AppState,
-    window_id: u64,
-    rect: flickdash_platform::window_ops::WindowRect,
-) {
-    if let Ok(mut guard) = state.last_window_rects.lock() {
-        let stack = guard.entry(window_id).or_default();
-        if stack.last().copied() == Some(rect) {
-            return;
-        }
-        stack.push(rect);
-        if stack.len() > crate::state::MAX_WINDOW_RESTORE_HISTORY {
-            let overflow = stack.len() - crate::state::MAX_WINDOW_RESTORE_HISTORY;
-            stack.drain(0..overflow);
-        }
-    }
-}
-
-fn peek_window_rect(
-    state: &AppState,
-    window_id: u64,
-) -> Option<flickdash_platform::window_ops::WindowRect> {
-    state
-        .last_window_rects
-        .lock()
-        .ok()
-        .and_then(|guard| guard.get(&window_id).and_then(|stack| stack.last().copied()))
-}
-
-fn pop_window_rect(state: &AppState, window_id: u64) {
-    if let Ok(mut guard) = state.last_window_rects.lock() {
-        if let Some(stack) = guard.get_mut(&window_id) {
-            stack.pop();
-            if stack.is_empty() {
-                guard.remove(&window_id);
-            }
-        }
-    }
-}
-
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub fn window_layout_apply(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    command_id: String,
-    current_rect: WindowRectInput,
-    previous_rect: Option<WindowRectInput>,
-    screens: Vec<flickdash_core::window_layout::Screen>,
-    insets: Option<flickdash_core::window_layout::Insets>,
-    dry_run: Option<bool>,
-) -> Result<WindowLayoutResultView, String> {
-    let current = flickdash_platform::window_ops::WindowRect::new(
-        current_rect.x,
-        current_rect.y,
-        current_rect.width,
-        current_rect.height,
-    );
-    let previous = previous_rect
-        .map(|rect| {
-            flickdash_platform::window_ops::WindowRect::new(rect.x, rect.y, rect.width, rect.height)
-        })
-        .or_else(|| {
-            let target_pid = state.previous_pid.lock().ok().and_then(|guard| *guard);
-            let windows = flickdash_platform::window_ops::list_windows(true).ok()?;
-            let win = crate::window_bridge::pick_target_window(
-                &windows,
-                target_pid,
-                std::process::id(),
-            )?;
-            peek_window_rect(&state, win.id)
-        });
-    let insets = insets.unwrap_or_else(|| window_gap_insets(&state));
-    let result = if dry_run == Some(false) {
-        let target_pid = state.previous_pid.lock().ok().and_then(|guard| *guard);
-        let native_screens = crate::workspaces::native_screens(&app)?;
-        let (window_id, original, op_result) = crate::window_bridge::apply_active_layout_command_for_target(
-            &native_screens,
-            &command_id,
-            target_pid,
-            std::process::id(),
-            previous,
-            insets,
-        )?;
-        if command_id == "window.restore" {
-            pop_window_rect(&state, window_id);
-        } else {
-            push_window_rect(&state, window_id, original);
-        }
-        crate::hide_window(&app, true, true);
-        op_result
-    } else {
-        let resolved_screens = if screens.is_empty() {
-            collect_screens(&app)
-        } else {
-            screens
-        };
-        crate::window_bridge::plan_layout_command(
-            flickdash_platform::window_ops::window_ops_enabled(dry_run),
-            &resolved_screens,
-            current,
-            &command_id,
-            previous,
-            insets,
-        )?
-    };
-    Ok(WindowLayoutResultView {
-        applied: result.applied,
-        dry_run: result.dry_run,
-        x: result.target.x,
-        y: result.target.y,
-        width: result.target.width,
-        height: result.target.height,
-    })
-}
-
-#[tauri::command]
-pub fn window_open_accessibility_settings() -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        let status = std::process::Command::new("open")
-            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-            .status()
-            .map_err(|_| crate::window_bridge::ERR_UNSUPPORTED.to_string())?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(crate::window_bridge::ERR_UNSUPPORTED.to_string())
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Err(crate::window_bridge::ERR_UNSUPPORTED.to_string())
-    }
-}
-
+mod processes;
+pub(crate) use processes::*;
+mod layouts;
+pub(crate) use layouts::*;
 #[tauri::command]
 pub fn hide(app: AppHandle) {
     crate::hide_window(&app, true, true);
@@ -1368,11 +1001,7 @@ pub fn hide(app: AppHandle) {
 /// it in the search field and copies what they see, so the text that goes
 /// to the clipboard is the text on screen — never the stored body.
 #[tauri::command]
-pub fn clip_write(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    text: String,
-) -> Result<(), String> {
+pub fn clip_write(app: AppHandle, state: State<'_, AppState>, text: String) -> Result<(), String> {
     // A snippet body may be long, but not endless: the clipboard of the
     // system has its own limits and a runaway text is a mistake.
     if text.len() > 1_048_576 {
@@ -1459,175 +1088,8 @@ pub fn plugin_stop(state: State<'_, AppState>, session_id: String) -> Result<(),
     Ok(())
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppleShortcutItemDto {
-    pub name: String,
-    pub folder: Option<String>,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PowerToysStatusDto {
-    pub supported: bool,
-    pub installed: bool,
-    pub install_dir: Option<String>,
-    pub has_settings_cli: bool,
-    pub has_light_switch_cli: bool,
-    pub has_awake_cli: bool,
-    pub download_url: String,
-}
-
-#[tauri::command]
-pub fn apple_shortcuts_available() -> bool {
-    flickdash_platform::apple_shortcuts::is_available()
-}
-
-#[tauri::command]
-pub async fn apple_shortcuts_list() -> Result<Vec<AppleShortcutItemDto>, String> {
-    let items = tauri::async_runtime::spawn_blocking(flickdash_platform::apple_shortcuts::list_shortcuts)
-        .await
-        .map_err(|_| "error.apple_shortcuts.list_failed".to_string())?
-        .map_err(|err| match err {
-            flickdash_platform::PlatformError::Unsupported(_) => {
-                "error.apple_shortcuts.unsupported".to_string()
-            }
-            _ => format!("error.apple_shortcuts.list_failed: {err}"),
-        })?;
-    Ok(items
-        .into_iter()
-        .map(|item| AppleShortcutItemDto {
-            name: item.name,
-            folder: item.folder,
-        })
-        .collect())
-}
-
-#[tauri::command]
-pub async fn apple_shortcuts_run(name: String) -> Result<(), String> {
-    if !flickdash_platform::apple_shortcuts::is_valid_name(&name) {
-        return Err("error.apple_shortcuts.invalid_name".to_string());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        flickdash_platform::apple_shortcuts::run_shortcut(&name)
-    })
-    .await
-    .map_err(|_| "error.apple_shortcuts.run_failed".to_string())?
-    .map_err(|err| match err {
-        flickdash_platform::PlatformError::Unsupported(_) => {
-            "error.apple_shortcuts.unsupported".to_string()
-        }
-        _ => format!("error.apple_shortcuts.run_failed: {err}"),
-    })
-}
-
-#[tauri::command]
-pub async fn apple_shortcuts_view(name: String) -> Result<(), String> {
-    if !flickdash_platform::apple_shortcuts::is_valid_name(&name) {
-        return Err("error.apple_shortcuts.invalid_name".to_string());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        flickdash_platform::apple_shortcuts::view_shortcut(&name)
-    })
-    .await
-    .map_err(|_| "error.apple_shortcuts.view_failed".to_string())?
-    .map_err(|err| match err {
-        flickdash_platform::PlatformError::Unsupported(_) => {
-            "error.apple_shortcuts.unsupported".to_string()
-        }
-        _ => format!("error.apple_shortcuts.view_failed: {err}"),
-    })
-}
-
-#[tauri::command]
-pub fn powertoys_status() -> PowerToysStatusDto {
-    let status = flickdash_platform::powertoys::detect();
-    PowerToysStatusDto {
-        supported: status.supported,
-        installed: status.installed,
-        install_dir: status.install_dir,
-        has_settings_cli: status.has_settings_cli,
-        has_light_switch_cli: status.has_light_switch_cli,
-        has_awake_cli: status.has_awake_cli,
-        download_url: status.download_url,
-    }
-}
-
-#[tauri::command]
-pub async fn powertoys_modules() -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(flickdash_platform::powertoys::list_modules_json)
-        .await
-        .map_err(|_| "error.powertoys.modules_failed".to_string())?
-        .map_err(|err| match err {
-            flickdash_platform::PlatformError::Unsupported(_) => {
-                "error.powertoys.not_installed".to_string()
-            }
-            _ => format!("error.powertoys.modules_failed: {err}"),
-        })
-}
-
-#[tauri::command]
-pub async fn powertoys_set_module_enabled(module_id: String, enabled: bool) -> Result<(), String> {
-    if !flickdash_platform::powertoys::is_safe_module_id(&module_id) {
-        return Err("error.powertoys.invalid_module_id".to_string());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        flickdash_platform::powertoys::set_module_enabled(&module_id, enabled)
-    })
-    .await
-    .map_err(|_| "error.powertoys.action_failed".to_string())?
-    .map_err(|err| match err {
-        flickdash_platform::PlatformError::Unsupported(_) => {
-            "error.powertoys.not_installed".to_string()
-        }
-        _ => format!("error.powertoys.action_failed: {err}"),
-    })
-}
-
-#[tauri::command]
-pub async fn powertoys_light_switch_status() -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(flickdash_platform::powertoys::light_switch_status_json)
-        .await
-        .map_err(|_| "error.powertoys.light_switch_failed".to_string())?
-        .map_err(|err| match err {
-            flickdash_platform::PlatformError::Unsupported(_) => {
-                "error.powertoys.not_installed".to_string()
-            }
-            _ => format!("error.powertoys.light_switch_failed: {err}"),
-        })
-}
-
-#[tauri::command]
-pub async fn powertoys_light_switch_toggle() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(flickdash_platform::powertoys::light_switch_toggle)
-        .await
-        .map_err(|_| "error.powertoys.light_switch_failed".to_string())?
-        .map_err(|err| match err {
-            flickdash_platform::PlatformError::Unsupported(_) => {
-                "error.powertoys.not_installed".to_string()
-            }
-            _ => format!("error.powertoys.light_switch_failed: {err}"),
-        })
-}
-
-#[tauri::command]
-pub async fn powertoys_light_switch_set_mode(mode: String) -> Result<(), String> {
-    if !flickdash_platform::powertoys::is_safe_light_switch_mode(&mode) {
-        return Err("error.powertoys.invalid_mode".to_string());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        flickdash_platform::powertoys::light_switch_set_mode(&mode)
-    })
-    .await
-    .map_err(|_| "error.powertoys.light_switch_failed".to_string())?
-    .map_err(|err| match err {
-        flickdash_platform::PlatformError::Unsupported(_) => {
-            "error.powertoys.not_installed".to_string()
-        }
-        _ => format!("error.powertoys.light_switch_failed: {err}"),
-    })
-}
-
+mod integrations;
+pub(crate) use integrations::*;
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostics {
@@ -1901,397 +1363,8 @@ pub fn shown_generation(state: State<'_, AppState>) -> Option<u64> {
     }
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AliasView {
-    pub command_id: String,
-    pub alias: String,
-    pub title: String,
-    /// True when the target command is gone (for example the app was
-    /// uninstalled). The alias is kept so the user can delete it.
-    pub missing: bool,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LinkView {
-    pub id: String,
-    pub title: String,
-    pub target: String,
-    /// False when the stored target does not pass the link rules. Such a
-    /// record is kept so it can be corrected, but it is not in the index
-    /// and it cannot be opened.
-    pub valid: bool,
-    /// Why the target was refused, in the language of the interface.
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HistoryView {
-    pub query: String,
-    pub use_count: u32,
-    pub last_used: i64,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TargetView {
-    pub command_id: String,
-    pub title: String,
-}
-
-fn title_for(state: &AppState, command_id: &str) -> String {
-    state
-        .index
-        .read()
-        .ok()
-        .and_then(|index| index.find(command_id).map(|command| command.title.clone()))
-        .unwrap_or_else(|| command_id.to_string())
-}
-
-fn command_exists(state: &AppState, command_id: &str) -> bool {
-    state
-        .index
-        .read()
-        .map(|index| index.find(command_id).is_some())
-        .unwrap_or(false)
-}
-
-/// Resolves a user supplied target to a command id. Exact title matches win
-/// over keyword matches, and both win over a fuzzy match.
-fn resolve_target(state: &AppState, target: &str) -> Result<String, String> {
-    let needle = target.to_lowercase();
-    let index = state
-        .index
-        .read()
-        .map_err(|_| "index is poisoned".to_string())?;
-
-    if let Some(command) = index
-        .commands()
-        .iter()
-        .find(|command| command.title.to_lowercase() == needle)
-    {
-        return Ok(command.id.clone());
-    }
-    if let Some(command) = index.commands().iter().find(|command| {
-        command
-            .keywords
-            .iter()
-            .chain(command.aliases.iter())
-            .any(|value| value.to_lowercase() == needle)
-    }) {
-        return Ok(command.id.clone());
-    }
-
-    let usage = state
-        .usage
-        .read()
-        .map_err(|_| "usage is poisoned".to_string())?;
-    let results = index.search(
-        target,
-        flickdash_core::fuzzy::Sensitivity::Medium,
-        &usage,
-        now_seconds(),
-        5,
-    );
-    results
-        .first()
-        .map(|item| item.command.id.clone())
-        .ok_or_else(|| format!("error.alias.no_match: {target}"))
-}
-
-#[tauri::command]
-pub fn alias_list(state: State<'_, AppState>) -> Result<Vec<AliasView>, String> {
-    let aliases = {
-        let store = state
-            .store
-            .lock()
-            .map_err(|_| "store is poisoned".to_string())?;
-        store.aliases().map_err(|error| error.to_string())?
-    };
-    Ok(aliases
-        .into_iter()
-        .map(|entry| {
-            let missing = !command_exists(&state, &entry.command_id);
-            AliasView {
-                title: title_for(&state, &entry.command_id),
-                command_id: entry.command_id,
-                alias: entry.alias,
-                missing,
-            }
-        })
-        .collect())
-}
-
-/// Resolves a target name to the command it points at, so the settings view can
-/// show which application an alias will attach to.
-#[tauri::command]
-pub fn alias_resolve(
-    state: State<'_, AppState>,
-    target: String,
-) -> Result<Option<TargetView>, String> {
-    let target = target.trim();
-    if target.is_empty() {
-        return Ok(None);
-    }
-    match resolve_target(&state, target) {
-        Ok(command_id) => Ok(Some(TargetView {
-            title: title_for(&state, &command_id),
-            command_id,
-        })),
-        Err(_) => Ok(None),
-    }
-}
-
-/// Applies an alias edit.
-///
-/// The command id is confirmed by the interface before it is sent, so the
-/// alias is never attached to a command that only looked similar. The write
-/// happens in a single transaction: when it fails the previous alias stays
-/// exactly as it was.
-#[tauri::command]
-pub fn alias_apply(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    alias: String,
-    command_id: String,
-    previous_command_id: Option<String>,
-    previous_alias: Option<String>,
-) -> Result<AliasView, String> {
-    let alias = alias.trim().to_string();
-    let command_id = command_id.trim().to_string();
-    if alias.is_empty() || command_id.is_empty() {
-        return Err("error.alias.both_empty".to_string());
-    }
-    if alias.chars().any(char::is_whitespace) {
-        return Err("error.alias.spaces".to_string());
-    }
-    if alias.chars().count() > 40 {
-        return Err("error.alias.too_long".to_string());
-    }
-    if !command_exists(&state, &command_id) {
-        return Err(format!("error.alias.target_missing: {command_id}"));
-    }
-
-    let edit = flickdash_core::store::AliasEdit {
-        command_id: command_id.clone(),
-        alias: alias.clone(),
-        previous_command_id,
-        previous_alias,
-    };
-    {
-        let store = state
-            .store
-            .lock()
-            .map_err(|_| "store is poisoned".to_string())?;
-        let outcome = store
-            .apply_alias_edit(&edit, now_seconds())
-            .map_err(|error| error.to_string())?;
-        if let flickdash_core::store::AliasEditOutcome::Conflict { command_id } = outcome {
-            let owner = title_for(&state, &command_id);
-            return Err(format!("error.alias.taken: {owner}"));
-        }
-    }
-    crate::state::refresh_aliases(&app)?;
-    Ok(AliasView {
-        title: title_for(&state, &command_id),
-        command_id,
-        alias,
-        missing: false,
-    })
-}
-
-#[tauri::command]
-pub fn alias_remove(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    command_id: String,
-    alias: String,
-) -> Result<bool, String> {
-    let removed = {
-        let store = state
-            .store
-            .lock()
-            .map_err(|_| "store is poisoned".to_string())?;
-        store
-            .remove_alias(&command_id, &alias)
-            .map_err(|error| error.to_string())?
-    };
-    crate::state::refresh_aliases(&app)?;
-    if !removed {
-        return Err(format!("error.alias.not_found: {alias}"));
-    }
-    Ok(true)
-}
-
-#[tauri::command]
-pub fn link_list(state: State<'_, AppState>) -> Result<Vec<LinkView>, String> {
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "store is poisoned".to_string())?;
-    let links = store.links().map_err(|error| error.to_string())?;
-    Ok(links
-        .into_iter()
-        .map(|link| {
-            let error = flickdash_core::link::validate_target(&link.target)
-                .err()
-                .map(|error| error.to_string());
-            LinkView {
-                valid: error.is_none(),
-                error,
-                id: link.id,
-                title: link.title,
-                target: link.target,
-            }
-        })
-        .collect())
-}
-
-#[tauri::command]
-pub fn link_add(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    title: String,
-    target: String,
-) -> Result<LinkView, String> {
-    let title = title.trim().to_string();
-    let target =
-        flickdash_core::link::validate_target(&target).map_err(|error| error.to_string())?;
-    if title.is_empty() {
-        return Err("error.link.title_empty".to_string());
-    }
-    let link = {
-        let store = state
-            .store
-            .lock()
-            .map_err(|_| "store is poisoned".to_string())?;
-        store
-            .add_link(&title, &target, now_seconds())
-            .map_err(|error| error.to_string())?
-    };
-    crate::state::insert_link(&app, &link)?;
-    Ok(LinkView {
-        id: link.id,
-        title: link.title,
-        target: link.target,
-        valid: true,
-        error: None,
-    })
-}
-
-/// Updates a link in place. The id is kept, so aliases that point at the link
-/// stay attached after a rename.
-#[tauri::command]
-pub fn link_update(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-    title: String,
-    target: String,
-) -> Result<LinkView, String> {
-    let title = title.trim().to_string();
-    let target =
-        flickdash_core::link::validate_target(&target).map_err(|error| error.to_string())?;
-    if title.is_empty() {
-        return Err("error.link.title_empty".to_string());
-    }
-    let updated = {
-        let store = state
-            .store
-            .lock()
-            .map_err(|_| "store is poisoned".to_string())?;
-        store
-            .update_link(&id, &title, &target)
-            .map_err(|error| error.to_string())?
-    };
-    if !updated {
-        return Err("error.link.not_found".to_string());
-    }
-    let link = flickdash_core::store::QuickLink {
-        id: id.clone(),
-        title: title.clone(),
-        target: target.clone(),
-        created_at: 0,
-    };
-    crate::state::insert_link(&app, &link)?;
-    Ok(LinkView {
-        id,
-        title,
-        target,
-        valid: true,
-        error: None,
-    })
-}
-
-#[tauri::command]
-pub fn link_remove(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<bool, String> {
-    let removed = {
-        let store = state
-            .store
-            .lock()
-            .map_err(|_| "store is poisoned".to_string())?;
-        store.remove_link(&id).map_err(|error| error.to_string())?
-    };
-    {
-        let store = state
-            .store
-            .lock()
-            .map_err(|_| "store is poisoned".to_string())?;
-        store
-            .remove_aliases_for_command(&id)
-            .map_err(|error| error.to_string())?;
-    }
-    crate::state::remove_link(&app, &id)?;
-    Ok(removed)
-}
-
-#[tauri::command]
-pub fn history_list(
-    state: State<'_, AppState>,
-    limit: Option<usize>,
-) -> Result<Vec<HistoryView>, String> {
-    let limit = limit.unwrap_or(10).clamp(1, 200);
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "store is poisoned".to_string())?;
-    let history = store
-        .search_history(limit)
-        .map_err(|error| error.to_string())?;
-    Ok(history
-        .into_iter()
-        .map(|entry| HistoryView {
-            query: entry.query,
-            use_count: entry.use_count,
-            last_used: entry.last_used,
-        })
-        .collect())
-}
-
-#[tauri::command]
-pub fn history_remove(state: State<'_, AppState>, query: String) -> Result<bool, String> {
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "store is poisoned".to_string())?;
-    store
-        .remove_search_history(&query)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub fn history_clear(state: State<'_, AppState>) -> Result<(), String> {
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "store is poisoned".to_string())?;
-    store
-        .clear_search_history()
-        .map_err(|error| error.to_string())
-}
-
+mod shortcuts;
+pub(crate) use shortcuts::*;
 /// Stores the tray menu titles the front end resolved from the dictionary.
 ///
 /// The tray is drawn by the operating system and cannot read the dictionary
@@ -2320,6 +1393,17 @@ pub fn settings_set(
     key: String,
     value: String,
 ) -> Result<(), String> {
+    if key.starts_with("verified.plugin.")
+        || matches!(
+            key.as_str(),
+            crate::tools::AUTHORIZED_ROOTS_KEY
+                | crate::tools::PRIVACY_KEY
+                | "file.index_version"
+                | "files.authorized_roots"
+        )
+    {
+        return Err("files.error.permissionDenied".into());
+    }
     flickdash_core::settings::validate(&key, &value)?;
     {
         let store = state
@@ -2381,14 +1465,42 @@ pub fn settings_close(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn preview_open(app: AppHandle, path: String, name: Option<String>) -> Result<(), String> {
+pub async fn preview_open(
+    app: AppHandle,
+    path: String,
+    name: Option<String>,
+) -> Result<(), String> {
+    let handle = app.clone();
+    let (path, epoch) = tauri::async_runtime::spawn_blocking(move || {
+        let tools = handle.state::<crate::tools::Tools>();
+        let epoch = tools.authorization_version();
+        crate::tools::ensure_authorized_file(&tools, &path)
+            .map(|path| (path.to_string_lossy().into_owned(), epoch))
+    })
+    .await
+    .map_err(|_| "error.files.access_changed")??;
     let label = name.unwrap_or_else(|| {
         std::path::Path::new(&path)
             .file_name()
             .map(|value| value.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.clone())
     });
-    crate::preview_window::open(&app, path, label)
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let result = if epoch
+            == handle
+                .state::<crate::tools::Tools>()
+                .authorization_version()
+        {
+            crate::preview_window::open(&handle, path, label)
+        } else {
+            Err("error.files.access_changed".into())
+        };
+        let _ = sender.try_send(result);
+    })
+    .map_err(|_| "error.files.access_changed")?;
+    receiver.recv().await.ok_or("error.files.access_changed")?
 }
 
 #[tauri::command]
@@ -2397,17 +1509,22 @@ pub fn preview_close(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn settings_reveal_dir(state: State<'_, AppState>, target: String) -> Result<(), String> {
-    let path = match target.as_str() {
-        "plugins" => &state.plugin_dir,
-        "data" => &state.data_dir,
-        _ => return Err("error.settings.invalid_dir".to_string()),
-    };
-    if !path.exists() {
-        let _ = std::fs::create_dir_all(path);
-    }
-    tauri_plugin_opener::reveal_item_in_dir(path)
-        .map_err(|err| format!("error.target.open_failed: {err}"))
+pub async fn settings_reveal_dir(app: AppHandle, target: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let path = match target.as_str() {
+            "plugins" => &state.plugin_dir,
+            "data" => &state.data_dir,
+            _ => return Err("error.settings.invalid_dir".to_string()),
+        };
+        if !path.exists() {
+            let _ = std::fs::create_dir_all(path);
+        }
+        tauri_plugin_opener::reveal_item_in_dir(path)
+            .map_err(|err| format!("error.target.open_failed: {err}"))
+    })
+    .await
+    .map_err(|_| "error.target.open_failed".to_string())?
 }
 
 pub(crate) fn stored_material_value(app: &AppHandle) -> crate::material::Material {
@@ -2562,186 +1679,8 @@ pub fn hotkey_status(app: AppHandle, state: State<'_, AppState>) -> Result<Hotke
     })
 }
 
-fn note_now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-fn new_note_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQ: AtomicU64 = AtomicU64::new(1);
-    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    format!("note-{}-{seq}", note_now_ms())
-}
-
-fn utc_today_date() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .unwrap_or(0);
-    let days = secs.div_euclid(86_400);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    if month <= 2 {
-        year += 1;
-    }
-    format!("{year:04}-{month:02}-{day:02}")
-}
-
-fn create_note_record(
-    state: &AppState,
-    content: Option<&str>,
-    daily_date: Option<&str>,
-) -> Result<flickdash_core::notes::Note, String> {
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "store is poisoned".to_string())?;
-    let body = content.unwrap_or("");
-    store
-        .note_create(&new_note_id(), body, daily_date, note_now_ms())
-        .map_err(|error| format!("error.notes.create_failed: {error}"))
-}
-
-fn create_daily_note_record(
-    state: &AppState,
-    date: Option<&str>,
-) -> Result<flickdash_core::notes::Note, String> {
-    let target_date = match date {
-        Some(value) => flickdash_core::notes::validate_daily_date(value)
-            .map_err(|code| code.to_string())?,
-        None => utc_today_date(),
-    };
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "store is poisoned".to_string())?;
-    store
-        .note_get_or_create_daily(&new_note_id(), &target_date, note_now_ms())
-        .map_err(|error| format!("error.notes.create_failed: {error}"))
-}
-
-#[tauri::command]
-pub fn notes_list(state: State<'_, AppState>) -> Result<Vec<flickdash_core::notes::Note>, String> {
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "store is poisoned".to_string())?;
-    store
-        .notes()
-        .map_err(|error| format!("error.notes.load_failed: {error}"))
-}
-
-#[tauri::command]
-pub fn note_get(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<Option<flickdash_core::notes::Note>, String> {
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "store is poisoned".to_string())?;
-    store
-        .note_get(&id)
-        .map_err(|error| format!("error.notes.load_failed: {error}"))
-}
-
-#[tauri::command]
-pub fn note_create(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    content: Option<String>,
-) -> Result<flickdash_core::notes::Note, String> {
-    let note = create_note_record(&state, content.as_deref(), None)?;
-    let _ = app.emit("notes://changed", ());
-    Ok(note)
-}
-
-#[tauri::command]
-pub fn note_create_daily(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    date: Option<String>,
-) -> Result<flickdash_core::notes::Note, String> {
-    let note = create_daily_note_record(&state, date.as_deref())?;
-    let _ = app.emit("notes://changed", ());
-    Ok(note)
-}
-
-#[tauri::command]
-pub fn note_update(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-    content: String,
-) -> Result<flickdash_core::notes::Note, String> {
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "store is poisoned".to_string())?;
-    let updated = store
-        .note_update(&id, &content, note_now_ms())
-        .map_err(|error| format!("error.notes.save_failed: {error}"))?
-        .ok_or_else(|| "error.notes.not_found".to_string())?;
-    let _ = app.emit("notes://changed", ());
-    Ok(updated)
-}
-
-#[tauri::command]
-pub fn note_set_pinned(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-    pinned: bool,
-) -> Result<flickdash_core::notes::Note, String> {
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "store is poisoned".to_string())?;
-    let updated = store
-        .note_set_pinned(&id, pinned, note_now_ms())
-        .map_err(|error| format!("error.notes.save_failed: {error}"))?
-        .ok_or_else(|| "error.notes.not_found".to_string())?;
-    let _ = app.emit("notes://changed", ());
-    Ok(updated)
-}
-
-#[tauri::command]
-pub fn note_delete(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<bool, String> {
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "store is poisoned".to_string())?;
-    let removed = store
-        .note_delete(&id)
-        .map_err(|error| format!("error.notes.delete_failed: {error}"))?;
-    let _ = app.emit("notes://changed", ());
-    Ok(removed)
-}
-
-#[tauri::command]
-pub fn note_open(app: AppHandle, note_id: Option<String>) -> Result<(), String> {
-    crate::note_window::open(&app, note_id)
-}
-
-#[tauri::command]
-pub fn note_close(app: AppHandle) {
-    crate::note_window::close(&app);
-}
-
+mod notes;
+pub(crate) use notes::*;
 /// Resizes the main launcher panel height while keeping width fixed at 720.
 #[tauri::command]
 pub fn panel_set_height(app: AppHandle, height: f64) -> Result<(), String> {
@@ -2773,7 +1712,60 @@ pub fn panel_set_height(app: AppHandle, height: f64) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::notice_code;
+    use super::{notice_code, PendingSystem};
+
+    #[test]
+    fn slow_favorites_never_hold_the_index_during_rebuild() {
+        use std::sync::{Barrier, RwLock};
+        let index = RwLock::new(flickdash_core::index::CommandIndex::new(vec![]));
+        let usage = RwLock::new(flickdash_core::index::UsageMap::new());
+        let barrier = Barrier::new(2);
+        std::thread::scope(|scope| {
+            let listing = scope.spawn(|| {
+                super::commands_list_now(&index, &usage, || {
+                    barrier.wait();
+                    barrier.wait();
+                    vec![]
+                })
+            });
+            barrier.wait();
+            let can_publish = index.try_write().is_ok() && usage.try_write().is_ok();
+            barrier.wait();
+            assert!(can_publish);
+            assert!(listing.join().unwrap().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn confirmation_is_bound_to_one_show_and_consumed_once() {
+        let request = || {
+            Some(PendingSystem {
+                ticket: 42,
+                generation: 7,
+                created: std::time::Instant::now(),
+                command_id: "builtin:system.restart".into(),
+                action: flickdash_platform::system::SystemAction::Restart,
+                query: None,
+            })
+        };
+        let mut pending = request();
+        assert!(PendingSystem::consume(&mut pending, 41, 7, true).is_none());
+        assert_eq!(
+            PendingSystem::consume(&mut pending, 42, 7, true)
+                .unwrap()
+                .command_id,
+            "builtin:system.restart"
+        );
+        assert!(PendingSystem::consume(&mut pending, 42, 7, true).is_none());
+        for (generation, confirmed) in [(7, false), (8, true)] {
+            let mut pending = request();
+            assert!(PendingSystem::consume(&mut pending, 42, generation, confirmed).is_none());
+            assert!(pending.is_none());
+        }
+        let mut expired = request();
+        expired.as_mut().unwrap().created -= std::time::Duration::from_secs(31);
+        assert!(PendingSystem::consume(&mut expired, 42, 7, true).is_none());
+    }
 
     #[test]
     fn notice_code_keeps_only_the_stable_error_code() {

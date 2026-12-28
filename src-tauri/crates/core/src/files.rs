@@ -108,8 +108,17 @@ fn file_entry_from_fs(path: PathBuf, meta: &std::fs::Metadata, depth: usize) -> 
 /// Returns `None` when `query` is not a direct path query (or contains `..`).
 /// Returns `Some(entries)` when the query is a path: the exact file, a
 /// directory's direct children, or matching siblings for a partial prefix.
-pub fn resolve_direct_path(query: &str, max_children: usize) -> Option<Vec<FileEntry>> {
+pub fn resolve_direct_path(query: &str, max_children: usize, roots: &AuthorizedRoots) -> Option<Vec<FileEntry>> {
     let target = expand_direct_path(query)?;
+    if roots.is_empty() { return Some(Vec::new()); }
+    let authorized = roots.validate(&target).is_ok()
+        || (!target.exists() && target.parent().is_some_and(|parent| roots.validate(parent).is_ok()));
+    if !authorized { return Some(Vec::new()); }
+    let rows = list_direct_path(target, max_children)?;
+    Some(rows.into_iter().filter(|row| roots.validate(&row.path).is_ok()).collect())
+}
+
+fn list_direct_path(target: PathBuf, max_children: usize) -> Option<Vec<FileEntry>> {
     if max_children == 0 {
         return Some(Vec::new());
     }
@@ -138,7 +147,7 @@ pub fn resolve_direct_path(query: &str, max_children: usize) -> Option<Vec<FileE
                         if !name.starts_with(&stem) {
                             continue;
                         }
-                        if let Ok(child_meta) = std::fs::metadata(&child_path) {
+                        if let Ok(child_meta) = std::fs::symlink_metadata(&child_path) {
                             results.push(file_entry_from_fs(child_path, &child_meta, 0));
                         }
                     }
@@ -155,7 +164,7 @@ pub fn resolve_direct_path(query: &str, max_children: usize) -> Option<Vec<FileE
                     break;
                 }
                 let child_path = child.path();
-                if let Ok(child_meta) = std::fs::metadata(&child_path) {
+                if let Ok(child_meta) = std::fs::symlink_metadata(&child_path) {
                     results.push(file_entry_from_fs(child_path, &child_meta, 1));
                 }
             }
@@ -187,7 +196,7 @@ pub fn resolve_direct_path(query: &str, max_children: usize) -> Option<Vec<FileE
                 continue;
             }
             let child_path = child.path();
-            if let Ok(child_meta) = std::fs::metadata(&child_path) {
+            if let Ok(child_meta) = std::fs::symlink_metadata(&child_path) {
                 results.push(file_entry_from_fs(child_path, &child_meta, 1));
             }
         }
@@ -620,7 +629,7 @@ pub fn scan_authorized_dirs(
         let Ok(canonical_root) = std::fs::canonicalize(root) else {
             continue;
         };
-        if !canonical_root.is_dir() {
+        if &canonical_root != root || !canonical_root.is_dir() {
             continue;
         }
         queue.push_back((canonical_root.clone(), canonical_root, 0, rules.clone()));
@@ -2314,20 +2323,23 @@ mod security_tests {
         std::fs::write(&file_a, "png").unwrap();
         std::fs::write(&file_b, "txt").unwrap();
 
-        assert!(resolve_direct_path("footer", 10).is_none());
-        assert!(resolve_direct_path("/tmp/../etc/passwd", 10).is_none());
+        let mut roots = AuthorizedRoots::new();
+        assert!(resolve_direct_path(file_a.to_str().unwrap(), 10, &roots).unwrap().is_empty());
+        roots.add_root(&dir).unwrap();
+        assert!(resolve_direct_path("footer", 10, &roots).is_none());
+        assert!(resolve_direct_path("/tmp/../etc/passwd", 10, &roots).is_none());
 
-        let exact = resolve_direct_path(file_a.to_str().unwrap(), 10).unwrap();
+        let exact = resolve_direct_path(file_a.to_str().unwrap(), 10, &roots).unwrap();
         assert_eq!(exact.len(), 1);
         assert_eq!(exact[0].name, "footer-icon.png");
         assert!(!exact[0].is_dir);
 
-        let listed = resolve_direct_path(dir.to_str().unwrap(), 10).unwrap();
+        let listed = resolve_direct_path(dir.to_str().unwrap(), 10, &roots).unwrap();
         let listed_names: Vec<&str> = listed.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(listed_names, vec!["footer-icon.png", "other.txt"]);
 
         let prefix_query = format!("{}/footer-", dir.to_string_lossy());
-        let matched = resolve_direct_path(&prefix_query, 10).unwrap();
+        let matched = resolve_direct_path(&prefix_query, 10, &roots).unwrap();
         assert_eq!(matched.len(), 1);
         assert_eq!(matched[0].name, "footer-icon.png");
     }

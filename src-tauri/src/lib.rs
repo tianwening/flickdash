@@ -10,6 +10,7 @@ mod hotkey;
 mod icons;
 mod import;
 mod material;
+mod network;
 mod node;
 mod note_window;
 mod oauth_host;
@@ -96,6 +97,9 @@ pub fn show_window(app: &AppHandle) {
     } else {
         None
     };
+    if let Ok(mut target) = state.paste_window.lock() {
+        *target = previous_pid.and_then(|pid| previous.as_ref()?.id.parse::<u64>().ok().map(|id| (generation,pid,id)));
+    }
     if let Ok(mut guard) = state.previous_app.lock() {
         *guard = previous;
     }
@@ -201,6 +205,13 @@ pub fn show_window(app: &AppHandle) {
     if let Some(pid) = previous_pid {
         let handle = app.clone();
         std::thread::spawn(move || {
+            let window = flickdash_platform::window_ops::list_windows(true).ok()
+                .and_then(|windows| windows.into_iter().find(|w| w.pid == pid));
+            if let Ok(mut target) = handle.state::<AppState>().paste_window.lock() {
+                if handle.state::<AppState>().show_generation.load(Ordering::SeqCst) == generation {
+                    *target = window.map(|w| (generation,pid,w.id));
+                }
+            }
             let focused = flickdash_platform::selection::has_focused_text_input_for_pid(pid);
             let state = handle.state::<AppState>();
             if state.show_generation.load(Ordering::SeqCst) == generation {
@@ -378,6 +389,7 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
     eprintln!("flickdash: window hidden (restore_focus={restore_focus})");
     stop_outside_dismiss_monitor(app);
     let state = app.state::<AppState>();
+    if let Ok(mut pending) = state.pending_system.lock() { *pending = None; }
     let (visible, _) = main_window_visibility_and_focus(app);
     let shown = state
         .shown_at
@@ -763,8 +775,9 @@ pub fn run() {
             }
             let state = AppState::initialize(&handle)?;
             let tools_state = tools::Tools::from_env();
+            let mut file_preferences_loaded = false;
             if let Ok(store) = state.store.lock() {
-                tools_state.load_persisted_roots(&store);
+                file_preferences_loaded = tools_state.load_persisted_roots(&store).is_ok();
                 #[cfg(target_os = "macos")]
                 if let Some(raw) = store
                     .get_setting(state::PANEL_POSITIONS_SETTING)
@@ -778,6 +791,11 @@ pub fn run() {
             }
             app.manage(tools_state);
             app.manage(state);
+            if file_preferences_loaded {
+                tools::Tools::bootstrap_files(handle.clone());
+            } else {
+                let _ = handle.emit("launcher://notice", Notice {code:"error.read_failed".into(),detail:String::new()});
+            }
             // The reports of an import live for the session only: an import is
             // one run, and a report that described it is not user data worth
             // persisting.
@@ -903,6 +921,7 @@ pub fn run() {
             autostart::autostart_status,
             autostart::autostart_set,
             commands::activate,
+            commands::system_confirm_reply,
             commands::hide,
             commands::clip_write,
             commands::rescan,

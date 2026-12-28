@@ -72,6 +72,7 @@
 | `@radix-ui/react-dialog` | `^1` | MIT | 无障碍对话框原语 |
 | `@radix-ui/react-separator` | `^1` | MIT | 无障碍分隔线原语 |
 | `ureq`（`src-tauri`） | `2.12` | MIT OR Apache-2.0 | 扩展商店远程下载扩展压缩包（仅启用 `tls`） |
+| `webpki-roots`（`src-tauri`） | `0.26` | CDLA-Permissive-2.0 | 插件 `Network.fetch` 的自定义 TLS connector 校验 HTTPS 证书；版本已随 `ureq` 的 `tls` feature 锁定在 Cargo.lock |
 
 ## 开发与静态检查依赖（不打入发行包）
 

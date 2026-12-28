@@ -12,6 +12,18 @@ use crate::uninstall::UninstallEntry;
 #[cfg(target_os = "windows")]
 use crate::PlatformError;
 
+#[cfg(target_os = "windows")]
+fn installation_id(
+    tag: &str,
+    name: &str,
+    fields: (&str, &str, &str, &str, Option<&str>),
+) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut identity = std::collections::hash_map::DefaultHasher::new();
+    fields.hash(&mut identity);
+    format!("{tag}:{:016x}:{name}", identity.finish())
+}
+
 /// The roots the installed programs are read from.
 #[cfg(target_os = "windows")]
 const REGISTRY_ROOTS: &[(&str, &str)] = &[
@@ -81,7 +93,9 @@ pub fn msiexec_identifier(command: &str) -> Option<String> {
 
 /// Builds the command that removes a program.
 pub fn uninstall_command(uninstall_string: &str, quiet: Option<&str>) -> Option<UninstallCommand> {
-    let quiet = quiet.map(|value| value.trim()).filter(|value| !value.is_empty());
+    let quiet = quiet
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty());
     let source = quiet.unwrap_or(uninstall_string.trim());
     if source.is_empty() {
         return None;
@@ -135,7 +149,7 @@ pub fn list_installed_applications() -> Vec<UninstallEntry> {
             };
             let display_name = read_string(sub, "DisplayName");
             let uninstall = read_string(sub, "UninstallString");
-            let _quiet = read_string(sub, "QuietUninstallString");
+            let quiet = read_string(sub, "QuietUninstallString");
             let version = read_string(sub, "DisplayVersion").unwrap_or_default();
             let location = read_string(sub, "InstallLocation").unwrap_or_default();
             let system = read_dword(sub, "SystemComponent") == Some(1);
@@ -147,7 +161,17 @@ pub fn list_installed_applications() -> Vec<UninstallEntry> {
                 continue;
             }
             entries.push(UninstallEntry {
-                id: format!("{tag}:{name}"),
+                id: installation_id(
+                    tag,
+                    &name,
+                    (
+                        &display_name,
+                        &version,
+                        &location,
+                        uninstall.as_deref().unwrap_or_default(),
+                        quiet.as_deref(),
+                    ),
+                ),
                 name: display_name,
                 version,
                 location,
@@ -169,19 +193,43 @@ pub fn uninstall_application(id: &str) -> Result<(), PlatformError> {
         .map(|(_, path)| *path)
         .ok_or_else(|| PlatformError::OpenFailed(format!("unknown application {id}")))?;
     let Some(key) = open_uninstall_key(&tag, path) else {
-        return Err(PlatformError::OpenFailed(format!("the program list of {id} is gone")));
+        return Err(PlatformError::OpenFailed(format!(
+            "the program list of {id} is gone"
+        )));
     };
     let sub = open_subkey(key, &name);
+    close_key(key);
     let (uninstall, quiet) = match sub {
         Some(sub) => {
             let uninstall = read_string(sub, "UninstallString");
             let quiet = read_string(sub, "QuietUninstallString");
+            let display = read_string(sub, "DisplayName");
+            let version = read_string(sub, "DisplayVersion").unwrap_or_default();
+            let location = read_string(sub, "InstallLocation").unwrap_or_default();
+            let system = read_dword(sub, "SystemComponent") == Some(1);
             close_key(sub);
+            if system
+                || display.is_none()
+                || installation_id(
+                    &tag,
+                    &name,
+                    (
+                        display.as_deref().unwrap_or_default(),
+                        &version,
+                        &location,
+                        uninstall.as_deref().unwrap_or_default(),
+                        quiet.as_deref(),
+                    ),
+                ) != id
+            {
+                return Err(PlatformError::OpenFailed(
+                    "error.uninstall.ambiguous".into(),
+                ));
+            }
             (uninstall, quiet)
         }
         None => (None, None),
     };
-    close_key(key);
     let uninstall = uninstall
         .ok_or_else(|| PlatformError::OpenFailed(format!("{id} cannot be uninstalled")))?;
     let command = uninstall_command(&uninstall, quiet.as_deref())
@@ -201,9 +249,17 @@ pub fn uninstall_application(id: &str) -> Result<(), PlatformError> {
 /// Splits the id of an application into its root and its registry name.
 #[cfg(target_os = "windows")]
 fn split_id(id: &str) -> Result<(String, String), PlatformError> {
-    let (tag, name) =
-        id.split_once(':')
-            .ok_or_else(|| PlatformError::OpenFailed(format!("unknown application {id}")))?;
+    let (tag, name) = id
+        .split_once(':')
+        .ok_or_else(|| PlatformError::OpenFailed(format!("unknown application {id}")))?;
+    let (_, name) = name
+        .split_once(':')
+        .ok_or_else(|| PlatformError::OpenFailed("error.uninstall.ambiguous".into()))?;
+    if name.is_empty() || name.contains(['\\', '/', '\0']) {
+        return Err(PlatformError::OpenFailed(
+            "error.uninstall.ambiguous".into(),
+        ));
+    }
     Ok((tag.to_string(), name.to_string()))
 }
 
@@ -319,8 +375,7 @@ fn read_string(key: windows::Win32::System::Registry::HKEY, name: &str) -> Optio
     let units = wide(name);
     let value_name = PCWSTR::from_raw(units.as_ptr());
     let mut size: u32 = 0;
-    let status =
-        unsafe { RegQueryValueExW(key, value_name, None, None, None, Some(&mut size)) };
+    let status = unsafe { RegQueryValueExW(key, value_name, None, None, None, Some(&mut size)) };
     if status != WIN32_ERROR(0) || size == 0 {
         return None;
     }
@@ -409,7 +464,8 @@ mod tests {
 
     #[test]
     fn an_ordinary_uninstall_string_keeps_its_program_and_arguments() {
-        let command = uninstall_command("\"C:\\Program Files\\App\\uninstall.exe\" /S", None).unwrap();
+        let command =
+            uninstall_command("\"C:\\Program Files\\App\\uninstall.exe\" /S", None).unwrap();
         assert_eq!(command.program, "C:\\Program Files\\App\\uninstall.exe");
         assert_eq!(command.arguments, vec!["/S".to_string()]);
         assert!(!command.silent);

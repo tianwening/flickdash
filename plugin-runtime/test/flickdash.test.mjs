@@ -209,6 +209,14 @@ test("native Network.fetch crosses the host boundary and honours cancellation", 
     mark,
   );
   assert.equal(slow.sessionId, session);
+  const cancel = await host.waitFor(
+    (m) =>
+      m.type === "cancelHostCall" &&
+      m.sessionId === session &&
+      m.callId === slow.callId,
+    "cancel host call",
+  );
+  assert.equal(cancel.callId, slow.callId);
   const cancelled = await host.waitFor(
     (m) =>
       m.type === "hostCall" &&

@@ -338,6 +338,7 @@ export function ExtensionStoreView({
         onChanged?.();
         await refresh();
       } catch (err) {
+        onChanged?.();
         setError(errorMessage(err));
       } finally {
         uninstallInFlight.current.delete(id);
@@ -381,11 +382,7 @@ export function ExtensionStoreView({
       setBusy(true);
       setError(null);
       try {
-        const id = await storeInstallRemote(
-          entry.extension.archiveUrl,
-          entry.extension.sha256,
-          entry.extension.sizeBytes,
-        );
+        const id = await storeInstallRemote(entry, registryJson);
         // Newly declared permissions were shown in the update confirmation.
         // Only those are granted here; permissions revoked earlier stay denied.
         for (const permission of grantPermissions) {
@@ -406,7 +403,7 @@ export function ExtensionStoreView({
         setBusy(false);
       }
     },
-    [notify, onChanged, refresh, t],
+    [notify, onChanged, refresh, registryJson, t],
   );
 
   const requestInstall = useCallback(

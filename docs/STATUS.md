@@ -4,6 +4,36 @@
 
 ## 迭代记录
 
+### 2026-12-28 · P0–P2 审查修复与 Network.fetch 宿主侧取消收口
+
+- **代码落地**。上一轮代码审查列出的 P0–P2 风险已全部落到代码与回归用例：剪贴板采集与隐私策略统一、文件授权世代与直输路径校验、锁顺序与主线程异步化、系统动作一次性确认票据、卸载与自动粘贴目标复核、商店安装绑定验签条目、凭证清理与卸载互斥、模块拆分，以及新增 `scripts/check-main-thread.mjs` 主线程门禁。详见下一条「审查项 P0–P2 全部落地」。
+- **宿主侧取消**。新增 `src-tauri/src/network.rs`：按 `(sessionId, callId)` 管理在途请求，`Cancellation` 使用原子标记并在取消时关闭底层 `TcpStream`；运行时 `AbortSignal` 与会话结束都会发送 `cancelHostCall`。TLS 握手和响应读取阶段均可被立即打断，继续使用 `rustls` 与 `webpki-roots` 校验证书，不移除 HTTPS 校验。`Network.fetch` 现运行在独立线程，取消后不再向运行时发送迟到结果。修复了在途表重复登记同一调用 ID 时旧请求清理误删新请求的竞态。
+- **门禁修复**。全量测试发现直输路径的词法前缀预检会误拒绝 macOS `/var`、`/tmp` 等经符号链接的合法路径；改为真实路径/父目录授权校验，并让回归测试走正式 `AuthorizedRoots::add_root` 流程。`oauth_host` 的本地假服务器用例曾在并行编译压力下偶发一次连接重置，单跑连续 20 次通过，全量重跑通过，未改业务逻辑。
+- **已通过（本机 macOS）**。`cargo test --workspace --offline -- --test-threads=1` **924 项全部通过**（app 171、browser-bridge 19、core 480 + fuzz 7 + oauth 5 + store_interop 3、geom 10、packages 10、platform 219）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过；`cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings` 通过；`npm run check:all` 通过（前端 557、IPC 162、i18n 2 语言 1888 键 / 379 后端键 / 26 运行时键、对比度 550 组、CSS 330/350、SDK 10、CLI 10、主线程门禁通过）；`npm run build` 通过；`npm run runtime:build` 与 `node --test --test-concurrency=1 plugin-runtime/test/*.test.mjs` **111/111** 通过。
+- **仍待验**。macOS 真机交互（物理热键、中文输入法、Esc 焦点、真实剪贴板/凭证/粘贴/选区/OAuth/DeepL/GitHub）；Windows 真机安装包、WebView2、Job Object 与商店签名链路；局域网当前未发现可连接的 Windows 主机，Windows 真机检验继续保持「待验」。
+- **下一步**。先固化本轮本地检查点；随后并行推进不依赖用户在场的 Windows AppContainer/受限令牌隔离设计实现、商店密钥轮换/CI 自动签名与审核流程、官网开发者中心文档；其余真机验收待用户在场或 Windows 主机可连接时执行。
+
+### 2026-12-28 · 代码审查（基于 0ca2607，风险已在下一条迭代修复）
+
+- **发布前优先处理剪贴板隐私**。核心策略默认关闭，模拟采集走策略，实际监听器却直接读取并入库（`src-tauri/src/tools.rs:879–943`）。设置只改内存，保留策略只处理内存历史。PNG 在入库前写盘，缓存允许 16 MiB，历史仅允许 2 MiB，拒收、清空未固定记录和自动淘汰均可能留下图片。验收时通过合成后端走实际监听器与临时 SQLite，覆盖关闭、暂停、排除来源、重启、超限、过期、清空及固定项保留，逐项核对库与缓存。
+- **文件授权与并发**。首次启动自动登记 Home，缓存缺失时在初始化路径扫描。打开文件及媒体流会校验根目录，直输路径和文本、图片、文档预览缺少相同校验。后台重扫拿旧目录快照后可晚于撤权写回内存与 SQLite（`tools.rs:325–382`）。建议显式授权、统一读取校验，按授权版本决定是否提交扫描结果。以撤权发生在扫描完成前的受控时序验证，重启后也不能见到撤权内容。
+- **响应与锁顺序**。同步 `commands_list` 持索引读锁等数据库锁（`commands.rs:151–169`），后台 `rebuild_index`、`refresh_plugin` 反向持锁，存在无超时互等风险，尚未动态复现。同步 `command_details` 还枚举卸载列表，Windows `execute_detached` 仍调用 `.status()`，均依赖外部耗时。先拆开临界区，再将枚举和进程等待移到后台，补并发与慢操作测试，迟到错误走稳定通知码。
+- **操作目标与确认**。系统关机、重启、注销、清空废纸篓可从普通激活或已绑定热键直达 helper。应用卸载匹配会取第一个同名项，自动粘贴延时后未复核前台目标。建议在统一派发处校验确认与目标身份，歧义或焦点变化时取消。仅以替身验证，不执行破坏性操作。
+- **扩展**。商店搜索验签与安装分离（`store_cmd.rs:62,169–190,301–329`），远端安装未把调用参数绑定到验签条目，本地接口校验字节后安装另传目录。应由 Rust 从验签条目确定安装对象并比对包内清单。显式启用 macOS Keychain 时按扩展清理返回不支持，卸载吞掉错误（`platform/src/keyring.rs:329`、`plugin.rs:491`）。补包与索引不一致、清理失败及同 ID 重装回归。Windows 隔离与双端验收完成前继续仅运行受信插件。
+- **本轮验证**。macOS 下前端测试 553/553、TypeScript、ESLint、IPC 161/161、双语 1877 键、CSS 330/350、对比度 77/77 通过。仅审查与记录，未改运行逻辑。Rust 全量测试、双端构建、真机交互与上述风险的动态验证均未执行。本轮未访问真实剪贴板或凭证，未安装插件、触发系统动作、清理文件、提交或推送。
+
+### 2026-12-28 · 审查项 P0–P2 全部落地（隐私、授权、锁顺序、危险动作、商店凭证、拆分与门禁）
+
+- **剪贴板隐私（P0）**。真实监听器现在走同一条策略：先判断策略开关、暂停、来源规则与平台隐私标记（macOS 隐藏/瞬时标记，Windows `ExcludeClipboardContentFromMonitorProcessing` 与 `CanIncludeInClipboardHistory`），再读取内容，并在写入前复核内容与来源是否仍然一致（`src-tauri/src/tools/clipboard.rs`）。策略写入后世代号递增，暂停期间复制的内容不会被恢复后的第一次轮询捡走。PNG 与历史同事务入库（`clipboard_items.png`，schema v10），图片 2 MiB 上限，拒绝、清空、淘汰都不再留下新磁盘图片；旧 `clipboard_images` 目录只兼容读取，不批量删除，可在设置中用「打开数据目录」自行处理。保留条数上限统一为 200，前后端一致；内置敏感应用规则不可被用户规则替换，设置页显示为「默认保护」。
+- **文件授权（P0）**。首次启动不再自动登记 Home，旧版本隐式授权会被剔除（用户需重新授权）。启动只读小偏好，扫描放到后台线程；后台扫描按授权世代提交，撤权后即使扫描最后完成也不能写回内存或重启后的数据库（`publish_scan` + `tools.rs` 回归测试）。打开、定位与文本/图片/文档预览统一走 `ensure_authorized_file`，预览前后复核授权世代。通用 `settings_set` 不能覆写授权目录、隐私策略与索引版本。
+- **锁顺序与主线程（P0/P1）**。`commands_list` 先取收藏快照再取索引读锁，后台 `rebuild_index` 与 `refresh_plugin` 用独立连接并由插件生命周期锁串行，`refresh_locked` 不再持双锁做外部工作（`src-tauri/src/state.rs`）。`search`、`commands_list`、`command_details`、进程、卸载、文件与插件命令改为 `async` + `spawn_blocking`；`activate` 保持短分发，插件与窗口布局分支放后台线程，隐藏窗口前复核面板世代，避免旧会话隐藏新一代面板。Windows `execute_detached` 改为 spawn 后在后台等待。新增门禁 `scripts/check-main-thread.mjs`（已接入 `npm run check:all`），扫描同步命令与激活路径里的等待调用。
+- **危险动作与目标确认（P0/P1）**。关机、重启、注销、清空废纸篓统一走一次性确认票据，绑定命令 ID、面板世代与 30 秒有效期；面板关闭、取消、重新打开或票据过期后都不能执行，迟到失败只发稳定码。系统动作在隐藏面板前复核窗口可见且聚焦。应用卸载不再按名称匹配：macOS 用安装路径 + inode + bundle 标识 + 版本构造身份，Windows 用注册表字段摘要构造身份，执行前复核，任一歧义返回 `error.uninstall.ambiguous`。自动粘贴绑定面板世代、目标进程、窗口 ID 与剪贴板版本，目标变化即取消。
+- **商店与凭证（P1）**。安装请求必须携带已验签索引条目（ID、版本、sha256），Rust 重新验签并据此确定安装对象，不再由调用方指定目录；解包后的清单与索引条目逐项核对（ID、版本、SDK、权限、域名、平台、命令名/标题/模式/入口），平台比较忽略大小写与顺序；提交前复核包指纹，篡改直接拒绝。Release 构建不再允许「未签名豁免」开关。Windows 只允许经商店验签安装的受信插件，并记录包指纹，执行前复核；**AppContainer/受限令牌仍未实现，Windows 隔离强度没有提升**。macOS Keychain 按服务逐键清理并复查；Windows 凭据清理不再忽略单条失败，清理失败时保留已禁用的安装以便重试。凭证写入与 OAuth 令牌写入与卸载互斥，不再出现卸载后仍写入的窗口。
+- **模块拆分与门禁（P2）**。`src-tauri/src/commands.rs` 拆为 `commands/{processes,layouts,integrations,shortcuts,notes}.rs`，`src-tauri/src/tools.rs` 拆为 `tools/{clipboard,file_access}.rs`，`core/src/store.rs` 拆出 `store/clipboard_items.rs`；前端 `useLauncher.ts` 拆出 `useLauncherToasts`、`useSystemActions`、`usePrivacySettings` 与 `launcher/systemConfirmation`。两套 Windows 工作流改为 `npm ci` + 与本地一致的 `npm run check:all` + `npm run build`，`scripts/verify-windows-parity.mjs` 增加前端门禁与锁文件检查。
+- **本轮验证（macOS，本机实测）**。`cargo test --workspace --offline`：920 项全部通过（含新增的采集门禁、授权世代、锁序、确认票据与商店绑定用例）。`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过；Windows 目标 `cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings` 通过。前端 `npm run check:all` 全绿：单测 557、动作用例 72、TypeScript、ESLint 零警告、IPC 162/162、双语 1888 键与 378 个后端键、对比度 550 组、CSS 预算、SDK 与 CLI 测试；`npm run build` 输出到独立目录成功（未覆盖既有 `dist`）；新增主线程门禁通过。
+- **待验**。真机剪贴板采集/暂停/恢复、Windows 凭据与 Keychain 实际清理、双端商店下载安装更新回滚、面板热键到可输入延迟、1 万条匹配延迟、安装包体积与首次下载量均未实测，保持「待验」。本轮未访问真实剪贴板内容、未读写真实凭证、未触发任何真实系统动作、未安装插件、未提交或推送。
+- **下一步**。用户侧开始真机验收：Dev 模式逐项核对剪贴板与授权路径，再重测性能与包体；验收通过后固化本轮改动并进入新功能与插件生态扩展（Windows AppContainer 隔离排在扩展之前）。
+
 ### 2026-12-28 · 商店签名索引与原生示例插件发布（扩展仓库 main = 0533d8e）
 
 - **生产密钥**。生成 Ed25519 密钥对（`keyId` `flickdash-store-2026`）；私钥种子只写入本机 macOS login Keychain（service `flickdash-registry-signing`，account `flickdash-store-2026`），未写入任何仓库或日志；公钥（base64 32 字节，SHA-256 指纹 `478817b868cb4c8423bce30f9125c44d974b601edb5a1e2adca19d775bd0b029`）写入扩展仓库 `registry-public-key.txt`，并作为 `PRODUCTION_REGISTRY_PUBLIC_KEY` 内置进 `src-tauri/src/store_cmd.rs`（`FLICKDASH_REGISTRY_PUBLIC_KEY` 仍可编译期 `option_env!` 或运行期覆盖）。所有构建因此默认要求有效签名。

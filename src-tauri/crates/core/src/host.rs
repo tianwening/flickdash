@@ -456,6 +456,17 @@ impl Inner {
                     }
                 }
             }
+            RuntimeMessage::CancelHostCall {
+                session_id,
+                call_id,
+            } => {
+                if self.session_alive_in_generation(&session_id, generation) {
+                    self.emit(RuntimeMessage::CancelHostCall {
+                        session_id,
+                        call_id,
+                    });
+                }
+            }
             RuntimeMessage::Finished { session_id } => {
                 if self.take_session_in_generation(&session_id, generation) {
                     self.emit(RuntimeMessage::Finished { session_id });

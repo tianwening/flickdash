@@ -4,7 +4,7 @@
 
 ## 仓库边界
 
-- 只在本仓库 `/Users/jerry/Project/flickdash` 写文件。
+- 只在本仓库 `/Users/jerry/Project/flickdash` 写文件（下方「构建产物、缓存与磁盘空间」白名单例外允许的清理动作不在此限，但仍须满足该例外的全部条件；Tinycast 等明确只读的目录仍不得改动）。
 - Tinycast（`/Users/jerry/Project/tinycast`）只供查阅：禁止在其中创建或修改文件、改变 Git 状态、提交或推送。
 - 未经用户明确要求，不发布、不推送代码、不创建远端仓库、不改写 Git 历史。
 
@@ -14,6 +14,29 @@
 - 禁止 `rm -rf`、`rm -r`、`find ... -delete`、`find ... -exec rm`、`xargs rm`、glob 形式的 `rm *.log` 等。
 - 需要删除时，一次只删除一个明确路径的普通文件，删除前确认目标是单个文件。
 - 需要删除多个文件或整个目录时，停止操作并请用户手动处理。
+
+### 构建产物、缓存与磁盘空间（上面的删除规则有一个受限例外）
+
+**受限例外**：只有下面白名单里的构建产物 / 缓存目录，允许 agent 自己直接清理（可以用递归删除），不必等用户手动执行。agent 在运行中发现符合以下全部条件、且明显闲置或磁盘空间紧张的此类目录时，可以直接清理并在汇报中写明路径与释放空间，无需逐次向用户确认。白名单之外的一切删除（其他目录、任何已跟踪文件、源码、用户数据、密钥）仍严格按上面的禁止规则：一次只删一个明确路径的普通文件，或请用户手动处理。
+
+允许清理的白名单（仅限这些）：
+
+- Rust：`target/`
+- Node / 前端：`node_modules/`、`.next/`、`.nuxt/`、`.turbo/`、`.svelte-kit/`、`.output/`、`.parcel-cache/`、`.vite/`、`coverage/`
+- Python：`.venv/`、`venv/`、`__pycache__/`、`.mypy_cache/`、`.pytest_cache/`、`.ruff_cache/`、`.tox/`
+- Flutter / Dart：`build/`、`.dart_tool/`；Swift：`.build/`
+- 全局缓存：`~/.npm`、`~/.cache/<缓存目录>`、`~/Library/Caches/<缓存目录>`、`~/.cargo/registry`、`~/Library/Developer/Xcode/DerivedData`
+- 仅当未被 git 跟踪时：`dist/`（`git ls-files` 有内容就不得删除，例如有些仓库故意提交 `dist/registry.json` 发布索引）
+
+执行例外时必须同时满足：
+
+1. 目标必须是明确的绝对路径，且末级目录名属于上面的白名单；不得用通配符 / glob / xargs / find 批量匹配，不得对不确定是否构建产物的目录下手。
+2. 删除前用 `git ls-files <目录>` 确认其中没有任何被跟踪内容；有就跳过并告诉用户。
+3. `cargo clean` 必须指向含 `Cargo.toml` 的目录（`cargo clean --manifest-path <dir>/Cargo.toml`；Tauri 项目常在 `src-tauri/` 下，在仓库根直接跑会报找不到 `Cargo.toml`）。每个 git worktree 各自有 `target/`（`git worktree list`、`~/.codex/worktrees/*`），也要各自清理。
+4. `build/` 与 `dist/` 最容易混入非编译产物：删除前确认是纯生成物（例如 `saymint/build/asr-models` 是可再下载的模型资产、`saymint/output/` 可能含发布包）；不确定就不删，改问用户。
+5. 清理前确认没有正在进行的构建 / 编辑器正在使用该目录；清理后在汇报中写明删了哪些路径、释放了多少空间。
+6. 大构建（Rust / Tauri / Flutter / Electron）开始前先 `df -h`；可用空间少于约 10 GB 时先按白名单清理并告知用户。曾出现 `src-tauri/target` 89 GB、磁盘 100% 导致编译失败与 macOS Vision/ANE 异常。
+7. 发现大量过期 worktree 时提醒用户用 `git worktree list` / `git worktree prune` 处理（worktree 目录本身不在白名单内，不能自行删）。
 
 ## 扩展与迁移
 

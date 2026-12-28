@@ -907,6 +907,13 @@ describe("regressions", () => {
 
     // A still runs and can make a new call, which B must not have disturbed.
     host.stop("A");
+    await host.waitFor(
+      (message) =>
+        message.type === "cancelHostCall" &&
+        message.sessionId === "A" &&
+        message.callId === pending.callId,
+      "cancel pending call on stop",
+    );
     await delay(150);
     assert.deepEqual(host.failures(), [], host.report());
     host.assertClean("stopping A");

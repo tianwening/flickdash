@@ -22,6 +22,28 @@ pub struct UninstallEntry {
     pub location: String,
 }
 
+/// Resolve only an unambiguous installation. Display names are not identities.
+pub fn match_installation<'a>(
+    entries: &'a [UninstallEntry],
+    path: &str,
+) -> Option<&'a UninstallEntry> {
+    let mut matches = entries.iter().filter(|entry| {
+        if entry.location.is_empty() {
+            return false;
+        }
+        let location = std::path::Path::new(&entry.location);
+        if cfg!(target_os = "windows") {
+            std::path::Path::new(path)
+                .parent()
+                .is_some_and(|parent| parent == location)
+        } else {
+            location == std::path::Path::new(path)
+        }
+    });
+    let entry = matches.next()?;
+    matches.next().is_none().then_some(entry)
+}
+
 /// What the platform could prove when the uninstall request returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UninstallOutcome {
@@ -70,11 +92,7 @@ fn all_bundles() -> Vec<std::path::PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn collect_bundles(
-    directory: &std::path::Path,
-    depth: u8,
-    bundles: &mut Vec<std::path::PathBuf>,
-) {
+fn collect_bundles(directory: &std::path::Path, depth: u8, bundles: &mut Vec<std::path::PathBuf>) {
     if depth == 0 {
         return;
     }
@@ -83,6 +101,9 @@ fn collect_bundles(
     };
     for child in children.flatten() {
         let path = child.path();
+        if !child.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
         if is_bundle(&path) {
             bundles.push(path);
         } else if path.is_dir() {
@@ -100,12 +121,11 @@ fn push_bundle(path: &std::path::Path, entries: &mut Vec<UninstallEntry>) {
     if name.is_empty() {
         return;
     }
-    let id = bundle_identifier(path).unwrap_or_else(|| path.to_string_lossy().to_string());
+    let Some(id) = bundle_identity(path) else {
+        return;
+    };
     let version = bundle_version(path);
-    let location = path
-        .parent()
-        .map(|value| value.to_string_lossy().to_string())
-        .unwrap_or_default();
+    let location = path.to_string_lossy().into_owned();
     if entries.iter().any(|entry| entry.id == id) {
         return;
     }
@@ -171,6 +191,11 @@ fn uninstall_impl(id: &str) -> Result<UninstallOutcome, PlatformError> {
     }
     terminate_running_bundle(&bundle, QUIT_TIMEOUT, QUIT_POLL_INTERVAL)?;
 
+    if bundle_identity(&bundle).as_deref() != Some(id) {
+        return Err(PlatformError::OpenFailed(
+            "error.uninstall.ambiguous".into(),
+        ));
+    }
     let moved = autoreleasepool(|_| {
         let url = NSURL::fileURLWithPath(&NSString::from_str(&bundle.to_string_lossy()));
         let mut resulting: Option<objc2::rc::Retained<NSURL>> = None;
@@ -268,14 +293,28 @@ fn is_the_running_application(bundle: &std::path::Path) -> bool {
     executable.starts_with(bundle)
 }
 
-/// The bundle of an application, found again by its identifier.
+#[cfg(target_os = "macos")]
+fn bundle_identity(path: &std::path::Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_dir() || is_the_running_application(path) {
+        return None;
+    }
+    Some(format!(
+        "{}:{}:{}:{}:{}",
+        meta.dev(),
+        meta.ino(),
+        bundle_identifier(path).unwrap_or_default(),
+        bundle_version(path),
+        path.to_str()?
+    ))
+}
+
 #[cfg(target_os = "macos")]
 fn bundle_path_of(id: &str) -> Option<std::path::PathBuf> {
-    // An application without a bundle identifier is named by its path, so
-    // both are looked for.
-    all_bundles().into_iter().find(|path| {
-        bundle_identifier(path).as_deref() == Some(id) || path.to_string_lossy() == id
-    })
+    all_bundles()
+        .into_iter()
+        .find(|path| bundle_identity(path).as_deref() == Some(id))
 }
 
 #[cfg(target_os = "windows")]
@@ -302,6 +341,24 @@ fn uninstall_impl(_id: &str) -> Result<UninstallOutcome, PlatformError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ambiguous_or_moved_installations_are_not_targets() {
+        let row = UninstallEntry {
+            name: "Demo".into(),
+            location: "/A/Demo.app".into(),
+            id: "first".into(),
+            version: String::new(),
+        };
+        let path = if cfg!(windows) {
+            "/A/Demo.app/demo.exe"
+        } else {
+            "/A/Demo.app"
+        };
+        assert!(match_installation(std::slice::from_ref(&row), path).is_some());
+        assert!(match_installation(std::slice::from_ref(&row), "/B/Demo.app").is_none());
+        assert!(match_installation(&[row.clone(), row], path).is_none());
+    }
 
     #[test]
     fn an_unknown_application_is_refused() {

@@ -9,15 +9,13 @@
 use windows::core::PWSTR;
 use windows::Win32::Security::Credentials::{
     CredDeleteW, CredEnumerateW, CredFree, CredReadW, CredWriteW, CREDENTIALW,
-    CRED_ENUMERATE_ALL_CREDENTIALS, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
+    CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
 };
 
-use crate::keyring::{
-    map_system_credential_error, KeyringError, KeyringValue,
-};
+use crate::keyring::{map_system_credential_error, KeyringError, KeyringValue};
 use crate::windows_keyring_logic::{
-    all_namespaces_filter, ensure_blob_size, keys_from_targets, namespaces_from_targets,
-    namespace_filter, wide,
+    all_namespaces_filter, ensure_blob_size, keys_from_targets, namespace_filter,
+    namespaces_from_targets, target_in_namespace, wide,
 };
 
 /// Stores one secret under the given credential target.
@@ -93,13 +91,19 @@ pub(crate) fn list_namespaces() -> Result<Vec<String>, KeyringError> {
 /// Removes every secret of one namespace and reports how many were removed.
 pub(crate) fn delete_by_namespace(namespace: &str) -> Result<usize, KeyringError> {
     let targets = enumerate(&namespace_filter(namespace))?;
-    let mut removed = 0usize;
-    for target in targets {
-        if delete(&target).is_ok() {
-            removed += 1;
-        }
+    if targets
+        .iter()
+        .any(|target| !target_in_namespace(target, namespace))
+    {
+        return Err(KeyringError::InvalidNamespace);
     }
-    Ok(removed)
+    for target in &targets {
+        delete(target)?;
+    }
+    if !enumerate(&namespace_filter(namespace))?.is_empty() {
+        return Err(KeyringError::PermissionDenied);
+    }
+    Ok(targets.len())
 }
 
 /// Enumerates the credential targets that match a filter.
@@ -107,25 +111,26 @@ fn enumerate(filter: &str) -> Result<Vec<String>, KeyringError> {
     let filter_wide = wide(filter);
     let mut count: u32 = 0;
     let mut credentials: *mut *mut CREDENTIALW = std::ptr::null_mut();
-    unsafe {
-        CredEnumerateW(
-            pwstr(&filter_wide),
-            Some(CRED_ENUMERATE_ALL_CREDENTIALS),
-            &mut count,
-            &mut credentials,
-        )
+    let result = unsafe { CredEnumerateW(pwstr(&filter_wide), None, &mut count, &mut credentials) }
+        .map_err(system_error);
+    match result {
+        Ok(()) => {}
+        Err(KeyringError::NotFound) => return Ok(vec![]),
+        Err(error) => return Err(error),
     }
-    .map_err(system_error)?;
     let mut targets = Vec::with_capacity(count as usize);
     unsafe {
         for index in 0..count as usize {
             let credential = *credentials.add(index);
-            if credential.is_null() {
+            if credential.is_null() || (*credential).Type != CRED_TYPE_GENERIC {
                 continue;
             }
-            let target = (*credential).TargetName.to_string().unwrap_or_default();
-            if !target.is_empty() {
-                targets.push(target);
+            match (*credential).TargetName.to_string() {
+                Ok(target) if !target.is_empty() => targets.push(target),
+                _ => {
+                    CredFree(credentials as *const core::ffi::c_void);
+                    return Err(KeyringError::InvalidKey);
+                }
             }
         }
         CredFree(credentials as *const core::ffi::c_void);
@@ -250,11 +255,7 @@ mod tests {
         // Only the namespace names of this crate's own credentials are
         // reported, whatever else the machine stores.
         match list_namespaces() {
-            Ok(namespaces) => assert!(
-                namespaces
-                    .iter()
-                    .all(|namespace| !namespace.is_empty())
-            ),
+            Ok(namespaces) => assert!(namespaces.iter().all(|namespace| !namespace.is_empty())),
             Err(KeyringError::NotFound) => {}
             Err(error) => panic!("unexpected error: {error:?}"),
         }

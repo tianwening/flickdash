@@ -546,7 +546,7 @@ impl IndexedHost {
         mode: PluginMode,
         mut context: serde_json::Value,
     ) -> Result<String, String> {
-        let store = state.store.lock().map_err(|_| "store is poisoned")?;
+        let _operation = state.plugin_lifecycle.lock().map_err(|_| "error.plugin.unavailable")?;
         let index = self.index.read().map_err(|_| "index is poisoned")?;
         if !index.commands().iter().any(|command| {
             matches!(&command.payload,
@@ -555,7 +555,10 @@ impl IndexedHost {
         }) {
             return Err("plugin command is disabled or unavailable".into());
         }
+        drop(index);
+        let store = Store::open(&state.data_dir.join("flickdash.sqlite3")).map_err(|_| "error.database.unavailable")?;
         let root = Path::new(entry).parent().ok_or("error.plugin.invalid_entry")?;
+        crate::plugin::check_trusted_root(state, &store, extension, root)?;
         // The entry of a command is `<root>/<command>.js`, so the name of the
         // command — and with it the fields it declares itself — is known here.
         let command = Path::new(entry)
@@ -654,13 +657,17 @@ pub struct AppState {
     pub usage: RwLock<UsageMap>,
     pub sensitivity: RwLock<Sensitivity>,
     pub plugin_host: IndexedHost,
+    pub network_calls: crate::network::NetworkCalls,
     pub data_dir: PathBuf,
     pub plugin_storage: PluginStorage,
     pub plugin_dir: PathBuf,
     pub runtime_path: PathBuf,
     pub active_session: Mutex<Option<String>>,
     pub previous_app: Mutex<Option<FrontmostApp>>,
+    pub plugin_lifecycle: Mutex<()>,
+    pub pending_system: Mutex<Option<crate::commands::PendingSystem>>,
     pub previous_pid: Mutex<Option<u32>>,
+    pub paste_window: Mutex<Option<(u64, u32, u64)>>,
     pub last_window_rects: Mutex<HashMap<u64, Vec<flickdash_platform::window_ops::WindowRect>>>,
     pub previous_input_focused: AtomicBool,
     pub shown_at: Mutex<Option<Instant>>,
@@ -1074,13 +1081,17 @@ impl AppState {
                 index,
                 sessions: Mutex::new(Vec::new()),
             },
+            network_calls: crate::network::NetworkCalls::new(),
             plugin_storage: PluginStorage::new(data_dir.join("plugin-storage")),
             data_dir,
             plugin_dir,
             runtime_path,
             active_session: Mutex::new(None),
             previous_app: Mutex::new(None),
+            plugin_lifecycle: Mutex::new(()),
+            pending_system: Mutex::new(None),
             previous_pid: Mutex::new(None),
+            paste_window: Mutex::new(None),
             last_window_rects: Mutex::new(HashMap::new()),
             previous_input_focused: AtomicBool::new(false),
             shown_at: Mutex::new(None),
@@ -1142,13 +1153,12 @@ pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
             app_commands.push(command);
         }
     }
+    let _operation = state.plugin_lifecycle.lock().map_err(|_| "error.plugin.unavailable")?;
     let mut extras = builtin_commands();
-    let store = state
-        .store
-        .lock()
-        .map_err(|_| "store is poisoned".to_string())?;
+    let registry_store = Store::open(&state.data_dir.join("flickdash.sqlite3")).map_err(|_| "error.database.unavailable")?;
+    let store = &registry_store;
     let registry = Registry {
-        store: &store,
+        store,
         data: &state.data_dir,
     };
     extras.extend(registry.commands().map_err(|error| error.to_string())?);
@@ -1164,6 +1174,8 @@ pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
         );
     }
 
+    registry_store.replace_command_cache("app", &app_commands, now_seconds()).map_err(|_| "error.save_failed")?;
+    let store = state.store.lock().map_err(|_| "error.database.unavailable")?;
     // One lock for the whole user data: the links and the aliases are read
     // from the same snapshot.
     let (links, aliases) = {
@@ -1171,14 +1183,8 @@ pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
         let aliases = store.aliases().map_err(|error| error.to_string())?;
         (links, aliases)
     };
-    let commands = merge_commands(app_commands.clone(), extras, &links);
-
+    let commands = merge_commands(app_commands, extras, &links);
     let count = commands.len();
-    {
-        store
-            .replace_command_cache("app", &app_commands, now_seconds())
-            .map_err(|error| error.to_string())?;
-    }
     {
         let mut index = state
             .index

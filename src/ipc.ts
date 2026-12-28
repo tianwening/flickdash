@@ -382,8 +382,8 @@ export const clipPrivacyGet = (): Promise<ClipboardPrivacySnapshot> =>
   invoke<ClipboardPrivacySnapshot>("clip_privacy_get");
 
 /** Applies a privacy policy and returns the state the engine is now in. */
-export const clipPrivacySet = (policy: ClipboardPolicy): Promise<ClipboardPrivacySnapshot> =>
-  invoke<ClipboardPrivacySnapshot>("clip_privacy_set", { policy });
+export const clipPrivacySet = (policy: ClipboardPolicy, paused?: boolean): Promise<ClipboardPrivacySnapshot> =>
+  invoke<ClipboardPrivacySnapshot>("clip_privacy_set", { policy, paused });
 
 /** Pauses or resumes the capture without losing the history. */
 export const clipPrivacyPause = (paused: boolean): Promise<ClipboardPrivacySnapshot> =>
@@ -576,6 +576,9 @@ export const appControl = (id: string, action: AppControlAction): Promise<void> 
  * Runs a command. The query that produced the result travels with it, so
  * the backend decides whether the search belongs in the history.
  */
+export const systemConfirmReply = (ticket: number, confirmed: boolean) =>
+  invoke<void>("system_confirm_reply", { ticket, confirmed });
+
 export const activate = (commandId: string, query?: string): Promise<Activation> =>
   invoke<Activation>("activate", { commandId, query: query ?? null });
 
@@ -803,32 +806,23 @@ export const storeSearchExtensions = (
     platform: platform ?? null,
   });
 
+function installRequest(entry: StoreExtensionView, registryJson: string) {
+  const { id, version, sha256 } = entry.extension;
+  return { registryJson, id, version, sha256, installedVersion: entry.installedVersion ?? null };
+}
+
 export const storeVerifyAndInstallLocal = (
-  localDir: string,
-  archiveBytes: number[],
-  expectedSha256: string,
-  expectedSizeBytes: number,
+  entry: StoreExtensionView, registryJson: string, archiveBytes: number[],
 ): Promise<string> =>
   invoke<string>("store_verify_and_install_local", {
-    localDir,
-    archiveBytes,
-    expectedSha256,
-    expectedSizeBytes,
+    request: installRequest(entry, registryJson), archiveBytes,
   });
 
 export const storeUninstallExtension = (id: string): Promise<void> =>
   invoke<void>("store_uninstall_extension", { id });
 
-export const storeInstallRemote = (
-  archiveUrl: string,
-  expectedSha256: string,
-  expectedSizeBytes: number,
-): Promise<string> =>
-  invoke<string>("store_install_remote", {
-    archiveUrl,
-    expectedSha256,
-    expectedSizeBytes,
-  });
+export const storeInstallRemote = (entry: StoreExtensionView, registryJson: string): Promise<string> =>
+  invoke<string>("store_install_remote", { request: installRequest(entry, registryJson) });
 
 /** Lists registered window layout commands and their i18n keys. */
 export const windowLayoutCommands = (): Promise<

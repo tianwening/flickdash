@@ -77,7 +77,7 @@ fn env_flag(value: Option<&str>) -> bool {
 
 /// Whether the store index must carry a valid Ed25519 signature.
 ///
-/// `FLICKDASH_ALLOW_UNSIGNED_REGISTRY` wins so local fixtures and development
+/// Only debug builds may opt out for local fixtures. Development
 /// builds can opt out explicitly. Otherwise a signature is required when
 /// `FLICKDASH_REQUIRE_REGISTRY_SIGNATURE` is set, when a trusted public key is
 /// compiled into the binary, or for release builds.
@@ -87,7 +87,7 @@ pub fn signature_required(
     has_trusted_public_key: bool,
     release_build: bool,
 ) -> bool {
-    if env_flag(allow_unsigned_env) {
+    if !release_build && env_flag(allow_unsigned_env) {
         return false;
     }
     env_flag(require_env) || has_trusted_public_key || release_build
@@ -172,8 +172,8 @@ pub fn validate_archive_url(url: &str, allowed_hosts: &[&str]) -> Result<(), Sto
         return Err(StoreError::DisallowedUrl(url.to_owned()));
     };
     let host_port = rest.split('/').next().unwrap_or_default();
-    let host = host_port.split(':').next().unwrap_or_default();
-    if host.is_empty()
+    let host = host_port.strip_suffix(":443").unwrap_or(host_port);
+    if host.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\')
         || !allowed_hosts
             .iter()
             .any(|allowed| allowed.eq_ignore_ascii_case(host))
@@ -706,13 +706,14 @@ mod tests {
     #[test]
     fn signature_policy_requires_a_key_in_release_and_allows_explicit_opt_out() {
         assert!(!signature_required(None, None, false, false));
-        assert!(!signature_required(Some("0"), Some("1"), true, true));
+        assert!(signature_required(Some("0"), Some("1"), true, true));
         assert!(!signature_required(Some("false"), None, false, false));
         assert!(signature_required(Some("1"), None, false, false));
         assert!(signature_required(Some("true"), Some("0"), false, false));
         assert!(signature_required(None, None, true, false));
         assert!(signature_required(None, None, false, true));
-        assert!(!signature_required(None, Some("true"), true, true));
+        assert!(signature_required(None, Some("true"), true, true));
+        assert!(!signature_required(None, Some("true"), true, false));
     }
 
     #[test]

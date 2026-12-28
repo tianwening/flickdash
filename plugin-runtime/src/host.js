@@ -89,6 +89,14 @@ export function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 
+function requestCancel(sessionId, callId) {
+  try {
+    send({ type: "cancelHostCall", sessionId, callId });
+  } catch {
+    // The host may already be gone while a session is being torn down.
+  }
+}
+
 export function hostCall(api, method, args, options = {}) {
   return new Promise((resolve, reject) => {
     const context = sessionStorage.getStore();
@@ -119,6 +127,7 @@ export function hostCall(api, method, args, options = {}) {
     if (signal && typeof signal.addEventListener === "function") {
       const onAbort = () => {
         if (!forget(callId)) return;
+        requestCancel(sessionId, callId);
         reject(cancelledError());
       };
       signal.addEventListener("abort", onAbort, { once: true });
@@ -183,6 +192,7 @@ export function rejectAll(sessionId, reason) {
   for (const callId of calls) {
     const entry = pending.get(callId);
     pending.delete(callId);
+    if (entry) requestCancel(sessionId, callId);
     entry?.cleanup?.();
     entry?.reject(new SessionStoppedError(reason || "error.plugin.session_stopped"));
   }

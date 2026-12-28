@@ -313,7 +313,7 @@ function rootAppProvider(
     section: "manage",
     onSelect: () => deps.openSettings("aliases"),
   });
-  if (uninstallId) {
+  if (uninstallId && path && details?.id === result.id) {
     const appName = deps.translateText(result.title);
     actions.push({
       id: "app-uninstall",
@@ -325,7 +325,7 @@ function rootAppProvider(
       onSelect: () =>
         deps.confirm({
           title: deps.t("action.uninstallApp"),
-          message: deps.t("action.uninstallAppConfirm", { name: appName }),
+          message: deps.t("action.uninstallAppConfirm", { name: [appName, path].join("\n") }),
           destructive: true,
           onConfirm: () => deps.uninstallById(uninstallId, appName),
         }),
@@ -1044,7 +1044,7 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
         onSelect: () =>
           deps.confirm({
             title: deps.t("action.uninstallApp"),
-            message: deps.t("action.uninstallAppConfirm", { name: context.entry.name }),
+            message: deps.t("action.uninstallAppConfirm", { name: [context.entry.name, context.entry.location || context.entry.id].join("\n") }),
             destructive: true,
             onConfirm: () => deps.uninstallById(context.entry.id, context.entry.name),
           }),

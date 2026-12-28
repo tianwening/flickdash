@@ -220,8 +220,9 @@ fn cli_archive_and_registry_entry_install_through_rust_store_contract() {
         store: &store,
         data: &data,
     };
+    let staged = Registry::stage_verified(&data, &archive_path, extension).expect("signed metadata matches archive");
     let installed = installer
-        .install_or_update(&archive_path)
+        .commit_verified(staged)
         .expect("archive installs");
     assert_eq!(installed.id, "interop-fixture");
     assert_eq!(installed.version.as_deref(), Some("0.1.0"));
@@ -298,7 +299,7 @@ fn cli_packaged_update_preserves_revoked_permissions_and_rolls_back_tampered_arc
     };
     let scratch = target_scratch("store-update-");
     let v1_dir = scratch.path().join("v1/interop-update");
-    let (v1_zip, _) = create_fixture(
+    let (v1_zip, v1_metadata) = create_fixture(
         &node,
         &cli,
         &v1_dir,
@@ -326,7 +327,9 @@ fn cli_packaged_update_preserves_revoked_permissions_and_rolls_back_tampered_arc
         data: &data,
     };
 
-    let installed = installer.install_or_update(&v1_zip).expect("v1 installs");
+    let v1_entry = serde_json::from_value(v1_metadata["extension"].clone()).unwrap();
+    let staged = Registry::stage_verified(&data, &v1_zip, &v1_entry).unwrap();
+    let installed = installer.commit_verified(staged).expect("v1 installs");
     assert_eq!(installed.version.as_deref(), Some("0.1.0"));
     assert_eq!(
         store
@@ -344,7 +347,10 @@ fn cli_packaged_update_preserves_revoked_permissions_and_rolls_back_tampered_arc
         .set_plugin_permission("interop-update", "open", false)
         .unwrap());
 
-    let updated = installer.install_or_update(&v2_zip).expect("v2 updates");
+    let v2_entry = serde_json::from_value(v2_metadata["extension"].clone()).unwrap();
+    assert!(Registry::stage_verified(&data, &v2_zip, &v1_entry).is_err());
+    let staged = Registry::stage_verified(&data, &v2_zip, &v2_entry).unwrap();
+    let updated = installer.commit_verified(staged).expect("v2 updates");
     assert_eq!(updated.version.as_deref(), Some("0.2.0"));
     assert_eq!(
         store

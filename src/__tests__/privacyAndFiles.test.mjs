@@ -12,6 +12,7 @@ import {
   normalizeAuthorizedRoot,
   normalizeExcludedApp,
   policyFromConfig,
+  privacyWriteQueue,
 } from "../settings/privacyPolicy.ts";
 
 test("excluded app normalization trims, lowercases, and deduplicates", () => {
@@ -39,7 +40,7 @@ test("authorized root rejects empty and parent traversal paths", () => {
 
 test("retention clamps negative and oversized values", () => {
   assert.deepEqual(clampRetention(-5, 0), { maxAgeSeconds: 0, maxItems: 1 });
-  assert.deepEqual(clampRetention(3600.9, 9999), { maxAgeSeconds: 3600, maxItems: 2000 });
+  assert.deepEqual(clampRetention(3600.9, 9999), { maxAgeSeconds: 3600, maxItems: 200 });
   assert.deepEqual(clampRetention(Number.NaN, Number.POSITIVE_INFINITY), {
     maxAgeSeconds: 0,
     maxItems: 200,
@@ -97,6 +98,29 @@ test("a missing snapshot falls back to the safe defaults", () => {
   assert.equal(config.paused, false);
   assert.deepEqual(config.authorizedRoots, ["/virtual/docs"]);
   assert.ok(config.excludedApps.includes("1password"));
+});
+
+test("default exclusions cannot become removable user rules after saving", () => {
+  const config = configFromSnapshot({ policy: basePolicy, paused: false });
+  assert.deepEqual(config.protectedApps, ["1password"]);
+  assert.deepEqual(policyFromConfig(config, basePolicy).rules, basePolicy.rules);
+});
+
+test("privacy writes wait for previous saves and recover from a rejected change", async () => {
+  const enqueue = privacyWriteQueue();
+  const writes = [];
+  let resume;
+  const slow = new Promise((resolve) => { resume = resolve; });
+  const first = enqueue(async () => { await slow; writes.push("enable"); });
+  const second = enqueue(async () => { throw new Error("failed"); });
+  const final = enqueue(async () => { writes.push("disable"); });
+  await Promise.resolve();
+  assert.deepEqual(writes, []);
+  resume();
+  await first;
+  await assert.rejects(second);
+  await final;
+  assert.deepEqual(writes, ["enable", "disable"]);
 });
 
 test("the policy keeps the rules of the application and replaces only the user's own", () => {

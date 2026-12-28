@@ -316,9 +316,35 @@ mod os_backend {
         }
     }
 
-    pub fn list_keys(_namespace: &str) -> Result<Vec<String>, KeyringError> {
+    pub fn list_keys(namespace: &str) -> Result<Vec<String>, KeyringError> {
+        use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
         ensure_enabled()?;
-        Err(KeyringError::NotSupported)
+        let service = service_name(namespace);
+        let results = match ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .service(&service)
+            .load_attributes(true)
+            .limit(Limit::All)
+            .search()
+        {
+            Ok(rows) => rows,
+            Err(err) if err.code() == ERR_SEC_ITEM_NOT_FOUND => return Ok(Vec::new()),
+            Err(err) => return Err(map_error(err)),
+        };
+        let mut keys = Vec::new();
+        for row in results {
+            let attrs = row.simplify_dict().ok_or(KeyringError::InvalidKey)?;
+            if attrs.get("svce") != Some(&service) {
+                return Err(KeyringError::InvalidNamespace);
+            }
+            let key = attrs
+                .get("acct")
+                .filter(|name| super::is_valid_key(name))
+                .ok_or(KeyringError::InvalidKey)?;
+            keys.push(key.clone());
+        }
+        keys.sort();
+        Ok(keys)
     }
 
     pub fn list_namespaces() -> Result<Vec<String>, KeyringError> {
@@ -326,9 +352,15 @@ mod os_backend {
         Err(KeyringError::NotSupported)
     }
 
-    pub fn delete_by_namespace(_namespace: &str) -> Result<usize, KeyringError> {
-        ensure_enabled()?;
-        Err(KeyringError::NotSupported)
+    pub fn delete_by_namespace(namespace: &str) -> Result<usize, KeyringError> {
+        let keys = list_keys(namespace)?;
+        for key in &keys {
+            delete(namespace, key)?;
+        }
+        if !list_keys(namespace)?.is_empty() {
+            return Err(KeyringError::PermissionDenied);
+        }
+        Ok(keys.len())
     }
 }
 

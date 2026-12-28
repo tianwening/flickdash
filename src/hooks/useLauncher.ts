@@ -46,7 +46,6 @@ import {
   withFallbackResults,
 } from "../lib/fallbackCommands";
 import {
-  findLiveProcessGroup,
   groupProcesses,
   processMatchesQuery,
   sortProcessGroups,
@@ -55,6 +54,7 @@ import {
 } from "../lib/processSort";
 import {
   activate,
+  systemConfirmReply,
   bookmarkOpen,
   bookmarksSearch,
   browserTabActivate,
@@ -111,7 +111,6 @@ import {
   pluginPop,
   pluginStop,
   pluginConfirmReply,
-  processKill,
   processList,
   type ProcessRow,
   reportReady,
@@ -127,7 +126,6 @@ import {
   type SystemMetrics,
   uninstallList,
   type UninstallRow,
-  uninstallRun,
   windowLayoutApply,
   windowLayoutScreens,
   toolsStatus,
@@ -249,13 +247,11 @@ import {
 import { noteRows, todayLocalDate, type NoteFilter } from "../lib/notes";
 import { requestPluginPreferences } from "../plugin/pluginPreferencesTarget";
 import { acceptRows, isSubview, subviewKeyAction, type Subview } from "../launcher/subviews";
-import {
-  createToastQueue,
-  dismissToast,
-  pushToast as queueToast,
-  toastDuration,
-  type ToastStyle,
-} from "../launcher/toasts";
+import { useLauncherToasts, type Toast } from "./useLauncherToasts";
+import { presentSystemConfirmation, type SystemConfirmation } from "../launcher/systemConfirmation";
+import { useSystemActions } from "./useSystemActions";
+import type { ToastStyle } from "../launcher/toasts";
+export type { Toast } from "./useLauncherToasts";
 import type {
   Clip,
   ClipAction,
@@ -321,10 +317,6 @@ export type SettingsSection =
   | "history"
   | "store"
   | "import";
-
-export interface Toast extends ToastPayload {
-  id: number;
-}
 
 interface ShownPayload {
   generation: number;
@@ -603,7 +595,7 @@ export function useLauncher(): LauncherController {
   // Counts render trees so an action panel can notice that the tree it was
   // built from is gone. It moves with `tree`, never on its own.
   const [treeGeneration, setTreeGeneration] = useState(0);
-  const [toasts, setToasts] = useState<Toast[]>([]);
+  const { toasts, pushToast, notify } = useLauncherToasts();
   const [hasFocusedInput, setHasFocusedInput] = useState(false);
   const [previousAppName, setPreviousAppName] = useState<string | null>(null);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
@@ -615,6 +607,7 @@ export function useLauncher(): LauncherController {
     onConfirm: () => void;
   } | null>(null);
   const pendingConfirmRef = useRef<{
+    onCancel?: () => void;
     request: ConfirmRequest;
     onConfirm: () => void;
   } | null>(null);
@@ -745,9 +738,6 @@ export function useLauncher(): LauncherController {
   const visibleSignaled = useRef(false);
   const searchSequence = useRef(createSearchSequence()).current;
   const iconEpoch = useRef(createIconEpoch()).current;
-  const toastQueue = useRef(createToastQueue()).current;
-  const toastList = useRef<Toast[]>([]);
-  const toastTimers = useRef(new Map<number, number>());
   // The number of plugin trees that were put on screen. It is the token of
   // the activation guard inside a plugin session, so a repeat of the same
   // action is refused only while the same tree is up.
@@ -837,47 +827,6 @@ export function useLauncher(): LauncherController {
     resultsMetaRef.current = meta;
   }, []);
 
-  const dropToastTimer = useCallback((id: number) => {
-    const timer = toastTimers.current.get(id);
-    if (timer !== undefined) {
-      window.clearTimeout(timer);
-      toastTimers.current.delete(id);
-    }
-  }, []);
-
-  const writeToasts = useCallback((next: Toast[]) => {
-    toastList.current = next;
-    setToasts(next);
-  }, []);
-
-  const pushToast = useCallback(
-    (payload: ToastPayload) => {
-      const id = toastQueue.nextId();
-      // A plugin that emits a message per item must not cover the panel: the
-      // oldest message leaves and its timer is cancelled with it.
-      const queued = queueToast(toastList.current, payload, id, toastQueue.limit);
-      for (const dropped of queued.dropped) dropToastTimer(dropped);
-      toastQueue.prune(queued.dropped);
-      writeToasts(queued.toasts);
-      toastTimers.current.set(
-        id,
-        window.setTimeout(() => {
-          toastTimers.current.delete(id);
-          toastQueue.forget(id);
-          writeToasts(dismissToast(toastList.current, id));
-        }, toastDuration(payload.style, toastQueue.timeoutMs)),
-      );
-    },
-    [dropToastTimer, toastQueue, writeToasts],
-  );
-
-  const notify = useCallback(
-    (message: string, style: ToastStyle = "info") => {
-      pushToast({ style, title: message, message: "" });
-    },
-    [pushToast],
-  );
-
   const desktopMode = isDesktopSearchMode(mode) ? mode : null;
   // The window list can be narrowed to one application or one display. The
   // scope only lives while the window page is open.
@@ -890,15 +839,6 @@ export function useLauncher(): LauncherController {
     isVisible,
     notify,
     windowScope,
-  );
-
-  // The timers outlive the component otherwise: a message that is still
-  // waiting would write into the state of a panel that is gone.
-  useEffect(
-    () => () => {
-      for (const id of toastQueue.clear()) dropToastTimer(id);
-    },
-    [dropToastTimer, toastQueue],
   );
 
   const replyConfirm = useCallback((confirmed: boolean) => {
@@ -921,6 +861,7 @@ export function useLauncher(): LauncherController {
       title: string;
       message: string;
       primaryLabel?: string;
+      onCancel?: () => void;
       onConfirm: () => void;
     }): boolean => {
       if (pendingConfirmRef.current || confirmRef.current) return false;
@@ -935,6 +876,7 @@ export function useLauncher(): LauncherController {
           dismissTitle: t("common.cancel"),
         },
         onConfirm: options.onConfirm,
+        onCancel: options.onCancel,
       };
       pendingConfirmRef.current = entry;
       setPendingConfirm(entry);
@@ -947,7 +889,7 @@ export function useLauncher(): LauncherController {
     const current = pendingConfirmRef.current;
     pendingConfirmRef.current = null;
     setPendingConfirm(null);
-    if (!current || !confirmed) return;
+    if (!current || !confirmed) { current?.onCancel?.(); return; }
     current.onConfirm();
   }, []);
 
@@ -1294,6 +1236,7 @@ export function useLauncher(): LauncherController {
       // report and a second history refresh would all be wrong.
       const handled = nextShownGeneration(shownHandled.current, payload.generation);
       if (handled === null) return;
+      replyPendingConfirm(false);
       shownHandled.current = handled;
       generationRef.current = handled;
       visibleSignaled.current = true;
@@ -1447,7 +1390,19 @@ export function useLauncher(): LauncherController {
           setHasFocusedInput(Boolean(payload.focused));
         }
       }),
+      onEvent<SystemConfirmation>("launcher://system-confirm", (payload) => {
+        presentSystemConfirmation(payload, generationRef.current, (callbacks) => requestConfirm({
+          title: t("system.confirm.title", { name: translateText(payload.title) }),
+          message: t("system.confirm.message"),
+          primaryLabel: t("system.confirm.run"),
+          ...callbacks,
+        }), (ticket, confirmed) => {
+          void systemConfirmReply(ticket, confirmed).catch((err: unknown) =>
+            pushToast({ style: "error", title: errorMessage(err), message: "" }));
+        });
+      }),
       onEvent("launcher://hidden", () => {
+        replyPendingConfirm(false);
         setComposing(false);
         setHasFocusedInput(false);
         setPreviousAppName(null);
@@ -1537,7 +1492,7 @@ export function useLauncher(): LauncherController {
         });
       }),
       onEvent<ConfirmRequest>("plugin://confirm", (payload) => {
-        if (!payload.sessionId || payload.sessionId !== sessionIdRef.current) {
+        if (pendingConfirmRef.current || !payload.sessionId || payload.sessionId !== sessionIdRef.current) {
           void pluginConfirmReply(payload.sessionId, payload.callId, false).catch(() => undefined);
           return;
         }
@@ -1590,6 +1545,8 @@ export function useLauncher(): LauncherController {
     openSettings,
     pushToast,
     refreshHistory,
+    replyPendingConfirm,
+    requestConfirm,
     searchSequence,
   ]);
 
@@ -1958,17 +1915,6 @@ export function useLauncher(): LauncherController {
         row.name.toLowerCase().includes(needle) || row.location.toLowerCase().includes(needle),
     );
   }, [mode, uninstallable, query]);
-  // The lists a confirmation re-checks against when it is answered. They
-  // mirror the rows that are on screen at that moment, not the ones that
-  // were there when the dialog opened.
-  const processGroupsRef = useRef<ProcessGroup[]>([]);
-  const uninstallableRef = useRef<UninstallRow[]>([]);
-  useEffect(() => {
-    processGroupsRef.current = processGroups;
-  }, [processGroups]);
-  useEffect(() => {
-    uninstallableRef.current = uninstallable;
-  }, [uninstallable]);
   // A requested process selection lands as soon as the list arrives.
   useEffect(() => {
     if (mode !== "processes" || processFocusPid === null) return;
@@ -2627,143 +2573,11 @@ export function useLauncher(): LauncherController {
     void settingsSet(EMOJI_SKIN_TONE_SETTING, tone).catch(() => undefined);
   }, []);
 
-  const killProcessAt = useCallback(
-    (entry: ProcessGroup, force: boolean) => {
-      // Only the very processes the user pointed at may be signalled: the
-      // pids have to still be on screen with the same start times, so a
-      // recycled pid or a refreshed list is never hit by mistake.
-      const live = findLiveProcessGroup(processGroupsRef.current, entry);
-      if (!live) {
-        notify(t("process.error.gone"), "error");
-        return;
-      }
-      const pids = live.pids;
-      if (pids.length === 0) return;
-      const startTimes = live.startTimes ?? [];
-      void Promise.allSettled(
-        pids.map((pid, index) => processKill(pid, force, startTimes[index] ?? null)),
-      ).then((results) => {
-        const killed = pids.filter((_, index) => results[index]?.status === "fulfilled");
-        const failed = results.filter(
-          (result): result is PromiseRejectedResult => result.status === "rejected",
-        );
-        if (killed.length === 0) {
-          notify(errorMessage(failed[0]?.reason), "error");
-          return;
-        }
-        if (pids.length > 1) {
-          notify(
-            t(force ? "process.killedGroupForce" : "process.killedGroup", {
-              name: live.name,
-              count: killed.length,
-            }),
-            "success",
-          );
-        } else {
-          notify(
-            t(force ? "process.killedForce" : "process.killed", {
-              name: live.name,
-              pid: pids[0],
-            }),
-            "success",
-          );
-        }
-        const killedPids = new Set(killed);
-        setProcesses((prev) => prev.filter((row) => !killedPids.has(row.pid)));
-        if (failed.length > 0) {
-          notify(errorMessage(failed[0]?.reason), "error");
-        }
-      });
-    },
-    [notify],
-  );
-
-  const uninstallInFlight = useRef<Set<string>>(new Set());
-  const uninstallAppById = useCallback(
-    (id: string, name: string) => {
-      if (uninstallInFlight.current.has(id)) return;
-      uninstallInFlight.current.add(id);
-      void uninstallRun(id)
-        .then((result) => {
-          if (result.verified) {
-            notify(t("uninstall.done", { name }), "success");
-            setUninstallable((prev) => prev.filter((row) => row.id !== id));
-          } else {
-            notify(t("uninstall.started", { name }), "info");
-          }
-        })
-        .catch((error) => notify(errorMessage(error), "error"))
-        .finally(() => uninstallInFlight.current.delete(id));
-    },
-    [notify],
-  );
-  const uninstallAppAt = useCallback(
-    (entry: UninstallRow) => uninstallAppById(entry.id, entry.name),
-    [uninstallAppById],
-  );
-
-  /**
-   * Ends a process only after the user confirmed it and the process is still
-   * the very same one. The identity is captured when the question is asked;
-   * the answer is checked against the list that is current at that moment.
-   */
-  const requestKillProcess = useCallback(
-    (entry: ProcessGroup, force: boolean) => {
-      const identity = {
-        pids: [...entry.pids],
-        startTimes: [...(entry.startTimes ?? [])],
-      };
-      const title = force ? t("process.action.forceKill") : t("process.action.terminate");
-      const message =
-        entry.count > 1
-          ? t(
-              force
-                ? "process.action.forceKillGroupConfirm"
-                : "process.action.terminateGroupConfirm",
-              { name: entry.name, count: entry.count },
-            )
-          : t(
-              force ? "process.action.forceKillConfirm" : "process.action.terminateConfirm",
-              { name: entry.name, pid: entry.pids[0] ?? 0 },
-            );
-      requestConfirm({
-        title,
-        message,
-        primaryLabel: title,
-        onConfirm: () => {
-          const live = findLiveProcessGroup(processGroupsRef.current, identity);
-          if (!live) {
-            notify(t("process.error.gone"), "error");
-            return;
-          }
-          killProcessAt(live, force);
-        },
-      });
-    },
-    [killProcessAt, notify, requestConfirm],
-  );
-
-  /** Uninstalls an application only after confirmation and a fresh row check. */
-  const requestUninstallApp = useCallback(
-    (entry: UninstallRow) => {
-      const { id, name } = entry;
-      if (uninstallInFlight.current.has(id)) return;
-      requestConfirm({
-        title: t("action.uninstallApp"),
-        message: t("action.uninstallAppConfirm", { name }),
-        primaryLabel: t("action.uninstallApp"),
-        onConfirm: () => {
-          const live = uninstallableRef.current.find((row) => row.id === id);
-          if (!live) {
-            notify(t("uninstall.stale"), "error");
-            return;
-          }
-          uninstallAppAt(live);
-        },
-      });
-    },
-    [notify, requestConfirm, uninstallAppAt],
-  );
+  const {
+    killProcessAt, requestKillProcess, uninstallAppById, uninstallAppAt, requestUninstallApp,
+  } = useSystemActions({
+    processGroups, uninstallable, setProcesses, setUninstallable, notify, requestConfirm,
+  });
 
   const readPackages = useCallback(() => {
     const ticket = subviewRequest.current;
@@ -3088,6 +2902,7 @@ export function useLauncher(): LauncherController {
         // The query travels with the command: the backend decides whether it
         // belongs in the history.
         const activation = await activate(resolved.id, query);
+        if (activation.kind === "confirmation") return;
         if (activation.sessionId) {
           // Whatever was waiting for the previous session is not this one.
           pluginSearch.drop();

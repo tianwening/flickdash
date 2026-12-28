@@ -269,6 +269,121 @@ fn manifest(root: &Path) -> io::Result<(ExtensionManifest, Plugin)> {
     Ok((manifest, plugin))
 }
 
+/// A verified package may only publish the entry points and capabilities
+/// the user saw in the signed index. Staging completes before database locks.
+pub struct StagedPackage {
+    root: PathBuf,
+    manifest: ExtensionManifest,
+    plugin: Plugin,
+    fingerprint: String,
+}
+
+impl StagedPackage {
+    pub fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+}
+
+fn matches_listing(
+    root: &Path,
+    manifest: &ExtensionManifest,
+    plugin: &Plugin,
+    expected: &crate::store_registry::StoreExtension,
+) -> bool {
+    let Ok(raw) = fs::read(root.join("package.json")) else {
+        return false;
+    };
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    json.get("id").is_none_or(|id| id == &expected.id)
+        && plugin.id == expected.id
+        && plugin.version.as_ref() == Some(&expected.version)
+        && manifest.sdk.as_deref() == Some(crate::store_registry::SDK_NAME)
+        && manifest.sdk == expected.sdk
+        && manifest.permissions.is_some()
+        && manifest.permissions == expected.permissions
+        && json.get("network").is_some()
+        && expected.network.as_ref() == Some(&manifest.network)
+        && manifest.platforms.as_ref().is_some_and(|platforms| {
+            platforms.len() == expected.platforms.len()
+                && expected.platforms.iter().all(|name| {
+                    platforms
+                        .iter()
+                        .any(|platform| platform.eq_ignore_ascii_case(name))
+                })
+        })
+        && manifest.commands.len() == expected.commands.len()
+        && manifest.commands.iter().enumerate().all(|(i, command)| {
+            expected.commands.iter().any(|listed| {
+                command.name == listed.name
+                    && command.mode.as_deref().unwrap_or("view") == listed.mode
+                    && command.title.as_deref().unwrap_or(&command.name) == listed.title
+                    && listed.entry == format!("{}.js", command.name)
+                    && json["commands"][i]
+                        .get("entry")
+                        .is_none_or(|entry| entry == &listed.entry)
+            })
+        })
+}
+
+/// Bounded inventory of a validated installation. Refuse links or extra files
+/// when checking a previously approved Windows package.
+pub fn package_fingerprint(root: &Path) -> io::Result<String> {
+    use ring::digest::{Context, SHA256};
+    let mut hash = Context::new(&SHA256);
+    let mut remaining = MAX_BYTES;
+    let mut count = 0;
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        if !dir.symlink_metadata()?.is_dir() {
+            return Err(io::Error::other("invalid directory"));
+        }
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(&dir)? {
+            count += 1;
+            if count > MAX_ENTRIES {
+                return Err(io::Error::other("package too large"));
+            }
+            entries.push(entry?);
+        }
+        entries.sort_by_key(|entry| entry.file_name());
+        for item in entries {
+            let path = item.path();
+            let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+            let name = relative
+                .to_str()
+                .ok_or_else(|| io::Error::other("invalid path"))?;
+            hash.update(&(name.len() as u64).to_le_bytes());
+            hash.update(name.as_bytes());
+            if item.file_type()?.is_dir() {
+                hash.update(b"d");
+                pending.push(path);
+                continue;
+            }
+            if !item.file_type()?.is_file() || is_hardlink(&path)? {
+                return Err(io::Error::other("invalid file"));
+            }
+            let mut bytes = Vec::new();
+            File::open(path)?
+                .take(remaining + 1)
+                .read_to_end(&mut bytes)?;
+            remaining = remaining
+                .checked_sub(bytes.len() as u64)
+                .ok_or_else(|| io::Error::other("package too large"))?;
+            hash.update(b"f");
+            hash.update(&(bytes.len() as u64).to_le_bytes());
+            hash.update(&bytes);
+        }
+    }
+    Ok(hash
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
 pub struct Registry<'store> {
     pub store: &'store Store,
     pub data: &'store Path,
@@ -293,13 +408,13 @@ impl Registry<'_> {
         Ok(target)
     }
 
-    fn stage_source(&self, source: &Path) -> io::Result<PathBuf> {
+    fn stage_source(data: &Path, source: &Path) -> io::Result<PathBuf> {
         let metadata = fs::symlink_metadata(source)?;
         if !metadata.is_dir() && !(metadata.is_file() && metadata.len() <= MAX_BYTES) {
             return Err(io::Error::other("invalid plugin source"));
         }
         let source = source.canonicalize()?;
-        let stage = unique_dir(&self.data.join("plugin-staging"))?;
+        let stage = unique_dir(&data.join("plugin-staging"))?;
         if metadata.is_dir() {
             if stage.canonicalize()?.starts_with(&source) {
                 return Err(io::Error::other("source includes staging directory"));
@@ -370,9 +485,9 @@ impl Registry<'_> {
             let _ = fs::rename(&backup, &target);
             return Err(io::Error::other(error));
         }
-        if let Err(error) =
-            self.store
-                .sync_plugin_permissions(&plugin.id, &permissions, false)
+        if let Err(error) = self
+            .store
+            .sync_plugin_permissions(&plugin.id, &permissions, false)
         {
             let _ = self
                 .store
@@ -397,8 +512,43 @@ impl Registry<'_> {
             .find(|plugin| plugin.id == id))
     }
 
+    pub fn stage_verified(
+        data: &Path,
+        source: &Path,
+        expected: &crate::store_registry::StoreExtension,
+    ) -> io::Result<StagedPackage> {
+        let root = Self::stage_source(data, source)?;
+        let (manifest, plugin) = manifest(&root)?;
+        if !matches_listing(&root, &manifest, &plugin, expected) {
+            return Err(io::Error::other("error.store.package_mismatch"));
+        }
+        let fingerprint = package_fingerprint(&root)?;
+        Ok(StagedPackage {
+            root,
+            manifest,
+            plugin,
+            fingerprint,
+        })
+    }
+
+    pub fn commit_verified(&self, package: StagedPackage) -> io::Result<Plugin> {
+        let StagedPackage {
+            root,
+            manifest,
+            plugin,
+            fingerprint,
+        } = package;
+        if fingerprint != package_fingerprint(&root)? {
+            return Err(io::Error::other("error.store.package_mismatch"));
+        }
+        match self.installed_plugin(&plugin.id)? {
+            Some(existing) => self.commit_update(root, &manifest, plugin, existing),
+            None => self.commit_install(root, &manifest, plugin),
+        }
+    }
+
     pub fn install(&self, source: &Path) -> io::Result<Plugin> {
-        let root = self.stage_source(source)?;
+        let root = Self::stage_source(self.data, source)?;
         let (manifest, plugin) = manifest(&root)?;
         self.commit_install(root, &manifest, plugin)
     }
@@ -407,7 +557,7 @@ impl Registry<'_> {
     /// version. Existing grants (including revoked ones) are preserved; newly
     /// added permissions start denied until the user confirms them.
     pub fn install_or_update(&self, source: &Path) -> io::Result<Plugin> {
-        let root = self.stage_source(source)?;
+        let root = Self::stage_source(self.data, source)?;
         let (manifest, plugin) = manifest(&root)?;
         match self.installed_plugin(&plugin.id)? {
             Some(existing) => self.commit_update(root, &manifest, plugin, existing),
@@ -416,7 +566,7 @@ impl Registry<'_> {
     }
 
     pub fn update(&self, source: &Path) -> io::Result<Plugin> {
-        let root = self.stage_source(source)?;
+        let root = Self::stage_source(self.data, source)?;
         let (manifest, plugin) = manifest(&root)?;
         let existing = self
             .installed_plugin(&plugin.id)?
@@ -550,6 +700,64 @@ mod tests {
         fs::write(source.join("package.json"), PACKAGE).unwrap();
         fs::write(source.join("greet.js"), "module.exports = () => 42").unwrap();
         root
+    }
+
+    #[test]
+    fn verified_install_binds_identity_permissions_network_and_entries_before_commit() {
+        use serde_json::json;
+        let root = fixture();
+        let source = root.join("source");
+        let manifest = json!({"name":"fixture","id":"fixture","version":"1.2.3","sdk":"@flickdash/api",
+          "permissions":[],"network":[],"platforms":["macOS","Windows"],
+          "commands":[{"name":"greet","title":"Greeting"}]});
+        let expected = serde_json::from_value::<crate::store_registry::StoreExtension>(json!({
+            "name":"Fixture","id":"fixture","description":"fixture","author":"test","categories":[],"license":"MIT",
+            "version":"1.2.3","sdk":"@flickdash/api","permissions":[],"network":[],"platforms":["macOS","Windows"],
+            "archiveUrl":"https://github.com/test/test.zip","sizeBytes":12,"sha256":"0".repeat(64),
+            "commands":[{"name":"greet","title":"Greeting","entry":"greet.js","mode":"view"}]
+        })).unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let registry = Registry {
+            store: &store,
+            data: &root,
+        };
+        for (field, value) in [
+            ("name", json!("other")),
+            ("id", json!("other")),
+            ("version", json!("2.0.0")),
+            ("permissions", json!(["storage"])),
+            ("network", json!(["test.example"])),
+            ("platforms", json!(["Windows"])),
+            (
+                "commands",
+                json!([{"name":"greet","title":"Greeting","entry":"other.js"}]),
+            ),
+            (
+                "commands",
+                json!([{"name":"greet","title":"Greeting","mode":"no-view"}]),
+            ),
+        ] {
+            let mut updated = manifest.clone();
+            updated[field] = value;
+            fs::write(source.join("package.json"), updated.to_string()).unwrap();
+            assert!(
+                Registry::stage_verified(&root, &source, &expected).is_err(),
+                "{field}"
+            );
+            assert!(store.plugins().unwrap().is_empty());
+        }
+        fs::write(source.join("package.json"), manifest.to_string()).unwrap();
+        let staged = Registry::stage_verified(&root, &source, &expected).unwrap();
+        fs::write(staged.root.join("greet.js"), "changed").unwrap();
+        assert!(registry.commit_verified(staged).is_err());
+        assert!(store.plugins().unwrap().is_empty());
+        let staged = Registry::stage_verified(&root, &source, &expected).unwrap();
+        let installed = registry.commit_verified(staged).unwrap();
+        assert!(!installed.enabled);
+        let installed_root = root.join("plugins/fixture");
+        let fingerprint = package_fingerprint(&installed_root).unwrap();
+        fs::write(installed_root.join("greet.js"), "module.exports = () => 2").unwrap();
+        assert_ne!(package_fingerprint(&installed_root).unwrap(), fingerprint);
     }
 
     #[test]

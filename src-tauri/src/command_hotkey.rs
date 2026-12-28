@@ -1,5 +1,8 @@
 use std::collections::HashSet;
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 
 use flickdash_core::command_hotkey::{normalize_shortcut, validate_binding, CommandHotkey};
 use flickdash_core::model::{CommandPayload, PluginMode};
@@ -34,7 +37,9 @@ pub fn apply_startup(
         let norm = match normalize_shortcut(&binding.shortcut) {
             Ok(norm) => norm,
             Err(err) => {
-                report.failed.push((binding.command_id.clone(), err.to_string()));
+                report
+                    .failed
+                    .push((binding.command_id.clone(), err.to_string()));
                 continue;
             }
         };
@@ -126,7 +131,10 @@ fn now_epoch_secs() -> i64 {
 pub fn command_hotkeys_list(
     state: tauri::State<'_, crate::state::AppState>,
 ) -> Result<Vec<CommandHotkey>, String> {
-    let store = state.store.lock().map_err(|_| "store poisoned".to_string())?;
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "store poisoned".to_string())?;
     store.list_command_hotkeys().map_err(|err| err.to_string())
 }
 
@@ -139,24 +147,28 @@ fn should_show_window_before_activate(app: &AppHandle, command_id: &str) -> bool
         return false;
     };
     match &command.payload {
-        CommandPayload::Builtin { action } => matches!(
-            action.as_str(),
-            "clipboard-history"
-                | "file-search"
-                | "snippets"
-                | "window-layout"
-                | "bookmarks"
-                | "emoji"
-                | "kill-process"
-                | "system-monitor"
-                | "uninstall-app"
-                | "packages"
-                | "create-quicklink"
-                | "search-notes"
-                | "store"
-                | "rescan"
-                | "clear-history"
-        ),
+        CommandPayload::Builtin { action } => {
+            flickdash_platform::system::SystemAction::parse(action)
+                .is_some_and(|action| action.requires_confirmation())
+                || matches!(
+                    action.as_str(),
+                    "clipboard-history"
+                        | "file-search"
+                        | "snippets"
+                        | "window-layout"
+                        | "bookmarks"
+                        | "emoji"
+                        | "kill-process"
+                        | "system-monitor"
+                        | "uninstall-app"
+                        | "packages"
+                        | "create-quicklink"
+                        | "search-notes"
+                        | "store"
+                        | "rescan"
+                        | "clear-history"
+                )
+        }
         CommandPayload::Plugin { mode, .. } => *mode == PluginMode::View,
         CommandPayload::App { .. } | CommandPayload::Link { .. } => false,
     }
@@ -167,20 +179,31 @@ fn dispatch_command_hotkey(app: &AppHandle, command_id: &str) {
         return;
     }
     let show_first = should_show_window_before_activate(app, command_id);
-    if show_first {
+    if show_first && !crate::main_window_visibility_and_focus(app).0 {
         crate::show_window(app);
     }
-    let state = app.state::<crate::state::AppState>();
-    if let Err(err) = crate::commands::activate(app.clone(), state, command_id.to_string(), None) {
-        eprintln!("flickdash: command hotkey activation failed for {command_id}: {err}");
-    }
+    let handle = app.clone();
+    let id = command_id.to_owned();
+    tauri::async_runtime::spawn(async move {
+        use tauri::Emitter;
+        if let Err(err) = crate::commands::activate(handle.clone(), id, None).await {
+            let code = err
+                .split(": ")
+                .next()
+                .filter(|s| s.starts_with("error."))
+                .unwrap_or("error.command.unavailable");
+            let _ = handle.emit(
+                "launcher://notice",
+                crate::Notice {
+                    code: code.into(),
+                    detail: String::new(),
+                },
+            );
+        }
+    });
 }
 
-fn register_command_hotkey(
-    app: &AppHandle,
-    spec: &str,
-    command_id: String,
-) -> Result<(), String> {
+fn register_command_hotkey(app: &AppHandle, spec: &str, command_id: String) -> Result<(), String> {
     reserve_command_hotkey(app, spec, command_id, Arc::new(AtomicBool::new(true)))
 }
 
@@ -254,13 +277,18 @@ pub fn command_hotkey_save(
     shortcut: String,
 ) -> Result<CommandHotkey, String> {
     let (normalized, previous) = {
-        let store = state.store.lock().map_err(|_| "store poisoned".to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store poisoned".to_string())?;
         let launcher_hotkey = store
             .get_setting("hotkey")
             .ok()
             .flatten()
             .unwrap_or_else(|| crate::DEFAULT_HOTKEY.to_string());
-        let existing = store.list_command_hotkeys().map_err(|err| err.to_string())?;
+        let existing = store
+            .list_command_hotkeys()
+            .map_err(|err| err.to_string())?;
         let normalized = validate_binding(&command_id, &shortcut, &launcher_hotkey, &existing)
             .map_err(|err| err.to_string())?;
         let previous = existing
@@ -287,7 +315,10 @@ pub fn command_hotkey_save(
         updated_at: now_epoch_secs(),
     };
     let persist_result = {
-        let store = state.store.lock().map_err(|_| "store poisoned".to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store poisoned".to_string())?;
         store
             .upsert_command_hotkey(&binding)
             .map_err(|err| err.to_string())
@@ -313,8 +344,13 @@ pub fn command_hotkey_clear(
     command_id: String,
 ) -> Result<(), String> {
     let previous = {
-        let store = state.store.lock().map_err(|_| "store poisoned".to_string())?;
-        let existing = store.list_command_hotkeys().map_err(|err| err.to_string())?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "store poisoned".to_string())?;
+        let existing = store
+            .list_command_hotkeys()
+            .map_err(|err| err.to_string())?;
         let prev = existing
             .iter()
             .find(|b| b.command_id == command_id && b.enabled)
@@ -394,8 +430,14 @@ mod tests {
     fn save_clear_and_remove_stale_behave_safely() {
         let mut reg = FakeRegistry::new(&[]);
         let mut existing = Vec::new();
-        let norm = save_binding(&mut reg, "app:notes", "CMD+SHIFT+N", "ctrl+alt+space", &existing)
-            .expect("save");
+        let norm = save_binding(
+            &mut reg,
+            "app:notes",
+            "CMD+SHIFT+N",
+            "ctrl+alt+space",
+            &existing,
+        )
+        .expect("save");
         assert_eq!(norm, "cmd+shift+n");
         existing.push(CommandHotkey {
             command_id: "app:notes".into(),

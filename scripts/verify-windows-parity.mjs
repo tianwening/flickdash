@@ -250,6 +250,10 @@ for (const workflow of workflowFiles) {
     continue;
   }
   const refs = collectWorkflowRefs(workflow);
+  const config = read(workflow);
+  check("frontend gate " + workflow, refs.npm.has("check:all") && refs.npm.has("build"), "check:all and build");
+  check("locked dependencies " + workflow, /npm\.cmd ci/.test(config) &&
+    /npm\.cmd --prefix plugin-runtime ci/.test(config), "both dependency trees use npm ci");
   for (const script of refs.scripts) {
     check(
       `workflow script: ${workflow} -> ${script}`,
@@ -259,7 +263,7 @@ for (const workflow of workflowFiles) {
   }
   for (const npmScript of refs.npm) {
     if (npmScript.startsWith("-")) continue;
-    if (npmScript === "install" || npmScript === "prefix") continue;
+    if (npmScript === "ci" || npmScript === "install" || npmScript === "prefix") continue;
     check(
       `workflow npm script: ${workflow} -> ${npmScript}`,
       Object.prototype.hasOwnProperty.call(packageScripts, npmScript),

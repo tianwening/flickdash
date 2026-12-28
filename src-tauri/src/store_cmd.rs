@@ -2,18 +2,19 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use flickdash_core::manifest::ExtensionManifest;
 use flickdash_core::registry::Registry;
 use flickdash_core::store_registry::{
-    filter_extensions, install_status, parse_and_validate_registry, validate_archive_url,
-    verify_archive_bytes, verify_registry_signature, signature_required, SignatureStatus,
-    StoreExtensionView, StoreError, DEFAULT_ALLOWED_HOSTS, DEFAULT_REGISTRY_URL,
+    filter_extensions, install_status, parse_and_validate_registry, signature_required,
+    validate_archive_url, verify_archive_bytes, verify_registry_signature, SignatureStatus,
+    StoreError, StoreExtension, StoreExtensionView, DEFAULT_ALLOWED_HOSTS, DEFAULT_REGISTRY_URL,
     LEGACY_REGISTRY_URL, MAX_ARCHIVE_BYTES, MAX_REGISTRY_BYTES,
 };
-use flickdash_core::manifest::ExtensionManifest;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 use crate::state::AppState;
+use flickdash_core::store::Store;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,20 +60,19 @@ fn search_extensions(
     platform: Option<&str>,
 ) -> Result<Vec<StoreExtensionView>, String> {
     let state = app.state::<AppState>();
+    if registry_json.len() > MAX_REGISTRY_BYTES {
+        return Err("error.store.registry_too_large".into());
+    }
     verify_registry(registry_json)?;
     let registry = parse_and_validate_registry(registry_json.as_bytes(), DEFAULT_ALLOWED_HOSTS)
         .map_err(|err| err.to_string())?;
-    let store = state
+    let installed = state
         .store
         .lock()
-        .map_err(|_| "store is poisoned".to_string())?;
-    let installed = store.plugins().unwrap_or_default();
-    let matches = filter_extensions(
-        &registry,
-        query.unwrap_or(""),
-        category,
-        platform,
-    );
+        .map_err(|_| "error.database.unavailable")?
+        .plugins()
+        .map_err(|_| "error.store.fetch_failed")?;
+    let matches = filter_extensions(&registry, query.unwrap_or(""), category, platform);
     Ok(matches
         .into_iter()
         .map(|ext| {
@@ -119,10 +119,13 @@ const BUILD_TIME_REGISTRY_PUBLIC_KEY: Option<&str> = option_env!("FLICKDASH_REGI
 
 fn registry_public_key() -> Option<Vec<u8>> {
     use base64::Engine as _;
-    let raw = std::env::var("FLICKDASH_REGISTRY_PUBLIC_KEY")
-        .ok()
-        .or_else(|| BUILD_TIME_REGISTRY_PUBLIC_KEY.map(str::to_string))
-        .unwrap_or_else(|| PRODUCTION_REGISTRY_PUBLIC_KEY.to_string());
+    let raw = if cfg!(debug_assertions) {
+        std::env::var("FLICKDASH_REGISTRY_PUBLIC_KEY").ok()
+    } else {
+        None
+    }
+    .or_else(|| BUILD_TIME_REGISTRY_PUBLIC_KEY.map(str::to_string))
+    .unwrap_or_else(|| PRODUCTION_REGISTRY_PUBLIC_KEY.to_string());
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(raw.trim())
         .ok()?;
@@ -143,9 +146,7 @@ fn verify_registry_with(
                 Ok(())
             }
         }
-        Err(StoreError::SignatureKeyUnavailable) => {
-            Err("error.store.signature_unverified".into())
-        }
+        Err(StoreError::SignatureKeyUnavailable) => Err("error.store.signature_unverified".into()),
         Err(_) => Err("error.store.signature_invalid".into()),
     }
 }
@@ -165,30 +166,53 @@ fn verify_registry(raw: &str) -> Result<(), String> {
     verify_registry_with(raw, public_key.as_deref(), required)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallRequest {
+    registry_json: String,
+    id: String,
+    version: String,
+    sha256: String,
+    installed_version: Option<String>,
+}
+
+fn resolve_install(request: &InstallRequest) -> Result<StoreExtension, String> {
+    if request.registry_json.len() > MAX_REGISTRY_BYTES {
+        return Err("error.store.package_mismatch".into());
+    }
+    verify_registry_with(
+        &request.registry_json,
+        registry_public_key().as_deref(),
+        true,
+    )?;
+    let registry =
+        parse_and_validate_registry(request.registry_json.as_bytes(), DEFAULT_ALLOWED_HOSTS)
+            .map_err(|_| "error.store.package_mismatch")?;
+    registry
+        .extensions
+        .into_iter()
+        .find(|ext| {
+            !ext.yanked
+                && ext.id == request.id
+                && ext.version == request.version
+                && ext.sha256 == request.sha256
+                && ext.platforms.iter().any(|platform| {
+                    platform.eq_ignore_ascii_case(
+                        flickdash_core::manifest::Platform::current().manifest_name(),
+                    )
+                })
+        })
+        .ok_or_else(|| "error.store.package_mismatch".into())
+}
+
 #[tauri::command]
 pub async fn store_verify_and_install_local(
     app: AppHandle,
-    local_dir: String,
+    request: InstallRequest,
     archive_bytes: Vec<u8>,
-    expected_sha256: String,
-    expected_size_bytes: usize,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        verify_archive_bytes(&archive_bytes, &expected_sha256, expected_size_bytes)
-            .map_err(|err| err.to_string())?;
-        let state = app.state::<AppState>();
-        let store = state
-            .store
-            .lock()
-            .map_err(|_| "store is poisoned".to_string())?;
-        let registry = Registry {
-            store: &store,
-            data: &state.data_dir,
-        };
-        let plugin = registry
-            .install_or_update(Path::new(&local_dir))
-            .map_err(|err| err.to_string())?;
-        Ok(plugin.id)
+        install_archive(&app, request, Some(archive_bytes))
     })
     .await
     .map_err(|_| "error.store.install_failed".to_string())?
@@ -207,10 +231,16 @@ fn archive_suffix(url: &str) -> &'static str {
 
 fn download_archive(url: &str) -> Result<Vec<u8>, String> {
     validate_archive_url(url, DEFAULT_ALLOWED_HOSTS).map_err(|err| err.to_string())?;
-    let response = ureq::get(url)
+    let response = ureq::AgentBuilder::new()
+        .redirects(0)
+        .build()
+        .get(url)
         .timeout(std::time::Duration::from_secs(30))
         .call()
         .map_err(|err| format!("error.store.download_failed: {err}"))?;
+    if response.status() != 200 {
+        return Err("error.store.download_failed".into());
+    }
     let mut bytes = Vec::new();
     response
         .into_reader()
@@ -260,8 +290,7 @@ fn fetch_registry(url: &str) -> Result<String, String> {
         if bytes.len() > MAX_REGISTRY_BYTES {
             return Err("error.store.registry_too_large".to_string());
         }
-        return String::from_utf8(bytes)
-            .map_err(|err| format!("error.store.fetch_failed: {err}"));
+        return String::from_utf8(bytes).map_err(|err| format!("error.store.fetch_failed: {err}"));
     }
     Err(fetch_failure(saw_non_404_error, last_error))
 }
@@ -291,7 +320,10 @@ fn write_staging_archive(data_dir: &Path, url: &str, bytes: &[u8]) -> Result<Pat
         .unwrap_or(0);
     let suffix = archive_suffix(url);
     let path = staging.join(format!("store-{}-{stamp}{suffix}", std::process::id()));
-    std::fs::write(&path, bytes).map_err(|err| format!("error.store.install_failed: {err}"))?;
+    use std::io::Write;
+    std::fs::File::create_new(&path)
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|_| "error.store.install_failed")?;
     Ok(path)
 }
 
@@ -300,36 +332,63 @@ fn write_staging_archive(data_dir: &Path, url: &str, bytes: &[u8]) -> Result<Pat
 #[tauri::command]
 pub async fn store_install_remote(
     app: AppHandle,
-    archive_url: String,
-    expected_sha256: String,
-    expected_size_bytes: usize,
+    request: InstallRequest,
 ) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let bytes = download_archive(&archive_url)?;
-        verify_archive_bytes(&bytes, &expected_sha256, expected_size_bytes)
-            .map_err(|err| err.to_string())?;
-        let state = app.state::<AppState>();
-        let temp_path = write_staging_archive(&state.data_dir, &archive_url, &bytes)?;
-        let install_result = {
-            let store = state
-                .store
-                .lock()
-                .map_err(|_| "store is poisoned".to_string())?;
-            let registry = Registry {
-                store: &store,
-                data: &state.data_dir,
-            };
-            registry
-                .install_or_update(&temp_path)
-                .map_err(|err| format!("error.store.install_failed: {err}"))
-        };
-        let _ = std::fs::remove_file(&temp_path);
-        let plugin = install_result?;
-        crate::plugin::refresh_plugin(&app, &plugin.id, Some(plugin.enabled))?;
-        Ok(plugin.id)
-    })
-    .await
-    .map_err(|_| "error.store.install_failed".to_string())?
+    tauri::async_runtime::spawn_blocking(move || install_archive(&app, request, None))
+        .await
+        .map_err(|_| "error.store.install_failed".to_string())?
+}
+
+fn install_archive(
+    app: &AppHandle,
+    request: InstallRequest,
+    supplied: Option<Vec<u8>>,
+) -> Result<String, String> {
+    let expected = resolve_install(&request)?;
+    let bytes = match supplied {
+        Some(bytes) => bytes,
+        None => download_archive(&expected.archive_url)?,
+    };
+    verify_archive_bytes(&bytes, &expected.sha256, expected.size_bytes as usize)
+        .map_err(|_| "error.store.package_mismatch")?;
+    let state = app.state::<AppState>();
+    let path = write_staging_archive(&state.data_dir, &expected.archive_url, &bytes)?;
+    let staged = Registry::stage_verified(&state.data_dir, &path, &expected);
+    if path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+        let _ = std::fs::remove_file(&path);
+    }
+    let staged = staged.map_err(|_| "error.store.package_mismatch")?;
+    let _operation = state
+        .plugin_lifecycle
+        .lock()
+        .map_err(|_| "error.plugin.unavailable")?;
+    let store = Store::open(&state.data_dir.join("flickdash.sqlite3"))
+        .map_err(|_| "error.database.unavailable")?;
+    let installed = store.plugins().map_err(|_| "error.database.unavailable")?;
+    let (status, previous) = install_status(&expected, &installed);
+    use flickdash_core::store_registry::InstallStatus;
+    if previous != request.installed_version
+        || status == InstallStatus::Installed
+        || (status == InstallStatus::UpdateAvailable && previous.is_none())
+    {
+        return Err("error.store.package_mismatch".into());
+    }
+    crate::plugin::stop_sessions_of(app, &expected.id);
+    let registry = Registry {
+        store: &store,
+        data: &state.data_dir,
+    };
+    let proof = staged.fingerprint().to_owned();
+    let plugin = registry
+        .commit_verified(staged)
+        .map_err(|_| "error.store.install_failed")?;
+    if cfg!(windows) {
+        store
+            .set_setting(&format!("verified.plugin.{}", plugin.id), &proof)
+            .map_err(|_| "error.save_failed")?;
+    }
+    crate::plugin::refresh_locked(app, &plugin.id, Some(plugin.enabled))?;
+    Ok(plugin.id)
 }
 
 #[tauri::command]
@@ -393,8 +452,7 @@ mod tests {
 
     #[test]
     fn unsigned_registry_is_rejected_only_when_signature_is_required() {
-        let unsigned =
-            r#"{"schemaVersion":1,"updatedAt":"2026-01-01T00:00:00Z","extensions":[]}"#;
+        let unsigned = r#"{"schemaVersion":1,"updatedAt":"2026-01-01T00:00:00Z","extensions":[]}"#;
         assert_eq!(
             verify_registry_with(unsigned, None, true),
             Err("error.store.signature_required".into())
@@ -448,9 +506,6 @@ mod tests {
         assert!(path.starts_with(base.join("plugin-staging")));
         assert!(path.to_string_lossy().ends_with(".tar.gz"));
         assert_eq!(std::fs::read(&path).unwrap(), b"payload");
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_dir(base.join("plugin-staging"));
-        let _ = std::fs::remove_dir(base);
     }
 
     #[test]

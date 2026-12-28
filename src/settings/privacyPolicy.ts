@@ -5,6 +5,7 @@ export interface PrivacyPolicyConfig {
   enabled: boolean;
   paused: boolean;
   excludedApps: string[];
+  protectedApps?: string[];
   maxAgeSeconds: number;
   maxItems: number;
   authorizedRoots: string[];
@@ -48,7 +49,7 @@ export function clampRetention(maxAgeSeconds: number, maxItems: number): {
   maxItems: number;
 } {
   const age = Number.isFinite(maxAgeSeconds) ? Math.max(0, Math.floor(maxAgeSeconds)) : 0;
-  const items = Number.isFinite(maxItems) ? Math.min(2000, Math.max(1, Math.floor(maxItems))) : 200;
+  const items = Number.isFinite(maxItems) ? Math.min(200, Math.max(1, Math.floor(maxItems))) : 200;
   return { maxAgeSeconds: age, maxItems: items };
 }
 
@@ -106,6 +107,7 @@ export function configFromSnapshot(
     enabled: policy?.enabled === true,
     paused: snapshot.paused === true,
     excludedApps: excludedAppsOf(policy),
+    protectedApps: excludedAppsOf({ ...policy, rules: policy.rules.filter((rule) => rule.id !== USER_EXCLUSION_RULE) }),
     maxAgeSeconds: retention.maxAgeSeconds,
     maxItems: retention.maxItems,
     authorizedRoots: [...authorizedRoots],
@@ -127,12 +129,14 @@ export function policyFromConfig(
   const retention = clampRetention(config.maxAgeSeconds, config.maxItems);
   const kept = (base?.rules ?? []).filter((rule) => rule.id !== USER_EXCLUSION_RULE);
   const rules = [...kept];
-  if (config.excludedApps.length > 0) {
+  const protectedApps = base ? excludedAppsOf({ ...base, rules: kept }) : [];
+  const userApps = config.excludedApps.filter((name) => !protectedApps.includes(name));
+  if (userApps.length > 0) {
     rules.push({
       id: USER_EXCLUSION_RULE,
       action: "exclude",
       priority: 100,
-      patterns: config.excludedApps.map((name) => ({ Contains: name })),
+      patterns: userApps.map((name) => ({ Contains: name })),
     });
   }
   return {
@@ -142,5 +146,15 @@ export function policyFromConfig(
       max_items: retention.maxItems,
       max_age_seconds: retention.maxAgeSeconds,
     },
+  };
+}
+
+/** Keep rapid changes in input order even when a previous save failed. */
+export function privacyWriteQueue() {
+  let tail = Promise.resolve();
+  return <T>(write: () => Promise<T>) => {
+    const result = tail.then(write);
+    tail = result.then(() => undefined, () => undefined);
+    return result;
   };
 }

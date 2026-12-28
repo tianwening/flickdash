@@ -464,7 +464,10 @@ test("applications only promise to switch when they are confirmed running", () =
   assert.ok(stopped.some((action) => action.id === "app-copy-bundle-id"));
   assert.equal(stopped.some((action) => action.id === "app-uninstall"), false);
 
+  assert.equal(build("macos", { id: "app:old", path: "/old", uninstallId: "old" })
+    .some(action => action.id === "app-uninstall"), false);
   const running = build("macos", {
+    id: result.id,
     path: "/Applications/Demo.app",
     bundleId: "com.demo",
     isRunning: true,

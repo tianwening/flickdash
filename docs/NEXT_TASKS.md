@@ -25,7 +25,7 @@
 - [ ] **P0 双端实机验收**：macOS Tauri Dev 的 Seatbelt 插件启动（品牌、路径、真实 UI 加载）、Windows 真机全链路、真实系统钥匙串、真实粘贴与选区权限。
 - [x] **P0 商店真实链路（客户端 + 索引发布）**：默认索引 `main/dist/registry.json`；CLI `keygen`/`sign` 与 Rust 校验逐字节互通；客户端内置生产公钥并默认强制签名（`FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 显式豁免）；v1→v2 更新权限保留与篡改/截断回滚互操作测试。扩展仓库 `main` = `0533d8e` 已发布签名 `dist/registry.json` 与原生合约 `hello-flickdash-0.1.0.zip`（raw URL 200、字节一致、CI `verify-dist` 通过）；私钥仅在本机 Keychain（service `flickdash-registry-signing`，account `flickdash-store-2026`）。**仍待**：双端真机安装/更新/回滚、密钥轮换演练、CI 自动签名与审核流程。
 - [ ] **P1 真实服务验收**：DeepL（Translate）与 GitHub OAuth/API（GitHub）的真实账号/回调/分页验收；未授权前保持“待验”。
-- [ ] **P1 取消/超时增强**：Network.fetch 的宿主侧取消或请求取消令牌，避免运行时取消后宿主线程继续等待。
+- [x] **P1 取消/超时增强**：已完成宿主侧取消令牌与 `Network.fetch` 独立线程执行：`AbortSignal` 与会话结束发送 `cancelHostCall`，按调用/会话取消并关闭在途 socket，TLS 握手与响应读取可立即中断，取消后不再回复迟到结果。新增 3 项 Rust 单测与运行时协议回归，workspace 924 项、运行时 111 项通过。
 - [x] **P1 商店更新 UI 回归**：`extensionUpdateConfirmation` 单元测试与 `extensionUpdateUi.test.mjs` 组件级回归（更新确认只授权新增权限、详情页展示权限差异、商店更新行使用升级动作）；交互式点击确认仍待真实 Tauri Dev 人工验收。
 - [ ] **P2 官网开发者中心**：快速开始、SDK API Reference、UI 组件参考、插件教程、权限说明、示例项目、发布审核流程、版本兼容与升级指南（均见 EXTENSIONS.md TODO）。
 - [ ] **P2 兼容层**：继续冻结扩展 Raycast 兼容层，只保留既有回归/安全/数据迁移修复。

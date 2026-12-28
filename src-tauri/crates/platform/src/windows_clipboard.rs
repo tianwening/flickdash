@@ -53,6 +53,33 @@ const _: () = {
     assert!(CF_DIBV5.0 as u32 == crate::windows_clipboard_logic::CF_DIBV5);
 };
 
+/// Do not read the payload when the owner opted out of monitoring or history.
+/// A missing or malformed history flag is treated conservatively when present.
+pub(crate) fn is_private() -> bool {
+    use windows::core::w;
+    use windows::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
+    unsafe {
+        let exclude = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
+        let history = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
+        if exclude == 0 || history == 0 || IsClipboardFormatAvailable(exclude).is_ok() {
+            return true;
+        }
+        if IsClipboardFormatAvailable(history).is_err() {
+            return false;
+        }
+        with_clipboard(|clipboard| {
+            let handle = clipboard.data(history).ok_or(ClipboardError::Backend)?;
+            let memory = HGLOBAL(handle.0);
+            if GlobalSize(memory) < std::mem::size_of::<u32>() { return Ok(true); }
+            let ptr = GlobalLock(memory);
+            if ptr.is_null() { return Ok(true); }
+            let allowed = ptr.cast::<u32>().read_unaligned() == 1;
+            let _ = GlobalUnlock(memory);
+            Ok(!allowed)
+        }).unwrap_or(true)
+    }
+}
+
 /// The monotonic clipboard sequence number of the running session.
 pub(crate) fn change_count() -> Result<u64, ClipboardError> {
     Ok(u64::from(unsafe { GetClipboardSequenceNumber() }))

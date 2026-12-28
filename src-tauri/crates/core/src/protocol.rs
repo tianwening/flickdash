@@ -83,6 +83,12 @@ pub enum RuntimeMessage {
         #[serde(default)]
         args: Vec<Value>,
     },
+    CancelHostCall {
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        #[serde(rename = "callId")]
+        call_id: u64,
+    },
     Finished {
         #[serde(rename = "sessionId")]
         session_id: String,
@@ -156,6 +162,20 @@ mod tests {
             }
             other => panic!("unexpected message: {other:?}"),
         }
+    }
+
+    #[test]
+    fn cancel_host_call_decodes_from_wire_format() {
+        let cancel: RuntimeMessage =
+            serde_json::from_str(r#"{"type":"cancelHostCall","sessionId":"s1","callId":9}"#)
+                .expect("decode");
+        assert_eq!(
+            cancel,
+            RuntimeMessage::CancelHostCall {
+                session_id: "s1".into(),
+                call_id: 9,
+            }
+        );
     }
 
     #[test]

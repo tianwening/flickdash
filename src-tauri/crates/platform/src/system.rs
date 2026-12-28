@@ -24,6 +24,13 @@ impl SystemAction {
         SystemAction::EmptyTrash,
     ];
 
+    pub fn requires_confirmation(self) -> bool {
+        matches!(
+            self,
+            Self::Restart | Self::ShutDown | Self::LogOut | Self::EmptyTrash
+        )
+    }
+
     pub fn parse(id: &str) -> Option<Self> {
         match id {
             "system.lock-screen" => Some(Self::LockScreen),
@@ -201,9 +208,7 @@ where
     Ok(())
 }
 
-/// Actions on other platforms finish quickly and keep reporting their errors
-/// synchronously, so they are run directly and only successful runs notify.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn execute_detached<F>(action: SystemAction, on_finish: F) -> Result<(), PlatformError>
 where
     F: FnOnce(Result<(), PlatformError>) + Send + 'static,
@@ -222,10 +227,10 @@ fn automation_denied(stderr: &[u8]) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-fn execute_impl(action: SystemAction) -> Result<(), PlatformError> {
+fn windows_command(action: SystemAction) -> Result<std::process::Command, PlatformError> {
     use std::process::Command;
 
-    let mut command = match action {
+    let command = match action {
         SystemAction::LockScreen => {
             let mut cmd = Command::new("rundll32.exe");
             cmd.arg("user32.dll,LockWorkStation");
@@ -259,7 +264,34 @@ fn execute_impl(action: SystemAction) -> Result<(), PlatformError> {
         }
     };
 
-    let status = command.status()?;
+    Ok(command)
+}
+
+#[cfg(target_os = "windows")]
+pub fn execute_detached<F>(action: SystemAction, on_finish: F) -> Result<(), PlatformError>
+where
+    F: FnOnce(Result<(), PlatformError>) + Send + 'static,
+{
+    let mut child = windows_command(action)?.spawn()?;
+    std::thread::spawn(move || {
+        let result = child
+            .wait()
+            .map_err(PlatformError::from)
+            .and_then(|status| {
+                if status.success() {
+                    Ok(())
+                } else {
+                    Err(PlatformError::LaunchFailed(action.as_str().into()))
+                }
+            });
+        on_finish(result);
+    });
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn execute_impl(action: SystemAction) -> Result<(), PlatformError> {
+    let status = windows_command(action)?.status()?;
     if status.success() {
         Ok(())
     } else {
@@ -275,6 +307,25 @@ fn execute_impl(action: SystemAction) -> Result<(), PlatformError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_interrupting_or_destructive_commands_require_approval() {
+        let ids = SystemAction::ALL
+            .iter()
+            .copied()
+            .filter(|a| a.requires_confirmation())
+            .map(SystemAction::as_str)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            [
+                "system.restart",
+                "system.shut-down",
+                "system.log-out",
+                "system.empty-trash"
+            ]
+        );
+    }
 
     #[test]
     fn parses_all_system_actions_round_trip() {

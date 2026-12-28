@@ -50,7 +50,7 @@ const RETENTION_PRESETS = [
   { seconds: 0, labelKey: "settings.clipboard.retentionPreset.unlimited" as const },
 ];
 
-const MAX_ITEMS_PRESETS = [100, 200, 500, 1000];
+const MAX_ITEMS_PRESETS = [25, 50, 100, 200];
 
 function nearestRetentionPreset(seconds: number): number {
   if (seconds <= 0) return 0;
@@ -208,7 +208,12 @@ export function ClipboardSettingsPage({
 
       <SettingsGroupTitle>{t("settings.privacy.excludedHeading")}</SettingsGroupTitle>
       <SettingsCard>
-        {value.excludedApps.map((app) => (
+        {value.excludedApps.map((app) => value.protectedApps?.includes(app) ? (
+          <div key={app} className={SET_ROW}>
+            <span className="flex-1">{app}</span>
+            <span className="text-muted-foreground">{t("settings.privacy.protected")}</span>
+          </div>
+        ) : (
           <SettingsRemovableRow
             key={app}
             leading={

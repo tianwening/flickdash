@@ -6,7 +6,7 @@ use flickdash_core::{
 };
 use serde_json::{Map, Value};
 use std::path::Path;
-use tauri::State;
+use tauri::{AppHandle, Manager};
 
 pub fn pref_secret_key(name: &str) -> String {
     format!("pref:{name}")
@@ -32,7 +32,9 @@ pub fn resolve_with_secrets(
     edit: Option<Map<String, Value>>,
 ) -> Result<Value, String> {
     let path = root.join("package.json");
-    let metadata = path.symlink_metadata().map_err(|_| "error.prefs.manifest_unreadable")?;
+    let metadata = path
+        .symlink_metadata()
+        .map_err(|_| "error.prefs.manifest_unreadable")?;
     if !metadata.is_file() || metadata.len() > 1_048_576 {
         return Err("error.prefs.invalid_manifest".into());
     }
@@ -143,7 +145,9 @@ pub fn resolve_for_runtime(
     command: Option<&str>,
 ) -> Result<Value, String> {
     let path = root.join("package.json");
-    let metadata = path.symlink_metadata().map_err(|_| "error.prefs.manifest_unreadable")?;
+    let metadata = path
+        .symlink_metadata()
+        .map_err(|_| "error.prefs.manifest_unreadable")?;
     if !metadata.is_file() || metadata.len() > 1_048_576 {
         return Err("error.prefs.invalid_manifest".into());
     }
@@ -201,7 +205,9 @@ pub fn resolve(
     edit: Option<Map<String, Value>>,
 ) -> Result<Value, String> {
     let path = root.join("package.json");
-    let metadata = path.symlink_metadata().map_err(|_| "error.prefs.manifest_unreadable")?;
+    let metadata = path
+        .symlink_metadata()
+        .map_err(|_| "error.prefs.manifest_unreadable")?;
     if !metadata.is_file() || metadata.len() > 1_048_576 {
         return Err("error.prefs.invalid_manifest".into());
     }
@@ -250,27 +256,37 @@ pub fn resolve(
 }
 
 #[tauri::command]
-pub fn plugin_preferences(
-    state: State<'_, AppState>,
+pub async fn plugin_preferences(
+    app: AppHandle,
     id: String,
     values: Option<Map<String, Value>>,
 ) -> Result<Value, String> {
-    let store = state.store.lock().map_err(|_| "error.database.unavailable")?;
-    if !store
-        .plugins()
-        .map_err(|_| "error.plugin.unavailable")?
-        .iter()
-        .any(|item| item.id == id)
-    {
-        return Err("error.prefs.not_installed".into());
-    }
-    resolve_with_secrets(
-        &store,
-        state.secret_store.as_ref(),
-        &id,
-        &state.data_dir.join("plugins").join(&id),
-        values,
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _operation = state
+            .plugin_lifecycle
+            .lock()
+            .map_err(|_| "error.plugin.unavailable")?;
+        let store = Store::open(&state.data_dir.join("flickdash.sqlite3"))
+            .map_err(|_| "error.database.unavailable")?;
+        if !store
+            .plugins()
+            .map_err(|_| "error.plugin.unavailable")?
+            .iter()
+            .any(|item| item.id == id)
+        {
+            return Err("error.prefs.not_installed".into());
+        }
+        resolve_with_secrets(
+            &store,
+            state.secret_store.as_ref(),
+            &id,
+            &state.data_dir.join("plugins").join(&id),
+            values,
+        )
+    })
+    .await
+    .map_err(|_| "error.plugin.unavailable".to_string())?
 }
 
 #[cfg(test)]

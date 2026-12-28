@@ -19,17 +19,11 @@ import {
   aliasApply,
   aliasList,
   aliasRemove,
-  clipPrivacyGet,
-  clipPrivacyPause,
-  clipPrivacySet,
   commandHotkeyClear,
   commandHotkeySave,
   commandHotkeysList,
   commandsList,
   diagnostics,
-  fileRootsAdd,
-  fileRootsList,
-  fileRootsRemove,
   historyClear,
   hotkeyGet,
   hotkeySet,
@@ -51,14 +45,12 @@ import {
   storeFetchRegistry,
   storeInstallRemote,
   storeSearchExtensions,
-  toolsStatus,
   uninstallPlugin,
   windowLayoutCommands,
   type PowerToysStatus,
   type StoreExtensionView,
 } from "../ipc";
 import {
-  AUTHORIZED_ROOTS_SETTING,
   DEFAULT_EMOJI_PRIMARY_ACTION,
   DEFAULT_EMOJI_SKIN_TONE,
   DEFAULT_ESCAPE_BEHAVIOR,
@@ -127,10 +119,10 @@ import {
 } from "../i18n/i18n";
 import { changeLocale as persistLocale } from "../i18n/locale";
 import type { MessageKey } from "../locales";
-import { configFromSnapshot, policyFromConfig, type PrivacyPolicyConfig } from "../settings/privacyPolicy";
+import { configFromSnapshot } from "../settings/privacyPolicy";
+import { usePrivacySettings } from "../hooks/usePrivacySettings";
 import type {
   AliasView,
-  ClipboardPolicy,
   ConfirmRequest,
   Diagnostics,
   LinkView,
@@ -658,11 +650,10 @@ export default function SettingsView({
   const [duplicatingLink, setDuplicatingLink] = useState(false);
   const [savingLink, setSavingLink] = useState(false);
   const [error, setError] = useState("");
-  const [privacy, setPrivacy] = useState<PrivacyPolicyConfig | null>(null);
-  const [privacyBase, setPrivacyBase] = useState<ClipboardPolicy | null>(null);
-  const [privacyPaused, setPrivacyPaused] = useState(false);
-  const [privacyError, setPrivacyError] = useState("");
-  const [filesTruncated, setFilesTruncated] = useState(false);
+  const {
+    privacy, privacyError, filesTruncated, updateClipboardPrivacy, authorizeRoot, revokeRoot,
+  } = usePrivacySettings(section, notify);
+  const updateIndex = useRef("");
   const [availableUpdates, setAvailableUpdates] = useState<Map<string, StoreExtensionView>>(
     () => new Map(),
   );
@@ -831,54 +822,12 @@ export default function SettingsView({
           next.set(entry.extension.id, entry);
         }
       }
+      updateIndex.current = registryJson;
       setAvailableUpdates(next);
     } catch (failure) {
       console.warn("[settings] Failed to check extension updates", failure);
     }
   }, []);
-
-  const loadPrivacy = useCallback(async () => {
-    try {
-      const [snapshot, stored, live, status] = await Promise.all([
-        clipPrivacyGet(),
-        settingsGet(AUTHORIZED_ROOTS_SETTING),
-        fileRootsList(),
-        toolsStatus().catch(() => null),
-      ]);
-      let roots = live;
-      let truncated = Boolean(status?.truncated);
-      if (stored) {
-        try {
-          const parsed: unknown = JSON.parse(stored);
-          if (Array.isArray(parsed)) {
-            const wanted = parsed.filter(
-              (entry): entry is string => typeof entry === "string" && entry.length > 0,
-            );
-            for (const root of wanted) {
-              if (!live.includes(root)) await fileRootsAdd(root);
-            }
-            roots = await fileRootsList();
-            const refreshed = await toolsStatus().catch(() => null);
-            if (refreshed) truncated = Boolean(refreshed.truncated);
-          }
-        } catch {
-          // ignore damaged setting
-        }
-      }
-      setPrivacyBase(snapshot.policy);
-      setPrivacyPaused(snapshot.paused === true);
-      setPrivacy(configFromSnapshot(snapshot, roots));
-      setFilesTruncated(truncated);
-      setPrivacyError("");
-    } catch (failure) {
-      setPrivacyError(errorMessage(failure));
-    }
-  }, []);
-
-  useEffect(() => {
-    if (section !== "clipboard" && section !== "files") return;
-    void loadPrivacy();
-  }, [loadPrivacy, section]);
 
   const refresh = useCallback(async () => {
     try {
@@ -1113,55 +1062,6 @@ export default function SettingsView({
       setError(t("settings.error.hotkeyRestoreFailed", { error: errorMessage(failure) }));
     }
   }, [notify, platform, t]);
-
-  const updateClipboardPrivacy = useCallback(
-    async (next: PrivacyPolicyConfig) => {
-      setPrivacy(next);
-      setPrivacyError("");
-      try {
-        const snapshot = await clipPrivacySet(policyFromConfig(next, privacyBase));
-        if (next.paused !== privacyPaused) {
-          await clipPrivacyPause(next.paused);
-        }
-        setPrivacyBase(snapshot.policy);
-        setPrivacyPaused(next.paused);
-        setPrivacy(configFromSnapshot(snapshot, next.authorizedRoots));
-      } catch (failure) {
-        setPrivacyError(errorMessage(failure));
-      }
-    },
-    [privacyBase, privacyPaused],
-  );
-
-  const authorizeRoot = useCallback(
-    async (root: string) => {
-      try {
-        const roots = await fileRootsAdd(root);
-        setPrivacy((current) => (current ? { ...current, authorizedRoots: roots } : current));
-        await settingsSet(AUTHORIZED_ROOTS_SETTING, JSON.stringify(roots));
-        void toolsStatus()
-          .then((status) => setFilesTruncated(Boolean(status.truncated)))
-          .catch(() => undefined);
-        notify(t("settings.toast.rootAuthorized"), "success");
-      } catch (failure) {
-        setPrivacyError(errorMessage(failure));
-      }
-    },
-    [notify, t],
-  );
-
-  const revokeRoot = useCallback(async (root: string) => {
-    try {
-      const roots = await fileRootsRemove(root);
-      setPrivacy((current) => (current ? { ...current, authorizedRoots: roots } : current));
-      await settingsSet(AUTHORIZED_ROOTS_SETTING, JSON.stringify(roots));
-      void toolsStatus()
-        .then((status) => setFilesTruncated(Boolean(status.truncated)))
-        .catch(() => undefined);
-    } catch (failure) {
-      setPrivacyError(errorMessage(failure));
-    }
-  }, []);
 
   const changeTheme = useCallback(
     async (value: Theme) => {
@@ -2626,9 +2526,10 @@ export default function SettingsView({
                     try {
                       await uninstallPlugin(id);
                       navigateTo("store", null);
-                      await refresh();
                     } catch (failure) {
                       notify(errorMessage(failure), "error");
+                    } finally {
+                      await refresh();
                     }
                   },
                 });
@@ -2651,11 +2552,7 @@ export default function SettingsView({
               }
               onUpdateExtension={async (entry) => {
                 try {
-                  const updatedId = await storeInstallRemote(
-                    entry.extension.archiveUrl,
-                    entry.extension.sha256,
-                    entry.extension.sizeBytes,
-                  );
+                  const updatedId = await storeInstallRemote(entry, updateIndex.current);
                   notify(
                     t("store.toast.installed", {
                       id: updatedId,
