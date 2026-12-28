@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -37,11 +38,19 @@ pub enum HostError {
 }
 
 #[derive(Debug, Clone)]
+pub struct RuntimeLauncher {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+}
+
+#[derive(Debug, Clone)]
 pub struct HostConfig {
     pub node_path: PathBuf,
     pub runtime_path: PathBuf,
     pub session_timeout: Duration,
     pub boot: BootConfig,
+    /// Optional operating-system sandbox wrapper around the Node runtime.
+    pub launcher: Option<RuntimeLauncher>,
 }
 
 struct Process {
@@ -53,6 +62,7 @@ struct Process {
 struct Session {
     deadline: Instant,
     extension: String,
+    entry: String,
     generation: u64,
     stopping: bool,
 }
@@ -248,8 +258,29 @@ impl Inner {
             reap_process(&mut guard);
         }
 
-        let mut child = Command::new(&self.config.node_path)
-            .arg(&self.config.runtime_path)
+        let mut command = match &self.config.launcher {
+            Some(launcher) => {
+                let mut command = Command::new(&launcher.program);
+                command.args(&launcher.args);
+                command
+            }
+            None => {
+                let mut command = Command::new(&self.config.node_path);
+                command.arg(&self.config.runtime_path);
+                command
+            }
+        };
+        // The runtime never needs the launcher's environment. Clearing it keeps
+        // user tokens and paths out of an escaped VM context; on Windows Node
+        // still receives the two non-secret variables its loader uses.
+        command.env_clear();
+        #[cfg(target_os = "windows")]
+        for key in ["SystemRoot", "WINDIR"] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -629,6 +660,14 @@ impl PluginHost {
         })
     }
 
+    pub fn session_entry(&self, session_id: &str) -> Option<String> {
+        self.inner.sessions.lock().ok().and_then(|sessions| {
+            sessions
+                .get(session_id)
+                .map(|session| session.entry.clone())
+        })
+    }
+
     pub fn start_session(
         &self,
         extension: &str,
@@ -647,6 +686,7 @@ impl PluginHost {
                 Session {
                     deadline: Instant::now() + self.inner.config.session_timeout,
                     extension: extension.to_string(),
+                    entry: entry.to_string(),
                     generation,
                     stopping: false,
                 },
@@ -857,6 +897,7 @@ lines.on("line", (line) => {
             runtime_path: runtime,
             session_timeout,
             boot: BootConfig::default(),
+            launcher: None,
         });
         let (sender, receiver) = mpsc::channel();
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
@@ -939,6 +980,7 @@ lines.on("line", (line) => {
             runtime_path: runtime,
             session_timeout: Duration::from_secs(30),
             boot: BootConfig::default(),
+            launcher: None,
         });
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
         let sink_target = Arc::clone(&collected);
@@ -1078,6 +1120,90 @@ lines.on("line", (line) => {
     }
 
     #[test]
+    fn runtime_does_not_inherit_the_host_environment() {
+        // A sentinel secret proves the host drops its own environment; the
+        // allowed keys are only what the OS loader or Node itself synthesizes.
+        let sentinel = "FLICKDASH_TEST_HOST_ENV_SENTINEL";
+        std::env::set_var(sentinel, "must-not-leak");
+        const ENV_RUNTIME: &str = r#"
+const readline = require("readline");
+const lines = readline.createInterface({ input: process.stdin });
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
+lines.on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.type === "boot") {
+    send({ type: "ready", nodeVersion: "test" });
+    send({
+      type: "log",
+      level: "info",
+      message: `env:${Object.keys(process.env).sort().join(",")}`,
+    });
+  } else if (message.type === "start") {
+    send({ type: "finished", sessionId: message.sessionId });
+  }
+});
+"#;
+        let Some(node) = node_path() else {
+            eprintln!("node not available, skipping");
+            return;
+        };
+        let directory = crate::fixture_dir();
+        let runtime = directory.path().join("env-runtime.cjs");
+        std::fs::write(&runtime, ENV_RUNTIME).expect("write runtime");
+        let host = PluginHost::new(HostConfig {
+            node_path: node,
+            runtime_path: runtime,
+            session_timeout: Duration::from_secs(30),
+            boot: BootConfig::default(),
+            launcher: None,
+        });
+        let collected: Collected = Arc::new(Mutex::new(Vec::new()));
+        let sink_target = Arc::clone(&collected);
+        host.set_sink(Arc::new(move |message| {
+            if let Ok(mut messages) = sink_target.lock() {
+                messages.push(message);
+            }
+        }));
+        host.start_session(
+            "env",
+            "/plugins/env/run.js",
+            PluginMode::NoView,
+            Value::Null,
+        )
+        .expect("session");
+        let log = wait_for(&collected, |message| {
+            matches!(message, RuntimeMessage::Log { message, .. } if message.starts_with("env:"))
+        })
+        .expect("environment log");
+        let RuntimeMessage::Log { message, .. } = log else {
+            unreachable!();
+        };
+        let keys: Vec<&str> = message
+            .trim_start_matches("env:")
+            .split(',')
+            .filter(|key| !key.is_empty())
+            .collect();
+        assert!(
+            !keys.contains(&sentinel),
+            "host environment leaked into the runtime: {keys:?}"
+        );
+        if cfg!(target_os = "windows") {
+            assert!(keys
+                .iter()
+                .all(|key| matches!(*key, "SystemRoot" | "WINDIR")));
+        } else if cfg!(target_os = "macos") {
+            // Node asks CoreFoundation for the user text encoding on startup.
+            assert!(keys
+                .iter()
+                .all(|key| matches!(*key, "__CF_USER_TEXT_ENCODING")));
+        } else {
+            assert!(keys.is_empty(), "unexpected inherited environment: {keys:?}");
+        }
+        host.shutdown();
+        std::env::remove_var(sentinel);
+    }
+
+    #[test]
     fn a_crashed_runtime_reports_active_sessions_as_failed() {
         const CRASHING_RUNTIME: &str = r#"
 const readline = require("readline");
@@ -1101,6 +1227,7 @@ lines.on("line", (line) => {
             runtime_path: runtime,
             session_timeout: Duration::from_secs(30),
             boot: BootConfig::default(),
+            launcher: None,
         });
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
         let sink_target = Arc::clone(&collected);
@@ -1138,6 +1265,7 @@ lines.on("line", (line) => {
             runtime_path: PathBuf::from("runtime.cjs"),
             session_timeout: Duration::from_secs(30),
             boot: BootConfig::default(),
+            launcher: None,
         });
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
         let sink_target = Arc::clone(&collected);
@@ -1154,6 +1282,7 @@ lines.on("line", (line) => {
                 Session {
                     deadline: Instant::now() - Duration::from_secs(1),
                     extension: "current".into(),
+                    entry: "/plugins/current/run.js".into(),
                     generation: 2,
                     stopping: false,
                 },

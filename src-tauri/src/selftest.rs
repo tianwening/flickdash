@@ -230,7 +230,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
                 }
                 first = false;
             }
-            plugin::set_plugin_enabled(app.clone(), installed.id, true)?;
+            plugin::refresh_plugin(app, &installed.id, Some(true))?;
         }
     }
     let total = state::rebuild_index(app)?;
@@ -625,7 +625,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         if let Ok(mut active) = state.active_session.lock() {
             *active = Some(running_disable.clone());
         }
-        plugin::set_plugin_enabled(app.clone(), "hello-world".into(), false)?;
+        plugin::refresh_plugin(app, "hello-world", Some(false))?;
         let active_after_disable = state
             .active_session
             .lock()
@@ -651,7 +651,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         if plugin_entry(app, "plugin:hello-world/greet").is_ok() {
             return Err("rescan resurrected disabled plugin".into());
         }
-        plugin::set_plugin_enabled(app.clone(), "hello-world".into(), true)?;
+        plugin::refresh_plugin(app, "hello-world", Some(true))?;
         if plugin_entry(app, "plugin:hello-world/greet").is_err() {
             return Err("re-enable did not restore command".into());
         }
@@ -674,7 +674,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         if let Ok(mut active) = state.active_session.lock() {
             *active = Some(running_uninstall.clone());
         }
-        plugin::uninstall_plugin(app.clone(), "hello-world".into())?;
+        plugin::refresh_plugin(app, "hello-world", None)?;
         let active_after_uninstall = state
             .active_session
             .lock()
@@ -704,7 +704,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
     // into the isolated data dir: a preview that writes nothing, then a commit
     // that leaves the rows in the database. No network, no real export file.
     if let Ok(path) = std::env::var("FLICKDASH_SELFTEST_IMPORT") {
-        let preview = crate::import::preview_for(&state, path.clone(), None)?;
+        let preview = crate::import::preview_for(app, path.clone(), None)?;
         let previewed = preview
             .categories
             .iter()
@@ -715,7 +715,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         }
         // A preview must not have written anything.
         let before = tools::snippet_list(app.state())?.len();
-        let report_value = crate::import::commit_for(&state, path, None, None, None)?;
+        let report_value = crate::import::commit_for(app, preview.id.clone(), path, None, None, None)?;
         let after = tools::snippet_list(app.state())?.len();
         if !report_value.committed || report_value.failed > 0 {
             return Err("import commit did not complete".into());

@@ -293,15 +293,12 @@ impl Registry<'_> {
         Ok(target)
     }
 
-    pub fn install(&self, source: &Path) -> io::Result<Plugin> {
+    fn stage_source(&self, source: &Path) -> io::Result<PathBuf> {
         let metadata = fs::symlink_metadata(source)?;
         if !metadata.is_dir() && !(metadata.is_file() && metadata.len() <= MAX_BYTES) {
             return Err(io::Error::other("invalid plugin source"));
         }
         let source = source.canonicalize()?;
-        if metadata.is_dir() {
-            self.check_conflict(&manifest(&source)?.1.id)?;
-        }
         let stage = unique_dir(&self.data.join("plugin-staging"))?;
         if metadata.is_dir() {
             if stage.canonicalize()?.starts_with(&source) {
@@ -311,27 +308,120 @@ impl Registry<'_> {
         } else {
             copy_archive(&source, &stage)?;
         }
-        let root = if stage.join("package.json").try_exists()? {
-            stage
-        } else {
-            let mut entries = fs::read_dir(&stage)?;
-            let single = entries
-                .next()
-                .transpose()?
-                .ok_or_else(|| io::Error::other("empty package"))?;
-            if entries.next().is_some() || !single.file_type()?.is_dir() {
-                return Err(io::Error::other("missing package.json"));
-            }
-            single.path()
-        };
-        let (_, plugin) = manifest(&root)?;
+        if stage.join("package.json").try_exists()? {
+            return Ok(stage);
+        }
+        let mut entries = fs::read_dir(&stage)?;
+        let single = entries
+            .next()
+            .transpose()?
+            .ok_or_else(|| io::Error::other("empty package"))?;
+        if entries.next().is_some() || !single.file_type()?.is_dir() {
+            return Err(io::Error::other("missing package.json"));
+        }
+        Ok(single.path())
+    }
+
+    fn commit_install(
+        &self,
+        root: PathBuf,
+        manifest: &ExtensionManifest,
+        plugin: Plugin,
+    ) -> io::Result<Plugin> {
+        let permissions = manifest.permissions.clone().unwrap_or_default();
         let target = self.check_conflict(&plugin.id)?;
         fs::rename(&root, &target)?;
         if let Err(error) = self.store.register_plugin(&plugin) {
             fs::rename(target, root)?;
             return Err(io::Error::other(error));
         }
+        if let Err(error) = self
+            .store
+            .sync_plugin_permissions(&plugin.id, &permissions, true)
+        {
+            let _ = self.store.update_plugin(&plugin.id, None);
+            let _ = fs::rename(target, root);
+            return Err(io::Error::other(error));
+        }
         Ok(plugin)
+    }
+
+    fn commit_update(
+        &self,
+        root: PathBuf,
+        manifest: &ExtensionManifest,
+        plugin: Plugin,
+        existing: Plugin,
+    ) -> io::Result<Plugin> {
+        let permissions = manifest.permissions.clone().unwrap_or_default();
+        let target = self.installed(&plugin.id)?;
+        let archive = unique_dir(&self.data.join("plugin-archive"))?;
+        let backup = archive.join("package");
+        fs::rename(&target, &backup)?;
+        if let Err(error) = fs::rename(&root, &target) {
+            let _ = fs::rename(&backup, &target);
+            return Err(error);
+        }
+        if let Err(error) = self
+            .store
+            .set_plugin_version(&plugin.id, plugin.version.as_deref())
+        {
+            let _ = fs::rename(&target, &root);
+            let _ = fs::rename(&backup, &target);
+            return Err(io::Error::other(error));
+        }
+        if let Err(error) =
+            self.store
+                .sync_plugin_permissions(&plugin.id, &permissions, false)
+        {
+            let _ = self
+                .store
+                .set_plugin_version(&plugin.id, existing.version.as_deref());
+            let _ = fs::rename(&target, &root);
+            let _ = fs::rename(&backup, &target);
+            return Err(io::Error::other(error));
+        }
+        Ok(Plugin {
+            id: plugin.id,
+            version: plugin.version,
+            enabled: existing.enabled,
+        })
+    }
+
+    fn installed_plugin(&self, id: &str) -> io::Result<Option<Plugin>> {
+        Ok(self
+            .store
+            .plugins()
+            .map_err(io::Error::other)?
+            .into_iter()
+            .find(|plugin| plugin.id == id))
+    }
+
+    pub fn install(&self, source: &Path) -> io::Result<Plugin> {
+        let root = self.stage_source(source)?;
+        let (manifest, plugin) = manifest(&root)?;
+        self.commit_install(root, &manifest, plugin)
+    }
+
+    /// Installs a new extension or atomically replaces an older installed
+    /// version. Existing grants (including revoked ones) are preserved; newly
+    /// added permissions start denied until the user confirms them.
+    pub fn install_or_update(&self, source: &Path) -> io::Result<Plugin> {
+        let root = self.stage_source(source)?;
+        let (manifest, plugin) = manifest(&root)?;
+        match self.installed_plugin(&plugin.id)? {
+            Some(existing) => self.commit_update(root, &manifest, plugin, existing),
+            None => self.commit_install(root, &manifest, plugin),
+        }
+    }
+
+    pub fn update(&self, source: &Path) -> io::Result<Plugin> {
+        let root = self.stage_source(source)?;
+        let (manifest, plugin) = manifest(&root)?;
+        let existing = self
+            .installed_plugin(&plugin.id)?
+            .ok_or_else(|| io::Error::other("plugin is not installed"))?;
+        self.commit_update(root, &manifest, plugin, existing)
     }
 
     fn installed(&self, id: &str) -> io::Result<PathBuf> {
@@ -384,6 +474,10 @@ impl Registry<'_> {
             for (from, to) in moved.into_iter().rev() {
                 fs::rename(to, from)?;
             }
+        } else {
+            self.store
+                .remove_plugin_permissions(id)
+                .map_err(io::Error::other)?;
         }
         result
     }
@@ -1169,5 +1263,106 @@ mod tests {
         let reinstalled_same = registry.install(&source_v2).unwrap();
         assert!(!reinstalled_same.enabled);
         assert_eq!(reinstalled_same.version.as_deref(), Some("2.0.0"));
+    }
+
+    #[test]
+    fn install_or_update_preserves_grants_enabled_state_and_rolls_back_failures() {
+        let root = fixture();
+        let db = root.join("update.db");
+        let store = Store::open(&db).expect("store");
+        let registry = Registry {
+            store: &store,
+            data: &root,
+        };
+        let source_v1 = root.join("source");
+        fs::write(
+            source_v1.join("package.json"),
+            r#"{"name":"fixture","version":"1.0.0","sdk":"@flickdash/api","permissions":["storage","clipboard.write"],"network":[],"commands":[{"name":"greet","title":"Greeting"}]}"#,
+        )
+        .unwrap();
+        fs::write(source_v1.join("greet.js"), "v1").unwrap();
+        registry.install(&source_v1).unwrap();
+        assert!(store
+            .set_plugin_permission("fixture", "clipboard.write", false)
+            .unwrap());
+        assert!(store
+            .plugin_permission_allowed("fixture", "storage")
+            .unwrap()
+            .unwrap());
+        registry.set_enabled("fixture", true).unwrap();
+        let storage = PluginStorage::new(root.join("plugin-storage"));
+        storage.set("fixture", "ver", "v1").unwrap();
+
+        let source_v2 = root.join("source-v2");
+        fs::create_dir(&source_v2).unwrap();
+        fs::write(
+            source_v2.join("package.json"),
+            r#"{"name":"fixture","version":"2.0.0","sdk":"@flickdash/api","permissions":["storage","clipboard.write","selection.read","network"],"network":["api.example.test"],"commands":[{"name":"greet","title":"Greeting"}]}"#,
+        )
+        .unwrap();
+        fs::write(source_v2.join("greet.js"), "v2").unwrap();
+
+        let updated = registry.install_or_update(&source_v2).unwrap();
+        assert_eq!(updated.version.as_deref(), Some("2.0.0"));
+        assert!(updated.enabled);
+        assert_eq!(
+            fs::read_to_string(root.join("plugins/fixture/greet.js")).unwrap(),
+            "v2"
+        );
+        assert_eq!(
+            storage.get("fixture", "ver").unwrap().as_deref(),
+            Some("v1")
+        );
+        assert_eq!(
+            store
+                .plugin_permission_allowed("fixture", "storage")
+                .unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            store
+                .plugin_permission_allowed("fixture", "clipboard.write")
+                .unwrap(),
+            Some(false),
+            "a revoked permission must stay revoked across an update"
+        );
+        assert_eq!(
+            store
+                .plugin_permission_allowed("fixture", "selection.read")
+                .unwrap(),
+            Some(false),
+            "a newly added permission requires confirmation"
+        );
+        assert_eq!(
+            store
+                .plugin_permission_allowed("fixture", "network")
+                .unwrap(),
+            Some(false)
+        );
+
+        let raw = rusqlite::Connection::open(&db).unwrap();
+        raw.execute_batch(
+            "CREATE TRIGGER fail_permission_insert BEFORE INSERT ON plugin_permissions \
+             WHEN NEW.permission = 'secrets' \
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+        )
+        .unwrap();
+        let source_v3 = root.join("source-v3");
+        fs::create_dir(&source_v3).unwrap();
+        fs::write(
+            source_v3.join("package.json"),
+            r#"{"name":"fixture","version":"3.0.0","sdk":"@flickdash/api","permissions":["storage","secrets"],"network":[],"commands":[{"name":"greet","title":"Greeting"}]}"#,
+        )
+        .unwrap();
+        fs::write(source_v3.join("greet.js"), "v3").unwrap();
+        assert!(registry.install_or_update(&source_v3).is_err());
+        assert_eq!(
+            fs::read_to_string(root.join("plugins/fixture/greet.js")).unwrap(),
+            "v2",
+            "a failed permission sync must restore the previous package"
+        );
+        let plugins = store.plugins().unwrap();
+        assert_eq!(plugins[0].version.as_deref(), Some("2.0.0"));
+        assert!(plugins[0].enabled);
     }
 }

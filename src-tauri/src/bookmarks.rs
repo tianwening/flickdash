@@ -93,14 +93,21 @@ pub fn validate_open_url(url: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn bookmarks_search(
+pub async fn bookmarks_search(
     app: AppHandle,
     query: String,
     limit: Option<usize>,
 ) -> Result<Vec<BookmarkMatch>, String> {
-    let sources = enabled_sources(&app);
-    let items = load_from_sources_checked(&sources)?;
-    Ok(search(&items, &query, limit.unwrap_or(items.len())))
+    // Reading the browser bookmark files happens for every query as the user
+    // types; keep those disk reads and JSON/SQLite parsing off the window
+    // thread so the input stays responsive.
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<BookmarkMatch>, String> {
+        let sources = enabled_sources(&app);
+        let items = load_from_sources_checked(&sources)?;
+        Ok(search(&items, &query, limit.unwrap_or(items.len())))
+    })
+    .await
+    .map_err(|_| "error.bookmarks.load_failed".to_string())?
 }
 
 /// The browsers the user enabled, or every discovered browser when nothing
@@ -138,25 +145,32 @@ fn enabled_sources(app: &AppHandle) -> Vec<BookmarkSource> {
 /// The browsers that Fickdash can read bookmarks from, with the number of
 /// bookmarks each one contributes.
 #[tauri::command]
-pub fn bookmark_browsers(_app: AppHandle) -> Result<Vec<BookmarkBrowserInfo>, String> {
-    let sources = default_bookmark_sources();
-    let mut grouped: BTreeMap<String, (Vec<String>, usize)> = BTreeMap::new();
-    for source in &sources {
-        let items = load_from_sources_checked(std::slice::from_ref(source)).unwrap_or_default();
-        let entry = grouped
-            .entry(source.browser.as_str().to_string())
-            .or_insert_with(|| (Vec::new(), 0));
-        entry.0.push(source.profile.clone());
-        entry.1 += items.len();
-    }
-    Ok(grouped
-        .into_iter()
-        .map(|(browser, (profiles, count))| BookmarkBrowserInfo {
-            browser,
-            profiles,
-            count,
-        })
-        .collect())
+pub async fn bookmark_browsers(_app: AppHandle) -> Result<Vec<BookmarkBrowserInfo>, String> {
+    tauri::async_runtime::spawn_blocking(
+        || -> Result<Vec<BookmarkBrowserInfo>, String> {
+            let sources = default_bookmark_sources();
+            let mut grouped: BTreeMap<String, (Vec<String>, usize)> = BTreeMap::new();
+            for source in &sources {
+                let items =
+                    load_from_sources_checked(std::slice::from_ref(source)).unwrap_or_default();
+                let entry = grouped
+                    .entry(source.browser.as_str().to_string())
+                    .or_insert_with(|| (Vec::new(), 0));
+                entry.0.push(source.profile.clone());
+                entry.1 += items.len();
+            }
+            Ok(grouped
+                .into_iter()
+                .map(|(browser, (profiles, count))| BookmarkBrowserInfo {
+                    browser,
+                    profiles,
+                    count,
+                })
+                .collect())
+        },
+    )
+    .await
+    .map_err(|_| "error.bookmarks.load_failed".to_string())?
 }
 
 #[tauri::command]

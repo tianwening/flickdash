@@ -12,6 +12,7 @@ const surfaces = {
   about: silver,
   import: silver,
   aliases: silver,
+  favorites: ["#ffcf40", "#ee8310"],
   apps: charcoal,
   rescan: silver,
   "clear-history": silver,
@@ -160,6 +161,8 @@ function systemObject(name: ArtName): ReactNode {
           <circle cx="13" cy="35.5" r="1.9" fill="#ddd" />
         </>
       );
+    case "favorites":
+      return <path d="M24 7 29.2 18 41 19.7 32.5 28 34.5 40 24 34.3 13.5 40 15.5 28 7 19.7 18.8 18Z" fill="white" stroke="white" strokeLinejoin="round" strokeWidth="2" />;
     case "aliases":
       return (
         <>

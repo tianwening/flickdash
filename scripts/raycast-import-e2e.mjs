@@ -34,11 +34,12 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
+import { loadTsx } from "../src/__tests__/tsxHarness.mjs";
 import { dirname, join, resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import ts from "typescript";
+import * as i18n from "../src/i18n/i18n.ts";
+import { defaultCategories } from "../src/lib/migration.ts";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -49,6 +50,7 @@ import {
   writeFixtures,
 } from "./raycast-import-fixtures.mjs";
 
+await i18n.loadLocale("zh-CN");
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(name);
@@ -79,6 +81,7 @@ function check(name, run) {
 
 mkdirSync(PAYLOADS, { recursive: true });
 const fixturePaths = writeFixtures(FIXTURES);
+const originalBroken = readFileSync(join(FIXTURES, "broken.json"));
 
 /** The bytes of one fixture. */
 const readFixture = (name) => readFileSync(join(FIXTURES, name));
@@ -252,6 +255,7 @@ check("core wrote the previews and the reports of every scenario", () => {
   if (core.skipped) throw new Error("skipped with --skip-cargo");
   for (const name of [
     "preview-normal.json",
+    "preview-personal.json",
     "report-normal.json",
     "report-repeat.json",
     "preview-conflict.json",
@@ -272,6 +276,7 @@ check("the core payloads carry no password, body or target", () => {
   if (core.skipped) throw new Error("skipped with --skip-cargo");
   const names = [
     "preview-normal.json",
+    "preview-personal.json",
     "report-normal.json",
     "report-repeat.json",
     "preview-conflict.json",
@@ -299,8 +304,8 @@ check("the encrypted archive is refused even with the right password", () => {
   if (core.skipped) throw new Error("skipped with --skip-cargo");
   const message = payload("report-encrypted.json");
   assert.equal(typeof message, "string");
-  assert.ok(message.includes(".rayconfig"), message);
-  assert.ok(message.includes("尚未验证"), message);
+  assert.equal(message, "error.import.encrypted_unsupported");
+  assert.ok(i18n.errorMessage(message).includes("加密归档"));
   assert.ok(!message.includes(FIXTURE_PASSPHRASE), "the password must not be echoed");
   assert.ok(!message.includes("wrong-password"));
 });
@@ -309,11 +314,11 @@ check("a broken file keeps its reason and its bytes", () => {
   if (core.skipped) throw new Error("skipped with --skip-cargo");
   const broken = payload("error-broken.json");
   assert.equal(typeof broken, "string");
-  assert.ok(broken.includes("JSON"), broken);
-  assert.ok(broken.includes("原文件未改动"), broken);
-  const before = readFixture("broken.json");
+  assert.equal(broken, "error.import.invalid_json");
+  assert.ok(i18n.errorMessage(broken).includes("JSON"));
+  assert.ok(i18n.errorMessage(broken).includes("原文件未改动"));
   // Re-reading the fixture proves core left it exactly as it was.
-  assert.deepEqual(before, readFixture("broken.json"));
+  assert.deepEqual(originalBroken, readFixture("broken.json"));
   // Core names these payloads after the file stem, not the file name.
   for (const stem of ["empty", "binary", "no-records"]) {
     const reason = payload(`error-${stem}.json`);
@@ -355,17 +360,9 @@ check("the reports distinguish new, existing and refused records", () => {
 
 /* ------------------------------------------------------------------ 4. view */
 
-const viewSource = readFileSync(join(repoRoot, "src/components/ImportView.tsx"), "utf8");
-const { outputText } = ts.transpileModule(viewSource, {
-  fileName: "ImportView.tsx",
-  compilerOptions: {
-    jsx: ts.JsxEmit.ReactJSX,
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2022,
-  },
-});
-const view = {};
-new Function("require", "exports", outputText)(createRequire(import.meta.url), view);
+const mocks = { "../i18n/i18n": i18n, "../ipc": {} };
+const view = loadTsx("./components/ImportView.tsx", mocks);
+const { MigrationReview } = loadTsx("./components/Migration.tsx", mocks);
 const { ImportView, canCommit, summarizePreview, reportRows, clampSelection } = view;
 
 function renderView(overrides = {}) {
@@ -397,6 +394,33 @@ function renderView(overrides = {}) {
 }
 
 const textOf = (html) => html.replace(/<[^>]+>/g, "");
+
+check("settings and onboarding review the actual Rust payload without side effects", () => {
+  const preview = payload("preview-normal.json");
+  const html = renderToStaticMarkup(createElement(MigrationReview, {
+    preview, selected: ["snippets", "quicklinks"], toggle: () => assert.fail("render dispatched"),
+  }));
+  assert.equal(html.match(/checked=""/g)?.length, 2);
+  assert.ok(html.includes(";sig") && html.includes("文档") && html.includes("未匹配 1"));
+  for (const word of [...FORBIDDEN_WORDS, "你好", "example.com/docs"]) {
+    assert.ok(!html.includes(word), "review exposed user content");
+  }
+});
+
+check("RAYCFG3 review offers personal data, requires clipboard opt-in and points to the store", () => {
+  const preview = payload("preview-personal.json");
+  const selected = defaultCategories(preview);
+  assert.ok(selected.includes("notes") && selected.includes("layouts"));
+  assert.ok(!selected.includes("clipboard"));
+  const html = renderToStaticMarkup(createElement(MigrationReview, {
+    preview, selected, toggle: () => assert.fail("render dispatched"),
+  }));
+  for (const key of ["import.cat.clipboard.label", "import.cat.notes.label", "import.cat.layouts.label", "import.review.store"]) {
+    assert.ok(html.includes(i18n.t(key)));
+  }
+  assert.ok(html.includes("Study") && html.includes("sample"));
+  assert.ok(!html.includes("synthetic") && !html.includes("excluded"));
+});
 
 check("the view renders the real preview payload of core", () => {
   if (core.skipped) throw new Error("skipped with --skip-cargo");
@@ -453,12 +477,12 @@ check("the view tells a rolled-back import apart from a broken rollback", () => 
 
 check("the view refuses the archive with the reason core gave", () => {
   if (core.skipped) throw new Error("skipped with --skip-cargo");
-  const reason = payload("report-encrypted.json");
+  const reason = i18n.errorMessage(payload("report-encrypted.json"));
   const html = renderView({ encrypted: true, error: reason, sourceName: "settings.rayconfig" });
   const plain = textOf(html);
-  assert.ok(plain.includes("加密的 .rayconfig 归档"), plain.slice(0, 400));
-  assert.ok(plain.includes("尚未验证"), plain);
-  assert.ok(plain.includes(reason), "the reason of core is shown verbatim");
+  assert.ok(plain.includes("无法识别此加密归档"), plain.slice(0, 400));
+  assert.ok(plain.includes("单独导出的 JSON 文件"), plain);
+  assert.ok(plain.includes(reason), "the core error is localized");
   assert.ok(!plain.includes(FIXTURE_PASSPHRASE), "the password must not appear");
   assert.ok(!canCommit({ encrypted: true, preview: null, selected: ["snippets"] }));
   // A passphrase does not change the answer, so the field stays optional.
@@ -487,7 +511,7 @@ check("the view shows the partial mapping with its caveats", () => {
 
 check("the password field never holds a value in the markup", () => {
   for (const state of ["empty", "entered", "refused"]) {
-    const html = renderView({ passphraseState: state });
+    const html = renderView({ encrypted: true, passphraseState: state });
     const field = html.match(/<input[^>]*type="password"[^>]*>/);
     assert.ok(field, `no password field in state ${state}`);
     assert.ok(!/value=/.test(field[0]), field[0]);

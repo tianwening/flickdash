@@ -61,3 +61,15 @@ test("LoadingState inline waits also keep a specific label visually hidden", () 
   assert.match(html, /class="sr-only">正在读取文本片段…/);
   assert.equal((html.match(/motion-safe:animate-loading-wave/g) ?? []).length, 3);
 });
+
+test("LoadingState reserves the floating footer only for split-view panel loads", () => {
+  const splitHtml = renderToStaticMarkup(
+    createElement(LoadingState, { delayMs: 0, reserveFooter: true }),
+  );
+  assert.match(splitHtml, /pt-12 pb-\[104px\]/);
+  assert.doesNotMatch(splitHtml, /py-12/);
+
+  const regularHtml = renderToStaticMarkup(createElement(LoadingState, { delayMs: 0 }));
+  assert.match(regularHtml, /py-12/);
+  assert.doesNotMatch(regularHtml, /pb-\[104px\]/);
+});

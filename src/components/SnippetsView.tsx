@@ -10,7 +10,6 @@ import {
   type SnippetRow,
 } from "../lib/snippetsLogic";
 import type { Snippet } from "../types";
-import { Button } from "./ui/button";
 import { EmptyState } from "./ui/EmptyState";
 import { InlineError } from "./ui/InlineError";
 import { LoadingState } from "./ui/LoadingState";
@@ -60,7 +59,6 @@ export interface SnippetsViewProps {
   now?: Date;
   onSelect: (index: number) => void;
   onExpand: (snippet: Snippet, preview: SnippetPreview, index: number) => void;
-  onCopy?: (snippet: Snippet, preview: SnippetPreview, index: number) => void;
   onBack: () => void;
 }
 
@@ -223,7 +221,6 @@ export function SnippetsView(props: SnippetsViewProps) {
     now,
     onSelect,
     onExpand,
-    onCopy,
     onBack,
   } = props;
 
@@ -248,16 +245,6 @@ export function SnippetsView(props: SnippetsViewProps) {
       clipboardEnabled,
     });
     onExpand(row.snippet, preview, index);
-  }
-
-  function triggerCopy(row: SnippetRow, index: number): void {
-    if (blocked || clipboardEnabled !== true || !onCopy) return;
-    const preview = expandSnippetPreview(row.snippet.body, {
-      now,
-      clipboardText,
-      clipboardEnabled,
-    });
-    onCopy(row.snippet, preview, index);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLElement>): void {
@@ -305,7 +292,7 @@ export function SnippetsView(props: SnippetsViewProps) {
 
       {rows.length === 0 ? (
         busy === true ? (
-          <LoadingState label={t("snippets.loading")} />
+          <LoadingState label={t("snippets.loading")} reserveFooter />
         ) : (
           <EmptyState
             artwork="snippets"
@@ -387,7 +374,7 @@ export function SnippetsView(props: SnippetsViewProps) {
                 </pre>
               </div>
 
-              <div className="space-y-2.5 border-t border-border pt-2.5">
+              <div className="border-t border-border pt-2.5">
                 <div className="text-[11.5px] text-muted-foreground">
                   {activePreview.cursor !== null
                     ? t("snippets.cursorInfo", {
@@ -396,33 +383,10 @@ export function SnippetsView(props: SnippetsViewProps) {
                       })
                     : t("snippets.lengthInfo", {
                         length: activePreview.codePointLength,
-                        cursor: "{cursor}",
                       })}
                   {activePreview.disabledPlaceholders.length > 0
                     ? t("snippets.containsDisabledClipboard")
                     : ""}
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="default"
-                    size="sm"
-                    type="button"
-                    disabled={blocked}
-                    onClick={() => triggerExpand(activeRow, active)}
-                  >
-                    {t("snippets.expand")}
-                  </Button>
-                  {onCopy ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      type="button"
-                      disabled={blocked || clipboardEnabled !== true}
-                      onClick={() => triggerCopy(activeRow, active)}
-                    >
-                      {t("snippets.copy")}
-                    </Button>
-                  ) : null}
                 </div>
               </div>
             </aside>

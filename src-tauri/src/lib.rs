@@ -856,6 +856,8 @@ pub fn run() {
             commands::command_details,
             commands::app_control,
             plugin::list_plugins,
+            plugin::plugin_permissions,
+            plugin::plugin_set_permission,
             plugin::install_plugin,
             plugin::pick_plugin_source,
             plugin::inspect_local_plugin,

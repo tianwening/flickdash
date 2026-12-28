@@ -227,7 +227,6 @@ fn capabilities_and_open_target_block_bypass_payloads() {
         ("ChildProcess", "spawn"),
         ("FS", "readFile"),
         ("System", "exec"),
-        ("Network", "fetch"),
         ("Clipboard", "copy "),
         ("clipboard", "copy"),
         ("Storage", "clearAll"),
@@ -239,6 +238,10 @@ fn capabilities_and_open_target_block_bypass_payloads() {
             "unexpectedly allowed {api}.{method}"
         );
     }
+    assert_eq!(
+        capabilities::resolve("Network", "fetch").expect("network fetch is a declared capability"),
+        capabilities::Capability::NetworkFetch
+    );
 
     let bypass_targets = [
         "",

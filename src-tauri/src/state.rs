@@ -6,7 +6,7 @@ use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use flickdash_core::fuzzy::Sensitivity;
-use flickdash_core::host::{HostConfig, PluginHost};
+use flickdash_core::host::{HostConfig, PluginHost, RuntimeLauncher};
 use flickdash_core::index::{CommandIndex, UsageMap};
 use flickdash_core::manifest::{ExtensionManifest, Platform};
 use flickdash_core::model::{Command, CommandPayload, PluginMode};
@@ -569,6 +569,17 @@ impl IndexedHost {
             root,
             command,
         )?;
+        if context.get("extensionVersion").is_none() {
+            if let Ok(raw) = std::fs::read_to_string(root.join("package.json")) {
+                if let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(version) = manifest.get("version").and_then(|value| value.as_str())
+                    {
+                        context["extensionVersion"] =
+                            serde_json::Value::String(version.to_string());
+                    }
+                }
+            }
+        }
         if context.get("appearance").is_none() {
             let appearance = match store
                 .get_setting(THEME_SETTING)
@@ -1023,6 +1034,21 @@ impl AppState {
             }
         };
 
+        let runtime_parent = runtime_path.parent().map(Path::to_path_buf);
+        let mut read_roots = vec![plugin_dir.clone(), data_dir.join("plugins")];
+        if let Some(parent) = runtime_parent {
+            read_roots.push(parent);
+        }
+        let launcher = flickdash_platform::sandbox::runtime_sandbox(
+            &node_path,
+            &runtime_path,
+            &read_roots,
+        )
+        .map(|sandbox| RuntimeLauncher {
+            program: sandbox.program,
+            args: sandbox.args,
+        });
+
         let plugin_host = PluginHost::new(HostConfig {
             node_path,
             runtime_path: runtime_path.clone(),
@@ -1033,6 +1059,7 @@ impl AppState {
                 app_version: env!("CARGO_PKG_VERSION").into(),
                 data_dir: Some(data_dir.to_string_lossy().to_string()),
             },
+            launcher,
         });
 
         let index = Arc::new(RwLock::new(CommandIndex::new(cached)));

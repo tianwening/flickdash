@@ -567,7 +567,7 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
 
       {rows.length === 0 ? (
         running ? (
-          <LoadingState label={t("clipboard.loading")} />
+          <LoadingState label={t("clipboard.loading")} reserveFooter />
         ) : (
           <EmptyState
             artwork="clipboard"

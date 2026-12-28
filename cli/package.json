@@ -1,0 +1,16 @@
+{
+  "name": "@flickdash/cli",
+  "version": "1.0.0-preview.1",
+  "private": true,
+  "description": "Create, build, validate, test, package and develop Flickdash native plugins.",
+  "type": "module",
+  "bin": {
+    "flickdash-plugin": "./bin/flickdash-plugin.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

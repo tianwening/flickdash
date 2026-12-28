@@ -1,18 +1,20 @@
+import { createFlickdashApi } from "./flickdash.js";
 import readline from "node:readline";
 import { createElement } from "react";
 import * as React from "react";
 import * as JSXRuntime from "react/jsx-runtime";
 
-import { NavigationRoot } from "./api.js";
+import { NavigationRoot, createEnvironment, runWithEnvironment } from "./api.js";
 import * as raycastApi from "./api.js";
 import * as raycastUtils from "./utils.js";
 import { createFormState, setCurrentForm } from "./forms.js";
 import {
   SessionStoppedError,
+  beginSession,
+  endSession,
   rejectAll,
   runInSession,
   send,
-  setCurrentSession,
   settle,
 } from "./host.js";
 import { packageContext } from "./icons.js";
@@ -50,10 +52,11 @@ function describe(error) {
 }
 
 class Session {
-  constructor(id, entry, mode) {
+  constructor(id, entry, mode, message) {
     this.id = id;
     this.entry = entry;
     this.mode = mode;
+    this.context = beginSession(id);
     this.surface = null;
     this.navigation = {};
     this.depth = 1;
@@ -61,6 +64,22 @@ class Session {
     // Where the plugin lives. An icon may only point inside it, so the tree the
     // host validates never carries a path the host did not judge.
     this.assets = packageContext(entry);
+    this.environment = createEnvironment({
+      paths: {
+        assetsPath: this.assets.assetsPath ?? "",
+        extensionPath: this.assets.packageDir ?? "",
+        supportPath: this.assets.packageDir ?? "",
+      },
+      context: {
+        appearance: message.context?.appearance,
+        commandName: message.context?.commandName,
+        commandMode: message.context?.commandMode ?? mode,
+        launchType: message.context?.launchType ?? "userInitiated",
+        extensionName: message.context?.extension ?? "",
+        extensionVersion: message.context?.extensionVersion,
+        locale: message.context?.locale,
+      },
+    });
     //! Values, refusals and secret fields of the form this session shows.
     this.form = createFormState();
   }
@@ -70,6 +89,9 @@ class Session {
     // already dropped it, and the rejection of its own pending calls is the
     // expected end of its life.
     if (this.stopped) return;
+    this.stopped = true;
+    endSession(this.context);
+    rejectAll(this.id, "error.plugin.session_stopped");
     send({ type: "failed", sessionId: this.id, message: describe(error) });
     sessions.delete(this.id);
   }
@@ -95,9 +117,16 @@ class Session {
 
   unmount() {
     this.stopped = true;
+    endSession(this.context);
     this.surface?.unmount();
     this.surface = null;
   }
+}
+
+function runSession(session, callback) {
+  return runWithEnvironment(session.environment, () =>
+    runInSession(session.context, callback),
+  );
 }
 
 function startSession(message) {
@@ -107,31 +136,16 @@ function startSession(message) {
   // without a `sessionId` the host could attribute it to.
   if (typeof sessionId !== "string" || sessionId === "") return;
   if (typeof entry !== "string" || entry === "") return;
-  setCurrentSession(sessionId);
-  const session = new Session(sessionId, entry, mode);
-  // The environment of a plugin knows where the extension lives, so the
-  // plugin can read the files it ships with.
-  raycastApi.setEnvironmentPaths({
-    assetsPath: session.assets.assetsPath ?? "",
-    extensionPath: session.assets.packageDir ?? "",
-    supportPath: session.assets.packageDir ?? "",
-  });
-  raycastApi.setEnvironmentContext({
-    appearance: message.context?.appearance,
-    commandName: message.context?.commandName,
-    commandMode: message.context?.commandMode ?? mode,
-    launchType: message.context?.launchType ?? "userInitiated",
-    extensionName: message.context?.extension ?? "",
-    locale: message.context?.locale,
-  });
+  const session = new Session(sessionId, entry, mode, message);
   sessions.set(sessionId, session);
-  runInSession(sessionId, () => {
+  runSession(session, () => {
     try {
     const input = message.preferences ?? message.context?.preferences;
     const preferences = input && typeof input === "object" && !Array.isArray(input) ? input : {};
     const getPreferenceValues = () => raycastApi.getPreferenceValues(preferences);
     const loader = createModuleLoader(entry, {
       ...shims,
+      "@flickdash/api": createFlickdashApi(getPreferenceValues, session.environment),
       "@raycast/api": { ...raycastApi, getPreferenceValues },
     });
     const moduleExports = loader.load(entry);
@@ -148,8 +162,10 @@ function startSession(message) {
       }
       Promise.resolve(main(launchProps)).then(
         () => {
+          if (session.stopped) return;
+          endSession(session.context);
           send({ type: "finished", sessionId });
-          sessions.delete(sessionId);
+          if (sessions.get(sessionId) === session) sessions.delete(sessionId);
         },
         (error) => session.fail(error),
       );
@@ -172,9 +188,8 @@ function dispatch(message) {
   // is decided by the runtime, so anything but a list of arguments is ignored.
   if (message.args !== undefined && !Array.isArray(message.args)) return;
   if (typeof message.handlerId !== "string") return;
-  setCurrentSession(message.sessionId);
   setCurrentForm(session.form);
-  runInSession(message.sessionId, () => {
+  runSession(session, () => {
     try {
       session.surface.dispatch(message.handlerId, message.args ?? []);
     } catch (error) {
@@ -191,15 +206,14 @@ function stopSession(message) {
   // plugin starts from its own defaults, and a draft cannot outlive its screen.
   session.form.reset();
   sessions.delete(message.sessionId);
-  rejectAll(message.sessionId, "session stopped");
+  rejectAll(message.sessionId, "error.plugin.session_stopped");
 }
 
 function popNavigation(message) {
   const session = sessions.get(message.sessionId);
   if (!session || session.depth <= 1) return;
-  setCurrentSession(session.id);
   setCurrentForm(session.form);
-  runInSession(session.id, () => {
+  runSession(session, () => {
     session.navigation.pop?.();
   });
 }

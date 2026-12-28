@@ -15,9 +15,15 @@
 //!   hold whole database rows, so they stay in the backend and are not
 //!   `Serialize`; only [`ImportReport`], which carries identifiers, crosses.
 
+use flickdash_core::command_hotkey::CommandHotkey;
+use flickdash_core::store_registry::sha256_hex;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 
+use crate::workspaces::{load_workspaces, write_workspaces};
 use flickdash_core::raycast_import::{
     self, CommandCandidate, ConflictPolicy, ExistingData, ImportCategory, ImportOperation,
     ImportPlan, ImportPreview, ImportReport, ImportSink, Passphrase, UndoOperation,
@@ -25,7 +31,7 @@ use flickdash_core::raycast_import::{
 use flickdash_core::snippet::{Snippet, SnippetOutcome};
 use flickdash_core::store::{AliasEdit, AliasEditOutcome, AliasEntry, Store};
 use tauri::{AppHandle, State};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use crate::state::{now_seconds, AppState};
 
@@ -145,6 +151,74 @@ impl StoreSink<'_> {
 impl ImportSink for StoreSink<'_> {
     fn apply(&mut self, operation: &ImportOperation) -> Result<(), String> {
         match operation {
+            ImportOperation::SaveClipboard(entry) => {
+                if !self
+                    .store
+                    .import_clipboard_text(entry)
+                    .map_err(|_| "error.import.failed")?
+                {
+                    return Err("error.import.stale".into());
+                }
+                Ok(())
+            }
+            ImportOperation::SaveNote {
+                id,
+                content,
+                pinned,
+                timestamp,
+            } => self
+                .store
+                .note_create_with_pin(id, content, None, *timestamp, *pinned)
+                .map(|_| ())
+                .map_err(|_| "error.notes.create_failed".into()),
+            ImportOperation::SaveLayout(layout) => {
+                let mut items = load_workspaces(self.store)?;
+                if items.len() >= flickdash_core::workspace::MAX_WORKSPACES
+                    || items.iter().any(|item| {
+                        item.id == layout.id
+                            || item.name.to_lowercase() == layout.name.to_lowercase()
+                    })
+                {
+                    return Err("error.import.stale".into());
+                }
+                items.push(layout.clone());
+                write_workspaces(self.store, &items)
+            }
+            ImportOperation::SaveHotkey {
+                command_id,
+                shortcut,
+            } => {
+                if self
+                    .store
+                    .get_command_hotkey(command_id)
+                    .map_err(|_| "error.database.unreadable")?
+                    .is_some()
+                {
+                    return Err("error.import.stale".into());
+                }
+                self.store
+                    .upsert_command_hotkey(&CommandHotkey {
+                        command_id: command_id.clone(),
+                        shortcut: shortcut.clone(),
+                        enabled: true,
+                        updated_at: self.now,
+                    })
+                    .map_err(|_| "error.database.read_only".into())
+            }
+            ImportOperation::SaveFavorite { command_id } => {
+                if self
+                    .store
+                    .favorites()
+                    .map_err(|_| "error.database.unreadable")?
+                    .contains(command_id)
+                {
+                    return Err("error.import.stale".into());
+                }
+                self.store
+                    .favorite_toggle(command_id, self.now)
+                    .map(|_| ())
+                    .map_err(|_| "error.database.read_only".into())
+            }
             ImportOperation::SaveSnippet {
                 snippet,
                 replaced_id,
@@ -170,6 +244,31 @@ impl ImportSink for StoreSink<'_> {
 
     fn revert(&mut self, operation: &UndoOperation) -> Result<(), String> {
         match operation {
+            UndoOperation::RemoveClipboard { id } => self
+                .store
+                .remove_clipboard(id)
+                .map(|_| ())
+                .map_err(|_| "error.database.read_only".into()),
+            UndoOperation::RemoveNote { id } => self
+                .store
+                .note_delete(id)
+                .map(|_| ())
+                .map_err(|_| "error.database.read_only".into()),
+            UndoOperation::RemoveLayout { id } => {
+                let mut items = load_workspaces(self.store)?;
+                items.retain(|item| item.id != *id);
+                write_workspaces(self.store, &items)
+            }
+            UndoOperation::RemoveHotkey { command_id } => self
+                .store
+                .delete_command_hotkey(command_id)
+                .map(|_| ())
+                .map_err(|_| "error.database.read_only".into()),
+            UndoOperation::RemoveFavorite { command_id } => self
+                .store
+                .favorite_toggle(command_id, self.now)
+                .map(|_| ())
+                .map_err(|_| "error.database.read_only".into()),
             UndoOperation::RemoveSnippet { id } => {
                 self.store
                     .remove_snippet(id)
@@ -230,12 +329,10 @@ impl ImportSink for StoreSink<'_> {
 ///
 /// The classification and the plan are both built from this value, so a record
 /// is never planned against a database that has moved on since the preview.
-fn existing(state: &AppState) -> Result<ExistingData, String> {
-    let store = state.store.lock().map_err(|_| "error.database.unavailable".to_string())?;
-    let mut existing = ExistingData::new();
-    existing.with_snippets(&store.snippets().map_err(|_| "error.import.read_snippets_failed".to_string())?);
-    existing.with_links(&store.links().map_err(|_| "error.import.read_links_failed".to_string())?);
-    existing.with_aliases(&store.aliases().map_err(|_| "error.import.read_aliases_failed".to_string())?);
+fn existing(
+    state: &AppState,
+    parsed: &raycast_import::ParsedExport,
+) -> Result<ExistingData, String> {
     let candidates: Vec<CommandCandidate> = state
         .index
         .read()
@@ -244,8 +341,73 @@ fn existing(state: &AppState) -> Result<ExistingData, String> {
         .iter()
         .map(CommandCandidate::from)
         .collect();
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "error.database.unavailable".to_string())?;
+    let mut existing = ExistingData::new();
+    existing.with_snippets(
+        &store
+            .snippets()
+            .map_err(|_| "error.import.read_snippets_failed".to_string())?,
+    );
+    existing.with_links(
+        &store
+            .links()
+            .map_err(|_| "error.import.read_links_failed".to_string())?,
+    );
+    existing.with_aliases(
+        &store
+            .aliases()
+            .map_err(|_| "error.import.read_aliases_failed".to_string())?,
+    );
+    existing.bindings = current_bindings(&store)?;
+    existing.personal = current_personal(&store, |category| {
+        parsed.personal.iter().any(|(kind, _)| *kind == category)
+    })?;
     existing.with_commands(candidates);
     Ok(existing)
+}
+
+fn current_personal(
+    store: &Store,
+    include: impl Fn(ImportCategory) -> bool,
+) -> Result<raycast_import::CurrentPersonal, String> {
+    let mut current = raycast_import::CurrentPersonal::default();
+    if include(ImportCategory::Clipboard) {
+        current.clips = store
+            .clipboard_inventory()
+            .map_err(|_| "error.database.unreadable")?
+            .into_iter()
+            .collect();
+    }
+    if include(ImportCategory::Notes) {
+        for note in store.notes().map_err(|_| "error.database.unreadable")? {
+            current.remember_note(note.id, &note.content);
+        }
+    }
+    if include(ImportCategory::Layouts) {
+        for layout in load_workspaces(store)? {
+            current
+                .layouts
+                .insert(layout.name.to_lowercase(), layout.id);
+        }
+    }
+    Ok(current)
+}
+
+fn current_bindings(store: &Store) -> Result<raycast_import::CurrentBindings, String> {
+    Ok(raycast_import::CurrentBindings {
+        launcher: store
+            .get_setting("hotkey")
+            .map_err(|_| "error.database.unreadable")?
+            .unwrap_or_else(|| crate::DEFAULT_HOTKEY.into()),
+        favorites: store.favorites().map_err(|_| "error.database.unreadable")?,
+        hotkeys: store
+            .list_command_hotkeys()
+            .map_err(|_| "error.database.unreadable")?,
+        windows: cfg!(windows),
+    })
 }
 
 /// What the interface asked for, with the password held only for this call.
@@ -261,13 +423,16 @@ fn parse_request(
     policy: Option<String>,
 ) -> Result<Request, String> {
     let categories = match categories {
-        None => raycast_import::ImportCategory::all().to_vec(),
+        None => vec![
+            ImportCategory::Snippets,
+            ImportCategory::Quicklinks,
+            ImportCategory::Aliases,
+        ],
         Some(names) => {
             let mut selected = Vec::new();
             for name in names {
-                let category =
-                    ImportCategory::parse(&name)
-                        .ok_or_else(|| format!("error.import.unknown_category: {name}"))?;
+                let category = ImportCategory::parse(&name)
+                    .ok_or_else(|| format!("error.import.unknown_category: {name}"))?;
                 if !selected.contains(&category) {
                     selected.push(category);
                 }
@@ -280,10 +445,8 @@ fn parse_request(
     };
     let policy = match policy {
         None => ConflictPolicy::default(),
-        Some(name) => {
-            ConflictPolicy::parse(&name)
-                .ok_or_else(|| format!("error.import.unknown_policy: {name}"))?
-        }
+        Some(name) => ConflictPolicy::parse(&name)
+            .ok_or_else(|| format!("error.import.unknown_policy: {name}"))?,
     };
     Ok(Request {
         path,
@@ -299,7 +462,7 @@ fn parse_request(
 /// itself everywhere else. The snapshot of the database is read once, so the
 /// preview and the plan built from it describe the same rows.
 fn with_analysis<T>(
-    state: &AppState,
+    app: &AppHandle,
     request: &Request,
     passphrase: Option<String>,
     use_it: impl FnOnce(&raycast_import::Analysis, &ExistingData) -> Result<T, String>,
@@ -308,62 +471,68 @@ fn with_analysis<T>(
         return Err("error.import.no_file".into());
     }
     let (file_name, bytes) =
-        raycast_import::read_export(Path::new(&request.path)).map_err(|error| match error {
-            raycast_import::ImportError::Unreadable => {
-                let target = Path::new(&request.path);
-                let detail = match std::fs::metadata(target) {
-                    Ok(meta) if !meta.is_file() => "not a regular file".to_string(),
-                    Ok(_) => match std::fs::read(target) {
-                        Ok(_) => "unknown read failure".to_string(),
-                        Err(io_error) => format!("{:?}: {}", io_error.kind(), io_error),
-                    },
-                    Err(io_error) => format!("{:?}: {}", io_error.kind(), io_error),
-                };
-                format!("error.import.file_unreadable: {detail}")
+        raycast_import::read_export(Path::new(&request.path)).map_err(|error| error.to_string())?;
+    let secret = passphrase.map(Passphrase::new);
+    let parsed = raycast_import::parse_export_with_passphrase(&file_name, &bytes, secret.as_ref())
+        .map_err(|error| match error {
+            raycast_import::ImportError::EncryptedArchive
+                if bytes.starts_with(b"RAYCFG3\n")
+                    && secret.as_ref().map_or(true, Passphrase::is_empty) =>
+            {
+                "error.import.passphrase_required".into()
+            }
+            raycast_import::ImportError::UnrecognizedShape(_) => {
+                "error.import.unknown_structure".into()
             }
             other => other.to_string(),
         })?;
-    let snapshot = existing(state)?;
-    let parsed = match &passphrase {
-        // The public single-export formats need no password. An encrypted
-        // archive is refused by the parser itself, with the same reason
-        // whether the password is right or not, so nothing that leaves this
-        // function can tell one from the other.
-        Some(text) => {
-            let secret = Passphrase::new(text.clone());
-            raycast_import::parse_export_with_passphrase(&file_name, &bytes, Some(&secret))
-        }
-        None => raycast_import::parse_export(&file_name, &bytes),
-    };
-    let parsed = parsed.map_err(|error| match error {
-        raycast_import::ImportError::UnrecognizedShape(_) => {
-            let keys = if let Some(text) = &passphrase {
-                let secret = Passphrase::new(text.clone());
-                raycast_import::raycfg3_top_level_keys(&bytes, &secret).unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            if keys.is_empty() {
-                error.to_string()
-            } else {
-                format!("error.import.unrecognized_shape: top-level keys = [{}]", keys.join(", "))
-            }
-        }
-        other => other.to_string(),
-    })?;
-    let analysis = raycast_import::analyze_parsed(&file_name, &parsed, &snapshot, now_seconds())
-        .map_err(|error| error.to_string())?;
+    drop(secret);
+    let mut snapshot = existing(&app.state::<AppState>(), &parsed)?;
+    if parsed
+        .personal
+        .iter()
+        .any(|(kind, _)| *kind == ImportCategory::Clipboard)
+    {
+        snapshot.personal.policy = crate::tools::clip_privacy_get(app.state())?.policy;
+    }
+    let mut analysis =
+        raycast_import::analyze_parsed(&file_name, &parsed, &snapshot, now_seconds())
+            .map_err(|error| error.to_string())?;
+    analysis.preview.id = preview_token(&bytes, &analysis)?;
     use_it(&analysis, &snapshot)
+}
+
+// Bind confirmation to both the source bytes and the resolved command IDs.
+// Timestamps and generated snippet IDs change on every parse and are excluded.
+fn preview_token(bytes: &[u8], analysis: &raycast_import::Analysis) -> Result<String, String> {
+    let rows: Vec<_> = analysis
+        .candidates
+        .iter()
+        .map(|row| {
+            let target = match &row.operation {
+                Some(
+                    ImportOperation::SaveHotkey { command_id, .. }
+                    | ImportOperation::SaveFavorite { command_id }
+                    | ImportOperation::SaveAlias { command_id, .. },
+                ) => Some(command_id),
+                _ => None,
+            };
+            (row.category, &row.key, row.status, target)
+        })
+        .collect();
+    let token =
+        serde_json::to_vec(&(sha256_hex(bytes), rows)).map_err(|_| "error.import.failed")?;
+    Ok(format!("preview:{}", sha256_hex(&token)))
 }
 
 /// What a file would change, without changing it.
 pub fn preview_for(
-    state: &AppState,
+    app: &AppHandle,
     path: String,
     passphrase: Option<String>,
 ) -> Result<ImportPreview, String> {
     let request = parse_request(path, None, None)?;
-    with_analysis(state, &request, passphrase, |analysis, _snapshot| {
+    with_analysis(app, &request, passphrase, |analysis, _snapshot| {
         Ok(analysis.preview.clone())
     })
 }
@@ -386,24 +555,26 @@ pub async fn raycast_import_preview(
     path: String,
     passphrase: Option<String>,
 ) -> Result<ImportPreview, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        preview_for(&state, path, passphrase)
-    })
-    .await
-    .map_err(|error| format!("error.import.failed: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || preview_for(&app, path, passphrase))
+        .await
+        .map_err(|error| format!("error.import.failed: {error}"))?
 }
 
 /// Writes the categories the user ticked, and reports what happened.
 pub fn commit_for(
-    state: &AppState,
+    app: &AppHandle,
+    preview_id: String,
     path: String,
     passphrase: Option<String>,
     categories: Option<Vec<String>>,
     policy: Option<String>,
 ) -> Result<ImportReport, String> {
+    let state = app.state::<AppState>();
     let request = parse_request(path, categories, policy)?;
-    with_analysis(state, &request, passphrase, |analysis, snapshot| {
+    with_analysis(app, &request, passphrase, |analysis, snapshot| {
+        if analysis.preview.id != preview_id {
+            return Err("error.import.stale".into());
+        }
         let plan = raycast_import::build_plan(
             analysis,
             snapshot,
@@ -411,7 +582,7 @@ pub fn commit_for(
             request.policy,
             now_seconds(),
         );
-        commit(state, &plan)
+        commit(app, &state, plan, snapshot)
     })
 }
 
@@ -419,18 +590,21 @@ pub fn commit_for(
 #[tauri::command]
 pub async fn raycast_import_commit(
     app: AppHandle,
+    preview_id: String,
     path: String,
     passphrase: Option<String>,
     categories: Option<Vec<String>>,
     policy: Option<String>,
 ) -> Result<ImportReport, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
         let reports = app.state::<Reports>();
-        let report = commit_for(&state, path, passphrase, categories, policy)?;
+        let report = commit_for(&app, preview_id, path, passphrase, categories, policy)?;
         // New rows have to reach the index before the launcher can find them, and
         // an alias has to reach the commands it now answers to.
         if report.created > 0 || report.updated > 0 {
+            if report.committed && report.selected_categories.contains(&ImportCategory::Notes) {
+                let _ = app.emit("notes://changed", ());
+            }
             let _ = crate::state::refresh_aliases(&app);
             let _ = crate::state::rebuild_index(&app);
         }
@@ -449,14 +623,99 @@ pub fn raycast_import_report(
     Ok(reports.find(&id))
 }
 
-/// Runs a plan against the database of this app.
-fn commit(state: &AppState, plan: &ImportPlan) -> Result<ImportReport, String> {
-    let store = state.store.lock().map_err(|_| "error.database.unavailable".to_string())?;
-    let mut sink = StoreSink {
-        store: &store,
-        now: now_seconds(),
-    };
-    Ok(raycast_import::apply_plan(plan, &mut sink, now_seconds()))
+// Reserve shortcuts outside all database locks. A reserved shortcut is inert
+// until the complete import succeeds. OS conflicts skip only the affected row.
+fn reserve_shortcuts(plan: &mut ImportPlan, mut reserve: impl FnMut(&str, &str) -> bool) {
+    plan.operations.retain(|row| {
+        let ImportOperation::SaveHotkey {
+            command_id,
+            shortcut,
+        } = &row.operation
+        else {
+            return true;
+        };
+        if reserve(command_id, shortcut) {
+            return true;
+        }
+        plan.skipped.push(raycast_import::ReportEntry {
+            category: row.category,
+            key: row.key.clone(),
+            outcome: raycast_import::ReportOutcome::Skipped,
+            reason: Some("import.binding.unavailable".into()),
+        });
+        false
+    });
+}
+
+fn commit(
+    app: &AppHandle,
+    state: &AppState,
+    mut plan: ImportPlan,
+    snapshot: &ExistingData,
+) -> Result<ImportReport, String> {
+    let active = Arc::new(AtomicBool::new(false));
+    reserve_shortcuts(&mut plan, |id, spec| {
+        crate::command_hotkey::reserve_command_hotkey(app, spec, id.into(), active.clone()).is_ok()
+    });
+    let result = (|| {
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "error.database.unavailable")?;
+        // The index rebuild owns the store before requesting a write lock.
+        // Never wait here for another reader/writer while holding the store.
+        let index = state.index.try_read().map_err(|_| "error.import.stale")?;
+        let selected = |category| plan.selected_categories.contains(&category);
+        let current = current_personal(&store, selected)?;
+        if (selected(ImportCategory::Clipboard)
+            && (current.clips != snapshot.personal.clips
+                || crate::tools::clip_privacy_get(app.state())?.policy != snapshot.personal.policy))
+            || (selected(ImportCategory::Layouts) && current.layouts != snapshot.personal.layouts)
+            || (selected(ImportCategory::Notes)
+                && (current.note_ids != snapshot.personal.note_ids
+                    || current.note_contents != snapshot.personal.note_contents))
+            || current_bindings(&store)? != snapshot.bindings
+            || store
+                .links()
+                .map_err(|_| "error.import.read_links_failed")?
+                != snapshot.links
+            || store
+                .snippets()
+                .map_err(|_| "error.import.read_snippets_failed")?
+                != snapshot.snippets
+            || store
+                .aliases()
+                .map_err(|_| "error.import.read_aliases_failed")?
+                != snapshot.alias_rows
+            || plan.operations.iter().any(|row| match &row.operation {
+                ImportOperation::SaveHotkey { command_id, .. }
+                | ImportOperation::SaveFavorite { command_id }
+                | ImportOperation::SaveAlias { command_id, .. } => index.find(command_id).is_none(),
+                _ => false,
+            })
+        {
+            return Err("error.import.stale".into());
+        }
+        let mut sink = StoreSink {
+            store: &store,
+            now: now_seconds(),
+        };
+        let report = raycast_import::apply_plan(&plan, &mut sink, now_seconds());
+        active.store(report.committed, Ordering::Release);
+        Ok(report)
+    })();
+    if !active.load(Ordering::Acquire) {
+        let mut failed = false;
+        for row in &plan.operations {
+            if let ImportOperation::SaveHotkey { shortcut, .. } = &row.operation {
+                failed |= crate::command_hotkey::unregister_command_hotkey(app, shortcut).is_err();
+            }
+        }
+        if failed {
+            return Err("error.import.release_failed".into());
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -486,6 +745,7 @@ mod tests {
 
     fn existing_of(store: &Store, commands: Vec<Command>) -> ExistingData {
         let mut existing = ExistingData::new();
+        existing.personal = current_personal(store, |_| true).unwrap();
         existing
             .with_snippets(&store.snippets().expect("snippets"))
             .with_links(&store.links().expect("links"))
@@ -503,6 +763,155 @@ mod tests {
         let existing = existing_of(store, commands);
         let analysis = analyze("export.json", source.as_bytes(), &existing, NOW).expect("analyze");
         build_plan(&analysis, &existing, &ImportCategory::all(), policy, NOW)
+    }
+
+    #[test]
+    fn bindings_are_ordered_reversible_and_registration_failure_is_local() {
+        let store = Store::open_in_memory().unwrap();
+        store.favorite_toggle("app:first", NOW).unwrap();
+        let source =
+            r#"{"favorites":["Beta","Alpha","Beta"],"hotkeys":{"Alpha":"alt+1","Beta":"alt+2"}}"#;
+        let commands = vec![command("app:a", "Alpha"), command("app:b", "Beta")];
+        let mut plan = plan_of(&store, source, commands.clone(), ConflictPolicy::Skip);
+        assert!(store.list_command_hotkeys().unwrap().is_empty());
+        assert_eq!(store.favorites().unwrap(), ["app:first"]);
+        let mut calls = Vec::new();
+        reserve_shortcuts(&mut plan, |id, key| {
+            calls.push((id.to_owned(), key.to_owned()));
+            id == "app:b"
+        });
+        assert_eq!(calls.len(), 2);
+        let mut sink = StoreSink {
+            store: &store,
+            now: NOW,
+        };
+        let report = raycast_import::apply_plan(&plan, &mut sink, NOW);
+        assert_eq!((report.created, report.skipped), (3, 2));
+        assert_eq!(store.favorites().unwrap(), ["app:first", "app:b", "app:a"]);
+        assert_eq!(store.list_command_hotkeys().unwrap()[0].shortcut, "alt+2");
+        let mut data = existing_of(&store, commands);
+        data.bindings = current_bindings(&store).unwrap();
+        let again = analyze("export.json", source.as_bytes(), &data, NOW).unwrap();
+        assert_eq!(again.preview.summary(ImportCategory::Hotkeys).duplicates, 1);
+        assert_eq!(
+            again.preview.summary(ImportCategory::Favorites).duplicates,
+            3
+        );
+        for step in plan.rollback_steps() {
+            sink.revert(step).unwrap();
+        }
+        assert_eq!(store.favorites().unwrap(), ["app:first"]);
+        assert!(store.list_command_hotkeys().unwrap().is_empty());
+    }
+
+    #[test]
+    fn preview_token_detects_changed_file_and_same_title_remapping() {
+        let store = Store::open_in_memory().unwrap();
+        let bytes = br#"{"hotkeys":{"Alpha":"alt+1"}}"#;
+        let token = |id: &str, time| {
+            let data = existing_of(&store, vec![command(id, "Alpha")]);
+            let a = analyze("a.json", bytes, &data, time).unwrap();
+            preview_token(bytes, &a).unwrap()
+        };
+        assert_eq!(token("app:a", 1), token("app:a", 2));
+        assert_ne!(token("app:a", 1), token("app:b", 1));
+        let a = analyze("a.json", bytes, &ExistingData::new(), 1).unwrap();
+        assert_ne!(
+            preview_token(bytes, &a).unwrap(),
+            preview_token(b"changed", &a).unwrap()
+        );
+    }
+
+    const PERSONAL: &str = r#"{
+        "clipboardHistory": {"items":[
+            {"type":"text", "text":"fixture-clip", "pinned":true},
+            {"text":"fixture-clip"}, {"type":"image","text":"ignored"},
+            {"text":"blocked","sourceApp":{"bundleIdentifier":"com.bitwarden.desktop"}},
+            {"text":"blocked","isSensitive":true}
+        ]},
+        "notes":[{"id":"a","title":"fixture-title","markdown":"fixture-body","isPinned":true},
+                 {"content":"fixture-title\nfixture-body"}, {"content":{"html":"ignored"}}],
+        "windowLayouts":[{"name":"Desk","windows":[{"bundleIdentifier":"test.editor","position":"rightHalf"}]},
+                         {"name":"desk","windows":[{"appKey":"test.browser","position":"leftHalf"}]}],
+        "nodeExtensions":[{"name":"sample","preferences":{"notes":[{"text":"ignored"}]}}]
+    }"#;
+
+    #[test]
+    fn personal_data_round_trips_without_leaking_or_overwriting() {
+        use ImportCategory::*;
+        let store = Store::open_in_memory().unwrap();
+        let data = existing_of(&store, vec![]);
+        let a = analyze("fixture.json", PERSONAL.as_bytes(), &data, NOW).unwrap();
+        assert_eq!(a.preview.summary(Clipboard).unsupported, 3);
+        assert_eq!(a.preview.summary(Clipboard).duplicates, 1);
+        assert_eq!(a.preview.summary(Notes).duplicates, 1);
+        assert_eq!(a.preview.summary(Layouts).conflicts, 1);
+        assert_eq!(a.preview.extension_count, 1);
+        let preview = serde_json::to_string(&a.preview).unwrap();
+        let only_notes = build_plan(&a, &data, &[Notes], ConflictPolicy::Skip, NOW);
+        assert_eq!(only_notes.len(), 1);
+        assert_eq!(only_notes.operations[0].category, Notes);
+        assert_eq!(current_personal(&store, |_| true).unwrap(), data.personal);
+        let plan = plan_of(&store, PERSONAL, vec![], ConflictPolicy::Overwrite);
+        let mut sink = StoreSink {
+            store: &store,
+            now: NOW,
+        };
+        let report = raycast_import::apply_plan(&plan, &mut sink, NOW);
+        assert!(report.committed);
+        assert_eq!((report.created, report.updated), (3, 0));
+        let json = serde_json::to_string(&report).unwrap();
+        for hidden in [
+            "fixture-title",
+            "fixture-clip",
+            "fixture-body",
+            "bitwarden",
+            "blocked",
+            "ignored",
+        ] {
+            assert!(!preview.contains(hidden) && !json.contains(hidden));
+        }
+        let notes = store.notes().unwrap();
+        assert_eq!(notes[0].content, "fixture-title\nfixture-body");
+        assert!(notes[0].pinned);
+        let clips = store.clipboard_history(10).unwrap();
+        assert_eq!(clips[0].text.as_deref(), Some("fixture-clip"));
+        assert!(clips[0].pinned);
+        assert_eq!(load_workspaces(&store).unwrap()[0].name, "Desk");
+        assert!(plan_of(&store, PERSONAL, vec![], ConflictPolicy::Skip).is_empty());
+        for step in plan.rollback_steps() {
+            sink.revert(step).unwrap();
+        }
+        assert_eq!(current_personal(&store, |_| true).unwrap(), data.personal);
+    }
+
+    #[test]
+    fn import_failure_undoes_insertions_and_preserves_original_rows() {
+        use flickdash_core::clipboard::{ClipboardEntry, ClipboardLimits};
+        let store = Store::open_in_memory().unwrap();
+        let limits = ClipboardLimits::default();
+        let local = ClipboardEntry::text("z".repeat(limits.max_bytes - 1), NOW);
+        store.push_clipboard(local.clone(), &limits, NOW).unwrap();
+        let a = plan_of(
+            &store,
+            r#"{"clipboardHistory":["too long","a","b"]}"#,
+            vec![],
+            ConflictPolicy::Skip,
+        );
+        assert_eq!(a.len(), 1);
+        let mut sink = StoreSink {
+            store: &store,
+            now: NOW,
+        };
+        assert!(raycast_import::apply_plan(&a, &mut sink, NOW).committed);
+        assert!(store.clipboard_history(10).unwrap().contains(&local));
+        let before = current_personal(&store, |_| true).unwrap();
+        let mut plan = plan_of(&store, PERSONAL, vec![], ConflictPolicy::Skip);
+        assert_eq!(plan.len(), 2);
+        plan.operations.push(plan.operations[1].clone());
+        let report = raycast_import::apply_plan(&plan, &mut sink, NOW);
+        assert!(report.rolled_back && !report.committed);
+        assert_eq!(current_personal(&store, |_| true).unwrap(), before);
     }
 
     /// The app sink writes a whole export into a real database, and the rows
@@ -700,7 +1109,7 @@ mod tests {
     /// A request is only accepted with categories and a policy the core knows.
     #[test]
     fn unknown_categories_and_policies_are_refused() {
-        assert!(parse_request("export.json".into(), Some(vec!["notes".into()]), None).is_err());
+        assert!(parse_request("export.json".into(), Some(vec!["unknown".into()]), None).is_err());
         assert!(parse_request("export.json".into(), Some(vec![]), None).is_err());
         assert!(parse_request("export.json".into(), None, Some("merge".into())).is_err());
         let request = parse_request(
@@ -711,7 +1120,7 @@ mod tests {
         .expect("valid");
         assert_eq!(request.categories, vec![ImportCategory::Snippets]);
         assert_eq!(request.policy, ConflictPolicy::Rename);
-        // No category asked for means every category of the batch.
+        // Legacy callers never opt in to global shortcuts implicitly.
         let request = parse_request("export.json".into(), None, None).expect("valid");
         assert_eq!(request.categories.len(), 3);
         assert_eq!(request.policy, ConflictPolicy::Skip);

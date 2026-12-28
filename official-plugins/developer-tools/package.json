@@ -1,0 +1,52 @@
+{
+  "id": "developer-tools",
+  "name": "developer-tools",
+  "title": "Developer Tools",
+  "description": "Format JSON, encode Base64 and URLs, convert Unix timestamps and generate UUIDs locally.",
+  "version": "0.1.0",
+  "author": "Flickdash",
+  "license": "MIT",
+  "private": true,
+  "sdk": "@flickdash/api",
+  "permissions": ["clipboard.write"],
+  "network": [],
+  "platforms": ["macos", "windows"],
+  "categories": ["Developer Tools"],
+  "commands": [
+    {
+      "name": "json",
+      "title": "JSON Format / Minify",
+      "description": "Format or minify JSON locally",
+      "mode": "view",
+      "entry": "src/commands/json.tsx"
+    },
+    {
+      "name": "base64",
+      "title": "Base64 Encode / Decode",
+      "description": "Encode UTF-8 text to Base64 or decode it locally",
+      "mode": "view",
+      "entry": "src/commands/base64.tsx"
+    },
+    {
+      "name": "url",
+      "title": "URL Encode / Decode",
+      "description": "Encode or decode URL components locally",
+      "mode": "view",
+      "entry": "src/commands/url.tsx"
+    },
+    {
+      "name": "timestamp",
+      "title": "Unix Timestamp Converter",
+      "description": "Convert Unix timestamps to ISO, UTC and local time",
+      "mode": "view",
+      "entry": "src/commands/timestamp.tsx"
+    },
+    {
+      "name": "uuid",
+      "title": "Generate UUID",
+      "description": "Generate a random UUID v4",
+      "mode": "view",
+      "entry": "src/commands/uuid.tsx"
+    }
+  ]
+}

@@ -14,6 +14,7 @@ pub const DEFAULT_ALLOWED_HOSTS: &[&str] = &[
 
 pub const MAX_REGISTRY_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_ARCHIVE_BYTES: usize = 16 * 1024 * 1024;
+pub const SDK_NAME: &str = "@flickdash/api";
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum StoreError {
@@ -33,6 +34,10 @@ pub enum StoreError {
     SizeMismatch { expected: usize, actual: usize },
     #[error("archive sha256 mismatch: expected {expected}, got {actual}")]
     DigestMismatch { expected: String, actual: String },
+    #[error("invalid registry signature: {0}")]
+    InvalidSignature(String),
+    #[error("registry signature key is unavailable")]
+    SignatureKeyUnavailable,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -41,6 +46,22 @@ pub struct StoreRegistry {
     pub schema_version: u32,
     pub updated_at: String,
     pub extensions: Vec<StoreExtension>,
+    #[serde(default)]
+    pub signature: Option<RegistrySignature>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistrySignature {
+    pub algorithm: String,
+    pub key_id: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignatureStatus {
+    Unsigned,
+    Verified(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -57,6 +78,14 @@ pub struct StoreExtension {
     pub archive_url: String,
     pub sha256: String,
     pub size_bytes: u64,
+    #[serde(default)]
+    pub sdk: Option<String>,
+    #[serde(default)]
+    pub permissions: Option<Vec<String>>,
+    #[serde(default)]
+    pub network: Option<Vec<String>>,
+    #[serde(default)]
+    pub yanked: bool,
     pub commands: Vec<StoreCommand>,
 }
 
@@ -82,6 +111,10 @@ pub struct StoreExtensionView {
     pub extension: StoreExtension,
     pub status: InstallStatus,
     pub installed_version: Option<String>,
+    #[serde(default)]
+    pub installed_permissions: Option<Vec<String>>,
+    #[serde(default)]
+    pub installed_network: Option<Vec<String>>,
 }
 
 fn is_valid_id(id: &str) -> bool {
@@ -169,6 +202,17 @@ pub fn parse_and_validate_registry(
                 ext.id
             )));
         }
+        if ext.sdk.as_deref().is_some_and(|sdk| sdk != SDK_NAME) {
+            return Err(StoreError::InvalidEntry(format!(
+                "unsupported sdk for {}",
+                ext.id
+            )));
+        }
+        crate::permissions::validate_manifest_permissions(
+            ext.permissions.as_deref(),
+            ext.network.as_deref().unwrap_or(&[]),
+        )
+        .map_err(|reason| StoreError::InvalidEntry(format!("{}: {reason}", ext.id)))?;
         validate_archive_url(&ext.archive_url, allowed_hosts)?;
     }
 
@@ -186,6 +230,9 @@ pub fn filter_extensions<'a>(
         .extensions
         .iter()
         .filter(|ext| {
+            if ext.yanked {
+                return false;
+            }
             if let Some(plat) = platform.filter(|s| !s.is_empty()) {
                 if !ext.platforms.iter().any(|p| p.eq_ignore_ascii_case(plat)) {
                     return false;
@@ -216,13 +263,93 @@ pub fn install_status(ext: &StoreExtension, installed: &[Plugin]) -> (InstallSta
         None => (InstallStatus::NotInstalled, None),
         Some(plugin) => {
             let current = plugin.version.clone();
-            if current.as_deref() == Some(ext.version.as_str()) {
+            let newer_available = match (
+                current.as_deref().and_then(parse_semver),
+                parse_semver(&ext.version),
+            ) {
+                (Some(installed), Some(remote)) => remote > installed,
+                _ => current.as_deref() != Some(ext.version.as_str()),
+            };
+            if !newer_available {
                 (InstallStatus::Installed, current)
             } else {
                 (InstallStatus::UpdateAvailable, current)
             }
         }
     }
+}
+
+fn parse_semver(value: &str) -> Option<(u64, u64, u64)> {
+    let core = value
+        .split(['-', '+'])
+        .next()
+        .unwrap_or(value);
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+/// Canonical bytes covered by a registry signature.
+///
+/// The signature covers the registry object without its top-level `signature`
+/// property, serialized compactly with lexicographically sorted object keys
+/// (`serde_json`'s default map ordering). The signing tool and this verifier
+/// must use the same canonical form.
+pub fn canonical_registry_payload(raw: &[u8]) -> Result<Vec<u8>, StoreError> {
+    let mut value: serde_json::Value =
+        serde_json::from_slice(raw).map_err(|err| StoreError::InvalidJson(err.to_string()))?;
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| StoreError::InvalidJson("registry root must be an object".into()))?;
+    object.remove("signature");
+    serde_json::to_vec(&value).map_err(|err| StoreError::InvalidJson(err.to_string()))
+}
+
+/// Verifies the optional detached Ed25519 signature of a registry index.
+///
+/// An unsigned registry is accepted for the current transitional store. A
+/// registry that carries a signature is rejected unless a trusted public key is
+/// supplied and the signature verifies.
+pub fn verify_registry_signature(
+    raw: &[u8],
+    public_key: Option<&[u8]>,
+) -> Result<SignatureStatus, StoreError> {
+    use base64::Engine as _;
+    use ring::signature::{UnparsedPublicKey, ED25519};
+
+    let value: serde_json::Value =
+        serde_json::from_slice(raw).map_err(|err| StoreError::InvalidJson(err.to_string()))?;
+    let Some(signature_value) = value.get("signature").filter(|item| !item.is_null()) else {
+        return Ok(SignatureStatus::Unsigned);
+    };
+    let signature: RegistrySignature = serde_json::from_value(signature_value.clone())
+        .map_err(|err| StoreError::InvalidSignature(err.to_string()))?;
+    if signature.algorithm != "ed25519" {
+        return Err(StoreError::InvalidSignature(format!(
+            "unsupported algorithm {}",
+            signature.algorithm
+        )));
+    }
+    if signature.key_id.trim().is_empty() {
+        return Err(StoreError::InvalidSignature("missing keyId".into()));
+    }
+    let key = public_key.ok_or(StoreError::SignatureKeyUnavailable)?;
+    let signature_bytes = base64::engine::general_purpose::STANDARD
+        .decode(signature.value.trim())
+        .map_err(|_| StoreError::InvalidSignature("value is not base64".into()))?;
+    if signature_bytes.len() != 64 || key.len() != 32 {
+        return Err(StoreError::InvalidSignature("invalid key or signature length".into()));
+    }
+    let payload = canonical_registry_payload(raw)?;
+    UnparsedPublicKey::new(&ED25519, key)
+        .verify(&payload, &signature_bytes)
+        .map_err(|_| StoreError::InvalidSignature("signature mismatch".into()))?;
+    Ok(SignatureStatus::Verified(signature.key_id))
 }
 
 pub fn verify_archive_bytes(
@@ -421,5 +548,128 @@ mod tests {
             .0,
             InstallStatus::UpdateAvailable
         );
+        let same = parse_and_validate_registry(
+            sample_registry_json()
+                .replace("\"version\":\"0.1.0\"", "\"version\":\"1.2.0\"")
+                .as_bytes(),
+            DEFAULT_ALLOWED_HOSTS,
+        )
+        .unwrap();
+        assert_eq!(
+            install_status(
+                &same.extensions[0],
+                &[Plugin {
+                    id: "hello-flickdash".into(),
+                    version: Some("1.2.0".into()),
+                    enabled: true
+                }]
+            )
+            .0,
+            InstallStatus::Installed
+        );
+        assert_eq!(
+            install_status(
+                &same.extensions[0],
+                &[Plugin {
+                    id: "hello-flickdash".into(),
+                    version: Some("9.0.0".into()),
+                    enabled: true
+                }]
+            )
+            .0,
+            InstallStatus::Installed,
+            "a newer installed build is never offered a downgrade"
+        );
+    }
+
+    #[test]
+    fn accepts_sdk_permission_metadata_and_hides_yanked_entries() {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&sample_registry_json()).unwrap();
+        let entry = &mut value["extensions"][0];
+        entry["sdk"] = serde_json::json!("@flickdash/api");
+        entry["permissions"] = serde_json::json!(["clipboard.write", "network"]);
+        entry["network"] = serde_json::json!(["api.example.com"]);
+        entry["yanked"] = serde_json::json!(false);
+        let raw = serde_json::to_string(&value).unwrap();
+        let registry = parse_and_validate_registry(raw.as_bytes(), DEFAULT_ALLOWED_HOSTS).unwrap();
+        assert_eq!(
+            registry.extensions[0].permissions.as_deref(),
+            Some(["clipboard.write".to_string(), "network".to_string()].as_slice())
+        );
+        assert_eq!(
+            registry.extensions[0].network.as_deref(),
+            Some(["api.example.com".to_string()].as_slice())
+        );
+        assert_eq!(filter_extensions(&registry, "", None, None).len(), 1);
+
+        value["extensions"][0]["yanked"] = serde_json::json!(true);
+        let yanked =
+            parse_and_validate_registry(value.to_string().as_bytes(), DEFAULT_ALLOWED_HOSTS)
+                .unwrap();
+        assert_eq!(filter_extensions(&yanked, "", None, None).len(), 0);
+
+        value["extensions"][0]["sdk"] = serde_json::json!("@raycast/api");
+        assert!(matches!(
+            parse_and_validate_registry(value.to_string().as_bytes(), DEFAULT_ALLOWED_HOSTS),
+            Err(StoreError::InvalidEntry(_))
+        ));
+        value["extensions"][0]["sdk"] = serde_json::json!("@flickdash/api");
+        value["extensions"][0]["permissions"] = serde_json::json!(["sudo.all"]);
+        assert!(matches!(
+            parse_and_validate_registry(value.to_string().as_bytes(), DEFAULT_ALLOWED_HOSTS),
+            Err(StoreError::InvalidEntry(_))
+        ));
+    }
+
+    #[test]
+    fn verifies_an_optional_ed25519_registry_signature() {
+        use base64::Engine as _;
+        use ring::signature::KeyPair;
+
+        let raw = sample_registry_json();
+        let unsigned = parse_and_validate_registry(raw.as_bytes(), DEFAULT_ALLOWED_HOSTS).unwrap();
+        assert_eq!(unsigned.signature, None);
+        assert_eq!(
+            verify_registry_signature(raw.as_bytes(), None).unwrap(),
+            SignatureStatus::Unsigned
+        );
+
+        let mut value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let canonical = serde_json::to_vec(&value).unwrap();
+        assert_eq!(canonical_registry_payload(raw.as_bytes()).unwrap(), canonical);
+        let keypair = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7u8; 32]).unwrap();
+        let signature = keypair.sign(&canonical);
+        value.as_object_mut().unwrap().insert(
+            "signature".into(),
+            serde_json::json!({
+                "algorithm": "ed25519",
+                "keyId": "fixture-key",
+                "value": base64::engine::general_purpose::STANDARD.encode(signature.as_ref()),
+            }),
+        );
+        let signed = serde_json::to_vec(&value).unwrap();
+        assert_eq!(
+            verify_registry_signature(&signed, Some(keypair.public_key().as_ref())).unwrap(),
+            SignatureStatus::Verified("fixture-key".into())
+        );
+        assert!(matches!(
+            verify_registry_signature(&signed, Some(&[0u8; 32])),
+            Err(StoreError::InvalidSignature(_))
+        ));
+        assert!(matches!(
+            verify_registry_signature(&signed, None),
+            Err(StoreError::SignatureKeyUnavailable)
+        ));
+        let tampered = String::from_utf8(signed)
+            .unwrap()
+            .replace("Hello Flickdash", "Tampered Flickdash");
+        assert!(matches!(
+            verify_registry_signature(
+                tampered.as_bytes(),
+                Some(keypair.public_key().as_ref())
+            ),
+            Err(StoreError::InvalidSignature(_))
+        ));
     }
 }

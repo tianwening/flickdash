@@ -2635,6 +2635,20 @@ export default function SettingsView({
               }}
                   onOpenStore={() => navigateTo("store", null)}
               availableUpdate={availableUpdates.get(activePlugin.id) ?? null}
+              onRequestConfirm={(options) =>
+                setPendingConfirm({
+                  request: {
+                    sessionId: "settings",
+                    callId: 5,
+                    title: options.title,
+                    message: options.message,
+                    primaryTitle: options.primaryTitle ?? options.title,
+                    primaryStyle: options.destructive ? "destructive" : "default",
+                    dismissTitle: t("common.cancel"),
+                  },
+                  onConfirm: options.onConfirm,
+                })
+              }
               onUpdateExtension={async (entry) => {
                 try {
                   const updatedId = await storeInstallRemote(
@@ -2675,7 +2689,7 @@ export default function SettingsView({
                     callId: 4,
                     title: options.title,
                     message: options.message,
-                    primaryTitle: options.title,
+                    primaryTitle: options.primaryTitle ?? options.title,
                     primaryStyle: options.destructive ? "destructive" : "default",
                     dismissTitle: t("common.cancel"),
                   },

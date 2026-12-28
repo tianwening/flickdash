@@ -13,7 +13,8 @@
 | rusqlite / libsqlite3-sys | 0.44 / 0.41 | MIT / SQLite 公有领域 | SQLite 存储（bundled 编译） |
 | serde / serde_json | 1.0 | MIT / Apache-2.0 | 序列化 |
 | thiserror | 2.0 | MIT / Apache-2.0 | 错误类型 |
-| base64 | 0.23 | MIT / Apache-2.0 | 把应用图标 PNG 编码成 `data:` URL 供前端显示 |
+| base64 | 0.23 | MIT / Apache-2.0 | 把应用图标 PNG 编码成 `data:` URL 供前端显示；扩展商店签名公钥解码 |
+| ring | 0.17 | ISC / MIT / OpenSSL | 扩展商店索引的 Ed25519 签名验证（`store_registry.rs`）；仅在读取并校验签名索引时使用 |
 | image | 0.25.10 | MIT / Apache-2.0 | 书签 favicon 规范化（裁掉透明留白并缩放到 48×48 PNG）与视频封面缩略图的 JPEG 编码；features 为 `ico`、`jpeg`、`png`，版本已在 Cargo.lock 中随剪贴板插件引入，未新增 crate |
 | objc2 / objc2-app-kit / objc2-foundation | 0.6 / 0.3 | MIT | macOS 应用枚举、启动、前台应用与焦点还原 |
 | objc2-av-foundation / objc2-core-foundation / objc2-core-graphics / objc2-core-media | 0.3.2 | MIT（`objc2-av-foundation` 为 Zlib OR Apache-2.0 OR MIT） | macOS 视频封面抽帧：`AVURLAsset` + `AVAssetImageGenerator` 解码首帧，`CGBitmapContext` 转 RGBA；版本已在 Cargo.lock 中随 objc2-app-kit / Tauri 引入，未新增 crate |

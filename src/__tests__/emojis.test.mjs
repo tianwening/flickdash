@@ -187,3 +187,18 @@ test("Footer renders subview leftContent at the bottom-left alongside the action
   assert.match(html, /🚀 Rocket/);
   assert.match(html, /粘贴到 Cursor/);
 });
+
+test("Footer status sits on its own frosted pill instead of overlaying list rows", () => {
+  const html = renderToStaticMarkup(
+    createElement(Footer, {
+      mode: "snippets",
+      settingsHint: "⌘,",
+      status: "已复制片段 chore",
+      primaryLabelOverride: "展开并复制",
+    }),
+  );
+  assert.match(
+    html,
+    /<div class="[^"]*backdrop-blur-2xl[^"]*"><span class="min-w-0 truncate" role="status">已复制片段 chore<\/span><\/div>/,
+  );
+});

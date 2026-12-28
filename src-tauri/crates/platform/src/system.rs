@@ -74,10 +74,15 @@ pub fn execute(action: SystemAction) -> Result<(), PlatformError> {
 }
 
 #[cfg(target_os = "macos")]
-fn execute_impl(action: SystemAction) -> Result<(), PlatformError> {
+const EMPTY_TRASH_SCRIPT: &str = r#"tell application "Finder"
+    if (count items of trash) > 0 then empty trash
+end tell"#;
+
+#[cfg(target_os = "macos")]
+fn command_for_action(action: SystemAction) -> std::process::Command {
     use std::process::Command;
 
-    let mut command = match action {
+    match action {
         SystemAction::LockScreen => {
             let mut cmd = Command::new("/usr/bin/pmset");
             cmd.arg("displaysleepnow");
@@ -119,24 +124,93 @@ fn execute_impl(action: SystemAction) -> Result<(), PlatformError> {
         SystemAction::EmptyTrash => {
             let mut cmd = Command::new("/usr/bin/osascript");
             // Finder can reject an empty Trash with error -128.
-            cmd.args([
-                "-e",
-                r#"tell application "Finder"
-                    if (count items of trash) > 0 then empty trash
-                end tell"#,
-            ]);
+            cmd.args(["-e", EMPTY_TRASH_SCRIPT]);
             cmd
         }
-    };
+    }
+}
 
-    let output = command.output()?;
-    if output.status.success() {
+#[cfg(target_os = "macos")]
+fn system_outcome(
+    action: SystemAction,
+    program_is_osascript: bool,
+    success: bool,
+    stderr: &[u8],
+) -> Result<(), PlatformError> {
+    if success {
         Ok(())
-    } else if command.get_program() == "/usr/bin/osascript" && automation_denied(&output.stderr) {
+    } else if program_is_osascript && automation_denied(stderr) {
         Err(PlatformError::AutomationDenied)
     } else {
         Err(PlatformError::LaunchFailed(action.as_str().to_string()))
     }
+}
+
+#[cfg(target_os = "macos")]
+fn execute_impl(action: SystemAction) -> Result<(), PlatformError> {
+    let mut command = command_for_action(action);
+    let output = command.output()?;
+    system_outcome(
+        action,
+        command.get_program() == "/usr/bin/osascript",
+        output.status.success(),
+        &output.stderr,
+    )
+}
+
+/// Starts a system action without waiting for it to finish.
+///
+/// Some actions wait on another application: emptying the Trash keeps Finder
+/// busy for as long as a full Trash takes, shows its own dialogs for locked
+/// files and plays the completion sound itself; System Events can prompt for
+/// Automation access. This returns once the helper process has started, so
+/// the caller can release its window instead of holding the UI thread.
+/// `on_finish` runs on a worker thread when the helper exits, with the
+/// failure `execute` would have reported (`AutomationDenied` when macOS
+/// refused automation, otherwise `LaunchFailed`).
+///
+/// Returns `Err` synchronously only when the helper cannot be started at all.
+#[cfg(target_os = "macos")]
+pub fn execute_detached<F>(action: SystemAction, on_finish: F) -> Result<(), PlatformError>
+where
+    F: FnOnce(Result<(), PlatformError>) + Send + 'static,
+{
+    use std::process::Stdio;
+
+    let mut command = command_for_action(action);
+    let program_is_osascript = command.get_program() == "/usr/bin/osascript";
+    let child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| PlatformError::LaunchFailed(action.as_str().to_string()))?;
+
+    std::thread::spawn(move || {
+        let outcome = match child.wait_with_output() {
+            Ok(output) => system_outcome(
+                action,
+                program_is_osascript,
+                output.status.success(),
+                &output.stderr,
+            ),
+            Err(_) => Err(PlatformError::LaunchFailed(action.as_str().to_string())),
+        };
+        on_finish(outcome);
+    });
+    Ok(())
+}
+
+/// Actions on other platforms finish quickly and keep reporting their errors
+/// synchronously, so they are run directly and only successful runs notify.
+#[cfg(not(target_os = "macos"))]
+pub fn execute_detached<F>(action: SystemAction, on_finish: F) -> Result<(), PlatformError>
+where
+    F: FnOnce(Result<(), PlatformError>) + Send + 'static,
+{
+    execute(action)?;
+    on_finish(Ok(()));
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -247,5 +321,62 @@ mod tests {
         assert!(!automation_denied(
             b"0:32: execution error: Finder (-128)\n"
         ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn empty_trash_command_keeps_count_guard() {
+        let command = command_for_action(SystemAction::EmptyTrash);
+        let script = command
+            .get_args()
+            .filter_map(|arg| arg.to_str())
+            .find(|arg| arg.contains("empty trash"))
+            .expect("empty trash script argument");
+        assert!(script.contains("count items of trash"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn detached_system_outcomes_match_execute_errors() {
+        assert!(system_outcome(SystemAction::EmptyTrash, true, true, b"").is_ok());
+        assert!(matches!(
+            system_outcome(
+                SystemAction::EmptyTrash,
+                true,
+                false,
+                b"0:32: execution error: Finder (-1743)\n"
+            ),
+            Err(PlatformError::AutomationDenied)
+        ));
+        assert!(matches!(
+            system_outcome(
+                SystemAction::EmptyTrash,
+                true,
+                false,
+                b"0:32: execution error: Finder (-128)\n"
+            ),
+            Err(PlatformError::LaunchFailed(_))
+        ));
+        assert!(matches!(
+            system_outcome(
+                SystemAction::ToggleAppearance,
+                false,
+                false,
+                b"0:32: execution error: System Events (-1743)\n"
+            ),
+            Err(PlatformError::LaunchFailed(_))
+        ));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn detached_empty_trash_is_unsupported_off_macos() {
+        let called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = called.clone();
+        let result = execute_detached(SystemAction::EmptyTrash, move |_| {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        assert!(matches!(result, Err(PlatformError::Unsupported(_))));
+        assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

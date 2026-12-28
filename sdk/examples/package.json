@@ -1,0 +1,21 @@
+{
+  "id": "sdk-sample",
+  "name": "sdk-sample",
+  "title": "SDK Sample",
+  "description": "Local SDK contract fixture",
+  "author": "Flickdash",
+  "version": "0.1.0",
+  "license": "UNLICENSED",
+  "private": true,
+  "sdk": "@flickdash/api",
+  "permissions": ["clipboard.write", "storage"],
+  "platforms": ["macos", "windows"],
+  "categories": ["Utilities"],
+  "preferences": [
+    { "name": "label", "type": "textfield", "default": "Flickdash" }
+  ],
+  "commands": [
+    { "name": "list", "title": "List", "mode": "view", "entry": "list.js" },
+    { "name": "copy", "title": "Copy", "mode": "no-view", "entry": "copy.js" }
+  ]
+}

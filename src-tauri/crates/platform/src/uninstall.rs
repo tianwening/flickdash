@@ -1,9 +1,10 @@
 //! Cross-platform uninstalling of applications.
 //!
-//! macOS moves the application bundle to the Trash, so a mistake can still
-//! be undone. Windows runs the uninstaller the installer registered, which
-//! is the only way to remove a program cleanly — the files of an MSI
-//! package belong to Windows Installer, not to us.
+//! macOS asks a running copy of the target application to quit, waits for it
+//! to exit, then moves the bundle to the Trash so a mistake can still be
+//! undone. Windows runs the uninstaller the installer registered, which is
+//! the only way to remove a program cleanly — the files of an MSI package
+//! belong to Windows Installer, not to us.
 //!
 //! Both platforms refuse to touch anything outside the places where
 //! applications are installed, and both refuse the running launcher.
@@ -21,13 +22,20 @@ pub struct UninstallEntry {
     pub location: String,
 }
 
+/// What the platform could prove when the uninstall request returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UninstallOutcome {
+    /// True only when the application was confirmed gone from its install path.
+    pub verified: bool,
+}
+
 /// Lists the applications that can be uninstalled.
 pub fn list_applications() -> Result<Vec<UninstallEntry>, PlatformError> {
     list_applications_impl()
 }
 
 /// Uninstalls an application by its id.
-pub fn uninstall(id: &str) -> Result<(), PlatformError> {
+pub fn uninstall(id: &str) -> Result<UninstallOutcome, PlatformError> {
     uninstall_impl(id)
 }
 
@@ -143,8 +151,14 @@ fn macos_scopes() -> Vec<std::path::PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn uninstall_impl(id: &str) -> Result<(), PlatformError> {
+fn uninstall_impl(id: &str) -> Result<UninstallOutcome, PlatformError> {
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::NSWorkspace;
     use objc2_foundation::{NSFileManager, NSString, NSURL};
+    use std::time::Duration;
+
+    const QUIT_TIMEOUT: Duration = Duration::from_secs(3);
+    const QUIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
     // The bundle is found again by its identifier, because the name of an
     // application is not always the name of its bundle.
@@ -155,16 +169,94 @@ fn uninstall_impl(id: &str) -> Result<(), PlatformError> {
             "the running application cannot be uninstalled".to_string(),
         ));
     }
+    terminate_running_bundle(&bundle, QUIT_TIMEOUT, QUIT_POLL_INTERVAL)?;
 
-    let url = NSURL::fileURLWithPath(&NSString::from_str(&bundle.to_string_lossy()));
-    let mut resulting: Option<objc2::rc::Retained<NSURL>> = None;
-    let moved = NSFileManager::defaultManager()
-        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut resulting));
-    if moved.is_ok() {
-        Ok(())
+    let moved = autoreleasepool(|_| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&bundle.to_string_lossy()));
+        let mut resulting: Option<objc2::rc::Retained<NSURL>> = None;
+        NSFileManager::defaultManager()
+            .trashItemAtURL_resultingItemURL_error(&url, Some(&mut resulting))
+            .is_ok()
+    });
+    if moved && !bundle.exists() {
+        if let Some(parent) = bundle.parent() {
+            autoreleasepool(|_| {
+                NSWorkspace::sharedWorkspace()
+                    .noteFileSystemChanged_(&NSString::from_str(&parent.to_string_lossy()));
+            });
+        }
+        Ok(UninstallOutcome { verified: true })
     } else {
         Err(PlatformError::LaunchFailed(format!("trash {id}")))
     }
+}
+
+#[cfg(target_os = "macos")]
+fn terminate_running_bundle(
+    bundle: &std::path::Path,
+    timeout: std::time::Duration,
+    poll_interval: std::time::Duration,
+) -> Result<(), PlatformError> {
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::NSWorkspace;
+    use std::time::Instant;
+
+    let terminate_matching = || {
+        autoreleasepool(|_| {
+            let applications = NSWorkspace::sharedWorkspace().runningApplications();
+            for application in applications.iter() {
+                if !running_app_is_bundle(&application, bundle) || application.isTerminated() {
+                    continue;
+                }
+                let _ = application.terminate();
+            }
+        })
+    };
+    terminate_matching();
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        let any_running = autoreleasepool(|_| {
+            NSWorkspace::sharedWorkspace()
+                .runningApplications()
+                .iter()
+                .any(|application| {
+                    running_app_is_bundle(&application, bundle) && !application.isTerminated()
+                })
+        });
+        if !any_running {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(PlatformError::ApplicationStillRunning(
+                bundle.to_string_lossy().into_owned(),
+            ));
+        }
+        std::thread::sleep(poll_interval);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn running_app_is_bundle(
+    application: &objc2_app_kit::NSRunningApplication,
+    bundle: &std::path::Path,
+) -> bool {
+    application
+        .bundleURL()
+        .and_then(|url| url.path())
+        .map(|path| bundle_paths_match(std::path::Path::new(&path.to_string()), bundle))
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+fn bundle_paths_match(running: &std::path::Path, target: &std::path::Path) -> bool {
+    if running == target {
+        return true;
+    }
+    matches!(
+        (running.canonicalize(), target.canonicalize()),
+        (Ok(running), Ok(target)) if running == target
+    )
 }
 
 /// Whether the running launcher lives inside an application bundle.
@@ -192,8 +284,9 @@ fn list_applications_impl() -> Result<Vec<UninstallEntry>, PlatformError> {
 }
 
 #[cfg(target_os = "windows")]
-fn uninstall_impl(id: &str) -> Result<(), PlatformError> {
+fn uninstall_impl(id: &str) -> Result<UninstallOutcome, PlatformError> {
     crate::windows_uninstall::uninstall_application(id)
+        .map(|_| UninstallOutcome { verified: false })
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -202,7 +295,7 @@ fn list_applications_impl() -> Result<Vec<UninstallEntry>, PlatformError> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn uninstall_impl(_id: &str) -> Result<(), PlatformError> {
+fn uninstall_impl(_id: &str) -> Result<UninstallOutcome, PlatformError> {
     Err(PlatformError::Unsupported("uninstall.run".to_string()))
 }
 
@@ -237,5 +330,24 @@ mod tests {
                 entry.id
             );
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_the_exact_running_bundle_is_selected_for_termination() {
+        use std::path::Path;
+
+        assert!(bundle_paths_match(
+            Path::new("/Applications/Demo.app"),
+            Path::new("/Applications/Demo.app"),
+        ));
+        assert!(!bundle_paths_match(
+            Path::new("/Applications/Demo.app"),
+            Path::new("/Applications/Demo Copy.app"),
+        ));
+        assert!(!bundle_paths_match(
+            Path::new("/Applications/Demo.app/Contents/MacOS/Demo"),
+            Path::new("/Applications/Demo.app"),
+        ));
     }
 }

@@ -115,6 +115,18 @@ fn record_history(state: &AppState, kind: &str, command_id: &str, query: &str) {
     let _ = store.record_search(query.trim(), now_seconds());
 }
 
+/// Reduces a backend error string to its stable code for a late notice.
+///
+/// Errors travel as `code` or `code: detail`; only the code is translated.
+fn notice_code(message: &str) -> String {
+    message
+        .split(": ")
+        .next()
+        .unwrap_or(message)
+        .trim()
+        .to_string()
+}
+
 #[tauri::command]
 pub async fn search(
     state: State<'_, AppState>,
@@ -299,7 +311,7 @@ pub fn command_details(
 /// Controls a running application from the action panel (`hide` / `quit` / `forceQuit` / `restart`).
 /// Validates the command id against the index so the frontend cannot supply arbitrary paths.
 #[tauri::command]
-pub fn app_control(
+pub async fn app_control(
     state: State<'_, AppState>,
     id: String,
     action: String,
@@ -319,21 +331,30 @@ pub fn app_control(
             _ => return Err("error.app.not_found".to_string()),
         }
     };
-    let target = bundle_id.as_deref().unwrap_or(path.as_str());
-    let result = match action.as_str() {
-        "hide" => flickdash_platform::hide_application(target),
-        "quit" => flickdash_platform::quit_application(target, false),
-        "forceQuit" => flickdash_platform::quit_application(target, true),
-        "restart" => flickdash_platform::restart_application(target, &path),
-        _ => return Err("error.app.unknown_action".to_string()),
-    };
-    result.map_err(|error| match error {
-        flickdash_platform::PlatformError::ApplicationNotRunning(_) => {
-            "error.app.not_running".to_string()
-        }
-        flickdash_platform::PlatformError::Unsupported(_) => "error.app.unsupported".to_string(),
-        other => format!("error.app.control_failed: {other}"),
+    let target = bundle_id.unwrap_or_else(|| path.clone());
+    // Restarting waits up to two seconds for the application to quit before
+    // launching it again; hiding and quitting talk to other processes too.
+    // None of that belongs on the window thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = match action.as_str() {
+            "hide" => flickdash_platform::hide_application(&target),
+            "quit" => flickdash_platform::quit_application(&target, false),
+            "forceQuit" => flickdash_platform::quit_application(&target, true),
+            "restart" => flickdash_platform::restart_application(&target, &path),
+            _ => return Err("error.app.unknown_action".to_string()),
+        };
+        result.map_err(|error| match error {
+            flickdash_platform::PlatformError::ApplicationNotRunning(_) => {
+                "error.app.not_running".to_string()
+            }
+            flickdash_platform::PlatformError::Unsupported(_) => {
+                "error.app.unsupported".to_string()
+            }
+            other => format!("error.app.control_failed: {other}"),
+        })
     })
+    .await
+    .map_err(|_| "error.app.control_failed".to_string())?
 }
 
 /// Runs a command.
@@ -471,7 +492,21 @@ pub fn activate(
         }
         CommandPayload::Builtin { action } => match action.as_str() {
             "rescan" => {
-                crate::state::rebuild_index(&app)?;
+                // Scanning applications and extensions touches a lot of
+                // files. The panel came back to the list right away and the
+                // `launcher://index-updated` event refreshes it when done.
+                let rescan_app = app.clone();
+                std::thread::spawn(move || {
+                    if crate::state::rebuild_index(&rescan_app).is_err() {
+                        let _ = rescan_app.emit(
+                            "launcher://notice",
+                            crate::Notice {
+                                code: "error.index.unavailable".to_string(),
+                                detail: String::new(),
+                            },
+                        );
+                    }
+                });
                 record_use(&state, &command.id)?;
                 record_history(
                     &state,
@@ -742,7 +777,20 @@ pub fn activate(
             }
             action if action.starts_with("script:") => {
                 let script_id = action.trim_start_matches("script:");
-                crate::scripts::run_script(script_id)?;
+                // A script can run for up to its 15 second timeout; waiting
+                // for it on the window thread froze the whole panel.
+                let notice_app = app.clone();
+                crate::scripts::start_script(script_id, move |outcome| {
+                    if let Err(error) = outcome {
+                        let _ = notice_app.emit(
+                            "launcher://notice",
+                            crate::Notice {
+                                code: notice_code(&error),
+                                detail: String::new(),
+                            },
+                        );
+                    }
+                })?;
                 record_use(&state, &command.id)?;
                 record_history(
                     &state,
@@ -761,8 +809,23 @@ pub fn activate(
             action if action.starts_with("system.") => {
                 let system_action = flickdash_platform::system::SystemAction::parse(action)
                     .ok_or_else(|| format!("error.system.unknown_command: {action}"))?;
-                flickdash_platform::system::execute(system_action)
-                    .map_err(|error| system_action.failure_code(&error).to_string())?;
+                // The helper keeps running after the panel closes: Finder
+                // emptying a large Trash, System Events waiting on its own
+                // prompt. Start it, release the panel, and report a late
+                // failure as a notice instead of an error.
+                let notice_app = app.clone();
+                flickdash_platform::system::execute_detached(system_action, move |outcome| {
+                    if let Err(error) = outcome {
+                        let _ = notice_app.emit(
+                            "launcher://notice",
+                            crate::Notice {
+                                code: system_action.failure_code(&error).to_string(),
+                                detail: String::new(),
+                            },
+                        );
+                    }
+                })
+                .map_err(|error| system_action.failure_code(&error).to_string())?;
                 // At this point the system action has already happened.
                 let _ = record_use(&state, &command.id);
                 record_history(
@@ -785,41 +848,54 @@ pub fn activate(
 }
 
 #[tauri::command]
-pub fn process_list() -> Result<Vec<ProcessRow>, String> {
-    flickdash_platform::processes::list_processes()
-        .map(|rows| {
-            rows.into_iter()
-                .map(|row| ProcessRow {
-                    pid: row.pid,
-                    name: row.name,
-                    cpu_percent: row.cpu_percent,
-                    cpu_value: row.cpu_value,
-                    memory: row.memory,
-                    memory_kb: row.memory_kb,
-                    start_time: row.start_time,
-                    icon_path: row.icon_path,
-                })
-                .collect()
-        })
-        .map_err(|error| match error {
-            flickdash_platform::PlatformError::Unsupported(detail) => {
-                format!("error.process.unsupported: {detail}")
-            }
-            other => format!("error.process.list_failed: {other}"),
-        })
+pub async fn process_list() -> Result<Vec<ProcessRow>, String> {
+    // The list is polled while the process monitor is open; collecting it
+    // spawns `ps` / `tasklist` and reads kernel counters, so it runs on the
+    // blocking pool instead of stalling the window thread every poll.
+    tauri::async_runtime::spawn_blocking(|| {
+        flickdash_platform::processes::list_processes()
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|row| ProcessRow {
+                        pid: row.pid,
+                        name: row.name,
+                        cpu_percent: row.cpu_percent,
+                        cpu_value: row.cpu_value,
+                        memory: row.memory,
+                        memory_kb: row.memory_kb,
+                        start_time: row.start_time,
+                        icon_path: row.icon_path,
+                    })
+                    .collect()
+            })
+            .map_err(|error| match error {
+                flickdash_platform::PlatformError::Unsupported(detail) => {
+                    format!("error.process.unsupported: {detail}")
+                }
+                other => format!("error.process.list_failed: {other}"),
+            })
+    })
+    .await
+    .map_err(|_| "error.process.list_failed".to_string())?
 }
 
 #[tauri::command]
-pub fn process_kill(pid: u32, force: bool, start_time: Option<u64>) -> Result<(), String> {
-    flickdash_platform::processes::kill_process_checked(pid, force, start_time).map_err(|error| match error {
-        flickdash_platform::PlatformError::Unsupported(detail) => {
-            format!("error.process.unsupported: {detail}")
-        }
-        flickdash_platform::PlatformError::ApplicationNotRunning(_) => {
-            "error.process.target_unavailable".to_string()
-        }
-        other => format!("error.process.kill_failed: {other}"),
+pub async fn process_kill(pid: u32, force: bool, start_time: Option<u64>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        flickdash_platform::processes::kill_process_checked(pid, force, start_time).map_err(
+            |error| match error {
+                flickdash_platform::PlatformError::Unsupported(detail) => {
+                    format!("error.process.unsupported: {detail}")
+                }
+                flickdash_platform::PlatformError::ApplicationNotRunning(_) => {
+                    "error.process.target_unavailable".to_string()
+                }
+                other => format!("error.process.kill_failed: {other}"),
+            },
+        )
     })
+    .await
+    .map_err(|_| "error.process.kill_failed".to_string())?
 }
 
 /// Returns a data URL for the icon of the application behind a process.
@@ -881,31 +957,37 @@ pub async fn process_icon(
 
 /// A snapshot of the machine: CPU, memory and disk usage.
 #[tauri::command]
-pub fn system_metrics() -> Result<SystemMetricsView, String> {
-    let metrics = flickdash_platform::metrics::sample().map_err(|error| match error {
-        flickdash_platform::PlatformError::Unsupported(detail) => {
-            format!("error.metrics.unsupported: {detail}")
-        }
-        other => format!("error.metrics.sample_failed: {other}"),
-    })?;
-    Ok(SystemMetricsView {
-        cpu_percent: metrics.cpu_percent,
-        cpu_user_percent: metrics.cpu_user_percent,
-        cpu_system_percent: metrics.cpu_system_percent,
-        cpu_cores: metrics.cpu_cores,
-        memory_used: format_kb(metrics.memory_used_kb),
-        memory_total: format_kb(metrics.memory_total_kb),
-        memory_percent: flickdash_platform::metrics::memory_percent(
-            metrics.memory_used_kb,
-            metrics.memory_total_kb,
-        ),
-        disk_used: format_kb(metrics.disk_used_kb),
-        disk_total: format_kb(metrics.disk_total_kb),
-        disk_percent: flickdash_platform::metrics::disk_percent(
-            metrics.disk_used_kb,
-            metrics.disk_total_kb,
-        ),
+pub async fn system_metrics() -> Result<SystemMetricsView, String> {
+    // Polled every two seconds by the monitor page; the kernel calls and the
+    // disk statfs stay off the window thread.
+    tauri::async_runtime::spawn_blocking(|| {
+        let metrics = flickdash_platform::metrics::sample().map_err(|error| match error {
+            flickdash_platform::PlatformError::Unsupported(detail) => {
+                format!("error.metrics.unsupported: {detail}")
+            }
+            other => format!("error.metrics.sample_failed: {other}"),
+        })?;
+        Ok(SystemMetricsView {
+            cpu_percent: metrics.cpu_percent,
+            cpu_user_percent: metrics.cpu_user_percent,
+            cpu_system_percent: metrics.cpu_system_percent,
+            cpu_cores: metrics.cpu_cores,
+            memory_used: format_kb(metrics.memory_used_kb),
+            memory_total: format_kb(metrics.memory_total_kb),
+            memory_percent: flickdash_platform::metrics::memory_percent(
+                metrics.memory_used_kb,
+                metrics.memory_total_kb,
+            ),
+            disk_used: format_kb(metrics.disk_used_kb),
+            disk_total: format_kb(metrics.disk_total_kb),
+            disk_percent: flickdash_platform::metrics::disk_percent(
+                metrics.disk_used_kb,
+                metrics.disk_total_kb,
+            ),
+        })
     })
+    .await
+    .map_err(|_| "error.metrics.sample_failed".to_string())?
 }
 
 /// Formats a size in kilobytes the way the process list does.
@@ -934,35 +1016,58 @@ pub struct ProcessRow {
 
 /// The applications that can be uninstalled.
 #[tauri::command]
-pub fn uninstall_list() -> Result<Vec<UninstallRow>, String> {
-    flickdash_platform::uninstall::list_applications()
-        .map(|entries| {
-            entries
-                .into_iter()
-                .map(|entry| UninstallRow {
-                    id: entry.id,
-                    name: entry.name,
-                    version: entry.version,
-                    location: entry.location,
-                })
-                .collect()
-        })
-        .map_err(|error| match error {
-            flickdash_platform::PlatformError::Unsupported(detail) => {
-                format!("error.uninstall.unsupported: {detail}")
-            }
-            other => format!("error.uninstall.list_failed: {other}"),
-        })
+pub async fn uninstall_list() -> Result<Vec<UninstallRow>, String> {
+    // Enumerating application bundles reads and parses every Info.plist.
+    tauri::async_runtime::spawn_blocking(|| {
+        flickdash_platform::uninstall::list_applications()
+            .map(|entries| {
+                entries
+                    .into_iter()
+                    .map(|entry| UninstallRow {
+                        id: entry.id,
+                        name: entry.name,
+                        version: entry.version,
+                        location: entry.location,
+                    })
+                    .collect()
+            })
+            .map_err(|error| match error {
+                flickdash_platform::PlatformError::Unsupported(detail) => {
+                    format!("error.uninstall.unsupported: {detail}")
+                }
+                other => format!("error.uninstall.list_failed: {other}"),
+            })
+    })
+    .await
+    .map_err(|_| "error.uninstall.list_failed".to_string())?
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UninstallResult {
+    /// False means the platform only handed off to its uninstaller so far.
+    pub verified: bool,
 }
 
 /// Removes an application by its id.
 #[tauri::command]
-pub fn uninstall_run(id: String) -> Result<(), String> {
-    flickdash_platform::uninstall::uninstall(&id).map_err(|error| match error {
-        flickdash_platform::PlatformError::Unsupported(detail) => {
-            format!("error.uninstall.unsupported: {detail}")
-        }
-        other => format!("error.uninstall.failed: {other}"),
+pub async fn uninstall_run(id: String) -> Result<UninstallResult, String> {
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        flickdash_platform::uninstall::uninstall(&id)
+    })
+        .await
+        .map_err(|_| "error.uninstall.failed".to_string())?
+        .map_err(|error| match error {
+            flickdash_platform::PlatformError::ApplicationStillRunning(detail) => {
+                format!("error.uninstall.running: {detail}")
+            }
+            flickdash_platform::PlatformError::Unsupported(detail) => {
+                format!("error.uninstall.unsupported: {detail}")
+            }
+            other => format!("error.uninstall.failed: {other}"),
+        })?;
+    Ok(UninstallResult {
+        verified: outcome.verified,
     })
 }
 
@@ -1313,8 +1418,10 @@ pub fn panel_start_drag(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn rescan(app: AppHandle) -> Result<usize, String> {
-    crate::state::rebuild_index(&app)
+pub async fn rescan(app: AppHandle) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::state::rebuild_index(&app))
+        .await
+        .map_err(|_| "error.index.unavailable".to_string())?
 }
 
 #[tauri::command]
@@ -2241,7 +2348,13 @@ pub fn settings_set(
         crate::tray::rebuild(&app);
     }
     if key == crate::state::APPS_INCLUDE_SYSTEM_SETTINGS_SETTING {
-        let _ = crate::state::rebuild_index(&app);
+        // Enabling the extra panes rescans applications; keep that file walk
+        // off the window thread and let `launcher://index-updated` refresh
+        // the launcher when the new index is ready.
+        let rescan_app = app.clone();
+        std::thread::spawn(move || {
+            let _ = crate::state::rebuild_index(&rescan_app);
+        });
     }
     if key == crate::state::THEME_SETTING {
         crate::material::sync_window_themes(&app);
@@ -2656,4 +2769,22 @@ pub fn panel_set_height(app: AppHandle, height: f64) -> Result<(), String> {
         let _ = window.set_size(tauri::LogicalSize::new(PANEL_WIDTH, target));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::notice_code;
+
+    #[test]
+    fn notice_code_keeps_only_the_stable_error_code() {
+        assert_eq!(
+            notice_code("error.script.timeout: slow.sh"),
+            "error.script.timeout"
+        );
+        assert_eq!(
+            notice_code("error.script.failed: exit status: 1"),
+            "error.script.failed"
+        );
+        assert_eq!(notice_code("error.script.failed"), "error.script.failed");
+    }
 }

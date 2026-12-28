@@ -1,0 +1,57 @@
+{
+  "id": "translate",
+  "name": "translate",
+  "title": "Translate",
+  "description": "Translate typed or selected text with DeepL, with credentials stored in the system credential store.",
+  "version": "0.1.0",
+  "author": "Flickdash",
+  "license": "MIT",
+  "private": true,
+  "sdk": "@flickdash/api",
+  "permissions": ["network", "secrets", "clipboard.write", "selection.read"],
+  "network": ["api-free.deepl.com", "api.deepl.com"],
+  "platforms": ["macos", "windows"],
+  "categories": ["Productivity"],
+  "preferences": [
+    {
+      "name": "plan",
+      "type": "dropdown",
+      "label": "DeepL plan",
+      "default": "free",
+      "data": [
+        { "title": "DeepL API Free", "value": "free" },
+        { "title": "DeepL API Pro", "value": "pro" }
+      ]
+    },
+    {
+      "name": "defaultTarget",
+      "type": "dropdown",
+      "label": "Default target language",
+      "default": "ZH-HANS",
+      "data": [
+        { "title": "简体中文", "value": "ZH-HANS" },
+        { "title": "English", "value": "EN-US" },
+        { "title": "日本語", "value": "JA" },
+        { "title": "Deutsch", "value": "DE" },
+        { "title": "Français", "value": "FR" },
+        { "title": "Español", "value": "ES" }
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "name": "translate",
+      "title": "Translate Text",
+      "description": "Translate typed text with DeepL",
+      "mode": "view",
+      "entry": "src/commands/translate.tsx"
+    },
+    {
+      "name": "translate-selection",
+      "title": "Translate Selection",
+      "description": "Translate the selected text with DeepL",
+      "mode": "view",
+      "entry": "src/commands/translate-selection.tsx"
+    }
+  ]
+}

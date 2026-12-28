@@ -8,8 +8,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { AsyncLocalStorage } from "node:async_hooks";
 
-import { hostCall } from "./host.js";
+import { FlickdashError, hostCall } from "./host.js";
 import { createBrowserExtensionBridge } from "./browserExtension.js";
 import { currentForm } from "./forms.js";
 import { COLOR_HEX, ICON_NAMES, Color } from "./icons.js";
@@ -372,7 +373,14 @@ function Action(props) {
 
 function convenience(displayName, build) {
   const Component = function ConvenienceAction(props) {
-    return h(Action, { style: props.style, shortcut: props.shortcut, autoFocus: props.autoFocus, ...build(props) });
+    return h(Action, {
+      style: props.style,
+      shortcut: props.shortcut,
+      autoFocus: props.autoFocus,
+      disabled: props.disabled,
+      subtitle: props.subtitle,
+      ...build(props),
+    });
   };
   Component.displayName = displayName;
   return Component;
@@ -380,7 +388,7 @@ function convenience(displayName, build) {
 
 Action.SubmitForm = convenience("Action.SubmitForm", ({ onSubmit, ...props }) => ({
   ...props,
-  title: props.title ?? "Submit Form",
+  title: props.title ?? "plugin.action.submitForm",
   icon: props.icon ?? Icon.Checkmark,
   onAction: onSubmit,
   submitForm: true,
@@ -420,13 +428,9 @@ function clipboardContent(content) {
 Action.Paste = convenience("Action.Paste", (props) => ({
   title: props.title ?? "plugin.action.pasteInActiveApp",
   icon: props.icon ?? Icon.Clipboard,
-  // Flickdash does not type into other applications yet: the text is copied and
-  // the user is told. That is a real action, unlike a rejected promise that
-  // would leave the panel stuck.
   onAction: async () => {
     const content = clipboardContent(props.content);
-    await hostCall("Clipboard", "copy", [{ text: content }]);
-    await hostCall("System", "showHud", [{ title: "plugin.hud.copiedToClipboard" }]);
+    await hostCall("Clipboard", "paste", [{ text: content }]);
     props.onPaste?.(props.content);
   },
 }));
@@ -441,7 +445,7 @@ Action.OpenInBrowser = convenience("Action.OpenInBrowser", (props) => ({
 }));
 
 Action.Open = convenience("Action.Open", (props) => ({
-  title: props.title ?? "Open",
+  title: props.title ?? "plugin.action.open",
   icon: props.icon ?? Icon.Document,
   onAction: async () => {
     await hostCall("System", "open", [{ target: String(props.target ?? "") }]);
@@ -473,19 +477,19 @@ Action.Trash = convenience("Action.Trash", (props) => ({
 }));
 
 Action.CreateSnippet = convenience("Action.CreateSnippet", (props) => ({
-  title: props.title ?? "Create Snippet",
+  title: props.title ?? "plugin.action.createSnippet",
   icon: props.icon ?? Icon.Text,
   onAction: () => unsupported("Action.CreateSnippet"),
 }));
 
 Action.CreateQuicklink = convenience("Action.CreateQuicklink", (props) => ({
-  title: props.title ?? "Create Quicklink",
+  title: props.title ?? "plugin.action.createQuicklink",
   icon: props.icon ?? Icon.Link,
   onAction: () => unsupported("Action.CreateQuicklink"),
 }));
 
 Action.ToggleQuickLook = convenience("Action.ToggleQuickLook", (props) => ({
-  title: props.title ?? "Quick Look",
+  title: props.title ?? "plugin.action.toggleQuickLook",
   icon: props.icon ?? Icon.Eye,
   onAction: () => unsupported("Action.ToggleQuickLook"),
 }));
@@ -495,7 +499,7 @@ Action.ToggleQuickLook = convenience("Action.ToggleQuickLook", (props) => ({
 //! It rejects with a readable reason instead of throwing a `TypeError`: the
 //! failure reaches the plugin, which can report it, and the session stays alive.
 export function unsupported(what) {
-  return Promise.reject(new Error(`${what} is not supported by Flickdash yet.`));
+  return Promise.reject(new FlickdashError("error.plugin.unsupported", what));
 }
 
 function MenuBarExtra(props) {
@@ -512,7 +516,8 @@ export const Clipboard = {
   //! thing the clipboard capability accepts.
   copy: (content, options = {}) =>
     hostCall("Clipboard", "copy", [{ text: clipboardContent(content) }]),
-  readText: () => hostCall("Clipboard", "readText", []),
+  readText: (options = {}) =>
+    hostCall("Clipboard", "readText", [], { signal: options?.signal }),
   //! Reads the clipboard as a whole. Only the text is filled in: an image or
   //! a rich flavour is not handed to a plugin yet.
   read: async () => {
@@ -636,7 +641,7 @@ function cacheExpiry(expiration) {
   return undefined;
 }
 
-export const environment = {
+const baseEnvironment = {
   platform: process.platform === "win32" ? "windows" : "macOS",
   isDevelopment: false,
   launchType: "userInitiated",
@@ -659,14 +664,71 @@ export const environment = {
   supportPath: "",
 };
 
+const environmentStorage = new AsyncLocalStorage();
+
+//! The environment a plugin observes belongs to the session that created it.
+//!
+//! Two commands may run at once in one runtime process; a single mutable
+//! object would let the newest session overwrite the locale, theme or paths
+//! of the other one. Reads consult the active session first and fall back to
+//! the legacy defaults used by direct compatibility tests.
+export const environment = new Proxy(baseEnvironment, {
+  get(target, property, receiver) {
+    const active = environmentStorage.getStore();
+    if (active && property in active) return active[property];
+    return Reflect.get(target, property, receiver);
+  },
+  set(target, property, value, receiver) {
+    const active = environmentStorage.getStore();
+    if (active) {
+      active[property] = value;
+      return true;
+    }
+    return Reflect.set(target, property, value, receiver);
+  },
+});
+
+/// Builds the immutable-for-others environment snapshot of one session.
+export function createEnvironment({ paths = {}, context = {} } = {}) {
+  const snapshot = { ...baseEnvironment };
+  snapshot.assetsPath = paths.assetsPath ?? "";
+  snapshot.extensionPath = paths.extensionPath ?? "";
+  snapshot.supportPath = paths.supportPath ?? paths.extensionPath ?? "";
+  const theme = context.appearance === "light" ? "light" : "dark";
+  snapshot.theme = theme;
+  snapshot.appearance = theme;
+  snapshot.textColor = theme === "light" ? "#1c1c1e" : "#e8eaf0";
+  if (typeof context.commandName === "string") snapshot.commandName = context.commandName;
+  if (typeof context.commandMode === "string" && context.commandMode !== "") {
+    snapshot.commandMode = context.commandMode;
+  }
+  if (typeof context.launchType === "string" && context.launchType !== "") {
+    snapshot.launchType = context.launchType;
+  }
+  if (typeof context.extensionName === "string") {
+    snapshot.extensionName = context.extensionName;
+  }
+  if (typeof context.extensionVersion === "string") {
+    snapshot.extensionVersion = context.extensionVersion;
+  }
+  if (typeof context.locale === "string" && context.locale !== "") {
+    snapshot.locale = context.locale;
+  }
+  return snapshot;
+}
+
+export function runWithEnvironment(snapshot, callback) {
+  return environmentStorage.run(snapshot, callback);
+}
+
 //! Fills the paths of the environment of the running session.
 //!
 //! The environment belongs to a session, and a session is what knows where
 //! the extension lives. The host sets the paths when the session starts.
 export function setEnvironmentPaths({ assetsPath, extensionPath, supportPath }) {
-  environment.assetsPath = assetsPath ?? "";
-  environment.extensionPath = extensionPath ?? "";
-  environment.supportPath = supportPath ?? extensionPath ?? "";
+  baseEnvironment.assetsPath = assetsPath ?? "";
+  baseEnvironment.extensionPath = extensionPath ?? "";
+  baseEnvironment.supportPath = supportPath ?? extensionPath ?? "";
 }
 
 export function setEnvironmentContext({
@@ -678,23 +740,23 @@ export function setEnvironmentContext({
   locale,
 } = {}) {
   const theme = appearance === "light" ? "light" : "dark";
-  environment.theme = theme;
-  environment.appearance = theme;
-  environment.textColor = theme === "light" ? "#1c1c1e" : "#e8eaf0";
+  baseEnvironment.theme = theme;
+  baseEnvironment.appearance = theme;
+  baseEnvironment.textColor = theme === "light" ? "#1c1c1e" : "#e8eaf0";
   if (typeof commandName === "string") {
-    environment.commandName = commandName;
+    baseEnvironment.commandName = commandName;
   }
   if (typeof commandMode === "string" && commandMode !== "") {
-    environment.commandMode = commandMode;
+    baseEnvironment.commandMode = commandMode;
   }
   if (typeof launchType === "string" && launchType !== "") {
-    environment.launchType = launchType;
+    baseEnvironment.launchType = launchType;
   }
   if (typeof extensionName === "string") {
-    environment.extensionName = extensionName;
+    baseEnvironment.extensionName = extensionName;
   }
   if (typeof locale === "string" && locale !== "") {
-    environment.locale = locale;
+    baseEnvironment.locale = locale;
   }
 }
 
@@ -789,8 +851,8 @@ export function getFrontmostApplication() {
   return hostCall("System", "getFrontmostApplication", []);
 }
 
-export function getSelectedText() {
-  return hostCall("System", "getSelectedText", []);
+export function getSelectedText(options = {}) {
+  return hostCall("System", "getSelectedText", [], { signal: options?.signal });
 }
 
 export function getSelectedFinderItems() {
@@ -943,13 +1005,74 @@ export const OAuth = Object.freeze({
   ...rejectingNamespace("OAuth", ["authorize", "refreshAccessToken", "getAccessToken"]),
 });
 
+//! Structured host-mediated networking.
+//!
+//! No request is sent from the Node runtime's own network stack: the URL,
+//! method, headers, body and timeout travel to the Rust host, which checks the
+//! plugin's declared domains before opening a socket. The returned response is
+//! a small, serialisable value; `text()` and `json()` are conveniences over
+//! `body` and never trigger an extra request.
+export const Network = Object.freeze({
+  async fetch(input, init = {}) {
+    const request = normalizeNetworkRequest(input, init);
+    const signal = init?.signal ?? (typeof input === "object" ? input?.signal : undefined);
+    if (signal?.aborted) throw new FlickdashError("error.cancelled");
+    const response = await hostCall("Network", "fetch", [request], { signal });
+    const body = typeof response?.body === "string" ? response.body : "";
+    const status = typeof response?.status === "number" ? response.status : 0;
+    const headers = response?.headers && typeof response.headers === "object" ? response.headers : {};
+    const url = typeof response?.url === "string" ? response.url : request.url;
+    return Object.freeze({
+      ok: response?.ok === true || (status >= 200 && status < 300),
+      status,
+      headers,
+      url,
+      body,
+      text: async () => body,
+      json: async () => JSON.parse(body),
+    });
+  },
+});
+
+function normalizeNetworkRequest(input, init) {
+  const source = typeof input === "string" ? { url: input } : (input && typeof input === "object" ? input : {});
+  const initValues = init && typeof init === "object" ? init : {};
+  const url = String(source.url ?? source.href ?? "");
+  const method = String(initValues.method ?? source.method ?? "GET").toUpperCase();
+  const rawHeaders = initValues.headers ?? source.headers ?? {};
+  const headers = {};
+  if (Array.isArray(rawHeaders)) {
+    for (const pair of rawHeaders) {
+      if (Array.isArray(pair) && pair.length === 2) headers[String(pair[0])] = String(pair[1]);
+    }
+  } else if (rawHeaders && typeof rawHeaders === "object") {
+    for (const [key, value] of Object.entries(rawHeaders)) headers[String(key)] = String(value);
+  }
+  const bodyValue = initValues.body ?? source.body;
+  const body = bodyValue === undefined || bodyValue === null ? undefined : String(bodyValue);
+  const timeoutValue = initValues.timeoutMs ?? source.timeoutMs;
+  const timeoutMs = Number.isFinite(Number(timeoutValue)) ? Number(timeoutValue) : undefined;
+  return { url, method, headers, body, timeoutMs };
+}
+
+//! Credentials stored by the host in the operating system credential store.
+//!
+//! Values are namespaced by the extension that owns the running session and
+//! never enter plugin Storage, SQLite, logs or the render tree.
+export const Secrets = Object.freeze({
+  get: (key) => hostCall("Secrets", "get", [{ key: String(key) }]),
+  set: (key, value) => hostCall("Secrets", "set", [{ key: String(key), value: String(value) }]),
+  delete: (key) => hostCall("Secrets", "delete", [{ key: String(key) }]),
+  list: () => hostCall("Secrets", "list", []),
+});
+
 export function getPreferenceValues(preferences = {}) {
   return structuredClone(preferences);
 }
 
 // Deprecated flat aliases that shipped bundles still import.
 export const copyTextToClipboard = (text) => Clipboard.copy(text);
-export const pasteText = (text) => Clipboard.copy(text);
+export const pasteText = (text) => Clipboard.paste(text);
 export const clearClipboard = () => Clipboard.clear();
 export const getLocalStorageItem = LocalStorage.getItem;
 export const setLocalStorageItem = LocalStorage.setItem;

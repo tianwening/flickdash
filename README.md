@@ -1,13 +1,13 @@
 # Flickdash
 
-面向 macOS 与 Windows 的跨平台启动器：打开应用、运行命令、按需运行 Raycast 风格的插件。
+面向 macOS 与 Windows 的跨平台启动器：打开应用、运行命令、按需运行 Flickdash 扩展。
 
 - 桌面壳：Tauri 2
 - 核心：Rust + SQLite
 - 界面：React + TypeScript + Vite
-- 插件：按需启动的 Node.js 子进程，提供最小 `@raycast/api` 兼容层
+- 插件：按需启动的 Node.js 子进程，提供 [`@flickdash/api` 本地预览](docs/SDK.md)，旧兼容层冻结
 
-当前处于 M0/M1 验收阶段。参阅[架构审查与阶段复查清单](docs/ARCHITECTURE_REVIEW.md)、[进度](docs/STATUS.md)、[规划](docs/PLAN.md)、[机器可执行任务清单](docs/NEXT_TASKS.md)和[协作规则](AGENTS.md)。
+当前任务按[扩展与迁移路线](docs/EXTENSIONS.md)推进。参阅[架构审查与阶段复查清单](docs/ARCHITECTURE_REVIEW.md)、[进度](docs/STATUS.md)、[规划](docs/PLAN.md)、[机器可执行任务清单](docs/NEXT_TASKS.md)和[协作规则](AGENTS.md)。
 
 ## 目录结构
 
@@ -85,9 +85,7 @@ npm run app:build                # 产出可运行的 app 包（不要用 cargo 
 
 ## Raycast 数据导入
 
-「设置 → 导入」（或在主搜索框输入「导入 / import / raycast」直达）接受 Raycast 单独导出的 Snippets 与 Quicklinks 公开 JSON。输入导出文件的绝对路径后先解析预览：预览只读，列出每类数量、冲突、部分支持与不支持项；勾选类别并选择冲突策略（跳过 / 重命名 / 覆盖，默认跳过）后才写入。
-
-导入不联网，只读写本机 SQLite。密码仅用于加密归档，只在一次调用的内存中传递（不可序列化、日志打码、用完清零），不写入日志、数据库或返回值。加密的 `.rayconfig` 归档目前只识别并拒绝：其容器与密钥派生格式未验证。别名只在唯一匹配现有命令时导入，否则进入待确认列表。重复导入按内容指纹幂等，提交失败按撤销步骤回滚，报告中如实说明是否回滚成功。范围与验收见 [docs/RAYCAST_IMPORT.md](docs/RAYCAST_IMPORT.md)。
+首次引导和设置导入页共用本地预览。选择 JSON 或受支持的 RAYCFG3 归档，核对文本片段、快捷链接、命令别名、收藏、全局快捷键、剪贴板文本历史、便签和窗口布局，确认后只写入勾选项。全局快捷键和剪贴板历史默认不选。布局存为工作区，不移动窗口。已有数据冲突时跳过。Raycast 插件及其设置无法导入，请在 Flickdash 扩展商店手动搜索和安装所需扩展。真实导出与双端系统注册尚待验证。详见[迁移范围与回归说明](docs/RAYCAST_IMPORT.md)。
 
 | 功能 | 设置键或新增 Tauri 命令 |
 | --- | --- |

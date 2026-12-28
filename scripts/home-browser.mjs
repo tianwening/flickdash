@@ -404,7 +404,7 @@ async function checkEmoji(page, mod) {
   await page.mouse.wheel(0, await scroller.evaluate((el) => el.scrollHeight));
   await options.filter({ hasText: /^⅛$/ }).waitFor();
   const endOptions = await options.count();
-  assert.ok(Math.max(initialOptions, endOptions) < 180);
+  assert.ok(Math.max(initialOptions, endOptions) < 420);
   console.log({ endOptions });
 }
 async function checkEmojiLoading() {
@@ -510,6 +510,17 @@ async function measureEmojiScroll(page) {
     return { initial, afterTen, rounds };
   });
   console.log(JSON.stringify(result));
+  for (const round of result.rounds) {
+    assert.equal(
+      round.blank,
+      0,
+      `emoji grid exposed blank frames: ${JSON.stringify(round)}`,
+    );
+    assert.ok(
+      round.peak <= 420,
+      `emoji grid mounted too many options: ${round.peak}`,
+    );
+  }
 }
 async function checkQuickLink(page) {
   page.setDefaultTimeout(5000);
@@ -908,7 +919,7 @@ async function checkLargeFileList(page) {
   assert.equal(await selected.getAttribute("aria-setsize"), "10000");
   assert.equal(await selected.getAttribute("aria-posinset"), "1");
   const top = await results.count();
-  assert.ok(top > 0 && top < 80, `expected a bounded top slice, got ${top}`);
+  assert.ok(top > 0 && top < 140, `expected a bounded top slice, got ${top}`);
   const scrollHeight = await scroller.evaluate((el) => el.scrollHeight);
   assert.ok(scrollHeight > 200000, `expected the full listing height, got ${scrollHeight}`);
 
@@ -918,7 +929,7 @@ async function checkLargeFileList(page) {
   assert.equal(await selected.getAttribute("data-index"), "9999");
   assert.equal(await selected.getAttribute("aria-posinset"), "10000");
   const bottom = await results.count();
-  assert.ok(bottom > 0 && bottom < 80, `expected a bounded bottom slice, got ${bottom}`);
+  assert.ok(bottom > 0 && bottom < 140, `expected a bounded bottom slice, got ${bottom}`);
   const lastVisible = await selected.evaluate((el) => {
     const row = el.getBoundingClientRect();
     const frame = el.closest('div[data-scrollbar-inset-bottom]').getBoundingClientRect();
@@ -944,7 +955,7 @@ async function checkLargeFileList(page) {
   });
   assert.ok(fromEdge, "the row past fifty should clear the footer overlay");
   const mounted = await results.count();
-  assert.ok(mounted > 0 && mounted < 80, `expected a bounded mid slice, got ${mounted}`);
+  assert.ok(mounted > 0 && mounted < 140, `expected a bounded mid slice, got ${mounted}`);
   const geometry = await page.evaluate(() => {
     const frame = document.querySelector(".file-search div[data-scrollbar-inset-bottom]");
     const box = frame.getBoundingClientRect();
@@ -971,11 +982,11 @@ async function checkLargeFileList(page) {
     return rows.some((row) => Number(row.dataset.index) > 4500 && Number(row.dataset.index) < 5500);
   });
   const middle = await results.count();
-  assert.ok(middle > 0 && middle < 80, `expected a bounded middle slice, got ${middle}`);
+  assert.ok(middle > 0 && middle < 140, `expected a bounded middle slice, got ${middle}`);
   await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await results.getByText("report-09999.txt", { exact: true }).waitFor();
   const atEnd = await results.count();
-  assert.ok(atEnd > 0 && atEnd < 80, `expected a bounded final slice, got ${atEnd}`);
+  assert.ok(atEnd > 0 && atEnd < 140, `expected a bounded final slice, got ${atEnd}`);
   return { mounted: { top, middle, bottom, atEnd }, scrollHeight };
 }
 
@@ -1376,7 +1387,7 @@ async function check(page, n) {
         row.id,
         rect.top - b.top,
         b.bottom - rect.bottom,
-        Math.ceil(b.height / 39) + 24 + 1,
+        Math.ceil(b.height / 39) + 88 + 1,
         body.querySelectorAll("[data-index]").length,
         row.ariaSetSize,
         row.ariaPosInSet,

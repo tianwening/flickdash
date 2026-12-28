@@ -5,6 +5,22 @@ use serde::{Deserialize, Serialize};
 use crate::fuzzy::{matches_prepared, Sensitivity};
 use crate::window_layout::Rect;
 
+pub const MAX_WORKSPACES: usize = 100;
+pub const MAX_WINDOWS: usize = 128;
+pub const MAX_NAME_CHARS: usize = 64;
+
+/// Snapshots use native display coordinates. Portable layouts target the
+/// current screen and can identify an app without a live window token.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Placement {
+    #[default]
+    Snapshot,
+    Relative,
+    Points,
+}
+
+pub const RELATIVE_SIZE: i32 = 10_000;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowIdentity {
     /// A process-instance and native-window token. It only matches while that
@@ -24,6 +40,8 @@ pub struct WorkspaceDisplay {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceWindow {
+    #[serde(default)]
+    pub placement: Placement,
     pub identity: WindowIdentity,
     pub rect: Rect,
     pub display: WorkspaceDisplay,
@@ -88,6 +106,44 @@ pub fn match_windows(saved: &[WindowIdentity], current: &[WindowIdentity]) -> Ve
         }
     }
     matched
+}
+
+pub fn match_workspace(
+    saved: &[WorkspaceWindow],
+    current: &[WindowIdentity],
+) -> Vec<Option<usize>> {
+    let ids: Vec<_> = saved.iter().map(|w| w.identity.clone()).collect();
+    let mut matched = match_windows(&ids, current);
+    for (idx, window) in saved.iter().enumerate() {
+        let id = &window.identity;
+        if window.placement == Placement::Snapshot || !id.title.is_empty() || id.app_key.is_empty()
+        {
+            continue;
+        }
+        let same_app = |other: &WindowIdentity| other.app_key == id.app_key;
+        if unique_index(&ids, same_app).is_some() {
+            matched[idx] = unique_index(current, same_app);
+        }
+    }
+    matched
+}
+
+impl WorkspaceWindow {
+    pub fn relative_target(&self, area: Rect) -> Rect {
+        let project = |origin: i32, length: i32, value: i32| {
+            origin.saturating_add(
+                (f64::from(length) * f64::from(value) / f64::from(RELATIVE_SIZE)).round() as i32,
+            )
+        };
+        let x = project(area.x, area.width, self.rect.x);
+        let y = project(area.y, area.height, self.rect.y);
+        Rect::new(
+            x,
+            y,
+            project(area.x, area.width, self.rect.right()).saturating_sub(x),
+            project(area.y, area.height, self.rect.bottom()).saturating_sub(y),
+        )
+    }
 }
 
 fn unique_index<T>(items: &[T], mut matches: impl FnMut(&T) -> bool) -> Option<usize> {

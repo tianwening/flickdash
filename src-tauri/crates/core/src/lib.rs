@@ -15,6 +15,7 @@ pub mod model;
 pub mod notes;
 pub mod oauth;
 pub mod open_target;
+pub mod permissions;
 pub mod protocol;
 pub mod rank;
 pub mod raycast_import;

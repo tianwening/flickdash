@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use flickdash_core::store::Store;
 use flickdash_core::window_layout::{screen_of, Rect, Screen};
 use flickdash_core::workspace::{
-    self, WindowIdentity, Workspace, WorkspaceDisplay, WorkspaceWindow,
+    self, Placement, WindowIdentity, Workspace, WorkspaceDisplay, WorkspaceWindow, MAX_NAME_CHARS, MAX_WINDOWS, MAX_WORKSPACES,
 };
 use flickdash_core::{fuzzy, fuzzy::Sensitivity};
 use flickdash_platform::window_ops::{
@@ -24,9 +24,6 @@ const ERR_EMPTY: &str = "error.workspace.empty";
 const ERR_LIMIT: &str = "error.workspace.limit";
 const ERR_STORAGE: &str = "error.workspace.storage";
 const ERR_TARGET_UNAVAILABLE: &str = "error.window.target_unavailable";
-const MAX_WORKSPACES: usize = 100;
-const MAX_WINDOWS: usize = 128;
-const MAX_NAME_CHARS: usize = 64;
 
 // Serialize requests that read and mutate the multi-window arrangement.
 static WORKSPACE_OPERATION: Mutex<()> = Mutex::new(());
@@ -249,14 +246,14 @@ pub async fn window_move(app: AppHandle, id: String, screen_id: u32) -> Result<(
     .map_err(|_| ERR_TARGET_UNAVAILABLE)?
 }
 
-fn load_workspaces(store: &Store) -> Result<Vec<Workspace>, String> {
+pub(crate) fn load_workspaces(store: &Store) -> Result<Vec<Workspace>, String> {
     match store.get_setting(STORE_KEY).map_err(|_| ERR_STORAGE)? {
         Some(value) => serde_json::from_str(&value).map_err(|_| ERR_STORAGE.to_owned()),
         None => Ok(Vec::new()),
     }
 }
 
-fn write_workspaces(store: &Store, workspaces: &[Workspace]) -> Result<(), String> {
+pub(crate) fn write_workspaces(store: &Store, workspaces: &[Workspace]) -> Result<(), String> {
     let value = serde_json::to_string(workspaces).map_err(|_| ERR_STORAGE)?;
     store
         .set_setting(STORE_KEY, &value)
@@ -436,6 +433,11 @@ impl Displays {
             _ => self.containing(to_rect(current.window.bounds)),
         }
         .ok_or(WindowOpError::EmptyRect)?;
+        if saved.placement == Placement::Relative {
+            let rect = saved.relative_target(destination.bounds);
+            if rect.is_empty() { return Err(WindowOpError::EmptyRect); }
+            return Ok((to_window_rect(rect), display_geometry(destination)));
+        }
         let source = display_geometry(&saved.display);
         let destination = display_geometry(destination);
         let rect =
@@ -469,6 +471,7 @@ pub async fn workspace_save(app: AppHandle, name: String) -> Result<WorkspaceVie
                 let rect = to_rect(window.window.bounds);
                 let display = displays.containing(rect)?.clone();
                 (!rect.is_empty()).then(|| WorkspaceWindow {
+                    placement: Placement::Snapshot,
                     identity: identity(&window),
                     rect,
                     display,
@@ -490,13 +493,8 @@ fn restore_windows(
     dry_run: bool,
     mut apply: impl FnMut(&DesktopWindow, &WindowRect, &DisplayGeometry) -> Result<(), WindowOpError>,
 ) -> WorkspaceRestoreView {
-    let saved_ids: Vec<_> = saved
-        .windows
-        .iter()
-        .map(|entry| entry.identity.clone())
-        .collect();
     let current_ids: Vec<_> = windows.iter().map(identity).collect();
-    let plan = workspace::match_windows(&saved_ids, &current_ids);
+    let plan = workspace::match_workspace(&saved.windows, &current_ids);
     let mut summary = WorkspaceRestoreView::default();
     for (entry, index) in saved.windows.iter().zip(plan) {
         let Some(index) = index else {
@@ -598,6 +596,7 @@ mod tests {
 
     fn saved_window(window: &DesktopWindow) -> WorkspaceWindow {
         WorkspaceWindow {
+            placement: Placement::Snapshot,
             identity: identity(window),
             rect: to_rect(window.window.bounds),
             display: display("left", -800, 1.0),
@@ -718,6 +717,34 @@ mod tests {
             ),
             (1, 1, 1, 0)
         );
+    }
+
+    #[test]
+    fn imported_relative_layout_restores_only_a_unique_open_app() {
+        use flickdash_core::raycast_import::{analyze, ExistingData, ImportOperation};
+        let source = br#"{"windowLayouts":[{"name":"Desk","windows":[
+              {"appId":"test.editor","rect":{"x":0.5,"y":0,"width":0.5,"height":1}}
+        ]}]}"#;
+        let a = analyze("fixture.json", source, &ExistingData::new(), 42).unwrap();
+        let Some(ImportOperation::SaveLayout(saved)) = &a.candidates[0].operation else {
+            panic!("missing workspace");
+        };
+        let display = display("right", 800, 2.0);
+        let screens = Displays {
+            screens: vec![Screen::without_insets(1, display.bounds, 2.0, true)],
+            displayed: vec![display],
+        };
+        let open = [window(1, "First", 820), window(2, "Second", 1000)];
+        let ambiguous = restore_windows(saved, &open, &screens, false, |_, _, _| panic!("ambiguous"));
+        assert_eq!(ambiguous.missing, 1);
+        let preview = restore_windows(saved, &open[..1], &screens, true, |_, _, _| panic!("preview"));
+        assert_eq!((preview.matched,preview.applied), (1,0));
+        let result = restore_windows(saved, &open[..1], &screens, false, |win, rect, _| {
+            assert_eq!(win.window.id, 1);
+            assert_eq!(*rect, WindowRect::new(1200, 0, 400, 600));
+            Ok(())
+        });
+        assert_eq!(result.applied, 1);
     }
 
     #[test]

@@ -14,7 +14,7 @@ use crate::notes::{derive_note_title, Note};
 use crate::snippet::{Snippet, SnippetLibrary, SnippetOutcome};
 use crate::command_hotkey::CommandHotkey;
 
-const SCHEMA_VERSION: i32 = 8;
+const SCHEMA_VERSION: i32 = 9;
 /// Search history is a convenience list, not an archive. Old entries are
 /// pruned so the database cannot grow without bound.
 const HISTORY_LIMIT: usize = 200;
@@ -113,6 +113,15 @@ CREATE TABLE IF NOT EXISTS favorites (
 CREATE INDEX IF NOT EXISTS favorites_order ON favorites (sort_order ASC, created_at ASC);
 ";
 
+const SCHEMA_V9: &str = "
+CREATE TABLE IF NOT EXISTS plugin_permissions (
+    plugin_id TEXT NOT NULL COLLATE NOCASE,
+    permission TEXT NOT NULL,
+    granted INTEGER NOT NULL DEFAULT 0 CHECK(granted IN (0,1)),
+    PRIMARY KEY (plugin_id, permission)
+);
+";
+
 /// One ordered upgrade step.
 ///
 /// `to` is the `user_version` the database carries once the step has run, and
@@ -171,6 +180,10 @@ const MIGRATIONS: &[MigrationStep] = &[
     MigrationStep {
         to: 8,
         sql: SCHEMA_V8,
+    },
+    MigrationStep {
+        to: 9,
+        sql: SCHEMA_V9,
     },
 ];
 
@@ -439,6 +452,110 @@ impl Store {
             return Err(rusqlite::Error::QueryReturnedNoRows);
         }
         Ok(())
+    }
+
+    pub(crate) fn set_plugin_version(
+        &self,
+        id: &str,
+        version: Option<&str>,
+    ) -> rusqlite::Result<()> {
+        let changed = self.connection.execute(
+            "UPDATE plugins SET version=?2 WHERE id=?1 COLLATE BINARY",
+            params![id, version],
+        )?;
+        if changed != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        Ok(())
+    }
+
+    /// Adds permissions declared by an installed or upgraded extension.
+    ///
+    /// A fresh install grants what the user just reviewed. An upgrade grants
+    /// only permissions that were already present in the previous version;
+    /// newly added sensitive capabilities stay denied until confirmed.
+    pub fn sync_plugin_permissions(
+        &self,
+        id: &str,
+        declared: &[String],
+        fresh_install: bool,
+    ) -> Result<(), StoreError> {
+        for permission in declared {
+            self.connection.execute(
+                "INSERT OR IGNORE INTO plugin_permissions(plugin_id, permission, granted)
+                 VALUES (?1, ?2, ?3)",
+                params![id, permission, fresh_install],
+            )?;
+        }
+        let mut existing = self
+            .connection
+            .prepare("SELECT permission FROM plugin_permissions WHERE plugin_id=?1 COLLATE NOCASE")?;
+        let rows = existing.query_map([id], |row| row.get::<_, String>(0))?;
+        let mut obsolete = Vec::new();
+        for value in rows {
+            let value = value?;
+            if !declared.iter().any(|item| item == &value) {
+                obsolete.push(value);
+            }
+        }
+        drop(existing);
+        for permission in obsolete {
+            self.connection.execute(
+                "DELETE FROM plugin_permissions WHERE plugin_id=?1 COLLATE NOCASE AND permission=?2",
+                params![id, permission],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn plugin_permissions(&self, id: &str) -> Result<Vec<(String, bool)>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT permission, granted FROM plugin_permissions
+             WHERE plugin_id=?1 COLLATE NOCASE ORDER BY permission",
+        )?;
+        let rows = statement.query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let mut values = Vec::new();
+        for row in rows {
+            values.push(row?);
+        }
+        Ok(values)
+    }
+
+    pub fn plugin_permission_allowed(
+        &self,
+        id: &str,
+        permission: &str,
+    ) -> Result<Option<bool>, StoreError> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT granted FROM plugin_permissions
+                 WHERE plugin_id=?1 COLLATE NOCASE AND permission=?2",
+                params![id, permission],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_plugin_permission(
+        &self,
+        id: &str,
+        permission: &str,
+        granted: bool,
+    ) -> Result<bool, StoreError> {
+        let changed = self.connection.execute(
+            "UPDATE plugin_permissions SET granted=?3
+             WHERE plugin_id=?1 COLLATE NOCASE AND permission=?2",
+            params![id, permission, granted],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn remove_plugin_permissions(&self, id: &str) -> Result<usize, StoreError> {
+        Ok(self.connection.execute(
+            "DELETE FROM plugin_permissions WHERE plugin_id=?1 COLLATE NOCASE",
+            [id],
+        )?)
     }
 
     pub fn open(path: &Path) -> Result<Self, StoreError> {
@@ -979,6 +1096,34 @@ impl Store {
         Ok(entries)
     }
 
+    /// Import previews need only identity and space usage, never stored text.
+    pub fn clipboard_inventory(&self) -> Result<Vec<(String, usize)>, StoreError> {
+        let mut query = self.connection.prepare("SELECT content_hash, byte_size FROM clipboard_items")?;
+        let rows = query.query_map([], |row| {
+            Ok((row.get(0)?, row.get::<_, i64>(1)? as usize))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Insert only if there is still room. Never use normal capture's eviction
+    /// or duplicate promotion during a migration.
+    pub fn import_clipboard_text(&self, entry: &ClipboardEntry) -> Result<bool, StoreError> {
+        let limits = ClipboardLimits::default();
+        if entry.kind != ClipboardKind::Text || !entry.is_storable() {
+            return Ok(false);
+        }
+        let count = self.connection.execute(
+            "INSERT INTO clipboard_items
+             (id, kind, content_hash, text, byte_size, pinned, created_at, last_used)
+             SELECT ?1, 'text', ?2, ?3, ?4, ?5, ?6, ?7
+             WHERE (SELECT count(*) FROM clipboard_items) < ?8
+               AND (SELECT coalesce(sum(byte_size), 0) FROM clipboard_items) + ?4 <= ?9",
+            params![entry.id, entry.content_hash, entry.text, entry.byte_size as i64, entry.pinned,
+                    entry.created_at, entry.last_used, limits.max_items as i64, limits.max_bytes as i64],
+        )?;
+        Ok(count == 1)
+    }
+
     /// Writes the clipboard history back, so the stored rows and the in-memory
     /// model cannot drift apart.
     ///
@@ -1234,18 +1379,24 @@ impl Store {
         daily_date: Option<&str>,
         now: i64,
     ) -> Result<Note, StoreError> {
+        self.note_create_with_pin(id, content, daily_date, now, false)
+    }
+
+    pub fn note_create_with_pin(
+        &self, id: &str, content: &str, daily_date: Option<&str>, now: i64, pinned: bool,
+    ) -> Result<Note, StoreError> {
         let title = derive_note_title(content, daily_date);
         self.connection.execute(
             "INSERT INTO notes (id, title, content, daily_date, pinned, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?5)",
-            params![id, title, content, daily_date, now],
+             VALUES (?1, ?2, ?3, ?4, ?6, ?5, ?5)",
+            params![id, title, content, daily_date, now, pinned],
         )?;
         Ok(Note {
             id: id.to_string(),
             title,
             content: content.to_string(),
             daily_date: daily_date.map(str::to_string),
-            pinned: false,
+            pinned,
             created_at: now,
             updated_at: now,
         })
@@ -2611,5 +2762,79 @@ mod tests {
         assert!(loaded[0].is_dir);
         assert_eq!(loaded[1].name, "report.pdf");
         assert_eq!(loaded[1].size, Some(2048));
+    }
+
+    #[test]
+    fn plugin_permission_grants_are_preserved_and_new_ones_require_confirmation() {
+        let store = Store::open_in_memory().expect("store");
+        store
+            .register_plugin(&crate::registry::Plugin {
+                id: "native-fixture".into(),
+                version: Some("1.0.0".into()),
+                enabled: false,
+            })
+            .expect("register");
+        store
+            .sync_plugin_permissions(
+                "native-fixture",
+                &["storage".into(), "clipboard.write".into()],
+                true,
+            )
+            .expect("fresh grants");
+        assert_eq!(
+            store
+                .plugin_permission_allowed("native-fixture", "storage")
+                .unwrap(),
+            Some(true)
+        );
+        assert!(store
+            .set_plugin_permission("native-fixture", "clipboard.write", false)
+            .unwrap());
+
+        store
+            .sync_plugin_permissions(
+                "native-fixture",
+                &[
+                    "clipboard.write".into(),
+                    "storage".into(),
+                    "selection.read".into(),
+                ],
+                false,
+            )
+            .expect("upgrade grants");
+        assert_eq!(
+            store
+                .plugin_permission_allowed("native-fixture", "storage")
+                .unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            store
+                .plugin_permission_allowed("native-fixture", "clipboard.write")
+                .unwrap(),
+            Some(false),
+            "a revoked permission stays revoked across an upgrade"
+        );
+        assert_eq!(
+            store
+                .plugin_permission_allowed("native-fixture", "selection.read")
+                .unwrap(),
+            Some(false),
+            "a newly introduced permission is not granted automatically"
+        );
+
+        store
+            .sync_plugin_permissions("native-fixture", &["storage".into()], false)
+            .expect("removed permissions");
+        assert_eq!(
+            store
+                .plugin_permission_allowed("native-fixture", "selection.read")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            store.remove_plugin_permissions("native-fixture").unwrap(),
+            1
+        );
     }
 }

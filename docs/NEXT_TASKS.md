@@ -1,6 +1,34 @@
 # 机器可执行任务清单（无需人工在场）
 
+当前任务按[原生扩展与迁移路线](EXTENSIONS.md)推进。优先验收[导入](RAYCAST_IMPORT.md)和[SDK](SDK.md)，其后为三个自研插件、商店发布链路与官网文档。以下批次为历史记录。
+
 **第二批全部 P0 + P1（[开发交接第 4 节](HANDOFF_2026-12-21.md)）已于 2026-12-22 完成并通过统一验收。** 下一轮可推进 P2（E4 正式图标与隔离打包检查）或进入第 5 节需要人工/实机权限的 macOS 回归与 Windows 真机验收。Tinycast 只读对照见 [TINYCAST_COMPATIBILITY.md](TINYCAST_COMPATIBILITY.md)，导入范围见 [RAYCAST_IMPORT.md](RAYCAST_IMPORT.md)。本文保留原始任务定义与历史批次记录。
+
+## 2026-12-28 · 原生插件平台第二阶段（当前清单）
+
+已完成并自动化验证（详见 [STATUS](STATUS.md) 首条及 [SDK_API_MATRIX](SDK_API_MATRIX.md)）：
+
+- [x] 原生 SDK 类型/运行时/Rust 宿主一致性核对；会话级 `environment`、`AbortSignal` 取消、会话停止后旧回调失效、稳定错误码。
+- [x] Network / Secrets / OAuth 运行时—宿主协议与正反测试；Storage 与偏好命名空间隔离。
+- [x] 权限声明、默认拒绝、逐条宿主校验、撤销即停会话、升级新增权限确认与回滚。
+- [x] `@flickdash/cli`：create/build/validate/test/dev/package、三模板、CommonJS external 合约、确定性归档、隔离 dev 目录与监听重建。
+- [x] 官方插件 `official-plugins/developer-tools`、`translate`、`github` 的源码、双语、单元与模拟端到端测试、CLI 打包。
+- [x] 商店清单/归档互操作、Ed25519 可选签名校验、更新失败回滚、安装/更新权限差异 UI。
+- [x] 商店更新确认逻辑共享（`extensionUpdateConfirmation`）与组件级回归：新增权限/域名差异、仅授权新增项、已安装权限不重复授权、详情页缺失元数据时禁用更新、商店更新主动作。
+- [x] macOS Seatbelt + Node 20+ 权限模型（默认开启）、派生运行时前清空宿主环境变量与安全边界文档；Windows 仅 Node 20+ 运行时级权限模型，操作系统级强制隔离仍未实现。
+- [x] Raycast 导入端到端脚本 21/21 与 Rust 迁移测试通过（仅合成数据）。
+- [x] 文档：[SDK_API_MATRIX](SDK_API_MATRIX.md)、[PLUGIN_CLI](PLUGIN_CLI.md)、[PLUGIN_SECURITY](PLUGIN_SECURITY.md)、[PLUGIN_DEVELOPMENT](PLUGIN_DEVELOPMENT.md)、[STORE_RELEASE](STORE_RELEASE.md)。
+
+未完成 / 下一步（按优先级）：
+
+- [ ] **P0 Windows 强制隔离**：AppContainer/受限令牌与 Job Object 的实际实现 + Windows 真机验证；在此之前保持第三方插件仅受信、商店不开放。
+- [ ] **P0 双端实机验收**：macOS Tauri Dev 的 Seatbelt 插件启动（品牌、路径、真实 UI 加载）、Windows 真机全链路、真实系统钥匙串、真实粘贴与选区权限。
+- [ ] **P0 商店真实链路**：统一扩展仓库 `dist/registry.json` 与客户端默认路径；在有权写入的独立任务中更新商店 schema/审核流程；配置生产公钥与强制签名（不得提交生产密钥）。
+- [ ] **P1 真实服务验收**：DeepL（Translate）与 GitHub OAuth/API（GitHub）的真实账号/回调/分页验收；未授权前保持“待验”。
+- [ ] **P1 取消/超时增强**：Network.fetch 的宿主侧取消或请求取消令牌，避免运行时取消后宿主线程继续等待。
+- [x] **P1 商店更新 UI 回归**：`extensionUpdateConfirmation` 单元测试与 `extensionUpdateUi.test.mjs` 组件级回归（更新确认只授权新增权限、详情页展示权限差异、商店更新行使用升级动作）；交互式点击确认仍待真实 Tauri Dev 人工验收。
+- [ ] **P2 官网开发者中心**：快速开始、SDK API Reference、UI 组件参考、插件教程、权限说明、示例项目、发布审核流程、版本兼容与升级指南（均见 EXTENSIONS.md TODO）。
+- [ ] **P2 兼容层**：继续冻结扩展 Raycast 兼容层，只保留既有回归/安全/数据迁移修复。
 
 ### 第十七至二十三批完成情况（2026-12-24，性能 / 对比度 / Windows 自检 / 几何与偏好收口）
 

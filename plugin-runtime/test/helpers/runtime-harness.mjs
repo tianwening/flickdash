@@ -71,7 +71,7 @@ export function runtimeEntry() {
 }
 
 const sources = [
-  "api.js", "forms.js", "host.js", "icons.js", "loader.js", "main.js", "markdown.js",
+  "api.js", "flickdash.js", "forms.js", "host.js", "icons.js", "loader.js", "main.js", "markdown.js",
   "reconciler.js", "validation.js",
 ];
 

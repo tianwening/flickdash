@@ -15,6 +15,11 @@
 - 需要删除时，一次只删除一个明确路径的普通文件，删除前确认目标是单个文件。
 - 需要删除多个文件或整个目录时，停止操作并请用户手动处理。
 
+## 扩展与迁移
+
+- 插件与导入改动先读 [平台路线](docs/EXTENSIONS.md)、[SDK 合约](docs/SDK.md)、[迁移规则](docs/RAYCAST_IMPORT.md)。新插件只面向 `@flickdash/api`。改动导出面时同时更新类型、运行时、正反测试与文档。兼容层仅保留既有回归和修复。
+- 导入只处理用户确认的数据，不安装插件或迁移凭证。设置和首次引导遵守同一预览、冲突与确认规则。
+
 ## 技术约定
 
 - macOS 与 Windows 都是交付目标。核心业务用 Rust 写，系统差异只放在平台适配层（`src-tauri/src/platform/`）。
@@ -25,6 +30,14 @@
 - 插件代码不进入拥有 Tauri 权限的主 WebView；Rust 校验来自子进程的每一条消息。
 - 默认独立实现。引入第三方代码前，在 `docs/THIRD_PARTY.md` 记录来源、版本、许可证和用途。
 - Tinycast 为 AGPL-3.0：默认只参考设计与实现思路，不复制源码。确需复用时先单独评估许可证与技术影响并记录。
+- **主线程不阻塞与异步命令（强约束）**：Tauri 的同步 `#[tauri::command]`（未标 `async`）与 `activate` 都跑在窗口主线程，macOS 上 WKWebView 的渲染、输入与窗口事件也共用这条线程。主线程只要在等待外部工作，整个面板、搜索框、热键与关闭动作都会冻结。新增或修改任何 Tauri 命令、`activate` 分支、热键 / 托盘回调、事件处理前，必须逐条遵守：
+  - **禁止**在同步命令或主线程回调里等待或执行可能耗时的操作：`std::process::Command` 的 `.output()` / `.status()` / `.wait()` / `.wait_with_output()`、`thread::sleep` 或 `try_wait()` 轮询、`osascript` / AppleScript / Finder / System Events / `pmset` / `open` / `launchctl` / `reg.exe` 等外部进程、目录遍历 / 文件索引 / 批量读写 / 大图读取与 base64、应用 / 插件 / 卸载 / 书签 / 浏览器 Profile / 系统面板等枚举与解析、`ureq` 等网络请求、跨应用 `AXUIElement` 窗口操作（除非已有每次调用的超时）。`Command::spawn()` 启动极短的 helper 可以留在同步校验阶段，但等待其退出必须在后台线程。
+  - 会阻塞的命令一律写成 `pub async fn` 并用 `tauri::async_runtime::spawn_blocking` 包住阻塞部分，保持 IPC 名称、参数与错误码稳定。`activate` 保持同步分发短路径，分支内的阻塞工作交给后台线程，或改为下面的「即发即走」。
+  - **即发即走（触发型与系统型动作）**：清空废纸篓、重启 / 关机 / 注销 / 锁屏 / 睡眠 / 切换外观 / 屏保、`script:*` 用户脚本、`rescan` 等，正确模式是：同步完成校验并启动 helper（失败立刻返回 `error.*` 稳定码）→ 立刻 `record_use` / `record_history` → 立刻 `hide_window` 并返回，不在 `activate` 中等待外部完成。等待与超时放到工作线程，迟到的失败通过 `launcher://notice` 上报稳定错误码。Finder 的删除进度与完成音效、系统重启等交给系统自己；平台差异留在 `flickdash-platform`（参考 `system::execute_detached`、`scripts::start_script`）。
+  - **轮询与视图加载型命令**（进程 / 监控 / 卸载 / 书签 / 浏览器状态 / 目录授权扫描 / 插件与商店文件操作等）同样一律 `async` + `spawn_blocking`；前端必须先渲染 busy / loading 再 `await`，不能指望同步命令执行期间还能重绘。
+  - **保留同步的范围**仅限纯内存、耗时极短且有界的操作（索引查询、小型设置 / 别名 / 链接读写、窗口句柄操作、插件消息投递等），以及必须在主线程执行的短 AppKit 调用。原生模态文件对话框属于系统流程可以同步；不得把耗时工作放在主线程再用「先收输入」或「先显示状态」掩盖。
+  - **错误与文案**：前置校验失败沿用同步 `Err("error.<域>.<原因>[: detail]")`，由前端 `errorMessage()` 翻译；异步迟到失败只发稳定码到 `launcher://notice`，技术细节留在详情 / 日志，不写中文或英文句子（遵守 i18n 约定）。
+  - **复核与记录**：测试或改动后按「谁在等、最长等多久、是否依赖外部（废纸篓大小、锁文件、磁盘、权限弹窗、慢应用）、跑在哪条线程、失败怎样告知用户」五项自检；搜索新增代码里的 `Command::new`、`.output()`、`.status()`、`.wait()`、`sleep`、`read_dir`、`scan`、`ureq` 与 `#[tauri::command]` 是否 `async`。在 `docs/STATUS.md` 记录哪些耗时路径已异步化、哪些保留同步及有界依据与待验平台。单元测试不得真实触发清空废纸篓 / 关机等副作用，只测纯逻辑与错误码映射。
 
 ## 验证与记录
 

@@ -152,6 +152,18 @@ pub struct ExtensionManifest {
     pub description: Option<String>,
     #[serde(default)]
     pub platforms: Option<Vec<String>>,
+    /// Present on native SDK extensions. Its absence marks a trusted
+    /// pre-SDK Raycast-compatible manifest.
+    #[serde(default)]
+    pub sdk: Option<String>,
+    /// Sensitive capabilities declared by the extension. A native manifest
+    /// without this field declares none.
+    #[serde(default)]
+    pub permissions: Option<Vec<String>>,
+    /// Exact host names or `*.example.com` wildcard domains allowed for
+    /// Network.fetch.
+    #[serde(default)]
+    pub network: Vec<String>,
     #[serde(default)]
     pub commands: Vec<ManifestCommand>,
 }
@@ -168,6 +180,10 @@ pub enum ManifestError {
     InvalidCommandName(String),
     #[error("unsupported command mode: {0}")]
     UnsupportedMode(String),
+    #[error("invalid permissions: {0}")]
+    InvalidPermissions(String),
+    #[error("unsupported sdk: {0}")]
+    UnsupportedSdk(String),
 }
 
 fn validate_command_name(name: &str) -> Result<(), ManifestError> {
@@ -186,6 +202,16 @@ fn validate_command_name(name: &str) -> Result<(), ManifestError> {
 impl ExtensionManifest {
     pub fn parse(json: &str) -> Result<Self, ManifestError> {
         let manifest: ExtensionManifest = serde_json::from_str(json)?;
+        if let Some(sdk) = &manifest.sdk {
+            if sdk != crate::store_registry::SDK_NAME {
+                return Err(ManifestError::UnsupportedSdk(sdk.clone()));
+            }
+        }
+        crate::permissions::validate_manifest_permissions(
+            manifest.permissions.as_deref(),
+            &manifest.network,
+        )
+        .map_err(ManifestError::InvalidPermissions)?;
         let mut names = std::collections::HashSet::new();
         for field in &manifest.preferences {
             if field.name.trim().is_empty()
@@ -269,6 +295,24 @@ impl ExtensionManifest {
         if let Some(title) = &self.title {
             root.insert("title".into(), Value::String(title.clone()));
         }
+        if let Some(sdk) = &self.sdk {
+            root.insert("sdk".into(), Value::String(sdk.clone()));
+        }
+        root.insert(
+            "permissions".into(),
+            Value::Array(
+                self.permissions
+                    .clone()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(Value::String)
+                    .collect(),
+            ),
+        );
+        root.insert(
+            "network".into(),
+            Value::Array(self.network.iter().cloned().map(Value::String).collect()),
+        );
         root.insert(
             "preferences".into(),
             Value::Array(
@@ -318,7 +362,7 @@ impl ExtensionManifest {
     pub fn supports_platform(&self, platform: Platform) -> bool {
         match &self.platforms {
             None => true,
-            Some(values) => values.iter().any(|value| value == platform.manifest_name()),
+            Some(values) => values.iter().any(|value| value.eq_ignore_ascii_case(platform.manifest_name())),
         }
     }
 
@@ -328,7 +372,7 @@ impl ExtensionManifest {
         }
         match &command.platforms {
             None => true,
-            Some(values) => values.iter().any(|value| value == platform.manifest_name()),
+            Some(values) => values.iter().any(|value| value.eq_ignore_ascii_case(platform.manifest_name())),
         }
     }
 
@@ -465,6 +509,22 @@ mod tests {
     }
 
     #[test]
+    fn native_sdk_manifest_matches_store_ids_entries_and_platforms() {
+        let source = include_str!("../../../../sdk/examples/package.json");
+        let manifest = ExtensionManifest::parse(source).unwrap();
+        let raw: Value = serde_json::from_str(source).unwrap();
+        assert_eq!(raw["id"], manifest.name);
+        for platform in [Platform::MacOs, Platform::Windows] {
+            let commands = manifest.available_commands(platform);
+            assert_eq!(commands.len(), 2);
+            for (command, row) in commands.iter().zip(raw["commands"].as_array().unwrap()) {
+                let entry = manifest.entry_path(Path::new(""), command).unwrap();
+                assert_eq!(entry, Path::new(row["entry"].as_str().unwrap()));
+            }
+        }
+    }
+
+    #[test]
     fn extension_level_platforms_apply() {
         let manifest = ExtensionManifest::parse(
             r#"{"name":"mac-only","platforms":["macOS"],"commands":[{"name":"run"}]}"#,
@@ -549,5 +609,34 @@ mod tests {
         let payload = manifest.preferences_payload();
         assert!(payload["preferences"][0].get("default").is_none());
         assert!(payload["preferences"][0].get("label").is_none());
+    }
+
+    #[test]
+    fn native_manifest_payload_carries_sdk_permissions_and_network_hosts() {
+        let manifest = ExtensionManifest::parse(
+            r#"{
+                "name": "native-demo",
+                "sdk": "@flickdash/api",
+                "permissions": ["clipboard.write", "network"],
+                "network": ["api.example.com"],
+                "commands": [{"name": "run"}]
+            }"#,
+        )
+        .expect("manifest");
+        let payload = manifest.preferences_payload();
+        assert_eq!(payload["sdk"], "@flickdash/api");
+        assert_eq!(payload["permissions"][0], "clipboard.write");
+        assert_eq!(payload["permissions"][1], "network");
+        assert_eq!(payload["network"][0], "api.example.com");
+    }
+
+    #[test]
+    fn unknown_sdk_is_rejected() {
+        assert!(matches!(
+            ExtensionManifest::parse(
+                r#"{"name":"bad","sdk":"@raycast/api","commands":[{"name":"run"}]}"#
+            ),
+            Err(ManifestError::UnsupportedSdk(_))
+        ));
     }
 }

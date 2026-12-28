@@ -214,15 +214,15 @@ fn command_for_script(path: &Path) -> Command {
     }
 }
 
-/// Executes a local script command strictly by its scanned ID with a bounded timeout.
-pub fn run_script(id: &str) -> Result<(), String> {
-    let dir = default_scripts_dir().ok_or_else(|| "error.script.not_found".to_string())?;
-    let path = resolve_script_in_dir(&dir, id)
+fn spawn_script(dir: &Path, id: &str) -> Result<std::process::Child, String> {
+    let path = resolve_script_in_dir(dir, id)
         .ok_or_else(|| format!("error.script.not_found: {id}"))?;
-    let mut child = command_for_script(&path)
+    command_for_script(&path)
         .spawn()
-        .map_err(|error| format!("error.script.failed: {error}"))?;
+        .map_err(|error| format!("error.script.failed: {error}"))
+}
 
+fn wait_for_script(mut child: std::process::Child, id: &str) -> Result<(), String> {
     let start = Instant::now();
     loop {
         match child.try_wait() {
@@ -243,6 +243,26 @@ pub fn run_script(id: &str) -> Result<(), String> {
             Err(error) => return Err(format!("error.script.failed: {error}")),
         }
     }
+}
+
+/// Starts a local script command strictly by its scanned ID.
+///
+/// Resolution and process start happen before returning, so a missing script
+/// or an interpreter that cannot start is still reported to the caller right
+/// away. Waiting for the script and enforcing its timeout run on a worker
+/// thread; `on_finish` receives the same error `run_script` used to return so
+/// a late failure can be reported once the panel is already gone.
+pub fn start_script<F>(id: &str, on_finish: F) -> Result<(), String>
+where
+    F: FnOnce(Result<(), String>) + Send + 'static,
+{
+    let dir = default_scripts_dir().ok_or_else(|| "error.script.not_found".to_string())?;
+    let child = spawn_script(&dir, id)?;
+    let script_id = id.to_string();
+    std::thread::spawn(move || {
+        on_finish(wait_for_script(child, &script_id));
+    });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -276,5 +296,15 @@ echo hello
         assert!(resolve_script_in_dir(dir, "../evil.sh").is_none());
         assert!(resolve_script_in_dir(dir, "sub/evil.sh").is_none());
         assert!(resolve_script_in_dir(dir, "").is_none());
+    }
+
+    #[test]
+    fn spawning_an_unknown_script_reports_not_found_without_running_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = spawn_script(dir.path(), "missing.sh").unwrap_err();
+        assert!(error.starts_with("error.script.not_found"));
+
+        let error = spawn_script(dir.path(), "../evil.sh").unwrap_err();
+        assert!(error.starts_with("error.script.not_found"));
     }
 }

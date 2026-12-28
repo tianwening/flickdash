@@ -87,11 +87,15 @@ export interface UninstallRow {
   location: string;
 }
 
+export interface UninstallResult {
+  verified: boolean;
+}
+
 export const uninstallList = (): Promise<UninstallRow[]> =>
   invoke<UninstallRow[]>("uninstall_list");
 
-export const uninstallRun = (id: string): Promise<void> =>
-  invoke<void>("uninstall_run", { id });
+export const uninstallRun = (id: string): Promise<UninstallResult> =>
+  invoke<UninstallResult>("uninstall_run", { id });
 
 /** One package manager of the machine. */
 export interface PackageProvider {
@@ -206,6 +210,14 @@ export const commandHotkeyClear = (commandId: string) =>
   invoke<void>("command_hotkey_clear", { commandId });
 
 export const listPlugins = () => invoke<LocalPlugin[]>("list_plugins");
+export interface PluginPermissionStatus {
+  name: string;
+  granted: boolean;
+}
+export const pluginPermissions = (id: string) =>
+  invoke<PluginPermissionStatus[]>("plugin_permissions", { id });
+export const pluginSetPermission = (id: string, permission: string, granted: boolean) =>
+  invoke<PluginPermissionStatus[]>("plugin_set_permission", { id, permission, granted });
 export const installPlugin = (source: string) => invoke<LocalPlugin>("install_plugin", { source });
 export const setPluginEnabled = (id: string, enabled: boolean) =>
   invoke<void>("set_plugin_enabled", { id, enabled });
@@ -501,12 +513,14 @@ export const raycastImportPreview = (path: string, passphrase?: string) =>
 /** Writes the categories the user ticked, and reports what happened. */
 export const raycastImportCommit = (
   path: string,
+  previewId: string,
   categories: ImportCategory[],
   policy: ConflictPolicy,
   passphrase?: string,
 ) =>
   invoke<ImportReport>("raycast_import_commit", {
     path,
+    previewId,
     passphrase: passphrase ?? null,
     categories,
     policy,
@@ -755,6 +769,10 @@ export interface StoreExtensionInfo {
   archiveUrl: string;
   sha256: string;
   sizeBytes: number;
+  sdk?: string | null;
+  permissions?: string[] | null;
+  network?: string[] | null;
+  yanked?: boolean;
   commands: StoreCommandInfo[];
 }
 
@@ -762,6 +780,8 @@ export interface StoreExtensionView {
   extension: StoreExtensionInfo;
   status: "not_installed" | "installed" | "update_available";
   installedVersion: string | null;
+  installedPermissions?: string[] | null;
+  installedNetwork?: string[] | null;
 }
 
 export const storeGetConfig = (): Promise<StoreConfig> =>

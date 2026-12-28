@@ -1,8 +1,159 @@
 # 开发进度
 
-最后更新于 2026-12-28 阶段性提交前门禁复核后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
+最后更新于 2026-12-28。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
 
 ## 迭代记录
+
+### 2026-12-28 · 规范补充：主线程不阻塞与异步命令
+
+- **改动**。`AGENTS.md` 的「技术约定」新增「主线程不阻塞与异步命令（强约束）」：明确同步 `#[tauri::command]` 与 `activate` 跑在窗口主线程；禁止在同步命令或主线程回调里等待外部进程（`.output()` / `.status()` / `.wait()` / 轮询 / `osascript` / Finder / System Events / `launchctl` 等）、扫描目录、读大文件、网络与跨应用 AX；会阻塞的命令一律 `async` + `spawn_blocking`；清空废纸篓、系统动作、用户脚本、重扫等触发型操作采用「校验并启动 → 记录 → 立即隐藏 → 后台等待 / 迟到失败走 `launcher://notice`」的即发即走模式；并写明可保留同步的有界范围、错误码与文案约定、复核五项与测试边界。只改规范文档，未改代码。
+- **已通过**。`git diff --check`。
+- **待验**。无（文档改动）。未提交或推送。
+
+### 2026-12-28 · 其余主线程阻塞操作排查与异步化
+
+- **排查范围**。逐项核对全部 `#[tauri::command]` 的同步/异步标注与其等待点（子进程、AppleScript、窗口 AX、目录扫描、浏览器书签/Profile 读取、插件与商店文件操作），以及 `activate` 的每个动作分支、命令热键派发、托盘与启动重扫路径。确认除清空废纸篓外，还有多处同步命令在窗口主线程上等待落盘、外部进程或其他应用。
+- **系统动作**。`flickdash-platform` 把上一轮的 `empty_trash_detached` 推广为 `execute_detached(action, on_finish)`：macOS 上全部 `SystemAction` 只启动 helper 就返回，退出码、自动化拒绝（`-1743`）与失败由工作线程回调；非 macOS 委托现有同步 `execute`，保留同步报错（Windows 的 `Unsupported` 行为不变）。`commands.rs` 的 `system.*` 分支统一使用它，因此切换外观、重启、关机、注销、锁屏、睡眠、屏保也不再在按回车等 `osascript` / `pmset` / `open` 退出；触发后立即隐藏面板，迟到的失败走 `launcher://notice`（复用 `error.system.*`）。
+- **用户脚本**。`scripts.rs` 的 `run_script` 改为 `start_script`：脚本 ID 解析与进程启动同步报错（`error.script.not_found` / `error.script.failed`），等待退出与 15 秒超时放到工作线程；`script:*` 分支触发后立即记录并隐藏，超时或失败通过 `launcher://notice` 发出稳定错误码（详细退出状态只作为技术细节，不再冻结面板）。
+- **索引重扫**。`activate` 的 `rescan` 内置动作与 `settings_set` 打开「包含系统设置面板」改为后台线程调用 `rebuild_index`，结果由原有的 `launcher://index-updated` 刷新；`rescan` 命令改为 async + `spawn_blocking`，设置页仍等它完成后提示。启动与托盘重扫原本就在线程里，保持一致。
+- **其余同步命令改为 async + `spawn_blocking`**：`app_control`（`restart` 最多等 2 秒）、`process_list`（每 2 秒轮询的 `ps` / `tasklist`）、`process_kill`、`system_metrics`、`uninstall_list`（遍历应用包并解析 `Info.plist`）、`bookmarks_search` / `bookmark_browsers`（每次输入的浏览器书签读取）、`browser_status`（读取各浏览器 Preferences）、`file_roots_add_canonical` / `file_roots_remove`（授权目录全量扫描）、`clip_image_preview`、`file_preview_image`（读图与 base64）、`set_plugin_enabled` / `uninstall_plugin`、`store_search_extensions` / `store_verify_and_install_local` / `store_uninstall_extension`、`autostart_status` / `autostart_set`（`launchctl` / `reg.exe`）。IPC 名称与参数不变；`spawn_blocking` 的 join 失败映射到已有错误码，仅新增 `error.bookmarks.load_failed`、`error.browser.status_failed` 两条双语文案。
+- **自检适配**。`selftest.rs` 原来直接调用同步的 `plugin::set_plugin_enabled` / `uninstall_plugin`，改调内部同步 `refresh_plugin`；`autostart.rs` 单测改用同步 `set_now`。
+- **未改的有界路径**。窗口布局（`window.*`、`window_layout_apply`）的 AX 调用已对每个应用设置 `AXUIElementSetMessagingTimeout`（0.15 / 0.5 秒），且依赖 AppKit 主线程，本轮保持原样；`file_roots_pick` 是原生模态对话框；`file_preview_text` 有 128 KB 上限；`launch_application` / `open_target` 只是 `NSWorkspace` / `ShellExecute` 启动请求；插件 `start_session` 只启动 Node 进程并发送消息，不等待握手。这些路径的耗时上限均不随数据量或外部 app 状态无限增长。
+- **已通过**。`cargo test --workspace --offline -- --test-threads=1` 900 项（`flickdash` 158、`flickdash-platform` 216、`core` 474 + 7 + 5 + 1、`browser-bridge` 19、`geom` 10、`packages` 10）；`cargo clippy --workspace --all-targets --offline -- -D warnings`；`npm run check:all`（lint 0 警告、前端 553/553、i18n 2 语言 1876 键 / 370 后端键、IPC、对比度、SDK 10/10、CLI 8/8）；`npm run build`；`git diff --check`。
+- **待验**。macOS 真机 Dev/Release：脚本超时/失败通知、重启/关闭/切换外观的即时隐藏与失败通知、取消/授权文件目录时的界面响应、书签逐字搜索、进程监控轮询、卸载列表与浏览器设置页的流畅度；Windows 目标未安装（`cargo check --target x86_64-pc-windows-msvc` 因缺少标准库失败），Windows 分支本轮未编译验证，需实机复核系统动作与各异步命令。未打包、提交或推送。
+
+### 2026-12-28 · 清空废纸篓改为后台交给 Finder
+
+- **原因**。`activate` 是同步 Tauri 命令，跑在主线程；`system.empty-trash` 分支同步调用 `system::execute`，macOS 上用 `osascript` 让 Finder 清空废纸篓并以 `.output()` 等它退出。废纸篓越大，或 Finder 因锁定项目弹窗、等待自动化授权时，等待就越久；WKWebView 渲染与窗口事件都在主线程，面板因此整体冻结，而且 `hide_window` 在 `execute` 之后才执行，等待期间面板一直停在屏幕上。
+- **改动**。`src-tauri/crates/platform/src/system.rs` 新增后台派发（随后推广为 `execute_detached`，见上一条）：macOS 启动 `osascript` 后立即返回，由工作线程 `wait_with_output` 收尾；删除进度和完成音效仍归 Finder。`src-tauri/src/commands.rs` 的 `system.empty-trash` 分支改走该函数，触发后立即记录使用并隐藏面板；脚本稍后失败（如自动化权限 `-1743` 或 Finder `-128`）时通过已有的 `launcher://notice` 发出 `failure_code`（复用 `error.system.*` 词条）。非 macOS 仍同步返回 `Unsupported`，不伪装成功。
+- **测试**。`flickdash-platform` 新增 `detached_system_outcomes_match_execute_errors`（成功 / `AutomationDenied` / `LaunchFailed` 映射与 `execute` 一致）、`empty_trash_command_keeps_count_guard`（空废纸篓计数保护仍在脚本里）、非 macOS 的 `detached_empty_trash_is_unsupported_off_macos`。macOS 单测不实际调用清空，避免清掉开发机真实废纸篓。
+- **已通过**。合入上一条后的最终结果：`cargo test --workspace --offline -- --test-threads=1` 900 项；`cargo clippy --workspace --all-targets --offline -- -D warnings`；`npm run check:all`（lint 0 警告、前端 553/553、i18n 2 语言 1876 键 / 370 后端键、IPC、对比度、SDK 10/10、CLI 8/8）；`npm run build`；`git diff --check`。
+- **待验**。macOS 真机 Dev/Release 清空较大废纸篓：触发后主界面立即隐藏且不冻结、Finder 完成后的系统音效；缺少自动化权限时后台 `launcher://notice` 的提示（此时面板已隐藏，Toast 仅在仍可见时能看到）；Windows 目标检查未执行（本机未安装 `x86_64-pc-windows-msvc` 目标，`cargo check` 因缺少标准库失败），Windows 仍应返回 `error.system.unsupported`。未打包、提交或推送。
+
+### 2026-12-28 · 片段长度提示去除裸 `{cursor}` 占位符
+
+- **问题**。无光标片段的长度摘要直接显示“（无 {cursor}）”，把开发者占位符暴露给用户，含义不明。
+- **改动**。`SnippetsView.tsx` 不再向 `lengthInfo` 传入假的光标值；`zh-CN` / `en-US` 改为“总长度：{length} 字符（未设置光标位置）” / “Length: {length} chars (no cursor position)”。`snippetsView.test.mjs` 新增回归，确认无光标片段不出现裸 `{cursor}`。
+- **已通过**。定向 `snippetsView` / `i18n` / `viewsRender` 35/35；`npm run check:all`（lint 0 警告、CSS 330/350、前端 553/553、typecheck、IPC 161/161、i18n 1874 键、对比度、SDK 10/10、CLI 8/8）；`npm run build`；`git diff --check`。未改 Rust。
+- **待验**。macOS Tauri Dev 与 Windows WebView2 真机目视：中文和英文下长度摘要的换行与截断；未打包、提交或推送。
+
+### 2026-12-28 · 文本片段预览移除重复“展开”按钮并澄清动作文案
+
+- **问题**。文本片段预览卡片底部另画了一颗绿色“展开”按钮，它与底栏“预览展开 ↵”、行点击、回车、⌘K 首项是同一个动作（展开占位符并复制到剪贴板）；预览内部多出第五个入口且名称不一致，看起来重复又费解。
+- **改动**。`SnippetsView.tsx` 移除预览卡片内的动作按钮行及未被任何生产入口使用的 `onCopy` 死接口；主操作统一只由共享底栏、行点击、回车和 ⌘K 动作面板提供。`zh-CN` / `en-US` 将 `snippets.expand` 与 `footer.previewExpand` 统一改为“展开并复制” / “Expand & Copy”，同步 `docs/design/CONTEXT_ACTIONS.md` 登记表。更新 `snippetsView.test.mjs`：预览不再渲染按钮，禁用态仍阻止展开，空态/光标/剪贴板禁用提示保持；`emojis.test.mjs` 文案同步。
+- **已通过**。定向 `snippetsView` / `viewsRender` / `emojis` / `contextActions` / `feedbackFlow` 107/107；`npm run check:all`（lint 0 警告、CSS 330/350、前端 552/552、typecheck、IPC 161/161、i18n 1874 键、对比度、SDK 10/10、CLI 8/8）；`npm run build`；`git diff --check`。仅前端与双语文案改动，未改 Rust。
+- **待验**。macOS Tauri Dev（WKWebView）与 Windows WebView2 真机目视：文本片段预览卡片无按钮后的留白、底栏“展开并复制”文案宽度与深浅色；未打包、提交或推送。
+
+### 2026-12-28 · 动作结果反馈统一走共享 ToastStack
+
+- **统一路径**。按 `INTERACTION_SYSTEM.md` 第 4 节与交互验收的“统一成功/错误反馈”，把 `useLauncher.ts` 里片段展开/复制、剪贴板模拟恢复的瞬时成功提示，以及剪贴板/片段动作失败提示，全部从底栏 `status` / 行内 `subviewError` 改走共享 `notify(...)` → `ToastStack`（成功 `success`、失败 `error`），自动消失；底栏胶囊只保留文件路径/目录前缀这类持续选中状态。页面加载失败仍走内容区错误提示。
+- **顺带修正**。`runClip` 改为返回真实成功布尔值，`restoreClipAt` 仅在恢复成功时提示「已复制到剪贴板」，避免动作失败仍误报成功。
+- **回归**。新增 `src/__tests__/feedbackFlow.test.mjs` 3 项：瞬时动作结果不得写入底栏 `status`、必须走 `notify(..., "success")`；剪贴板与片段动作失败走共享 Toast、页面加载错误保持行内；持久选中状态仍留在底栏。
+- **已通过**。定向 `feedbackFlow` / `emojis` / `snippetsView` / `clipboardHistory` 44/44；`npm run check:all`（lint 0 警告、CSS 330/350、前端 551/551、typecheck、IPC 161/161、i18n 1874 键、对比度、SDK 10/10、CLI 8/8）；`npm run build`；`git diff --check`。未改 Rust、未新增文案或 i18n 键。
+- **待验**。macOS Tauri Dev（WKWebView）与 Windows WebView2 真机目视：片段展开/复制、剪贴板模拟恢复、失败 Toast 的右上浮出位置、自动消失与深浅色观感。未打包、提交或推送。
+
+### 2026-12-28 · 底栏状态文字与列表重影修正
+
+- **原因**。`Footer` 左下角的 `status` 一直是无底板裸文字，和悬浮胶囊不同；在文本片段等全出血滚动列表里，数据行会滚动到悬浮底栏下方，状态文字直接叠在列表行上，出现“已复制片段 … / 末行片段”重影。
+- **改动**。`src/components/Footer.tsx` 新增 `statusPillClass`，把 `status` 包进与 `leftContent` / 右下角操作胶囊同款的 34px 磨砂玻璃胶囊（`backdrop-blur-2xl`、圆角、截断），不再以裸文字压在列表上。`src/__tests__/emojis.test.mjs` 新增 1 项回归，断言状态位于独立磨砂胶囊内。
+- **已通过**。`node --test src/__tests__/emojis.test.mjs` 13/13；`npm run check:all`（lint 0 警告、CSS 330/350、前端 548/548、typecheck、IPC 161/161、i18n 1874 键、对比度、SDK 10/10、CLI 8/8）；`npm run build`；`git diff --check`。仅前端界面样式改动，未改 Rust、未新增文案或 i18n 键。
+- **待验**。macOS Tauri Dev（WKWebView）与 Windows WebView2 真机目视：文本片段页复制/展开后状态胶囊与列表末行、左右胶囊对齐及深浅色磨砂效果。未打包、提交或推送。
+
+### 2026-12-28 · 商店索引 404 诊断与错误提示细分
+
+- **诊断**。远端 `tianwening/flickdash-extensions` 的 `main` 分支可访问，但没有发布索引文件：`main/registry.json` 与 `main/dist/registry.json` 均返回 HTTP 404。仓库 `.gitignore` 忽略 `/dist/`，CI 仅上传 `flickdash-registry` artifact，不提交或部署索引；客户端此前把 404 与网络错误统一显示为“拉取扩展索引失败”。本地 `extensions/hello-flickdash` 仍不符合原生宿主合约：`name` 含空格（应为插件 id）、入口声明在 `dist/hello.js`（宿主只认根目录 `<command>.js`），归档内也只有 `dist/hello.js`。
+- **改动**。`src-tauri/src/store_cmd.rs` 在所有索引候选均返回 404 时返回稳定错误码 `error.store.registry_not_found`（界面文案“商店索引尚未发布（404）”），其他失败保留 `error.store.fetch_failed: <detail>`；新增 `registry_fetch_reports_not_found_only_when_every_candidate_returned_404` 单测。同步 `zh-CN`/`en-US` 词典（1874 键）与 `docs/STORE_RELEASE.md` 的远端发布缺口记录。客户端商店 UI、索引/归档校验、安装/更新/回滚与本地模拟流程均已实现，缺的是远端商店索引与归档的实际发布。
+- **已通过**：`cargo test -p flickdash store_cmd::tests` 7/7、完整 `cargo test --workspace --offline -- --test-threads=1` 896 项、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`npm run check:all`（前端 547、i18n 1874 键）、`npm run build`、`git diff --check`。
+- **待办（需扩展仓库写入授权）**：在商店仓库提交/部署可访问的 `registry.json` 与归档（根目录索引或 GitHub Pages/Releases），统一客户端默认 URL；按原生 SDK 合约重建 `hello-flickdash`。本轮未修改或推送商店仓库。
+
+### 2026-12-28 · 卸载确认弹窗与真实卸载结果修正
+
+- **确认弹窗可读性**。定位到玻璃材质下 `bg-background/95` 仍继承了半透明底色，文字像浮在背景上。确认框改为不透明 `--c-elevated` 表面，标题 15px、正文 13px 并提高行距，补充 `aria-labelledby` / `aria-describedby`。破坏性确认的警示三角改为琥珀警告色，主操作按钮保留红色，区分「有风险」与「破坏性动作」。
+- **键盘操作**。原捕获阶段监听到 Enter 后直接 `stopPropagation`，连已聚焦按钮的原生激活也被截断，表现为按回车无反应。现在初始焦点仍在安全的「取消」；Enter 只激活当前聚焦的按钮，Tab 在两按钮间循环，方向键左右切换，Esc 取消，打开与关闭时恢复原焦点；同一请求仍最多回应一次。新增 `src/lib/confirmDialogKeys.ts` 与 3 项纯逻辑回归，并扩充渲染断言。
+- **macOS 真实退出与验证**。移入废纸篓前按精确应用包路径匹配运行中的实例并请求正常退出，最多等待 3 秒；应用未退出则返回 `error.uninstall.running` 且不移动应用包。移入后验证原路径已不存在，再通知文件系统刷新。后端同时返回是否已经验证完成；Windows 厂商卸载程序仅启动时返回未验证，前端显示「已启动卸载程序」，不再误报已卸载。卸载请求按应用 ID 去重，避免等待期间重复派发。
+- **深度卸载方案**。新增 [UNINSTALL.md](design/UNINSTALL.md)：扫描、复核、最终确认、逐步执行和重新扫描五段流程；macOS Bundle ID/固定目录证据与共享容器边界；Windows 以厂商卸载程序为准、完成后再验证注册表；默认不勾选用户数据与共享数据，管理员级系统项单列。
+- **已通过**。目标回归 14 项与前端全量 546 项通过；`npm run check:all`（lint 0 警告、CSS 330/350、typecheck、`check:ipc` 161/161、`check:i18n` 2 语言 1873 键 / 367 后端键 / 26 运行时键、`check:contrast` 550 组分级对比度全过、`check:sdk` 10 项、`test:cli` 8 项）、`npm run build`、`git diff --check`；Rust 工作区串行 895 项、`cargo clippy --workspace --all-targets --offline -- -D warnings`。
+- **浏览器实测**。Google Chrome 159.0.8154.113，720×500、玻璃材质、浅色与深色：确认框表面计算值分别为不透明 `rgb(255, 255, 255)` / `rgb(28, 30, 35)`；标题 15px、正文 13px；警示图标为 `rgb(158, 107, 23)` / `rgb(229, 183, 90)`。实测初始焦点在取消，Enter 回应取消且焦点恢复；Tab 循环、右方向键移向卸载、Enter 回应确认一次、Esc 取消均通过。
+- **待验**。真实 macOS Dev 中卸载一个正在运行的合成/测试应用，确认退出等待、Dock 图标消失、废纸篓与列表移除；用户手动固定在 Dock 的非运行图标属于 macOS Dock 行为，需真机区分 `noteFileSystemChanged_` 后是否自动清理；Windows 真机厂商卸载流程与「已启动/已验证」提示；Windows 完整构建。未提交或推送。
+
+### 2026-12-28 · 插件运行时沙箱加固与回归（Node 权限模型、环境清空）
+
+- **改动**。`src-tauri/crates/platform/src/sandbox.rs` 为 Node 20+ 附加 Node 权限模型：Node 22.13+/23.5+/24+ 使用 `--permission`，Node 20–23 旧版使用 `--experimental-permission`；`--allow-fs-read` 仅放行运行时脚本、运行时父目录、插件根目录与插件数据目录，默认拒绝写入、`child_process`、`worker_threads`、原生 addon 与 WASI。macOS 默认继续使用 Seatbelt 并在同一命令追加权限参数；显式 `FLICKDASH_PLUGIN_SANDBOX=off` 或 `sandbox-exec` 缺失时，Node 20+ 退回仅权限模型，Node <20 不包装。`src-tauri/crates/core/src/host.rs` 启动运行时前 `env_clear()` 清空宿主环境，Windows 仅补回 `SystemRoot`、`WINDIR`；`state.rs` 把 `plugin_dir`、`data_dir/plugins`、运行时父目录作为只读根传给沙箱。商店更新确认收敛到 `src/lib/pluginPermissions.ts` 的 `extensionUpdateConfirmation`，商店列表与扩展详情页共享同一权限差异、域名差异和新增授权集合（仅授权新增项，已撤销权限保持撤销）；详情页优先使用宿主读取的已安装清单权限元数据，并在本地清单尚未加载且无已安装元数据时禁用更新按钮，避免把已撤销权限误判为新增并重新授权。
+- **测试**。`sandbox.rs` 4 项：权限参数版本映射、Seatbelt 默认/关闭策略、Seatbelt 配置静态断言、真实 Node 探测（读取允许的插件文件成功；写入、插件目录外读取、HOME 读取/列目录、`child_process`、`worker_threads`、本机 TCP 回环连接均被拒绝）。`host.rs` 新增哨兵环境变量测试验证宿主环境不泄漏（macOS 只允许 Node 启动时生成的 `__CF_USER_TEXT_ENCODING`，Windows 仅允许 `SystemRoot`/`WINDIR`）。新增 `src/__tests__/extensionUpdateUi.test.mjs` 与 `pluginPermissions.test.mjs` 断言：更新确认只包含新增权限/域名、未声明清单不授权、已安装权限不重复列为新增、详情页更新卡片展示权限差异、缺少已安装元数据时更新按钮禁用且不显示误导性结论、商店更新行主动作使用升级图标而非安装/卸载。顺带补 `src-tauri/src/packages.rs` 对并行新增 `PlatformError::ApplicationStillRunning` 的错误码匹配，恢复工作区编译。
+- **已通过（本机 macOS 自动化）**：`cargo test --workspace --offline -- --test-threads=1` 895 项（app 155、browser-bridge 19、core 474 + fuzz 7 + oauth 5 + store_interop 1、geom 10、packages 10、platform 214）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 零警告；`npm run check:all`（lint 0 warnings、CSS 330/350、前端 547、typecheck、IPC、i18n 1872 键、对比度、SDK 10、CLI 8）；`npm run runtime:build` 与运行时测试 111/111；CLI 8/8；官方插件 developer-tools 16/16、translate 10/10、github 10/10，三插件 `validate`/`package` 通过；Raycast 合成导入 E2E 21/21；`npm run build`；`git diff --check`。
+- **待验（未实际运行，不得视为通过）**：Windows 无 AppContainer/受限令牌/Job Object 强制隔离，Node 权限模型不限制网络且 Node <20 时 Windows 无进程级权限模型，Windows 真机全部安全项未跑；macOS Tauri Dev 真机中插件启动的实际 Seatbelt 路径与应用资源加载未跑；真实 Keychain/Credential Manager、真实粘贴/选区、DeepL/GitHub 外部服务、商店生产发布与签名未跑。
+- **下一步**：Windows 强制隔离与双端真机验证；`Network.fetch` 宿主侧取消令牌；商店索引路径统一与生产公钥/签名流程（需独立写权限）；官网开发者中心 TODO。
+
+### 2026-12-28 · 双栏视图首次加载居中修正
+
+- **原因**。剪贴板、文件搜索、文本片段是双栏全出血布局，`.body` 不预留底部内边距，而 `Footer` 以绝对定位悬浮在底部。初始 `LoadingState` 作为 `.clip-history` / `.file-search` 的 `flex-1` 子项按整个 `.body` 居中，视觉中心落在悬浮底栏占用范围内。720×500 WKWebView 实测根面板中心 y=250，加载点中心 y=278，偏下 28 px；单栏列表的 `.body` 已有底部内边距，因此不受影响。
+- **改动**。`LoadingState` 新增 `reserveFooter`，开启时使用 `pt-12 pb-[104px]`（原有 48 px 底部留白 + 56 px 悬浮底栏高度），只在四类双栏视图的整页初次加载状态和对应 Suspense 回退中启用；列表滚动的全出血、底部渐隐与 `pb-[52px]`、`data-scrollbar-inset-bottom` 均未改。`src/__tests__/loadingState.test.mjs` 增加该模式的回归断言。
+- **实测**。同条件延迟 `clip_history` 触发首次加载，WKWebView 720×500 下加载点中心由 y=278 移到 y=250，与根面板中心一致，不再压向底栏；`npm run check:all`（539/539）、`npm run build` 与 `git diff --check` 通过。未改 Rust，未提交或推送。
+
+### 2026-12-28 · 原生插件平台第二阶段（SDK、CLI、官方插件、安全与商店链路）
+
+- **SDK 与运行时**。核对 `sdk/api/index.d.ts`、`plugin-runtime/src/{flickdash,api,host,loader,main}.js`、Rust `capabilities.rs`/`permissions.rs`/`plugin.rs`/`state.rs` 的调用链；`environment` 改为每会话隔离快照（含 `extensionVersion`，并发会话互不覆盖）；`Action.Paste`/`pasteText` 统一走 `Clipboard.paste`；补齐 `Network.fetch`、`Secrets`、`OAuth.PKCEClient` 运行时—宿主协议测试与取消/错误码/旧回调失效验证；新增 `SDK_API_MATRIX.md` 与版本/废弃策略。
+- **权限与安全**。默认拒绝未声明/未授权能力；宿主逐条校验会话、参数、清单与安装授权；升级保留既有授权并默认拒绝新增权限；撤销权限立即停会话。新增 macOS Seatbelt 包装（`crates/platform/src/sandbox.rs`，默认开启，可用 `FLICKDASH_PLUGIN_SANDBOX=off` 诊断关闭）：限制文件读取到 Node 安装/运行时/插件根目录、禁止写入与网络；新增实际 Node 探测测试。Windows 强制隔离（AppContainer/受限令牌/Job Object）尚未实现，继续只允许受信插件。新增 `PLUGIN_SECURITY.md`。
+- **CLI（`@flickdash/cli` 预览，不发布 npm）**。`create/build/validate/test/dev/package` 完整可用；三模板；CommonJS + external 合约；源码→产物清单转换；`validate` 检查源码/产物清单一致性、敏感文件、符号链接、禁止导入；`dev` 改为逐目录非递归监听并支持源码改动重建，`.flickdash/dev` 与正式安装隔离；`--launch` 必须显式 `--app-dir`/`FLICKDASH_APP_DIR`；`package` 输出确定性 ZIP、sha256、sizeBytes、registry entry 与 metadata；新增 `PLUGIN_CLI.md`。
+- **官方插件（`official-plugins/`）**。Developer Tools（5 命令本地工具）重新同步类型并重跑 16 项测试；新增 Translate（表单/选区翻译、源/目标语言、偏好、Secrets 凭证、固定 DeepL 域名、加载/错误/取消、复制、双语，10 项测试）；新增 GitHub（PKCE OAuth 授权/换票/令牌存储、退出授权、仓库搜索、Issues/PR、分页、打开浏览器/复制 URL、双语，10 项测试）。全部使用 `@flickdash/api`，无 `@raycast/api`/宿主私有接口；模拟宿主验证，真实服务待验。新增 `PLUGIN_DEVELOPMENT.md`。
+- **商店链路**。搜索结果补充安装版本权限与域名；安装/更新确认框展示完整权限与新增权限/域名；更新确认后仅授予本次新增权限（已撤销权限保持撤销）；本地安装/远程安装统一走 `install_or_update`；新增 CLI 归档 → Rust registry 解析 → sha256 校验/篡改拒绝 → 归档安装互操作测试；记录索引签名、路径差异、下架与回滚规则到 `STORE_RELEASE.md`。扩展仓库本轮只读核对，未修改。
+- **Raycast 导入**。继续使用合成夹具与模拟注册器；`node scripts/raycast-import-e2e.mjs` 21/21 通过（夹具、加密归档拒绝、预览/报告隐私、冲突默认 skip、回滚区分、UI 渲染）；未读取个人 Raycast 数据、未改动真实系统注册。
+- **已通过（本机 macOS 自动化）**：
+  - `npm run check:all`：lint 0 warnings、CSS 330/350、前端 538 项、typecheck、IPC、i18n 1871 键、对比度、`check:sdk` 10 项、`test:cli` 8 项全部通过。
+  - `npm run build`：通过（`vite build` 469ms）。
+  - `node --test --test-concurrency=1 plugin-runtime/test/*.test.mjs`：111/111 通过。
+  - `cargo test --workspace --offline -- --test-threads=1`：892 项全部通过（app 155、browser-bridge 19、core 473 + fuzz 7 + oauth 5 + store_interop 1、geom 10、packages 10、platform 212；含新增 Seatbelt、更新回滚、商店互操作测试）。
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings`：通过（修正 2 处 Strict lint：`sandbox.rs` 切片借用与 `plugin.rs` 无意义 `drop(state)` 后重跑）。
+  - 官方插件 CLI 测试：developer-tools 16/16、translate 10/10、github 10/10；三插件 `build/validate/package` 通过，归档输出到 `src-tauri/target/*-release/`（非发布制品）。
+  - `node scripts/raycast-import-e2e.mjs`：21/21 通过。
+  - `git diff --check`：通过。
+- **待验（未在真实环境运行，不得视为通过）**：
+  - macOS Tauri Dev 真机启动插件时的 Seatbelt 实际路径/应用资源加载与真实粘贴；Windows 真机全部插件与安全项。
+  - Windows 强制隔离方案实现与双端验证；真实 Keychain/Credential Manager；真实 DeepL/GitHub OAuth/网络服务与真实商店下载/发布/生产签名密钥。
+  - 原生 Tauri 窗体的深浅色视觉与键盘/滚动人工验收；所有真实平台数据迁移。
+- **未完成/下一步**：Windows 强制隔离与双端实机验收；Network.fetch 宿主侧取消令牌；商店索引路径统一与生产公钥/签名流程（在获授权的扩展仓库任务中进行）；商店更新 UI 组件级回归补测；官网开发者中心七项内容（已记入 EXTENSIONS.md TODO）。
+
+### 2026-12-28 · Emoji 内存预热 A/B（未采用）
+
+- **试验方案**。进入 Emoji 后等待 80 ms，以 3 ms/帧的预算在空闲帧把接下来 128 个 Emoji（约 2–3 屏）绘制到一张按设备像素比放大的 2D Canvas，使用与列表相同的 `Apple Color Emoji` / `Segoe UI Emoji` / `system-ui` 字体与当前肤色；用户一滚动立即取消。只驻留内存，不写数据库或磁盘。
+- **对照方法**。保留试验前 `dist` 与试验后独立构建，在 720×500 原生 WKWebView 中以 ABBA 顺序交替测量，均为全新进程；120 Hz 解锁与默认约 60 fps 各测 4 / 4 与 2 / 2 轮。预热在进入页面后 243–254 ms 内完成，滚动开始前已结束，`openMs` 未增加。
+- **结果（无收益）**。120 Hz 解锁下冷态首次下滚 P95 中位数均为 18.5 ms（四轮区间都 18–19 ms），P99 中位数基线 25 ms、候选 23 ms，>16.7 ms 帧中位数基线 21、候选 22.5，>33.3 ms 基线 0、候选有一轮 1 帧；默认 60 fps 下冷态首次下滚 P95 基线 23–24 ms、候选 24–25 ms，候选还出现一次拖动/跳转长帧。两组均无空白，挂载保持 376–378 项。
+- **结论与处理**。轻量 Canvas 字形预热没有带来可复现收益，说明它未命中 DOM 行的主要光栅路径，或高速甩动时的新增字形成本贯穿整段滚动，预热两三屏无法覆盖。按“没效果就舍掉”的约定，已移除全部试验代码与临时探针字段；不保留磁盘缓存。保留原共享缓冲与 44 行 overscan 方案，不把未验证的预热写进产品。
+
+### 2026-12-28 · 长列表 120 Hz 滚动实测与共享滚动缓冲加固
+
+- **120 Hz 测试宿主**。新增 `scripts/scroll-perf/`（`wk-scroll.swift`、`fixture.js`、`probe.js`）与 `scripts/scroll-perf.mjs`、`npm run perf:scroll`。用隔离生产构建和合成 Tauri IPC、720×500 无边框 WKWebView，合成真实像素滚轮。夹具覆盖 10,000 首页结果、10,000 文件、完整 Emoji、5,000 书签、2,000 标签页、5,000 窗口、2,000 工作区、5,000 文件正文与 3,000 截图。滚轮按 8,000 px/s 各方向 3 秒，另有 0.75 秒拖动与半程跳转；输出 P50/P95/P99、最长帧、超过 8.33/16.7/33.3/50 ms 的帧数、空白帧和挂载峰值，并断言空白为 0、挂载不超上限。`--unlock-120` 仅在测试宿主中解除 WebKit 默认近 60 fps 的页面更新偏好（私有 `PreferPageRenderingUpdatesNear60FPSEnabled` 开关，不影响产品构建）；机器内置 Liquid Retina XDR 屏为 1512×982 点、120 Hz，外接屏 60 Hz。解锁前基线 rAF 平均约 16.6 ms，解锁后约 8.3–8.5 ms；未解锁的 Tauri WKWebView 仍按约 60 fps 更新页面。
+- **120 Hz 复现（改前）**。共享 `useVirtualRows` 默认上下各 12 行（38 px 行约 456 px）时，八个短行列表均有单帧空白：首页 5/5（下行/上行），文件 3/4，书签 5–7/6，标签页 5/5，窗口 7/6，工作区 6/6，文件正文 7/5，截图 6/7；Emoji 因单独 20 行（约 1.68K px）为 0/0。20 行试验仍让首页、书签、文件正文出现 1–2 帧空白。帧间隔本身多在 P95 10–11 ms，说明主要是挂载窗口追不上异步滚动，不是整页主线程持续卡死。
+- **改动**。`src/hooks/useVirtualRows.ts` 默认 `overscan` 12→44 行，短行约 1.7K px，与 Emoji 的 20 行像素缓冲对齐；`ResultList`、`FileSearch`、`BookmarksView`、`BrowserTabsView`、`DesktopSearchView` 自动继承。Emoji 继续用 20 行（84 px 行高约 1.68K px）。`src/__tests__/virtualLists.test.mjs` 增加共享 Hook 默认缓冲回归（38 px 行 ≥ 1344 px 且 ≤ 48 行），并把列表有界挂载阈值从 <40/<60 调到 <80。`scripts/home-browser.mjs` 主页挂载上界改为 `ceil(height/39)+88+1`，文件搜索有界断言调到 <140。`docs/design/LARGE_LISTS.md` 记录默认缓冲与 120 Hz 验收命令。
+- **已通过（本机 macOS，最终 dist）**。120 Hz 解锁下的完整 36 项测量（9 个长列表 × 滚轮上行/下行、0.75 秒拖动、半程跳转）空白全部为 0；挂载峰值 Emoji 376–378 项、其余 99–102 行。短行列表 P50 8–9 ms、P95 10–12 ms、P99 11–17 ms，绝大多数帧 ≤16.7 ms。默认 WKWebView（60 fps 上限）下 9 个长列表上下行均 0 空白；短行列表 P95 18–19 ms、最长帧 ≤31 ms、无 >33.3 ms 帧；Emoji 冷滚 P95 24 ms、P99 34 ms、最长 34 ms、2 帧 >33.3 ms，暖回滚与拖动 P95 ≤19 ms。Chromium 159 `node scripts/home-browser.mjs dist emoji-scroll`：3 轮各 601 帧、P95 16.7 ms、慢帧 0、空白 0、峰值 376 项；DOM 490→490、JS 堆 7,696→8,040 KiB 无持续增长；`file-large` 通过，挂载首/中/尾 51/99/52 行；`npm run check:all` 534/534、`npm run build`、`git diff --check` 通过。
+- **未达到或无保证**。Emoji 冷态首次全速下滚在 120 Hz 解锁下仍有约 24–37 帧 >16.7 ms、0–8 帧 >33.3 ms、P95 20–28 ms、最长 33–39 ms；暖回滚/拖动/跳转 P95 10–13 ms。其余列表个别冷滚长帧受机器负载影响（同一轮 `file-contents` 出现 60–64 ms，复测两轮 P95 10–12 ms、最长 ≤20 ms）。本轮测试期间系统负载均值约 7–8（mds/WindowServer/Chrome）；也曾在高负载下测到 Emoji 冷滚 P95 53 ms、最长 98 ms。不能据此承诺所有冷态、任意负载下 120 Hz 满帧；Windows WebView2 与原生 Tauri 窗体未测。
+- **待验与下一步**。原生 Tauri Dev 窗口（macOS 真实玻璃/触控板与 Windows WebView2）仍需用户实机确认；本轮未打包、提交或推送。若要继续压低 Emoji 冷滚长帧，下一步需优化单行挂载/字形光栅或增加预热，而不是继续加 overscan；`--unlock-120` 私有开关只用于压测，不建议进入产品代码。
+
+### 2026-12-28 · Raycast 剪贴板历史、便签和窗口布局导入
+
+- **改动**。首次引导和「设置 → 隐私与数据 → 导入数据」可预览八类数据。剪贴板和全局快捷键默认不选，便签和布局有可写记录时默认选中。选择文件、预览及完成页提示用户去 Flickdash 扩展商店查找并安装替代扩展。扩展清单只读，新增 nodeExtensions 名称识别。同步[迁移规范](RAYCAST_IMPORT.md)、[平台优先级](EXTENSIONS.md)和 README。
+- **边界**。加密 .rayconfig 文件读取上限调到 64 MiB，独立 JSON 仍为 8 MiB。仅追加剪贴板文本，按来源排除、保留期、剩余条数和字节数过滤，不挤掉本地记录。手动导入不更改或启动后台捕获。便签保留文字、标题和置顶。两类正文不进入预览或报告。布局保存为工作区，只在用户主动恢复时根据唯一的已打开窗口和当前屏幕定位。旧快照继续按原有规则匹配。无法识别的布局整组跳过。
+- **已通过（本机 macOS）**。cargo test --workspace --offline -- --test-threads=1 共 870 项，cargo clippy --workspace --all-targets --offline -- -D warnings。npm run check:all（前端 533 项、SDK 2 项、双语 1818 键、CSS 330/350、IPC 与对比度等），npm run build 输出到独立 .tmp-ui-preview/migration-1798422178。node scripts/raycast-import-e2e.mjs 21/21，含合成加密归档真实 Rust 预览与 React 联测。git diff --check 通过。旧测试中作非法类别的 notes 已改为 unknown，补了正例和跨类别选择验证。
+- **模拟实测**。非持久 WKWebView 760×540，首次引导浅色、设置深色，模拟 IPC 载入 Rust 合成归档的八类结果。确认敏感正文不出现在 React 根节点、快捷键未匹配时禁用、剪贴板默认不选、取消零写入、再选并勾选剪贴板后仅提交指定五类一次、完成页显示商店提示。内存 SQLite 覆盖去重、保留本地数据、逆序恢复和写入失败撤销。工作区测试模拟两倍缩放、无标题唯一匹配和多窗口跳过，未实际移动窗口。
+- **待验与下一步**。用隔离配置在真实 Raycast 各版本导出合成内容，核对字段、未标记敏感文本风险、富文本及多显示器降级。macOS Tauri Dev 真机、Windows 构建及 WebView2、真实系统注册和工作区恢复仍待验。未使用个人导出、未打包、未提交或推送。
+
+### 2026-12-28 · Emoji 快速滚动卡顿与整屏空白复发修复
+
+- **复发原因**。上一轮只移除了缓冲行的 `content-visibility: auto`，把最长连续未命中从 22 帧降到 1 帧，没有归零，也没有零空白的回归断言。本轮同条件复测发现 Emoji 只沿用共享虚拟列表的 6 行缓冲（每侧约 504 px）。WKWebView 连续快速滚动时，React 虚拟窗口的异步提交约落后 4 帧，全速甩动一次跨过约 10 行（844 px），滚动区周期性露出尚未挂载的空白，底栏仍保留旧选中项，与截图一致。全速往返每轮 5–10 个空白帧；4 帧内拖到 3709 px 时连续 4 帧空白。
+- **改动**。保留异步提交（强制同步 `flushSync` 虽能把空白降到 0，但冷滚 P95 升到 28–37 ms、部分帧超过 33 ms，不予采用）。`src/components/EmojiPickerView.tsx` 将 Emoji 自己的 `overscan` 从 6 行提高到 20 行（约 1680 px），共享 `useVirtualRows` 不改，挂载量仍有界。
+- **回归保护**。`src/__tests__/virtualLists.test.mjs` 新增缓冲断言（≥ 1344 px 且 ≤ 24 行）并同步挂载上界；`scripts/home-browser.mjs` 的 `emoji-scroll` 对每轮增加 `blank === 0` 与挂载上限断言，端点 Emoji 挂载上界同步调整。
+- **已通过（本机 macOS）**。最终 `dist` 的独立 WKWebView（720×500、完整 2,150 项、合成系统滚轮）：全速往返 3 轮全部 0 空白帧；冷滚向下 P95 22–25 ms、回滚 19 ms，3 秒内超过 33.3 ms 的帧 0–3 个；40/80/160 px/帧均 0 空白、P95 19–22 ms；4 帧拖到 3709 px 的空白帧由 4 降为 0，稳定后挂载 47 行。Chrome 159 `node scripts/home-browser.mjs dist emoji-scroll`：3 轮各 601 帧、P95 16.7 ms、慢帧 0、空白 0、峰值挂载 376 项；DOM 490→490、JS 堆 7,637→8,005 KiB，无持续增长（改前峰值 160 项）。`npm run check:all` 532/532（lint 零警告、CSS 330/350、IPC 159/159、i18n 1807 键等）、`npm run build`、`git diff --check`。
+- **失败（既有，与本次无关）**。`node scripts/home-browser.mjs dist emoji` 的 `.lucide-layout-grid` 数量断言失败（实际 0），因筛选图标早先已改用 `FilterGlyphs`，脚本未同步；未改动无关代码。
+- **待验**。原生 Tauri Dev 的 macOS 玻璃窗体、Retina 与真实触控板惯性滚动；Windows WebView2 真机。上述为独立 WKWebView 与 Chromium 对照，不等同于原生窗体实测。未改 Rust，未打包、提交或推送。
+
+### 2026-12-28 · Raycast 用户数据迁移与 Flickdash 原生 SDK 预览
+
+- **方向与规范**。按[平台路线](EXTENSIONS.md)冻结扩大旧兼容层的投入。更新主仓协作规则、计划、README 和[数据迁移规范](RAYCAST_IMPORT.md)，[SDK 文档](SDK.md)与官网开发者中心 TODO。按用户要求同步独立商店仓库的 AGENTS、README、贡献说明、作者合约及清单互操作要求，仅改该仓文档。
+- **导入**。首次引导与设置共用只读预览、显式勾选和单次确认。片段、快捷链接、别名之外新增顺序收藏和默认不选的全局快捷键，扩展清单只读。校验源内容及目标 ID，冲突跳过，系统预留成功后写入，提交前回调无效，失败释放并逆序撤销。仅用合成数据，未触碰真实配置。预览明细 200 条上限，快捷键优先，未展示完整时禁用整类。未识别字段、链接内嵌别名、多参数语义与未安装扩展命令见迁移规范。
+- **SDK**。新增私有 @flickdash/api 类型、本地会话模块、view / no-view 样例和 check:sdk 门禁。现有 Rust 读取器识别商店小写平台值，回归覆盖包 ID、命令名与实际根目录入口。未发布 npm 包或新增依赖，普通 Node 仍限可信插件。商店原有 hello-flickdash 展示名和嵌套入口与客户端约定不符，样例仅验证打包。生成索引与客户端默认 URL 路径也待统一。
+- **已通过（本机 macOS）**。cargo test --workspace --offline -- --test-threads=1 共 864 项，cargo clippy --workspace --all-targets --offline -- -D warnings。npm run check:all（前端 532 项、SDK 2 项、i18n 双语 1807 键、CSS 330/350、IPC 等），npm run build 输出到全新 .tmp-ui-preview/sdk-import-1798421081。npm run runtime:build 和运行时全量 103 项通过（含上述 SDK 2 项）。商店验证器分别读取原例与原生 SDK 测试包，商店自测 2/2。修复最低 Rust 版本不支持的调用、旧导入脚本的 TSX 加载及过时错误断言，node scripts/raycast-import-e2e.mjs 20/20 通过。两仓 git diff --check 通过。
+- **模拟实测**。本机非持久 WKWebView，760×540，浅色首次引导与深色设置页，真实 React 组件配合模拟 IPC 和合成 Rust 预览。验证输入归档密码、预览零写入、取消、再选、勾选快捷键、提交一次及报告。未运行真实 Tauri Dev 或系统级注册。工作区同期存在 Emoji、虚拟列表及浏览器脚本的独立改动，本轮未修改这些文件。
+- **待验与下一步**。两个平台均需核对 Raycast 实际生成的合成导出与字段覆盖、系统抢占及重启持久化、Tauri 键盘和焦点。Windows 完整构建及 WebView2 待验。下一步按顺序用开发者工具、翻译、GitHub 验证原生 SDK，再补审核发布、隔离与官网。未打包、提交、发布或推送。
 
 ### 2026-12-28 · 阶段性提交前门禁复核
 

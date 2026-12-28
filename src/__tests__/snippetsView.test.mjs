@@ -45,22 +45,9 @@ function render(props) {
     now: new Date("2026-12-22T09:05:00"),
     onSelect: () => {},
     onExpand: () => {},
-    onCopy: () => {},
     onBack: () => {},
   };
   return renderToStaticMarkup(createElement(SnippetsView, { ...defaults, ...props }));
-}
-
-function findElements(node, predicate, collected = []) {
-  if (!node || typeof node !== "object") return collected;
-  if (Array.isArray(node)) {
-    for (const child of node) findElements(child, predicate, collected);
-    return collected;
-  }
-  if (predicate(node)) collected.push(node);
-  const children = node.props?.children;
-  if (children !== undefined) findElements(children, predicate, collected);
-  return collected;
 }
 
 test("keyword search supports empty query, Chinese, case-insensitive, and all fields", () => {
@@ -181,9 +168,8 @@ test("keyboard navigation handles ArrowUp, ArrowDown, Enter, Escape boundaries",
   assert.equal(clampSelection(0, 0), 0);
 });
 
-test("disabled clipboard does not invoke copy callback and renders clear notice", () => {
+test("disabled clipboard renders a clear notice without leaking content", () => {
   const entry = snippet("回执", ";ack", "已收到：{clipboard}{cursor}");
-  let copyCalls = 0;
   let expandCalls = 0;
   let backCalls = 0;
 
@@ -195,7 +181,6 @@ test("disabled clipboard does not invoke copy callback and renders clear notice"
   assert.ok(html.includes("剪贴板已禁用"));
   assert.ok(!html.includes("敏感剪贴板样本"));
   assert.ok(html.includes("含已停用的剪贴板占位符"));
-  assert.match(html, /disabled=""[^>]*>复制</);
 
   const tree = SnippetsView({
     snippets: [entry],
@@ -208,38 +193,22 @@ test("disabled clipboard does not invoke copy callback and renders clear notice"
     onExpand: () => {
       expandCalls += 1;
     },
-    onCopy: () => {
-      copyCalls += 1;
-    },
     onBack: () => {
       backCalls += 1;
     },
   });
 
-  const copyButtons = findElements(
-    tree,
-    // The copy control is a shared button component, so the element is
-    // found by what it says and not by the name of its type.
-    (node) => node.props?.children === "复制" && typeof node.props?.onClick === "function",
-  );
-  assert.equal(copyButtons.length, 1);
-  assert.equal(copyButtons[0].props.disabled, true);
-  copyButtons[0].props.onClick({ stopPropagation: () => {} });
-  assert.equal(copyCalls, 0);
-
   const section = tree;
   section.props.onKeyDown({ key: "Enter", preventDefault: () => {} });
   assert.equal(expandCalls, 1);
-  assert.equal(copyCalls, 0);
 
   section.props.onKeyDown({ key: "Escape", preventDefault: () => {} });
   assert.equal(backCalls, 1);
 });
 
-test("disabled mode blocks expand and copy callbacks while allowing Escape", () => {
+test("disabled mode blocks expansion while allowing Escape", () => {
   const entry = snippet("模板", ";tpl", "正文 {cursor}");
   let expandCalls = 0;
-  let copyCalls = 0;
   let backCalls = 0;
 
   const html = render({
@@ -248,8 +217,6 @@ test("disabled mode blocks expand and copy callbacks while allowing Escape", () 
     disabled: true,
   });
   assert.ok(html.includes("文本片段操作已禁用"));
-  assert.match(html, /disabled=""[^>]*>展开</);
-  assert.match(html, /disabled=""[^>]*>复制</);
 
   const tree = SnippetsView({
     snippets: [entry],
@@ -261,9 +228,6 @@ test("disabled mode blocks expand and copy callbacks while allowing Escape", () 
     onExpand: () => {
       expandCalls += 1;
     },
-    onCopy: () => {
-      copyCalls += 1;
-    },
     onBack: () => {
       backCalls += 1;
     },
@@ -271,10 +235,18 @@ test("disabled mode blocks expand and copy callbacks while allowing Escape", () 
 
   tree.props.onKeyDown({ key: "Enter", preventDefault: () => {} });
   assert.equal(expandCalls, 0);
-  assert.equal(copyCalls, 0);
 
   tree.props.onKeyDown({ key: "Escape", preventDefault: () => {} });
   assert.equal(backCalls, 1);
+});
+
+test("snippet preview leaves the primary action to the shared footer", () => {
+  const html = render({
+    snippets: [snippet("构建", "::build", "build: 📦")],
+    selected: 0,
+  });
+  assert.ok(html.includes("build: 📦"));
+  assert.ok(!/<button\b/i.test(html), "preview must not duplicate the footer primary action");
 });
 
 test("empty state, errors, selected row, and cursor preview render correctly", () => {
@@ -325,4 +297,13 @@ test("query and content never reach logs, storage, system clipboard, or attribut
 test("snippet preview box keeps a fixed height across snippets of different lengths", () => {
   assert.ok(source.includes("m-0 h-[180px] overflow-y-auto"));
   assert.ok(!source.includes("max-h-[180px]"));
+});
+
+test("a snippet without a cursor explains the length in plain language", () => {
+  const html = render({
+    snippets: [snippet("构建", "::build", "build: 📦")],
+    selected: 0,
+  });
+  assert.ok(html.includes("未设置光标位置"));
+  assert.ok(!html.includes("{cursor}"));
 });

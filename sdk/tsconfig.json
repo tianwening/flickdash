@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "paths": { "@flickdash/api": ["./api/index.d.ts"] },
+    "types": ["react"],
+    "skipLibCheck": false
+  },
+  "include": ["api", "examples", "contract.test.tsx"]
+}

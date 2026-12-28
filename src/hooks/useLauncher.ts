@@ -475,6 +475,7 @@ export interface LauncherController {
   /** The applications that can be uninstalled. */
   uninstallEntries: UninstallRow[];
   uninstallAppAt: (entry: UninstallRow) => void;
+  uninstallAppById: (id: string, name: string) => void;
   /** Asks first, then re-checks the row before uninstalling. */
   requestUninstallApp: (entry: UninstallRow) => void;
   /** The packages of the machine, and the managers that own them. */
@@ -1772,7 +1773,7 @@ export function useLauncher(): LauncherController {
           text,
         };
         setQuery(text);
-        setStatus(t("launcher.snippetExpanded", { name: snippet.name || snippet.keyword }));
+        notify(t("launcher.snippetExpanded", { name: snippet.name || snippet.keyword }), "success");
         // The caret goes where the body asks for it, so the user can type
         // right there.
         const offset = caretOffset(text, expansion?.cursor ?? null);
@@ -2061,25 +2062,31 @@ export function useLauncher(): LauncherController {
    * Runs one action against the clipboard and keeps the list in step with it.
    *
    * The answer of the backend is the whole list, so a failed action leaves
-   * what is on screen alone; the error goes into the status line and not into
-   * the rows, because a row must never show content the action refused.
+   * what is on screen alone. A page load error stays in the list area; every
+   * action result goes through the shared toast queue.
    */
-  const runClip = useCallback(async (action: ClipAction) => {
+  const runClip = useCallback(async (action: ClipAction): Promise<boolean> => {
     const ticket = subviewRequest.current;
     setSubviewBusy(true);
     try {
       const rows = await clipHistory(action);
-      if (subviewRequest.current !== ticket) return;
+      if (subviewRequest.current !== ticket) return false;
       setClips(rows);
       setSubviewError(null);
       setSubviewSelected((current) => clampClipSelection(current, rows.length));
+      return true;
     } catch (error: unknown) {
-      if (subviewRequest.current !== ticket) return;
-      setSubviewError(errorMessage(error));
+      if (subviewRequest.current !== ticket) return false;
+      if (action.op === "list") {
+        setSubviewError(errorMessage(error));
+      } else {
+        notify(errorMessage(error), "error");
+      }
+      return false;
     } finally {
       if (subviewRequest.current === ticket) setSubviewBusy(false);
     }
-  }, []);
+  }, [notify]);
 
   /** Opens a subview: the panel stays up, the list changes, the query clears. */
   const openSubview = useCallback(
@@ -2364,18 +2371,19 @@ export function useLauncher(): LauncherController {
       if (!activationGuard.start(clip.id, token)) return;
       try {
         if (tools?.simulatedClipboard) {
-          await runClip({ op: "restore", id: clip.id });
-          setStatus(t("launcher.clipRestored"));
+          if (await runClip({ op: "restore", id: clip.id })) {
+            notify(t("launcher.clipRestored"), "success");
+          }
         } else {
           await clipRestoreAndPaste(clip.id);
         }
       } catch (error: unknown) {
-        setSubviewError(errorMessage(error));
+        notify(errorMessage(error), "error");
       } finally {
         activationGuard.finish();
       }
     },
-    [activationGuard, clipList.length, runClip, tools?.simulatedClipboard],
+    [activationGuard, clipList.length, notify, runClip, tools?.simulatedClipboard],
   );
 
   const pinClipAt = useCallback(
@@ -2476,12 +2484,12 @@ export function useLauncher(): LauncherController {
     if (!chosen) return;
     void snippetExpand(chosen.snippet.keyword, true)
       .then(() => {
-        setStatus(t("launcher.snippetCopied", { name: chosen.snippet.name }));
+        notify(t("launcher.snippetCopied", { name: chosen.snippet.name }), "success");
       })
       .catch((error: unknown) => {
-        setSubviewError(errorMessage(error));
+        notify(errorMessage(error), "error");
       });
-  }, []);
+  }, [notify]);
 
   const pinSelectedClip = useCallback(() => {
     if (modeRef.current !== "clipboard") return;
@@ -2670,16 +2678,28 @@ export function useLauncher(): LauncherController {
     [notify],
   );
 
-  const uninstallAppAt = useCallback(
-    (entry: UninstallRow) => {
-      void uninstallRun(entry.id)
-        .then(() => {
-          notify(t("uninstall.done", { name: entry.name }), "success");
-          setUninstallable((prev) => prev.filter((row) => row.id !== entry.id));
+  const uninstallInFlight = useRef<Set<string>>(new Set());
+  const uninstallAppById = useCallback(
+    (id: string, name: string) => {
+      if (uninstallInFlight.current.has(id)) return;
+      uninstallInFlight.current.add(id);
+      void uninstallRun(id)
+        .then((result) => {
+          if (result.verified) {
+            notify(t("uninstall.done", { name }), "success");
+            setUninstallable((prev) => prev.filter((row) => row.id !== id));
+          } else {
+            notify(t("uninstall.started", { name }), "info");
+          }
         })
-        .catch((error) => notify(errorMessage(error), "error"));
+        .catch((error) => notify(errorMessage(error), "error"))
+        .finally(() => uninstallInFlight.current.delete(id));
     },
     [notify],
+  );
+  const uninstallAppAt = useCallback(
+    (entry: UninstallRow) => uninstallAppById(entry.id, entry.name),
+    [uninstallAppById],
   );
 
   /**
@@ -2727,6 +2747,7 @@ export function useLauncher(): LauncherController {
   const requestUninstallApp = useCallback(
     (entry: UninstallRow) => {
       const { id, name } = entry;
+      if (uninstallInFlight.current.has(id)) return;
       requestConfirm({
         title: t("action.uninstallApp"),
         message: t("action.uninstallAppConfirm", { name }),
@@ -3048,7 +3069,7 @@ export function useLauncher(): LauncherController {
           if (keyword.trim() === "") return;
           await snippetExpand(keyword, true)
             .then(() => {
-              setStatus(t("launcher.snippetCopied", { name: resolved.title }));
+              notify(t("launcher.snippetCopied", { name: resolved.title }), "success");
             })
             .catch((error: unknown) => {
               notify(errorMessage(error), "error");
@@ -3161,7 +3182,7 @@ export function useLauncher(): LauncherController {
       if (armed && armed.text === query) {
         void clipWrite(query)
           .then(() => {
-            setStatus(t("launcher.snippetCopied", { name: armed.name }));
+            notify(t("launcher.snippetCopied", { name: armed.name }), "success");
           })
           .catch((error: unknown) => {
             notify(errorMessage(error), "error");
@@ -4039,6 +4060,7 @@ export function useLauncher(): LauncherController {
     metricsError,
     uninstallEntries,
     uninstallAppAt,
+    uninstallAppById,
     requestUninstallApp,
     packageEntries,
     allPackageRows: packageRows,

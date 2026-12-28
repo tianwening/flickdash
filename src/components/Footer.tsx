@@ -21,13 +21,14 @@ const footerClass =
   "pointer-events-none absolute inset-x-0 bottom-0 z-20 flex h-[56px] items-end gap-2 px-3 pb-3 text-[13px] text-muted-foreground";
 const kbdClass =
   "inline-flex h-[20px] min-w-[20px] items-center justify-center rounded-[5px] bg-foreground/[0.05] px-1 font-sans text-[11px] font-semibold leading-none text-muted-foreground dark:bg-white/[0.08]";
-const statusClass = "min-w-0 max-w-[45%] truncate self-center px-1";
 const glassSurfaceClass =
   "border border-white/60 bg-[color-mix(in_srgb,var(--c-elevated)_68%,transparent)] shadow-[0_4px_14px_rgba(var(--c-shadow),0.08),inset_0_1px_0_rgba(255,255,255,0.82)] backdrop-blur-2xl backdrop-saturate-150 dark:border-white/12 dark:bg-[color-mix(in_srgb,var(--c-elevated)_56%,transparent)] dark:shadow-[0_6px_18px_rgba(0,0,0,0.36),inset_0_1px_0_rgba(255,255,255,0.16)]";
 const menuButtonClass =
   "pointer-events-auto inline-flex h-[34px] w-[34px] shrink-0 cursor-pointer items-center justify-center self-end rounded-full bg-[color-mix(in_srgb,var(--c-elevated)_76%,transparent)] text-foreground/80 shadow-[0_2px_10px_rgba(var(--c-shadow),0.08)] backdrop-blur-2xl backdrop-saturate-150 transition-colors hover:bg-accent/80 hover:text-foreground disabled:opacity-45 dark:bg-[color-mix(in_srgb,var(--c-elevated)_62%,transparent)]";
 const leftPillClass =
   `pointer-events-none inline-flex h-[34px] min-w-0 max-w-full items-center gap-2 self-end overflow-hidden rounded-full px-3 text-[12px] text-muted-foreground ${glassSurfaceClass}`;
+const statusPillClass =
+  `pointer-events-none inline-flex h-[34px] min-w-0 max-w-[45%] items-center self-end overflow-hidden rounded-full px-3 text-[12px] text-muted-foreground ${glassSurfaceClass}`;
 const pillClass =
   `pointer-events-auto ml-auto inline-flex h-[34px] shrink-0 items-center gap-0 self-end rounded-full px-1.5 text-[13px] text-muted-foreground ${glassSurfaceClass}`;
 
@@ -139,7 +140,11 @@ export function Footer({
       ) : leftContent ? (
         <div className={leftPillClass}>{leftContent}</div>
       ) : null}
-      {status ? <span className={statusClass} role="status">{status}</span> : null}
+      {status ? (
+        <div className={statusPillClass}>
+          <span className="min-w-0 truncate" role="status">{status}</span>
+        </div>
+      ) : null}
       <span className={pillClass}>
         {hidePrimary ? null : (
           <button

@@ -219,7 +219,7 @@ test("clampSelection keeps the index inside the list on screen", () => {
 test("categoriesOf keeps the ticked categories without duplicates", () => {
   assert.deepEqual(categoriesOf(["snippets", "aliases"]), ["snippets", "aliases"]);
   assert.deepEqual(categoriesOf(["snippets", "snippets"]), ["snippets"]);
-  assert.deepEqual(categoriesOf(["notes", null, 3, "quicklinks"]), ["quicklinks"]);
+  assert.deepEqual(categoriesOf(["unknown", null, 3, "quicklinks"]), ["quicklinks"]);
   assert.deepEqual(categoriesOf(null), []);
 });
 
@@ -234,7 +234,7 @@ test("visibleItems filters to the ticked categories and drops broken rows", () =
       item("quicklinks", "文档", "new"),
       item("snippets", ";bad", "nonsense"),
       null,
-      { category: "notes", key: "x", status: "new" },
+      { category: "unknown", key: "x", status: "new" },
     ],
   });
   assert.deepEqual(
@@ -281,7 +281,7 @@ test("reportRows puts failures first and labels every row", () => {
         { category: "quicklinks", key: "文档", outcome: "failed", reason: "地址不可导入" },
         { category: "aliases", key: "gh", outcome: "skipped", reason: "该类别未勾选" },
         null,
-        { category: "notes", key: "x", outcome: "created" },
+        { category: "unknown", key: "x", outcome: "created" },
         { category: "snippets", key: ";b", outcome: "weird" },
       ],
     }),
@@ -295,7 +295,7 @@ test("reportRows puts failures first and labels every row", () => {
   assert.equal(rows[0].categoryLabel, "快捷链接");
   assert.equal(rows[1].failed, false);
   assert.equal(rows[1].outcomeLabel, "已新增");
-  assert.equal(rows[2].categoryLabel, "应用别名");
+  assert.equal(rows[2].categoryLabel, "命令别名");
   assert.deepEqual(reportRows(null), []);
   assert.deepEqual(reportRows({ entries: null }), []);
 });
@@ -328,7 +328,7 @@ test("sourceLabel shows the file name only", () => {
 test("the offered categories and policies are the documented ones", () => {
   assert.deepEqual(
     CATEGORIES.map((entry) => entry.id),
-    ["snippets", "quicklinks", "aliases"],
+    ["snippets", "quicklinks", "aliases", "favorites", "hotkeys", "clipboard", "notes", "layouts"],
   );
   assert.deepEqual(
     POLICIES.map((entry) => entry.id),
@@ -402,16 +402,16 @@ test("the view never receives or echoes a passphrase prop", () => {
   assert.deepEqual(calls.passphrases, [], "the view holds no password of its own");
 });
 
-test("a .rayconfig archive is refused with the reason and no commit", () => {
+test("an unsupported encrypted archive is refused with the reason and no commit", () => {
   const { html } = render({
     encrypted: true,
     preview: preview({ encrypted: true, format: "encryptedArchive" }),
   });
   assert.ok(html.includes("加密的 .rayconfig 归档"), html);
-  assert.ok(html.includes("解密结构尚未验证"));
+  assert.ok(html.includes("请改用单独导出的 JSON 文件"));
   assert.ok(html.includes("原文件未被改动"));
   assert.ok(html.includes('role="alert"'));
-  assert.ok(!html.includes("导入 2 条"), "an archive can never be committed");
+  assert.ok(!html.includes("导入 2 条"), "a locked archive cannot be committed");
 });
 
 test("the preview shows counts, categories, policy and the privacy note", () => {

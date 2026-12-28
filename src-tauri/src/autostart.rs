@@ -25,7 +25,13 @@ fn map_error(error: AutostartError) -> String {
 
 /// `autostart_status`: the current state of the login item.
 #[tauri::command]
-pub fn autostart_status() -> Result<AutostartStatus, String> {
+pub async fn autostart_status() -> Result<AutostartStatus, String> {
+    tauri::async_runtime::spawn_blocking(status_now)
+        .await
+        .map_err(|_| "error.autostart.command_failed".to_string())?
+}
+
+fn status_now() -> Result<AutostartStatus, String> {
     let enabled = autostart::is_enabled().map_err(map_error)?;
     Ok(AutostartStatus { enabled })
 }
@@ -37,10 +43,18 @@ pub fn autostart_status() -> Result<AutostartStatus, String> {
 /// at the dev binary would only ever show a blank web view (and keep fighting
 /// the dev instance for the global shortcut). Never register one.
 #[tauri::command]
-pub fn autostart_set(enabled: bool) -> Result<AutostartStatus, String> {
+pub async fn autostart_set(enabled: bool) -> Result<AutostartStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || set_now(enabled))
+        .await
+        .map_err(|_| "error.autostart.command_failed".to_string())?
+}
+
+fn set_now(enabled: bool) -> Result<AutostartStatus, String> {
     if enabled && cfg!(debug_assertions) {
         return Err("error.autostart.dev_build".to_string());
     }
+    // Writes the login item and runs `launchctl` / `reg.exe`, which can wait
+    // on the system; keep it off the window thread.
     autostart::set_enabled(enabled).map_err(map_error)?;
     Ok(AutostartStatus { enabled })
 }
@@ -73,7 +87,7 @@ mod tests {
     fn a_development_build_refuses_to_become_a_login_item() {
         if cfg!(debug_assertions) {
             assert_eq!(
-                autostart_set(true).unwrap_err(),
+                set_now(true).unwrap_err(),
                 "error.autostart.dev_build"
             );
         }

@@ -1,0 +1,24 @@
+{
+  "id": "__ID__",
+  "name": "__ID__",
+  "title": "__TITLE__",
+  "description": "__DESCRIPTION__",
+  "version": "0.1.0",
+  "author": "__AUTHOR__",
+  "license": "MIT",
+  "private": true,
+  "sdk": "@flickdash/api",
+  "permissions": ["clipboard.write"],
+  "network": [],
+  "platforms": ["macos", "windows"],
+  "categories": ["Developer Tools"],
+  "commands": [
+    {
+      "name": "__COMMAND__",
+      "title": "__TITLE__",
+      "description": "__DESCRIPTION__",
+      "mode": "view",
+      "entry": "src/commands/__COMMAND__.tsx"
+    }
+  ]
+}

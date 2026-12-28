@@ -3,9 +3,13 @@ import { Blocks, ChevronRight, ShieldCheck } from "lucide-react";
 import { errorMessage, useI18n } from "../../i18n/i18n";
 import type { ToastStyle } from "../../launcher/toasts";
 import * as ipc from "../../ipc";
-import type { StoreExtensionView } from "../../ipc";
+import type { PluginPermissionStatus, StoreExtensionView } from "../../ipc";
 import type { LocalPlugin } from "../../types";
 import type { PluginPreferencesManifest } from "../../types";
+import {
+  extensionUpdateConfirmation,
+  permissionLabel,
+} from "../../lib/pluginPermissions";
 import { PluginPreferences } from "../PluginPreferences";
 import { CommandIcon, pluginIconColor } from "./CommandIcon";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
@@ -38,6 +42,13 @@ interface ExtensionDetailPageProps {
   onOpenStore?: () => void;
   availableUpdate?: StoreExtensionView | null;
   onUpdateExtension?: (entry: StoreExtensionView) => void | Promise<void>;
+  onRequestConfirm?: (options: {
+    title: string;
+    message: string;
+    primaryTitle?: string;
+    destructive?: boolean;
+    onConfirm: () => void;
+  }) => void;
   onSaveAlias: (commandId: string, alias: string) => void;
   onClearAlias: (commandId: string) => void;
   onSaveHotkey: (commandId: string, shortcut: string) => void;
@@ -58,6 +69,7 @@ export function ExtensionDetailPage({
   onOpenStore,
   availableUpdate = null,
   onUpdateExtension,
+  onRequestConfirm,
   onSaveAlias,
   onClearAlias,
   onSaveHotkey,
@@ -67,6 +79,7 @@ export function ExtensionDetailPage({
   const { t } = useI18n();
   const [savedValues, setSavedValues] = useState<Record<string, unknown>>({});
   const [manifest, setManifest] = useState<PluginPreferencesManifest | null>(null);
+  const [permissions, setPermissions] = useState<PluginPermissionStatus[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -76,11 +89,13 @@ export function ExtensionDetailPage({
     Promise.all([
       ipc.pluginPreferences(plugin.id).catch(() => ({})),
       ipc.pluginPreferencesManifest(plugin.id).catch(() => null),
+      ipc.pluginPermissions(plugin.id).catch(() => []),
     ])
-      .then(([values, loadedManifest]) => {
+      .then(([values, loadedManifest, loadedPermissions]) => {
         if (active) {
           setSavedValues(values);
           setManifest(loadedManifest);
+          setPermissions(loadedPermissions);
         }
       })
       .catch((failure) => {
@@ -126,6 +141,68 @@ export function ExtensionDetailPage({
     .filter(Boolean)
     .join(" · ");
 
+  const networkHosts = manifest?.network ?? [];
+  // The update row already carries the installed manifest metadata read by
+  // the host. Prefer it so a click before the local manifest finishes loading
+  // cannot mistake every new permission for an added one and re-grant it.
+  const currentPermissions =
+    availableUpdate?.installedPermissions !== undefined
+      ? availableUpdate.installedPermissions
+      : manifest?.permissions;
+  const currentNetwork =
+    availableUpdate?.installedNetwork !== undefined
+      ? availableUpdate.installedNetwork
+      : manifest?.network;
+  const hasCurrentMetadata =
+    availableUpdate?.installedPermissions !== undefined || manifest !== null;
+  const updateConfirmation =
+    availableUpdate && hasCurrentMetadata
+    ? extensionUpdateConfirmation(
+        t,
+        availableUpdate.extension.name,
+        {
+          permissions: currentPermissions,
+          network: currentNetwork,
+        },
+        availableUpdate.extension,
+      )
+    : null;
+  const updateUpgrade = updateConfirmation?.upgrade ?? null;
+
+  const runUpdate = (grantPermissions: string[] = []) => {
+    if (!availableUpdate || !onUpdateExtension) return;
+    setBusy(true);
+    setError("");
+    Promise.resolve(onUpdateExtension(availableUpdate))
+      .then(async () => {
+        for (const permission of grantPermissions) {
+          await ipc.pluginSetPermission(plugin.id, permission, true);
+        }
+        if (grantPermissions.length > 0) {
+          const refreshed = await ipc.pluginPermissions(plugin.id).catch(() => []);
+          setPermissions(refreshed);
+        }
+      })
+      .catch((failure) => setError(errorMessage(failure)))
+      .finally(() => setBusy(false));
+  };
+
+  const requestUpdate = () => {
+    if (!availableUpdate || !onUpdateExtension || !updateConfirmation) return;
+    const options = {
+      title: updateConfirmation.title,
+      message: updateConfirmation.message,
+      primaryTitle: updateConfirmation.primaryTitle,
+      destructive: updateConfirmation.destructive,
+      onConfirm: () => runUpdate(updateConfirmation.grantPermissions),
+    };
+    if (onRequestConfirm) {
+      onRequestConfirm(options);
+    } else {
+      runUpdate(updateConfirmation.grantPermissions);
+    }
+  };
+
   return (
     <>
       <SettingsHeroCard
@@ -166,18 +243,28 @@ export function ExtensionDetailPage({
             })}
           >
             <SettingsButton
-              disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                setError("");
-                Promise.resolve(onUpdateExtension(availableUpdate))
-                  .catch((failure) => setError(errorMessage(failure)))
-                  .finally(() => setBusy(false));
-              }}
+              disabled={busy || !updateConfirmation}
+              onClick={requestUpdate}
             >
               {t("store.update")}
             </SettingsButton>
           </SettingsRowC>
+          {updateUpgrade?.addedPermissions === null ? (
+            <SettingsFootnote>{t("store.permissionUndeclared")}</SettingsFootnote>
+          ) : updateUpgrade &&
+            ((updateUpgrade.addedPermissions?.length ?? 0) > 0 ||
+              updateUpgrade.addedHosts.length > 0) ? (
+            <SettingsFootnote>
+              {t("settings.page.extension.updatePermissionAdded", {
+                permissions: [
+                  ...(updateUpgrade.addedPermissions ?? []).map((name) => permissionLabel(t, name)),
+                  ...updateUpgrade.addedHosts,
+                ].join(", "),
+              })}
+            </SettingsFootnote>
+          ) : updateUpgrade ? (
+            <SettingsFootnote>{t("settings.page.extension.updateNoNewPermissions")}</SettingsFootnote>
+          ) : null}
         </SettingsCard>
       ) : null}
 
@@ -228,15 +315,49 @@ export function ExtensionDetailPage({
 
       <SettingsGroupTitle>{t("settings.page.extension.permissionsGroup")}</SettingsGroupTitle>
       <SettingsCard>
-        <SettingsRowC
-          label={t("settings.page.extension.isolationTitle")}
-          sub={t("settings.page.extension.permissionsEmpty")}
-        >
-          <span className={`${SET_MUTED} inline-flex items-center gap-1`}>
-            <ShieldCheck size={14} aria-hidden="true" />
-            {t("settings.page.extension.localBadge")}
-          </span>
-        </SettingsRowC>
+        {permissions.length === 0 ? (
+          <SettingsRowC
+            label={t("settings.page.extension.isolationTitle")}
+            sub={t("settings.page.extension.permissionsEmpty")}
+          >
+            <span className={`${SET_MUTED} inline-flex items-center gap-1`}>
+              <ShieldCheck size={14} aria-hidden="true" />
+              {t("settings.page.extension.localBadge")}
+            </span>
+          </SettingsRowC>
+        ) : (
+          permissions.map((permission) => (
+            <SettingsRowC
+              key={permission.name}
+              label={permissionLabel(t, permission.name)}
+              sub={permission.name}
+            >
+              <SettingsSwitch
+                checked={permission.granted}
+                disabled={busy}
+                ariaLabel={permissionLabel(t, permission.name)}
+                onCheckedChange={(checked) => {
+                  setBusy(true);
+                  ipc
+                    .pluginSetPermission(plugin.id, permission.name, checked)
+                    .then((next) => {
+                      setPermissions(next);
+                      if (!checked) {
+                        notify(t("settings.page.extension.permissionRevokedHint"), "info");
+                      }
+                    })
+                    .catch((failure) => setError(errorMessage(failure)))
+                    .finally(() => setBusy(false));
+                }}
+              />
+            </SettingsRowC>
+          ))
+        )}
+        {networkHosts.length > 0 ? (
+          <SettingsFootnote>
+            {t("settings.page.extension.networkHosts", { hosts: networkHosts.join(", ") })}
+          </SettingsFootnote>
+        ) : null}
       </SettingsCard>
 
       <SettingsGroupTitle />

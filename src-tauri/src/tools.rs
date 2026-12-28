@@ -733,23 +733,28 @@ fn read_cached_clipboard_image(
 }
 
 #[tauri::command]
-pub fn clip_image_preview(
+pub async fn clip_image_preview(
     app: tauri::AppHandle,
-    state: State<'_, AppState>,
     id: String,
 ) -> Result<Option<String>, String> {
-    let limits = flickdash_core::clipboard::ClipboardLimits::default();
-    let entries = db(&state)?
-        .clipboard_history(limits.max_items)
-        .map_err(|_| "error.read_failed")?;
-    let Some(entry) = entries
-        .into_iter()
-        .find(|e| e.id == id && e.kind == flickdash_core::clipboard::ClipboardKind::Image)
-    else {
-        return Ok(None);
-    };
-    Ok(clipboard_image_cache_dir(&app)
-        .and_then(|dir| clipboard_preview_data_url(&dir, &entry.content_hash)))
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let limits = flickdash_core::clipboard::ClipboardLimits::default();
+        let entries = db(&state)?
+            .clipboard_history(limits.max_items)
+            .map_err(|_| "error.read_failed")?;
+        let Some(entry) = entries
+            .into_iter()
+            .find(|e| e.id == id && e.kind == flickdash_core::clipboard::ClipboardKind::Image)
+        else {
+            return Ok(None);
+        };
+        Ok(clipboard_image_cache_dir(&app)
+            .and_then(|dir| clipboard_preview_data_url(&dir, &entry.content_hash)))
+    })
+    .await
+    .map_err(|_| "error.read_failed".to_string())?
 }
 
 fn clipboard_preview_data_url(dir: &std::path::Path, content_hash: &str) -> Option<String> {
@@ -1252,11 +1257,19 @@ pub fn clip_apply_retention(tools: State<'_, Tools>) -> Result<usize, String> {
 }
 
 #[tauri::command]
-pub fn file_roots_add_canonical(
-    state: State<'_, AppState>,
-    tools: State<'_, Tools>,
+pub async fn file_roots_add_canonical(
+    app: tauri::AppHandle,
     root: String,
 ) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || add_authorized_root(&app, root))
+        .await
+        .map_err(|_| "error.listing.allowlist_unavailable".to_string())?
+}
+
+fn add_authorized_root(app: &tauri::AppHandle, root: String) -> Result<Vec<String>, String> {
+    use tauri::Manager;
+    let state = app.state::<AppState>();
+    let tools = app.state::<Tools>();
     if root.trim().is_empty() {
         return Err("error.listing.empty_dirs".into());
     }
@@ -1308,11 +1321,19 @@ pub fn file_roots_list(tools: State<'_, Tools>) -> Result<Vec<String>, String> {
 
 /// Withdraws the authorization of one directory.
 #[tauri::command]
-pub fn file_roots_remove(
-    state: State<'_, AppState>,
-    tools: State<'_, Tools>,
+pub async fn file_roots_remove(
+    app: tauri::AppHandle,
     root: String,
 ) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || remove_authorized_root(&app, root))
+        .await
+        .map_err(|_| "error.listing.allowlist_unavailable".to_string())?
+}
+
+fn remove_authorized_root(app: &tauri::AppHandle, root: String) -> Result<Vec<String>, String> {
+    use tauri::Manager;
+    let state = app.state::<AppState>();
+    let tools = app.state::<Tools>();
     let mut roots = tools
         .authorized_roots
         .lock()
@@ -1407,26 +1428,30 @@ fn image_mime_for_path(path: &std::path::Path) -> Option<&'static str> {
 
 /// Returns a bounded base64 data URL for previewing an image file.
 #[tauri::command]
-pub fn file_preview_image(path: String) -> Result<Option<String>, String> {
-    let target = std::path::PathBuf::from(&path);
-    if path.trim().is_empty() || !target.is_absolute() || files::has_parent_traversal(&target) {
-        return Err("error.target.not_absolute".into());
-    }
-    let Some(mime) = image_mime_for_path(&target) else {
-        return Ok(None);
-    };
-    let Ok(meta) = std::fs::metadata(&target) else {
-        return Ok(None);
-    };
-    if !meta.is_file() || meta.len() > MAX_IMAGE_PREVIEW_BYTES {
-        return Ok(None);
-    }
-    let Ok(bytes) = std::fs::read(&target) else {
-        return Ok(None);
-    };
-    use base64::Engine;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Ok(Some(format!("data:{mime};base64,{encoded}")))
+pub async fn file_preview_image(path: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = std::path::PathBuf::from(&path);
+        if path.trim().is_empty() || !target.is_absolute() || files::has_parent_traversal(&target) {
+            return Err("error.target.not_absolute".into());
+        }
+        let Some(mime) = image_mime_for_path(&target) else {
+            return Ok(None);
+        };
+        let Ok(meta) = std::fs::metadata(&target) else {
+            return Ok(None);
+        };
+        if !meta.is_file() || meta.len() > MAX_IMAGE_PREVIEW_BYTES {
+            return Ok(None);
+        }
+        let Ok(bytes) = std::fs::read(&target) else {
+            return Ok(None);
+        };
+        use base64::Engine;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Ok(Some(format!("data:{mime};base64,{encoded}")))
+    })
+    .await
+    .map_err(|_| "error.read_failed".to_string())?
 }
 
 const MAX_TEXT_PREVIEW_BYTES: usize = 128 * 1024;

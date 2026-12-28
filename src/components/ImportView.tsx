@@ -1,4 +1,4 @@
-import { t } from "../i18n/i18n";
+import { t, translateText } from "../i18n/i18n";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Switch } from "./ui/switch";
@@ -21,101 +21,25 @@ import { EmptyState } from "./ui/EmptyState";
 //!    trigger, a link title, an alias) and reasons. Bodies and targets stay in
 //!    core.
 
-/** The three categories of the first import batch. */
-export type ImportCategory = "snippets" | "quicklinks" | "aliases";
-
-/** What to do with a record whose key is already taken. */
-export type ConflictPolicy = "skip" | "rename" | "overwrite";
-
-/** The status core gave one record of the export. */
-export type ImportItemStatus =
-  | "new"
-  | "duplicate"
-  | "conflict"
-  | "partial"
-  | "unsupported"
-  | "pending";
-
-/** What happened to one record during the write. */
-export type ReportOutcome = "created" | "updated" | "skipped" | "failed";
-
-/** One row of the preview list, as core serializes it. */
-export interface ImportPreviewItem {
-  category: ImportCategory;
-  key: string;
-  status: ImportItemStatus;
-  reason: string | null;
-  notes: string[];
-}
-
-/** The counts of one category. */
-export interface ImportCategorySummary {
-  category: ImportCategory;
-  total: number;
-  importable: number;
-  duplicates: number;
-  conflicts: number;
-  partial: number;
-  unsupported: number;
-  pending: number;
-}
-
-/** An alias that did not match exactly one command. */
-export interface PendingAlias {
-  alias: string;
-  command: string;
-  reason: string;
-  candidates: { id: string; title: string }[];
-}
-
-/** What core returns for `raycast_import_preview`. */
-export interface ImportPreview {
-  id: string;
-  /** The file name only; core never reports a full path. */
-  sourceFile: string;
-  format: string;
-  /** True for a `.rayconfig` archive, which is recognized and refused. */
-  encrypted: boolean;
-  categories: ImportCategorySummary[];
-  items: ImportPreviewItem[];
-  /** True when `items` was cut; the counts stay complete. */
-  truncated: boolean;
-  pendingAliases: PendingAlias[];
-  parsedAt: number;
-}
-
-/** One line of an import report. */
-export interface ReportEntry {
-  category: ImportCategory;
-  key: string;
-  outcome: ReportOutcome;
-  reason: string | null;
-}
-
-/** What core returns for `raycast_import_commit`. */
-export interface ImportReport {
-  id: string;
-  previewId: string;
-  sourceFile: string;
-  policy: ConflictPolicy;
-  selectedCategories: ImportCategory[];
-  created: number;
-  updated: number;
-  skipped: number;
-  failed: number;
-  committed: boolean;
-  rolledBack: boolean;
-  /** Set when a rollback could not be completed. */
-  rollbackError: string | null;
-  entries: ReportEntry[];
-  finishedAt: number;
-}
+import type {
+  ImportCategory, ConflictPolicy, ImportItemStatus, ReportOutcome, ImportPreviewItem,
+  ImportCategorySummary, ImportPreview, ImportReport,
+} from "../types";
+export type {
+  ImportCategory, ConflictPolicy, ImportItemStatus, ReportOutcome, ImportPreviewItem,
+  ImportCategorySummary, ImportPreview, ImportReport, PendingAlias, ReportEntry,
+} from "../types";
 
 /** The categories in the order they are offered. */
 export const CATEGORIES: { id: ImportCategory; label: string; hint: string }[] = [
   { id: "snippets", label: t("import.cat.snippets.label"), hint: t("import.cat.snippets.hint") },
   { id: "quicklinks", label: t("import.cat.quicklinks.label"), hint: t("import.cat.quicklinks.hint") },
   { id: "aliases", label: t("import.cat.aliases.label"), hint: t("import.cat.aliases.hint") },
+  { id: "favorites", label: t("import.cat.favorites.label"), hint: t("import.cat.favorites.hint") },
+  { id: "hotkeys", label: t("import.cat.hotkeys.label"), hint: t("import.cat.hotkeys.hint") },
+  { id: "clipboard", label: t("import.cat.clipboard.label"), hint: t("import.cat.clipboard.hint") },
+  { id: "notes", label: t("import.cat.notes.label"), hint: t("import.cat.notes.hint") },
+  { id: "layouts", label: t("import.cat.layouts.label"), hint: t("import.cat.layouts.hint") },
 ];
 
 /** The conflict policies in the order they are offered. */
@@ -127,7 +51,7 @@ export const POLICIES: { id: ConflictPolicy; label: string; hint: string }[] = [
 
 /** The privacy notice above the confirm button. */
 export const PRIVACY_NOTE =
-  t("import.privacyNote");
+  [t("import.privacyNote"), t("import.review.store")].join(" ");
 
 /** The status of the password field. The value itself is never a prop. */
 export type PassphraseState = "empty" | "entered" | "refused";
@@ -190,7 +114,7 @@ const FORMAT_LABELS: Record<string, string> = {
 };
 
 function isCategory(value: unknown): value is ImportCategory {
-  return value === "snippets" || value === "quicklinks" || value === "aliases";
+  return CATEGORIES.some(({ id }) => value === id);
 }
 
 function isStatus(value: unknown): value is ImportItemStatus {
@@ -393,7 +317,7 @@ export function reportRows(report: ImportReport | null): ReportRow[] {
       key: typeof entry.key === "string" ? entry.key : "",
       outcome: entry.outcome,
       outcomeLabel: OUTCOME_LABELS[entry.outcome],
-      reason: typeof entry.reason === "string" && entry.reason.trim() ? entry.reason : null,
+      reason: typeof entry.reason === "string" && entry.reason.trim() ? translateText(entry.reason) : null,
       failed: entry.outcome === "failed",
     });
   }
@@ -699,7 +623,7 @@ export function ImportView(props: ImportViewProps) {
                           : "truncate text-[11px] text-faint-foreground"
                       }
                     >
-                      {[row.reason, ...row.notes].filter(Boolean).join("；") || t("import.canImport")}
+                      {[row.reason && translateText(row.reason), ...row.notes].filter(Boolean).join("；") || t("import.canImport")}
                     </span>
                   </span>
                   <span className="text-[11px] text-faint-foreground">{STATUS_LABELS[row.status] ?? row.status}</span>

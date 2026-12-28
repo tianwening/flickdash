@@ -29,7 +29,7 @@
 | `root/app` | 打开或切换 | 运行状态未知不显示退出 |
 | `root/link` | 打开或填写参数 | 模板与实际网址分离 |
 | `root/file` | 打开文件 | 与文件搜索复用预览、定位 |
-| `root/snippet` | 展开片段 | 复制原文、编辑 |
+| `root/snippet` | 展开并复制 | 复制原文、编辑 |
 | `root/calculator` | 复制结果 | 继续计算、复制表达式 |
 | `root/builtin` | 打开功能或运行命令 | 临时网址另提供保存 |
 | `root/plugin` | 运行扩展命令 | 插件偏好与宿主操作分组 |
@@ -37,7 +37,7 @@
 | `view/files` | 打开 | 目录不显示文件预览 |
 | `view/file-contents` | 打开命中文件 | 授权目录内检索 |
 | `view/screenshots` | 打开截图 | 仅有识别结果才复制文字 |
-| `view/snippets` | 展开 | 区分复制与展开 |
+| `view/snippets` | 展开并复制 | 区分复制原文与展开复制 |
 | `view/notes` | 打开 | 置顶、新建，删除确认 |
 | `view/window-layout` | 模拟布局 | 单独选择真实应用 |
 | `view/search-windows` | 聚焦窗口 | 仅列其他显示器 |
@@ -107,7 +107,7 @@
 
 ## 2. 当前实现和优化切入点
 
-- **安全主动作（2026-12-27 · 阶段 A 已交付）**：扩展商店已安装项的主动作是「管理已安装扩展」（打开设置中的扩展详情），行点击、回车、底栏与操作面板首项一致；卸载只在末组的 `store.uninstall`，无快捷键，经共享确认框显示扩展名，确认前用 `storeUninstallTarget()` 重新校验 ID 与安装状态，同一 ID 的卸载在飞行中只发一次请求，取消或目标变化零调用。`ConfirmDialog` 默认把焦点放在取消按钮，Enter 不再全局确认，同一请求只回应一次。系统监控与进程管理已拆为两个动作上下文：`view/monitor` 的主动作是「查看进程详情」（进入进程管理并选中该进程），只提供复制指标摘要、复制 PID 与进入进程管理，面板内没有任何结束动作；`view/processes` 的 ↵ 只打开确认框（`process.action.terminateConfirm` / `terminateGroupConfirm`），强制结束同走确认，`killProcessAt()` 在发信号前用 `findLiveProcessGroup()` 复核 PID 与启动时间，失效时提示 `process.error.gone` 且不调用 `process_kill`。卸载页行点击与回车也改为经确认并在确认时复核行是否仍在列表中（`uninstall.stale`）。`src/__tests__/contextActions.test.mjs` 覆盖监控零结束、进程确认后才调用、取消零派发、PID 复用、商店末组与确认后目标消失。
+- **安全主动作（2026-12-27 · 阶段 A 已交付）**：扩展商店已安装项的主动作是「管理已安装扩展」（打开设置中的扩展详情），行点击、回车、底栏与操作面板首项一致；卸载只在末组的 `store.uninstall`，无快捷键，经共享确认框显示扩展名，确认前用 `storeUninstallTarget()` 重新校验 ID 与安装状态，同一 ID 的卸载在飞行中只发一次请求，取消或目标变化零调用。`ConfirmDialog` 默认把焦点放在取消按钮，Enter 只激活当前聚焦的按钮（停在取消时取消，Tab 或方向键移到主按钮后才确认），Tab 在两按钮间循环，关闭后恢复原焦点，同一请求只回应一次。系统监控与进程管理已拆为两个动作上下文：`view/monitor` 的主动作是「查看进程详情」（进入进程管理并选中该进程），只提供复制指标摘要、复制 PID 与进入进程管理，面板内没有任何结束动作；`view/processes` 的 ↵ 只打开确认框（`process.action.terminateConfirm` / `terminateGroupConfirm`），强制结束同走确认，`killProcessAt()` 在发信号前用 `findLiveProcessGroup()` 复核 PID 与启动时间，失效时提示 `process.error.gone` 且不调用 `process_kill`。卸载页行点击与回车也改为经确认并在确认时复核行是否仍在列表中（`uninstall.stale`）。`src/__tests__/contextActions.test.mjs` 覆盖监控零结束、进程确认后才调用、取消零派发、PID 复用、商店末组与确认后目标消失。深度卸载扫描与关联文件复核的方案见 [UNINSTALL.md](UNINSTALL.md)。
 
 - **文件、应用与 Quick Links（2026-12-27 · 阶段 B 已交付）**：
   - 文件动作经 `canPreviewFile()`（复用 `fileSearchLogic.previewKindOf`）判定：视频等可预览类型依次为 `file-open` ↵、`file-quick-look` Mod+Y、`file-reveal` Mod+Enter、`file-copy-path` Mod+Shift+C、`file-copy-name`；目录与无预览器的类型（如归档）不生成预览动作，App 的 Mod+Y 处理器同样以 `canPreviewFile` 闸门拦下，文件夹仍可打开、定位、复制路径与文件名。`view/files` 增加 `files-open-settings`（直达文件设置）；`files-search-contents` 只在有非空查询时出现，标题改为「用当前关键词搜索文件正文」，`onSelect` 先 `open("file-contents")` 再 `setQuery(原词)`，不再假装只查当前文件。
@@ -133,7 +133,7 @@
 | 主页计算器 | 复制结果 | 继续计算、复制表达式、复制等式，去掉重复的复制结果 | 同主页 |
 | 文件搜索 | 打开 | 预览、定位、复制路径与名称，文件夹隐藏不适用动作 | 保留文件类型 |
 | 剪贴板 | 按偏好恢复或粘贴 | 链接可打开，颜色可复制 HEX/RGB，文本可纯文本粘贴，图片只提供实际可用的图片动作。共用置顶和移除 | 保留类型，增加已置顶范围 |
-| 文本片段 | 展开 | 复制原文、编辑、创建副本、新建片段 | 有可靠数据再加有缩写、含变量 |
+| 文本片段 | 展开并复制 | 复制原文、编辑、创建副本、新建片段 | 有可靠数据再加有缩写、含变量 |
 | 便签 | 打开 | 复制内容、置顶切换、新建、每日便签、删除 | 保留置顶、每日、普通 |
 | 窗口布局预设 | 模拟预览 | 应用到指定目标、选择显示器（多屏且支持时）、布局设置。复制 ID 后移 | 保留布局分组 |
 | 浏览器标签页 | 切换到该页 | 复制网址、复制标题、关闭该页 | 多会话按浏览器及配置分，单会话多窗口可按窗口分 |

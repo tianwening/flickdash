@@ -31,7 +31,11 @@ export function useVirtualRows({
   navigation,
   resetKey,
   locale,
-  overscan = 12,
+  // WKWebView can deliver scroll events several frames before React commits
+  // the new window. 12 rows (about 460 px) was too small for a fast fling and
+  // exposed blank frames. 44 compact rows keep roughly the same 1.7K px
+  // buffer as the taller Emoji grid while keeping the mounted window bounded.
+  overscan = 44,
   footer = 0,
   gap = 0,
   start = 0,

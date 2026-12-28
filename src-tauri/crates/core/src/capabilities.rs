@@ -58,6 +58,16 @@ pub enum Capability {
     WindowManagementSetWindowBounds,
     /// Lists the desktops of the current session.
     WindowManagementGetDesktops,
+    /// Performs one HTTPS request after the host authorizes the destination.
+    NetworkFetch,
+    /// Reads a credential of the calling extension from the system store.
+    SecretsGet,
+    /// Writes a credential of the calling extension to the system store.
+    SecretsSet,
+    /// Deletes a credential of the calling extension.
+    SecretsDelete,
+    /// Lists credential names, never values, of the calling extension.
+    SecretsList,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -85,6 +95,11 @@ const MAX_TOKEN: usize = 16 * 1024;
 const MAX_WINDOW_ID: u64 = u32::MAX as u64;
 const MAX_WINDOW_COORDINATE: i64 = 100_000;
 const MAX_WINDOW_EXTENT: u64 = 100_000;
+const MAX_NETWORK_BODY: usize = 1024 * 1024;
+const MAX_HEADER_NAME: usize = 128;
+const MAX_HEADER_VALUE: usize = 8_192;
+const MAX_HEADERS: usize = 64;
+const MAX_NETWORK_TIMEOUT_MS: i64 = 30_000;
 
 pub fn resolve(api: &str, method: &str) -> Result<Capability, CapabilityError> {
     let capability = match (api, method) {
@@ -122,6 +137,11 @@ pub fn resolve(api: &str, method: &str) -> Result<Capability, CapabilityError> {
         ("WindowManagement", "getActiveWindow") => Capability::WindowManagementGetActiveWindow,
         ("WindowManagement", "setWindowBounds") => Capability::WindowManagementSetWindowBounds,
         ("WindowManagement", "getDesktops") => Capability::WindowManagementGetDesktops,
+        ("Network", "fetch") => Capability::NetworkFetch,
+        ("Secrets", "get") => Capability::SecretsGet,
+        ("Secrets", "set") => Capability::SecretsSet,
+        ("Secrets", "delete") => Capability::SecretsDelete,
+        ("Secrets", "list") => Capability::SecretsList,
         _ => {
             return Err(CapabilityError::Unknown {
                 api: api.to_string(),
@@ -168,6 +188,11 @@ fn invalid(capability: Capability, reason: &str) -> CapabilityError {
         Capability::WindowManagementGetActiveWindow => ("WindowManagement", "getActiveWindow"),
         Capability::WindowManagementSetWindowBounds => ("WindowManagement", "setWindowBounds"),
         Capability::WindowManagementGetDesktops => ("WindowManagement", "getDesktops"),
+        Capability::NetworkFetch => ("Network", "fetch"),
+        Capability::SecretsGet => ("Secrets", "get"),
+        Capability::SecretsSet => ("Secrets", "set"),
+        Capability::SecretsDelete => ("Secrets", "delete"),
+        Capability::SecretsList => ("Secrets", "list"),
     };
     CapabilityError::InvalidArguments {
         api: api.to_string(),
@@ -346,7 +371,79 @@ pub fn validate_args(capability: Capability, args: &[Value]) -> Result<(), Capab
         | Capability::GetSelectedFinderItems
         | Capability::WindowManagementGetWindows
         | Capability::WindowManagementGetActiveWindow
-        | Capability::WindowManagementGetDesktops => Ok(()),
+        | Capability::WindowManagementGetDesktops
+        | Capability::SecretsList => Ok(()),
+        Capability::NetworkFetch => {
+            let map = object_arg(capability, args)?;
+            let url = string_field(capability, map, "url", MAX_ENDPOINT, true)?
+                .ok_or_else(|| invalid(capability, "missing url"))?;
+            if !url.starts_with("https://") {
+                return Err(invalid(capability, "only https URLs are allowed"));
+            }
+            let method = string_field(capability, map, "method", 16, false)?
+                .unwrap_or_else(|| "GET".to_string())
+                .to_ascii_uppercase();
+            if !matches!(
+                method.as_str(),
+                "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD"
+            ) {
+                return Err(invalid(capability, "unsupported HTTP method"));
+            }
+            if let Some(headers) = map.get("headers") {
+                let headers = headers
+                    .as_object()
+                    .ok_or_else(|| invalid(capability, "headers must be an object"))?;
+                if headers.len() > MAX_HEADERS {
+                    return Err(invalid(capability, "too many headers"));
+                }
+                for (name, value) in headers {
+                    let value = value
+                        .as_str()
+                        .ok_or_else(|| invalid(capability, "header values must be strings"))?;
+                    if name.is_empty()
+                        || name.len() > MAX_HEADER_NAME
+                        || name.chars().any(|ch| {
+                            !(ch.is_ascii_alphanumeric() || matches!(ch, '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_' | '`' | '|' | '~'))
+                        })
+                    {
+                        return Err(invalid(capability, "invalid header name"));
+                    }
+                    if value.len() > MAX_HEADER_VALUE
+                        || value.chars().any(|ch| ch == '\r' || ch == '\n' || ch.is_control())
+                    {
+                        return Err(invalid(capability, "invalid header value"));
+                    }
+                }
+            }
+            if let Some(body) = map.get("body") {
+                let body = body
+                    .as_str()
+                    .ok_or_else(|| invalid(capability, "body must be a string"))?;
+                if body.len() > MAX_NETWORK_BODY {
+                    return Err(invalid(capability, "body is too large"));
+                }
+            }
+            if let Some(timeout) = map.get("timeoutMs") {
+                let value = timeout
+                    .as_i64()
+                    .ok_or_else(|| invalid(capability, "timeoutMs must be an integer"))?;
+                if !(100..=MAX_NETWORK_TIMEOUT_MS).contains(&value) {
+                    return Err(invalid(capability, "timeoutMs is out of range"));
+                }
+            }
+            Ok(())
+        }
+        Capability::SecretsGet | Capability::SecretsDelete => {
+            let map = object_arg(capability, args)?;
+            validate_secret_key(capability, map)?;
+            Ok(())
+        }
+        Capability::SecretsSet => {
+            let map = object_arg(capability, args)?;
+            validate_secret_key(capability, map)?;
+            string_field(capability, map, "value", MAX_TOKEN, true)?;
+            Ok(())
+        }
         Capability::WindowManagementSetWindowBounds => {
             let map = object_arg(capability, args)?;
             let window_id =
@@ -440,6 +537,23 @@ pub fn validate_args(capability: Capability, args: &[Value]) -> Result<(), Capab
             Ok(())
         }
     }
+}
+
+fn validate_secret_key(
+    capability: Capability,
+    map: &serde_json::Map<String, Value>,
+) -> Result<String, CapabilityError> {
+    let key = string_field(capability, map, "key", MAX_KEY, true)?
+        .ok_or_else(|| invalid(capability, "missing key"))?;
+    let valid = !key.is_empty()
+        && !key.starts_with('.')
+        && key.chars().all(|ch| {
+            ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':')
+        });
+    if !valid {
+        return Err(invalid(capability, "invalid secret key"));
+    }
+    Ok(key)
 }
 
 #[cfg(test)]
@@ -720,6 +834,79 @@ mod tests {
         assert!(validate_args(
             Capability::WindowManagementSetWindowBounds,
             &[json!({"windowId": 12, "bounds": {"x": 0, "y": 0, "width": 800, "height": 999_999}})]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn resolves_network_and_secrets_capabilities() {
+        assert_eq!(
+            resolve("Network", "fetch").unwrap(),
+            Capability::NetworkFetch
+        );
+        assert_eq!(resolve("Secrets", "get").unwrap(), Capability::SecretsGet);
+        assert_eq!(resolve("Secrets", "set").unwrap(), Capability::SecretsSet);
+        assert_eq!(
+            resolve("Secrets", "delete").unwrap(),
+            Capability::SecretsDelete
+        );
+        assert_eq!(resolve("Secrets", "list").unwrap(), Capability::SecretsList);
+    }
+
+    #[test]
+    fn network_arguments_require_https_and_bounded_headers() {
+        assert!(validate_args(
+            Capability::NetworkFetch,
+            &[json!({
+                "url": "https://api.example.com/items",
+                "method": "GET",
+                "headers": {"accept": "application/json"},
+                "timeoutMs": 5000
+            })]
+        )
+        .is_ok());
+        assert!(validate_args(
+            Capability::NetworkFetch,
+            &[json!({"url": "http://127.0.0.1/items"})]
+        )
+        .is_err());
+        assert!(validate_args(
+            Capability::NetworkFetch,
+            &[json!({"url": "https://api.example.com", "method": "TRACE"})]
+        )
+        .is_err());
+        assert!(validate_args(
+            Capability::NetworkFetch,
+            &[json!({"url": "https://api.example.com", "headers": {"x-test": "a\r\nb"}})]
+        )
+        .is_err());
+        assert!(validate_args(
+            Capability::NetworkFetch,
+            &[json!({"url": "https://api.example.com", "body": "x".repeat(MAX_NETWORK_BODY + 1)})]
+        )
+        .is_err());
+        assert!(validate_args(
+            Capability::NetworkFetch,
+            &[json!({"url": "https://api.example.com", "timeoutMs": 10})]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn secret_arguments_use_safe_names_and_bounded_values() {
+        assert!(validate_args(
+            Capability::SecretsSet,
+            &[json!({"key": "github.token", "value": "synthetic"})]
+        )
+        .is_ok());
+        assert!(validate_args(
+            Capability::SecretsGet,
+            &[json!({"key": ".hidden"})]
+        )
+        .is_err());
+        assert!(validate_args(
+            Capability::SecretsSet,
+            &[json!({"key": "token", "value": "x".repeat(MAX_TOKEN + 1)})]
         )
         .is_err());
     }

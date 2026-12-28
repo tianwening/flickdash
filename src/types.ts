@@ -184,6 +184,9 @@ export interface PluginPreferenceCommandDefinition {
 export interface PluginPreferencesManifest {
   name: string;
   title?: string | null;
+  sdk?: string | null;
+  permissions?: string[] | null;
+  network?: string[] | null;
   preferences?: PluginPreferenceDefinition[] | null;
   commands?: PluginPreferenceCommandDefinition[] | null;
 }
@@ -249,7 +252,7 @@ export interface FileRow {
 }
 
 /** The three categories a Raycast import offers in the first batch. */
-export type ImportCategory = "snippets" | "quicklinks" | "aliases";
+export type ImportCategory = "snippets" | "quicklinks" | "aliases" | "favorites" | "hotkeys" | "clipboard" | "notes" | "layouts";
 
 /** What to do with a record whose key is already taken. */
 export type ConflictPolicy = "skip" | "rename" | "overwrite";
@@ -297,11 +300,13 @@ export interface PendingAlias {
 
 /** What `raycast_import_preview` returns. */
 export interface ImportPreview {
+  extensions: string[];
+  extensionCount: number;
   id: string;
   /** The file name only: a full path is user data and is never reported. */
   sourceFile: string;
   format: string;
-  /** True for a `.rayconfig` archive, which is recognized and refused. */
+  /** True when the source still requires unlocking. */
   encrypted: boolean;
   categories: ImportCategorySummary[];
   items: ImportPreviewItem[];

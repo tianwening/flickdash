@@ -215,6 +215,9 @@ test("ConfirmDialog renders null when request is absent and toggles destructive 
     }),
   );
   assert.match(normalHtml, /role="dialog"/);
+  assert.match(normalHtml, /aria-labelledby=/);
+  assert.match(normalHtml, /aria-describedby=/);
+  assert.match(normalHtml, /bg-\[var\(--c-elevated\)\]/);
   assert.match(normalHtml, /Continue\?/);
   // The primary button is the one of the shared button component, so it is
   // recognised by the class of its variant and not by a name of its own.
@@ -235,5 +238,7 @@ test("ConfirmDialog renders null when request is absent and toggles destructive 
     }),
   );
   assert.match(destructiveHtml, /Delete item\?/);
+  assert.match(destructiveHtml, /bg-warning\/15 text-warning/);
   assert.match(destructiveHtml, /text-destructive/);
+  assert.doesNotMatch(destructiveHtml, /bg-destructive\/15 text-destructive/);
 });

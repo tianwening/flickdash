@@ -15,6 +15,10 @@ import { LoadingState } from "./ui/LoadingState";
 
 const CELL_H = 76;
 const ROW_GAP = 8;
+// WKWebView can let React commits trail a fast wheel or scrollbar drag by
+// several frames (about 10 rows at full fling). This buffer keeps those rows
+// mounted until the next commit so the scroller never exposes bare background.
+const OVERSCAN_ROWS = 20;
 const HEADER_H = 24;
 const SECTION_GAP = 10;
 const DEFAULT_VIEWPORT_H = 460;
@@ -212,8 +216,7 @@ export function EmojiPickerView({
     navigation,
     resetKey,
     locale,
-    // Keep roughly the same pixel buffer with the taller rows.
-    overscan: 6,
+    overscan: OVERSCAN_ROWS,
     footer: FOOTER_INSET_PX,
     gap: 0,
     start: 6,

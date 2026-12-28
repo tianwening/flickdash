@@ -16,6 +16,7 @@ pub mod packages;
 pub mod paste;
 pub mod powertoys;
 pub mod processes;
+pub mod sandbox;
 pub mod screenshot_ocr;
 mod lnk;
 mod paths;
@@ -93,6 +94,8 @@ pub enum PlatformError {
     LaunchFailed(String),
     #[error("application is not running: {0}")]
     ApplicationNotRunning(String),
+    #[error("application is still running: {0}")]
+    ApplicationStillRunning(String),
     #[error("failed to open {0}")]
     OpenFailed(String),
     #[error("unsupported on this platform: {0}")]

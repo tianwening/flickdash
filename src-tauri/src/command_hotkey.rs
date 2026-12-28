@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
 use flickdash_core::command_hotkey::{normalize_shortcut, validate_binding, CommandHotkey};
 use flickdash_core::model::{CommandPayload, PluginMode};
@@ -180,18 +181,27 @@ fn register_command_hotkey(
     spec: &str,
     command_id: String,
 ) -> Result<(), String> {
+    reserve_command_hotkey(app, spec, command_id, Arc::new(AtomicBool::new(true)))
+}
+
+pub(crate) fn reserve_command_hotkey(
+    app: &AppHandle,
+    spec: &str,
+    command_id: String,
+    active: Arc<AtomicBool>,
+) -> Result<(), String> {
     let (modifiers, code) = crate::hotkey::parse(spec)?;
     let shortcut = Shortcut::new(Some(modifiers), code);
     app.global_shortcut()
         .on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed {
+            if event.state == ShortcutState::Pressed && active.load(Ordering::Acquire) {
                 dispatch_command_hotkey(app, &command_id);
             }
         })
         .map_err(|error| error.to_string())
 }
 
-fn unregister_command_hotkey(app: &AppHandle, spec: &str) -> Result<(), String> {
+pub(crate) fn unregister_command_hotkey(app: &AppHandle, spec: &str) -> Result<(), String> {
     let (modifiers, code) = crate::hotkey::parse(spec)?;
     app.global_shortcut()
         .unregister(Shortcut::new(Some(modifiers), code))

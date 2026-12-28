@@ -11,6 +11,10 @@ import { errorMessage, useI18n } from "../i18n/i18n";
 import type { ToastStyle } from "../launcher/toasts";
 import { STORE_CATEGORY_OPTIONS, type StoreCategoryValue } from "../lib/storeCategories";
 import { sortActionsBySection } from "../interaction/contract";
+import {
+  extensionUpdateConfirmation,
+  formatPermissionSummary,
+} from "../lib/pluginPermissions";
 import type { ActionItem } from "./ActionPanel";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Artwork } from "./icons/Artwork";
@@ -18,6 +22,7 @@ import { EmptyState } from "./ui/EmptyState";
 import { InlineError } from "./ui/InlineError";
 import { LoadingState } from "./ui/LoadingState";
 import {
+  pluginSetPermission,
   storeFetchRegistry,
   storeGetConfig,
   storeInstallRemote,
@@ -154,6 +159,7 @@ interface Props {
   onRequestConfirm?: (options: {
     title: string;
     message: string;
+    primaryTitle?: string;
     destructive?: boolean;
     onConfirm: () => void;
   }) => void;
@@ -225,6 +231,8 @@ export function ExtensionStoreView({
   const [localConfirm, setLocalConfirm] = useState<{
     title: string;
     message: string;
+    primaryTitle?: string;
+    destructive?: boolean;
     onConfirm: () => void;
   } | null>(null);
 
@@ -347,6 +355,7 @@ export function ExtensionStoreView({
       const options = {
         title: t("store.uninstallConfirmTitle"),
         message: t("store.uninstallConfirm", { name }),
+        primaryTitle: t("plugins.uninstall"),
         destructive: true,
         onConfirm: () => {
           void runUninstall(id);
@@ -358,6 +367,8 @@ export function ExtensionStoreView({
         setLocalConfirm({
           title: options.title,
           message: options.message,
+          primaryTitle: options.primaryTitle,
+          destructive: options.destructive,
           onConfirm: options.onConfirm,
         });
       }
@@ -366,7 +377,7 @@ export function ExtensionStoreView({
   );
 
   const handleInstall = useCallback(
-    async (entry: StoreExtensionView) => {
+    async (entry: StoreExtensionView, grantPermissions: string[] = []) => {
       setBusy(true);
       setError(null);
       try {
@@ -375,6 +386,11 @@ export function ExtensionStoreView({
           entry.extension.sha256,
           entry.extension.sizeBytes,
         );
+        // Newly declared permissions were shown in the update confirmation.
+        // Only those are granted here; permissions revoked earlier stay denied.
+        for (const permission of grantPermissions) {
+          await pluginSetPermission(id, permission, true);
+        }
         notify?.(
           t("store.toast.installed", {
             id,
@@ -393,6 +409,48 @@ export function ExtensionStoreView({
     [notify, onChanged, refresh, t],
   );
 
+  const requestInstall = useCallback(
+    (entry: StoreExtensionView) => {
+      if (busy) return;
+      const isUpdate = entry.status === "update_available";
+      const permissions = formatPermissionSummary(t, entry.extension);
+      const update = isUpdate
+        ? extensionUpdateConfirmation(
+            t,
+            entry.extension.name,
+            {
+              permissions: entry.installedPermissions ?? undefined,
+              network: entry.installedNetwork ?? undefined,
+            },
+            entry.extension,
+          )
+        : null;
+      const options = {
+        title:
+          update?.title ?? t("store.installConfirmTitle", { name: entry.extension.name }),
+        message:
+          update?.message ?? t("store.installConfirmBody", { permissions }),
+        primaryTitle: update?.primaryTitle ?? t("store.install"),
+        destructive: false,
+        onConfirm: () => {
+          void handleInstall(entry, update?.grantPermissions ?? []);
+        },
+      };
+      if (onRequestConfirm) {
+        onRequestConfirm(options);
+      } else {
+        setLocalConfirm({
+          title: options.title,
+          message: options.message,
+          primaryTitle: options.primaryTitle,
+          destructive: options.destructive,
+          onConfirm: options.onConfirm,
+        });
+      }
+    },
+    [busy, handleInstall, onRequestConfirm, t],
+  );
+
   const handlePrimaryAction = useCallback(
     (entry: StoreExtensionView) => {
       if (busy) return;
@@ -401,10 +459,10 @@ export function ExtensionStoreView({
         // removal: uninstalling is an explicit, confirmed choice.
         onManageInstalled?.(entry.extension.id);
       } else {
-        void handleInstall(entry);
+        requestInstall(entry);
       }
     },
-    [busy, handleInstall, onManageInstalled],
+    [busy, onManageInstalled, requestInstall],
   );
 
   const primaryActionLabel = useCallback(
@@ -543,8 +601,8 @@ export function ExtensionStoreView({
         callId: 1,
         title: localConfirm.title,
         message: localConfirm.message,
-        primaryTitle: t("plugins.uninstall"),
-        primaryStyle: "destructive",
+        primaryTitle: localConfirm.primaryTitle ?? t("common.confirm"),
+        primaryStyle: localConfirm.destructive ? "destructive" : "default",
         dismissTitle: t("common.cancel"),
       }}
       onReply={(confirmed) => {

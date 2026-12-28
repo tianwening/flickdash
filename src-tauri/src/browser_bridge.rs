@@ -649,7 +649,16 @@ fn read_nicknames(state: &crate::state::AppState) -> HashMap<String, String> {
 }
 
 #[tauri::command]
-pub fn browser_status(app: tauri::AppHandle) -> BrowserStatusDto {
+pub async fn browser_status(app: tauri::AppHandle) -> Result<BrowserStatusDto, String> {
+    // Checking extension profiles reads every installed browser's Preferences
+    // file; that is several megabytes in the worst case and stays off the
+    // window thread.
+    tauri::async_runtime::spawn_blocking(move || Ok(browser_status_sync(&app)))
+        .await
+        .map_err(|_| "error.browser.status_failed".to_string())?
+}
+
+fn browser_status_sync(app: &tauri::AppHandle) -> BrowserStatusDto {
     use tauri::Manager;
     let state = app.state::<crate::state::AppState>();
     let bridge = &state.browser_bridge;

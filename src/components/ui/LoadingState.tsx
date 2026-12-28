@@ -14,6 +14,8 @@ export interface LoadingStateProps {
   variant?: "panel" | "inline";
   /** Delay before becoming visible so fast local loads do not flicker. Defaults to 150ms. */
   delayMs?: number;
+  /** Reserve the floating footer height when centering in a split-view body. */
+  reserveFooter?: boolean;
   className?: string;
 }
 
@@ -47,6 +49,7 @@ export function LoadingState({
   detail,
   variant = "panel",
   delayMs = 150,
+  reserveFooter = false,
   className,
 }: LoadingStateProps) {
   const { t } = useI18n();
@@ -75,7 +78,8 @@ export function LoadingState({
       className={cn(
         compact
           ? "inline-flex items-center gap-2 text-[11.5px] text-muted-foreground"
-          : "flex flex-1 flex-col items-center justify-center gap-2.5 px-5 py-12 text-center text-[13px] text-muted-foreground",
+          : "flex flex-1 flex-col items-center justify-center gap-2.5 px-5 text-center text-[13px] text-muted-foreground",
+        !compact && (reserveFooter ? "pt-12 pb-[104px]" : "py-12"),
         className,
       )}
     >

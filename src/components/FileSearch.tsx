@@ -516,7 +516,7 @@ export function FileSearch({
         />
       ) : visible.length === 0 ? (
         loading ? (
-          <LoadingState label={t("files.empty.searching")} />
+          <LoadingState label={t("files.empty.searching")} reserveFooter />
         ) : (
           <EmptyState
             artwork="files"

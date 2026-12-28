@@ -15,7 +15,6 @@ import {
   panelStartDrag,
   previewOpen,
   snippetExpand,
-  uninstallRun,
   windowOpenAccessibilitySettings,
   type CommandDetails,
 } from "./ipc";
@@ -1028,9 +1027,7 @@ export default function App() {
           launcher.uninstallAppAt(selectedUninstall);
           return;
         }
-        void uninstallRun(id)
-          .then(() => launcher.notify(t("uninstall.done", { name }), "success"))
-          .catch((error) => launcher.notify(errorMessage(error), "error"));
+        launcher.uninstallAppById(id, name);
       },
     controlApp: (id, name, action) => {
       void appControl(id, action)
@@ -1498,7 +1495,7 @@ export default function App() {
               ref={listRef}
             >
             <ErrorBoundary scope="view" resetKey={mode}>
-            <Suspense fallback={<LoadingState />}>
+            <Suspense fallback={<LoadingState reserveFooter={isSplitSubview} />}>
             {desktop.mode ? (
               <DesktopSearchView
                 key={desktop.mode}

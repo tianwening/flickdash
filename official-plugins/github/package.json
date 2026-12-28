@@ -1,0 +1,65 @@
+{
+  "id": "github",
+  "name": "github",
+  "title": "GitHub",
+  "description": "Search repositories, browse issues and pull requests, and sign in with GitHub OAuth.",
+  "version": "0.1.0",
+  "author": "Flickdash",
+  "license": "MIT",
+  "private": true,
+  "sdk": "@flickdash/api",
+  "permissions": ["oauth", "network", "open", "clipboard.write"],
+  "network": ["api.github.com", "github.com"],
+  "platforms": ["macos", "windows"],
+  "categories": ["Developer Tools"],
+  "preferences": [
+    {
+      "name": "clientId",
+      "type": "textfield",
+      "label": "GitHub OAuth client ID",
+      "default": ""
+    },
+    {
+      "name": "defaultOwner",
+      "type": "textfield",
+      "label": "Default repository owner",
+      "default": ""
+    },
+    {
+      "name": "defaultRepo",
+      "type": "textfield",
+      "label": "Default repository name",
+      "default": ""
+    }
+  ],
+  "commands": [
+    {
+      "name": "auth",
+      "title": "GitHub Sign In",
+      "description": "Sign in to or sign out of GitHub",
+      "mode": "view",
+      "entry": "src/commands/auth.tsx"
+    },
+    {
+      "name": "repos",
+      "title": "Search Repositories",
+      "description": "Search GitHub repositories with pagination",
+      "mode": "view",
+      "entry": "src/commands/repos.tsx"
+    },
+    {
+      "name": "issues",
+      "title": "Repository Issues",
+      "description": "Browse issues of a repository",
+      "mode": "view",
+      "entry": "src/commands/issues.tsx"
+    },
+    {
+      "name": "pulls",
+      "title": "Repository Pull Requests",
+      "description": "Browse pull requests of a repository",
+      "mode": "view",
+      "entry": "src/commands/pulls.tsx"
+    }
+  ]
+}
