@@ -953,6 +953,7 @@
   "process.action.terminate": "结束进程",
   "process.empty": "没有匹配的进程",
   "process.group.count": "{count} 个进程",
+  "process.listHeading": "进程",
   "process.killed": "已结束 {name} (PID {pid})",
   "process.killedForce": "已强制结束 {name} (PID {pid})",
   "process.killedGroup": "已结束 {name} 的 {count} 个进程",

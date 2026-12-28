@@ -43,7 +43,7 @@
 
 - 宿主拒绝的错误使用 `error.<域>.<原因>`：`error.permission.denied`、`error.permission.network_domain`、`error.network.*`、`error.storage.*`、`error.secret.*`、`error.oauth.*`、`error.plugin.session_stopped`、`error.plugin.unsupported`、`error.cancelled` 等；前端词典与 `check:i18n` 同步校验。
 - 每次插件启动是独立会话；停止/关闭/权限撤销会清理该会话的未决宿主调用、form 草稿与回调入口。旧会话的回调即使被插件代码捕获，也只会得到 `error.plugin.session_stopped`，不会命中新会话。
-- Node 运行时只在首个插件命令启动时派生；没有启用插件时不会启动 Node 子进程。插件脚本不进入 Tauri 主 WebView。运行时启动前清空宿主环境变量（Windows 仅保留 `SystemRoot`/`WINDIR`）；macOS 默认叠加 Seatbelt 与 Node 20+ 权限模型；Windows 已叠加 Job Object 强制容器（单活动进程、1 GiB 内存上限、句柄关闭即回收进程树）与 Node 20+ 权限模型，但 AppContainer/受限令牌尚未实现，文件、注册表与网络隔离仍未达到开放第三方安装的标准，第三方安装保持关闭。
+- Node 运行时只在首个插件命令启动时派生；没有启用插件时不会启动 Node 子进程。插件脚本不进入 Tauri 主 WebView。运行时启动前清空宿主环境变量（Windows 仅保留 `SystemRoot`/`WINDIR`）；macOS 默认叠加 Seatbelt 与 Node 20+ 权限模型；Windows 已接入 AppContainer + Job Object（无出站网络能力、最小只读 ACL、受控句柄继承、单活动进程、1 GiB 内存上限、句柄关闭即回收进程树）并叠加 Node 20+ 权限模型。AppContainer 真机行为尚未验收，第三方安装保持关闭。
 
 ## 尚未进入原生 SDK 的能力
 

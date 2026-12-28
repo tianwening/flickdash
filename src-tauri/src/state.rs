@@ -6,7 +6,11 @@ use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use flickdash_core::fuzzy::Sensitivity;
-use flickdash_core::host::{HostConfig, PluginHost, RuntimeLauncher};
+use flickdash_core::host::{
+    HostConfig, PluginHost, RuntimeContainment, RuntimeLauncher, RuntimeSpawner,
+};
+#[cfg(target_os = "windows")]
+use flickdash_core::host::RuntimeChild;
 use flickdash_core::index::{CommandIndex, UsageMap};
 use flickdash_core::manifest::{ExtensionManifest, Platform};
 use flickdash_core::model::{Command, CommandPayload, PluginMode};
@@ -21,6 +25,52 @@ use crate::icons::{self, IconCache, IconLimiter};
 use crate::oauth_host::OAuthHost;
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager};
+
+#[cfg(target_os = "windows")]
+struct WindowsRuntimeChild(flickdash_platform::sandbox::WindowsProcess);
+
+#[cfg(target_os = "windows")]
+impl RuntimeChild for WindowsRuntimeChild {
+    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
+        self.0
+            .take_stdin()
+            .map(|handle| Box::new(handle) as Box<dyn std::io::Write + Send>)
+    }
+
+    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        self.0
+            .take_stdout()
+            .map(|handle| Box::new(handle) as Box<dyn std::io::Read + Send>)
+    }
+
+    fn take_stderr(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
+        self.0
+            .take_stderr()
+            .map(|handle| Box::new(handle) as Box<dyn std::io::Read + Send>)
+    }
+
+    fn kill(&mut self) -> std::io::Result<()> {
+        self.0.kill()
+    }
+
+    fn wait(&mut self) -> std::io::Result<()> {
+        self.0.wait()
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<()>> {
+        self.0.try_wait()
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_windows_runtime(launcher: &RuntimeLauncher) -> Result<Box<dyn RuntimeChild>, String> {
+    let process = flickdash_platform::sandbox::spawn_windows_runtime(
+        &launcher.program,
+        &launcher.args,
+        &launcher.read_roots,
+    )?;
+    Ok(Box::new(WindowsRuntimeChild(process)))
+}
 
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(180);
 pub const HOTKEY_SETTING: &str = "hotkey";
@@ -1054,7 +1104,23 @@ impl AppState {
         .map(|sandbox| RuntimeLauncher {
             program: sandbox.program,
             args: sandbox.args,
+            read_roots: read_roots.clone(),
         });
+        #[cfg(target_os = "windows")]
+        let spawner: Option<RuntimeSpawner> = if flickdash_platform::sandbox::sandbox_enabled(
+            std::env::var("FLICKDASH_PLUGIN_SANDBOX").ok().as_deref(),
+        ) {
+            Some(spawn_windows_runtime)
+        } else {
+            None
+        };
+        #[cfg(target_os = "windows")]
+        let containment: Option<RuntimeContainment> = None;
+        #[cfg(not(target_os = "windows"))]
+        let spawner: Option<RuntimeSpawner> = None;
+        #[cfg(not(target_os = "windows"))]
+        let containment: Option<RuntimeContainment> =
+            Some(flickdash_platform::sandbox::runtime_containment);
 
         let plugin_host = PluginHost::new(HostConfig {
             node_path,
@@ -1067,7 +1133,8 @@ impl AppState {
                 data_dir: Some(data_dir.to_string_lossy().to_string()),
             },
             launcher,
-            containment: Some(flickdash_platform::sandbox::runtime_containment),
+            containment,
+            spawner,
         });
 
         let index = Arc::new(RwLock::new(CommandIndex::new(cached)));

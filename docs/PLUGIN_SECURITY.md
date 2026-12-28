@@ -60,21 +60,23 @@
 - 诊断时可用 `FLICKDASH_PLUGIN_SANDBOX=off` 显式关闭；默认开启。关闭或 `/usr/bin/sandbox-exec` 不存在时，Node 20+ 退回仅 Node 权限模型（失去网络层拒绝），Node <20 则不包装沙箱。
 - 自动化测试用合成临时目录并实际派生 Node 探测进程验证：允许读取插件文件；写入被拒绝；插件根目录外文件与主目录读取/列目录被拒绝；Node 权限模型可用时 `child_process` 与 `worker_threads` 被拒绝；对本机监听端口的 TCP 连接被拒绝。真实 Flickdash Dev 窗体下的插件启动路径仍为待验。
 
-### Windows（Job Object 已实现并通过 Windows 目标编译；AppContainer/令牌隔离未实现，必须继续仅受信插件）
+### Windows（AppContainer + Job Object 已实现并通过 Windows 目标编译；真机验收待验，必须继续仅受信插件）
 
 - 进程内边界沿用同一 Node 子进程 + Rust 权限校验 + Node 20+ 权限模型，并在启动时清空继承环境（仅补回 `SystemRoot`、`WINDIR`）；宿主为 GUI 子系统，派生 Node 时附加 `CREATE_NO_WINDOW`，不会弹出控制台窗口。
-- **已实现：Job Object 强制容器**（`crates/platform/src/windows_sandbox.rs`，由 `crates/core/src/host.rs` 在 `spawn()` 之后立即通过 `HostConfig::containment` 挂接）。每个运行时进程独占一个 Job：
-  - `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`：宿主退出、崩溃或回收运行时（关闭最后一个 Job 句柄）时，内核终止 Job 内所有进程；
-  - `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` + `ActiveProcessLimit = 1`：Job 内只允许运行时自身一个活动进程，运行时试图派生常驻或辅助进程会被内核拒绝，不依赖 Node 权限模型（Node <20 同样生效）；
-  - `JOB_OBJECT_LIMIT_PROCESS_MEMORY` / `JOB_OBJECT_LIMIT_JOB_MEMORY` 各 1 GiB：失控插件耗尽内存时由内核终止，不再无限增长。
-  - 挂接失败（无法创建/配置 Job 或 `AssignProcessToJobObject` 失败）时**拒绝启动**并终止已派生子进程，返回稳定错误码 `error.plugin.sandbox_unavailable: <detail>`，不会悄悄降级为无容器运行。`FLICKDASH_PLUGIN_SANDBOX=off|0|false|none` 是与 macOS 同一语义的诊断开关，关闭后不挂接 Job（Node 20+ 的权限模型参数仍会附加）。
-  - 已知窗口：Job 在 `spawn()` 之后挂接，存在一个极短窗口（Node 刚启动、尚未执行插件代码）。后续可用启动属性列表 `PROC_THREAD_ATTRIBUTE_JOB_LIST`（Windows 10 2004+）在创建时原子入 Job 消除这一窗口。
-- **仍未实现（继续阻止开放第三方安装）**：
-  - 最小权限令牌 / AppContainer：Job Object 不限制文件读取、注册表访问与网络套接字。Node 权限模型在 Windows 上不限制网络，Node <20 连文件读写与子进程限制也没有。计划用 AppContainer（不授予 `internetClient` 能力 → 默认拒绝出站网络；通过 `ALL APPLICATION PACKAGES` 或容器 SID 的 ACE 仅授权读取 Node 安装目录、运行时与插件根目录，写入留在宿主侧）+ `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` + `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 自建 `CreateProcessW` 启动路径；这需要把 `crates/core/src/host.rs` 的子进程句柄抽象成可插拔实现，作为下一阶段。
-  - 受限令牌（`CreateRestrictedToken`）+ 低完整性级别只能限制写入与提权、不能默认拒绝网络，因此不作为网络隔离的主方案。
-- **验证状态**：`cargo check --tests` 与 `cargo clippy --all-targets -- -D warnings` 的 `-p flickdash-platform --target x86_64-pc-windows-msvc` 已在本机通过（rustup toolchain 内已装该 target；整个 workspace 的 Windows 目标因 `libsqlite3-sys` 需要 Windows C 头文件未能在 macOS 上跑通，交由 Windows CI）。macOS 侧可跑纯逻辑测试（`sandbox_enabled`、`runtime_job_limits`）与 host 容器挂接/失败拒绝测试；Windows 专属实测（`windows_job_containment_tracks_and_terminates_the_child`，以及真机 Node 在 Job 内的启动、响应与回收）记为**待 Windows 真机/CI 验证**。
-- 在 AppContainer/令牌隔离落地并完成 Windows 真机验收前，**第三方插件不得开放安装**；商店只允许经审核的受信条目。
-- Windows 额外门禁（2026-12-28）：只允许从商店安装经验签的扩展，本地目录安装被拒绝（debug + 自检环境除外）；安装时记录整包指纹，启用与每次执行前复核指纹，文件被改动即拒绝启动。**这只是受信门禁，不是强隔离**：Job Object 不限制文件、注册表与网络，AppContainer/受限令牌仍未实现。
+- **已实现：AppContainer + Job Object 强制容器**（`crates/platform/src/windows_sandbox.rs`、`crates/platform/src/sandbox.rs`；`crates/core/src/host.rs` 通过 `RuntimeChild` / `RuntimeSpawner` 接平台启动器）：
+  - **AppContainer**：运行时启动前确保 `Flickdash.PluginRuntime` 容器 profile 存在，并以该 SID + `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` 创建进程；`SECURITY_CAPABILITIES` 的能力列表为空，不授予 `internetClient` 或 `privateNetworkClientServer`，出站网络由内核默认拒绝。
+  - **最小只读 ACL**：为插件目录、插件数据目录、运行时目录和 Node 安装目录添加容器 SID 的只读 ACE（Node 目录为读 + 执行）；宿主写入仍留在宿主，运行时不能直接写插件目录。部分系统目录（如 `Program Files`）已有默认包 ACL 或宿主无 `WRITE_DAC`，辅助 ACL 失败只会减少可读范围，不会放宽权限，也不会回退到无沙箱启动。
+  - **受控子进程创建**：使用 `CreateProcessW`，通过 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 只继承 stdin / stdout / stderr 三个管道句柄；环境块只包含 `SystemRoot`、`WINDIR`；用 UTF-16 环境块与 MSVC 规则构造命令行；附加 `CREATE_NO_WINDOW`。
+  - **原子挂接 Job**：先在挂起态创建进程（`CREATE_SUSPENDED`），再把进程分配给已设置的 Job，成功后才 `ResumeThread`，消除“先启动后挂接”的窗口。每个运行时进程独占一个 Job：
+    - `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`：宿主退出、崩溃或回收运行时（关闭最后一个 Job 句柄）时，内核终止 Job 内所有进程；
+    - `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` + `ActiveProcessLimit = 1`：Job 内只允许运行时自身一个活动进程，运行时试图派生常驻或辅助进程会被内核拒绝，不依赖 Node 权限模型（Node <20 同样生效）；
+    - `JOB_OBJECT_LIMIT_PROCESS_MEMORY` / `JOB_OBJECT_LIMIT_JOB_MEMORY` 各 1 GiB：失控插件耗尽内存时由内核终止，不再无限增长。
+  - 任一容器创建、属性设置、进程创建、Job 分配或恢复线程步骤失败，都会终止已创建的进程并返回稳定错误码 `error.plugin.sandbox_unavailable: <detail>`，不会降级为无容器运行。`FLICKDASH_PLUGIN_SANDBOX=off|0|false|none` 是与 macOS 同一语义的诊断开关，关闭后不启动 AppContainer/Job（Node 20+ 的权限模型参数仍会附加）。
+  - Node 20+ 的权限模型参数仍会附加在 AppContainer 命令中；Node <20 没有 Node 权限模型，但仍受 AppContainer 与 Job 约束。
+- **未采用主方案：受限令牌**（`CreateRestrictedToken`）+ 低完整性级别只能限制写入与提权，不能默认拒绝网络；保留 AppContainer 作为文件、注册表与网络隔离的主方案。
+- **验证状态**：`crates/platform` 的 macOS 单元测试、`cargo test --workspace --offline`、`cargo clippy --workspace --all-targets --offline -- -D warnings`，以及 `cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings` 已通过。Windows 专属运行验证仍为**待 Windows 真机/CI**：`windows_job_containment_tracks_and_terminates_the_child`、真机 Node 在 AppContainer + Job 内的启动/响应/回收、无网络能力、主目录与任意用户文件不可读、插件目录可读且不可写、派生进程被拒绝、`Program Files` 与版本管理器安装的 Node 的 ACL 行为、嵌套终端 Job 环境、`FLICKDASH_PLUGIN_SANDBOX=off` 诊断开关，以及整仓 Windows 目标构建。
+- 在 AppContainer + Job 真机验收通过前，**第三方插件不得开放安装**；商店只允许经审核的受信条目。
+- Windows 额外门禁（2026-12-28）：只允许从商店安装经验签的扩展，本地目录安装被拒绝（debug + 自检环境除外）；安装时记录整包指纹，启用与每次执行前复核指纹，文件被改动即拒绝启动。**这只是受信门禁，不是强隔离**：AppContainer + Job 的真机行为尚未验收。
 
 ## 必须保持的门禁
 

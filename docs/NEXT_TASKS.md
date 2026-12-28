@@ -15,13 +15,13 @@
 - [x] 官方插件 `official-plugins/developer-tools`、`translate`、`github` 的源码、双语、单元与模拟端到端测试、CLI 打包。
 - [x] 商店清单/归档互操作、Ed25519 可选签名校验、更新失败回滚、安装/更新权限差异 UI。
 - [x] 商店更新确认逻辑共享（`extensionUpdateConfirmation`）与组件级回归：新增权限/域名差异、仅授权新增项、已安装权限不重复授权、详情页缺失元数据时禁用更新、商店更新主动作。
-- [x] macOS Seatbelt + Node 20+ 权限模型（默认开启）、派生运行时前清空宿主环境变量与安全边界文档；Windows Job Object 强制容器已实现并通过 Windows 目标 clippy（见下，AppContainer/令牌隔离仍待做）。
+- [x] macOS Seatbelt + Node 20+ 权限模型（默认开启）、派生运行时前清空宿主环境变量与安全边界文档；Windows AppContainer + Job Object 强制容器已实现并通过 Windows 目标 clippy（真机待验，见下）。
 - [x] Raycast 导入端到端脚本 21/21 与 Rust 迁移测试通过（仅合成数据）。
 - [x] 文档：[SDK_API_MATRIX](SDK_API_MATRIX.md)、[PLUGIN_CLI](PLUGIN_CLI.md)、[PLUGIN_SECURITY](PLUGIN_SECURITY.md)、[PLUGIN_DEVELOPMENT](PLUGIN_DEVELOPMENT.md)、[STORE_RELEASE](STORE_RELEASE.md)。
 
 未完成 / 下一步（按优先级）：
 
-- [ ] **P0 Windows 强制隔离**：Job Object 强制容器已落地（`KILL_ON_JOB_CLOSE`、`ACTIVE_PROCESS=1`、1 GiB 内存上限、失败即拒绝启动；`flickdash-platform` Windows 目标 clippy 通过）。**仍待**：AppContainer/受限令牌（文件/注册表/网络隔离，Job 不限制这些；Node 权限模型在 Windows 也不限网络）、Windows 真机验证 `windows_job_containment_tracks_and_terminates_the_child` 与真机 Node 在 Job 内运行、整仓 Windows 目标编译；在此之前保持第三方插件仅受信、商店不开放。
+- [ ] **P0 Windows 强制隔离**：AppContainer + Job Object 强制容器代码已落地（无网络能力、插件/运行时/Node 目录最小只读 ACL、受控句柄继承、`CREATE_SUSPENDED` 后绑入 Job 再恢复、容器创建/启动步骤失败即拒绝启动；`flickdash-platform` Windows 目标 clippy 通过）。**仍待**：Windows 真机验证 `windows_job_containment_tracks_and_terminates_the_child`、AppContainer 网络/文件/注册表/子进程隔离、真机 Node 在容器内的响应与回收、Program Files 与版本管理器 Node 的 ACL 行为、整仓 Windows 目标编译；在此之前保持第三方插件仅受信、商店不开放。
 - [ ] **P0 双端实机验收**：macOS Tauri Dev 的 Seatbelt 插件启动（品牌、路径、真实 UI 加载）、Windows 真机全链路、真实系统钥匙串、真实粘贴与选区权限。
 - [x] **P0 商店真实链路（客户端 + 索引发布）**：默认索引 `main/dist/registry.json`；CLI `keygen`/`sign` 与 Rust 校验逐字节互通；客户端内置生产公钥并默认强制签名（`FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 显式豁免）；v1→v2 更新权限保留与篡改/截断回滚互操作测试。扩展仓库 `main = 4013a83` 已发布签名 `dist/registry.json` 与原生合约 `hello-flickdash-0.1.0.zip`，新增自包含 `scripts/sign-registry.mjs`、纯内存 `scripts/rotation-drill.mjs`、`.github/workflows/publish-registry.yml` 与 `docs/REVIEW.md` 审核/发布/回滚流程；生产 Keychain 私钥临时重签结果与已发布字节一致，扩展 CI run `52282283298` / `52282852236` 通过。私钥仅在本机 Keychain（service `flickdash-registry-signing`，account `flickdash-store-2026`）。**仍待**：双端真机安装/更新/回滚、真实密钥替换、把私钥写入 GitHub secret 后实跑签名发布工作流、真实提交审核案例。
 - [ ] **P1 真实服务验收**：DeepL（Translate）与 GitHub OAuth/API（GitHub）的真实账号/回调/分页验收；未授权前保持“待验”。

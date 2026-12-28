@@ -43,15 +43,21 @@
 - [ ] 启用插件并跑通 1–2 个双端常用插件主流程（列表、表单、动作、HUD/Toast）。
 - [ ] 退出插件或主程序后无残留 Node.js 子进程。
 
-## 7. 插件运行时隔离（Job Object，2026-12-28 新增）
+## 7. 插件运行时隔离（AppContainer + Job Object，2026-12-28 新增）
 
+- [x] （macOS 交叉编译）`cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings` 通过；下列运行项仍须 Windows 实机。
 - [ ] `cargo test -p flickdash-platform --target x86_64-pc-windows-msvc` 中 `windows_job_containment_tracks_and_terminates_the_child` 通过（macOS 上无法运行）。
 - [ ] 启用插件后任务管理器确认 Node 子进程无控制台窗口（`CREATE_NO_WINDOW`），功能正常、无卡顿。
 - [ ] 关闭插件 / 强制结束宿主进程后，`tasklist` 无残留 Node 子进程（`KILL_ON_JOB_CLOSE`）。
 - [ ] 插件代码尝试派生进程（`child_process` 或 Node <20 的等价路径）时被拒绝且主程序不崩溃。
 - [ ] 在 Windows Terminal / VS Code 终端等嵌套 Job 环境启动 Flickdash 时，插件仍能启动；失败时界面显示 `error.plugin.sandbox_unavailable` 而不是静默放行。
 - [ ] 设置 `FLICKDASH_PLUGIN_SANDBOX=off` 后 Job 不挂接（诊断开关）。
-- [ ] AppContainer / 受限令牌（文件、注册表、网络隔离）仍未实现：确认商店 / 第三方插件入口仍保持仅受信状态。
+- [ ] AppContainer 内可加载真实 Node 与 hello-world 插件，输出正常；Node <20 也能在 AppContainer + Job 内启动（无 Node 权限模型时仍受 OS 容器限制）。
+- [ ] AppContainer 内无 `internetClient` / `privateNetworkClientServer` 能力：访问外网、局域网与 localhost 端口均被拒绝。
+- [ ] AppContainer 内不能读取宿主主目录或任意用户文件，只能读取插件目录、插件数据目录、运行时与 Node 安装目录；不能修改这些目录或用户数据（写入必须回宿主）。
+- [ ] `Program Files` 安装的 Node 与版本管理器（用户目录）安装的 Node 都能启动；检查 ACL 记录，确认辅助授权失败只会拒绝读取而不会放宽权限。
+- [ ] `FLICKDASH_PLUGIN_SANDBOX=off` 仅跳过 AppContainer/Job 作诊断，Node 20+ 权限参数仍附加。
+- [ ] 在 AppContainer + Job 真机验收完成前，确认商店 / 第三方插件入口仍保持仅受信状态。
 
 ## 8. 商店签名与更新回滚（2026-12-28 新增）
 

@@ -9,9 +9,9 @@
 //! On every platform where Node.js 20+ is available, the runtime is also
 //! started with Node's permission model: reads are limited to the runtime and
 //! plugin roots, writes are denied, and child processes, workers, native addons
-//! and WASI stay disabled. On Windows this is a runtime-level boundary, not a
-//! validated operating-system sandbox; only reviewed/trusted extensions may be
-//! installed until the Windows isolation matrix is verified.
+//! and WASI stay disabled. Windows also starts the runtime inside an
+//! AppContainer and a Job Object, but that path still needs real-machine
+//! verification before third-party installation is opened.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -123,7 +123,28 @@ pub fn runtime_sandbox(
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn runtime_sandbox(
+    node: &Path,
+    runtime: &Path,
+    read_roots: &[PathBuf],
+) -> Option<RuntimeSandbox> {
+    let node = canonical(node);
+    let runtime = canonical(runtime);
+    let mut args = node_permission_args(&node, &runtime, read_roots);
+    if !sandbox_enabled(std::env::var("FLICKDASH_PLUGIN_SANDBOX").ok().as_deref())
+        && args.is_empty()
+    {
+        return None;
+    }
+    args.push(runtime.into_os_string());
+    Some(RuntimeSandbox {
+        program: node,
+        args,
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn runtime_sandbox(
     node: &Path,
     runtime: &Path,
@@ -185,6 +206,9 @@ pub fn runtime_containment(child: &Child) -> Result<Box<dyn std::any::Any + Send
     }
     windows_sandbox::adopt(child).map(|job| Box::new(job) as Box<dyn std::any::Any + Send>)
 }
+
+#[cfg(target_os = "windows")]
+pub use crate::windows_sandbox::{spawn_appcontainer as spawn_windows_runtime, WindowsProcess};
 
 /// See the Windows variant; this platform has no post-spawn containment.
 #[cfg(not(target_os = "windows"))]
@@ -330,8 +354,8 @@ mod tests {
         use std::process::Stdio;
         use std::time::{Duration, Instant};
 
-        let mut child = Command::new("cmd")
-            .args(["/C", "ping -n 30 127.0.0.1 > NUL"])
+        let mut child = Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

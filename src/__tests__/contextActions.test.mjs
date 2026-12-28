@@ -57,7 +57,13 @@ function check(actions, primary) {
 
 const file = { name: "demo.txt", path: "/demo.txt" };
 const desktop = (mode, kind) => ({ type: "desktop-search", mode, entry: { kind, id: "demo", title: file.name, path: file.path } });
-const processRow = { name: "demo", pids: [11] };
+const processRow = {
+  name: "demo",
+  count: 1,
+  pids: [11],
+  cpuPercent: "1.0%",
+  memory: "10 MB",
+};
 const views = {
   files: ["file-open", { type: "files", file, index: 0 }],
   "file-contents": ["file-open", desktop("file-contents", "file")],
@@ -73,7 +79,6 @@ const views = {
   "apple-shortcuts": ["apple-shortcut-run", { type: "apple-shortcuts", shortcut: { name: "demo" } }],
   powertoys: ["powertoys-refresh", { type: "powertoys" }],
   processes: ["process-terminate", { type: "processes", process: processRow }],
-  monitor: ["monitor-process-detail", { type: "monitor", process: processRow }],
   uninstall: [null, { type: "uninstall", entry: { id: "demo", name: "demo" } }],
   packages: ["package-upgrade", { type: "packages", pkg: { provider: "brew", id: "demo" } }],
 };
@@ -98,7 +103,6 @@ for (const platform of ["macos", "windows"]) {
     platform, t: key => key, translateText: key => key, providerLabel: key => key,
     desktopSearch: { open: noop, run: noop }, activateBrowserTab: noop, closeBrowserTab: noop,
     previewFile: noop, toggleFavorite: noop, reorderFavorites: noop, continueFiles: noop, openFileSearch: noop,
-    openProcesses: noop,
   };
   for (const [name, [primary, context]] of Object.entries(views)) {
     test(`${platform} / ${name}`, () => check(buildActionsForContext(context, deps), primary));
@@ -189,41 +193,18 @@ function baseDeps(platform, extra = {}) {
   };
 }
 
-test("system monitor looks at metrics and never ends a process", () => {
-  for (const platform of ["macos", "windows"]) {
-    const killed = [];
-    const opened = [];
-    const deps = baseDeps(platform, {
-      killProcess: () => killed.push("kill"),
-      openProcesses: (pid) => opened.push(pid),
-    });
-    const actions = buildActionsForContext({ type: "monitor", process: processRow }, deps);
-    check(actions, "monitor-process-detail");
-    assert.ok(actions.every((action) => !action.destructive));
-    assert.ok(!actions.some((action) => action.id.includes("kill") || action.id.includes("terminate")));
-    // Enter, the panel's first item and the footer all run the primary.
-    actions[0].onSelect();
-    for (const action of actions) action.onSelect();
-    assert.equal(killed.length, 0);
-    assert.ok(opened.length > 0);
-    assert.equal(opened[0], 11);
-  }
-  // Without the process manager there is no safe primary: it is disabled
-  // rather than falling back to ending the process.
-  const bare = buildActionsForContext({ type: "monitor", process: processRow }, baseDeps("macos"));
-  assert.equal(bare.find((action) => action.id === "monitor-process-detail").disabled, true);
-  assert.equal(defaultActionIndex(bare) === -1 || !bare[defaultActionIndex(bare)].destructive, true);
-});
-
-test("the process manager only asks before ending and re-checks the identity", async () => {
+test("the merged process page only asks before ending and re-checks the identity", async () => {
   const killed = [];
   const asked = [];
+  const copied = [];
   const deps = baseDeps("macos", {
     killProcess: (_entry, force) => killed.push(force),
     confirm: (options) => asked.push(options),
+    copyText: (value, message) => copied.push({ value, message }),
   });
   const actions = buildActionsForContext({ type: "processes", process: processRow }, deps);
   check(actions, "process-terminate");
+  assert.ok(actions.some((action) => action.id === "process-copy-metrics"));
   const primary = actions.find((action) => action.id === "process-terminate");
   assert.deepEqual(primary.shortcut, ["↩"]);
   assert.ok(!primary.disabled);
@@ -246,6 +227,8 @@ test("the process manager only asks before ending and re-checks the identity", a
   // Cancelling a confirmation ends nothing.
   for (const action of actions) action.onSelect();
   assert.deepEqual(killed, [false, true]);
+  assert.equal(asked.length, 4);
+  assert.ok(copied.some((entry) => entry.message === "monitor.metricsCopied"));
 
   const { sameProcessIdentity, findLiveProcessGroup } = await import("../lib/processSort.ts");
   const target = { pids: [11, 12], startTimes: [100, 200] };

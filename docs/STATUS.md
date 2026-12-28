@@ -4,6 +4,14 @@
 
 ## 迭代记录
 
+### 2026-12-28 · 进程与系统监控合并、Windows AppContainer 隔离落地（真机待验）
+
+- **进程与系统监控合并**：`SUBVIEWS` 移除 `monitor`，只保留 `processes`；`KillProcessView` 顶部升级为 CPU / 内存 / 磁盘三张仪表，下方保留按应用聚合、可按 CPU / 内存排序并搜索的进程列表；旧 `system-monitor` 与 `kill-process` 内置搜索命令都进入同一页面。行点击、回车、底栏与动作面板继续统一打开确认，强制结束仍需确认，`killProcessAt()` 仍按 PID 与启动时间复核；动作面板保留复制 PID、复制名称并新增复制指标摘要。移除 `SystemMonitorView` 与 monitor 动作上下文/子视图引用，更新 `CONTEXT_ACTIONS.md` 及回归测试。
+- **Windows 插件隔离代码（真机待验）**：`crates/platform/src/windows_sandbox.rs` 改为 `CreateProcessW` 原生启动：创建并复用 `Flickdash.PluginRuntime` AppContainer profile，`SECURITY_CAPABILITIES` 能力列表为空（无出站网络能力），通过容器 SID 为插件目录、插件数据目录、运行时目录添加只读 ACE，为 Node 安装目录添加读 + 执行 ACE；使用 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 只继承 stdin/stdout/stderr 三个管道句柄；环境块只包含 `SystemRoot` / `WINDIR`；按 MSVC 规则生成 UTF-16 命令行并附加 `CREATE_NO_WINDOW`。进程先以 `CREATE_SUSPENDED` 创建，再 `AssignProcessToJobObject`（`KILL_ON_JOB_CLOSE`、单活动进程、1 GiB 内存上限），成功后才 `ResumeThread`；容器创建、属性设置、进程创建、Job 分配或恢复线程任一步失败立即终止并返回 `error.plugin.sandbox_unavailable`，不回退到无沙箱启动。目录 ACE 授权失败只会减少容器可读范围（例如 `Program Files` 等系统目录默认已给包读权限），不会放宽权限或回退到无沙箱启动。`crates/core/src/host.rs` 新增 `RuntimeChild` / `RuntimeSpawner` 平台启动抽象（保留原 `RuntimeContainment` 路径）；`src-tauri/src/state.rs` 在 Windows 且沙箱开启时注入该启动器。`FLICKDASH_PLUGIN_SANDBOX=off` 仍仅作诊断，关闭容器但保留 Node 20+ 权限参数。
+- **已通过（本机 macOS）**：`cargo test --workspace --offline -- --test-threads=1` **930 项全部通过**（app 171、browser-bridge 19、core 481 + fuzz 7 + oauth 5 + store_interop 3、geom 10、packages 10、platform 224）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 通过；`cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings` 通过；`npm run check:all` 通过（前端 552、IPC 162/162、i18n 2 语言 1889 键 / 379 后端键 / 26 运行时键、对比度 550 组、CSS 330/350、SDK 10、CLI 测试）；`npm run build` 通过。新增纯逻辑测试覆盖 Windows 命令行转义、环境块与宽字符串，host 测试覆盖平台 spawner 拒绝时稳定错误码。
+- **待 Windows 真机 / CI 验证**：`windows_job_containment_tracks_and_terminates_the_child`、AppContainer 内 Node 与真实插件加载、无网络能力、宿主主目录与任意用户文件不可读、插件目录可读不可写、子进程被拒绝、Node <20 兼容、`Program Files` 与版本管理器 Node 的 ACL 行为、嵌套 Job 环境、`FLICKDASH_PLUGIN_SANDBOX=off` 诊断开关、整仓 Windows 目标构建与安装包。完成前第三方插件保持仅受信，商店不开放。
+- **仍待真机**：macOS 面板 / 热键 / 输入法 / 真实剪贴板 / 凭证 / 粘贴 / OAuth / DeepL / GitHub 与 Windows 全链路；Windows 可用时按 [WINDOWS_CHECKLIST.md](WINDOWS_CHECKLIST.md) 第 7 节逐项回填。
+
 ### 2026-12-28 · 隐藏自检、Release 性能基线与扩展审核流程
 
 - **扩展审核流程**。扩展仓库新增 `docs/REVIEW.md`（`main = 4013a83`），明确贡献者 / 审核者 / 发布者职责、提交证据、源码与产物一致性、权限与数据流、网络与凭证、取消与生命周期、双主题与双语验收、发布顺序、归档不可变、yank / 回滚 / 密钥泄露处理；`README` 与 `CONTRIBUTING` 已链接。CI run `52282852236` 成功。

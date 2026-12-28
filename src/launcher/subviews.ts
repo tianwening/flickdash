@@ -33,7 +33,6 @@ export const SUBVIEWS = [
   "apple-shortcuts",
   "powertoys",
   "processes",
-  "monitor",
   "uninstall",
   "packages",
   "store",

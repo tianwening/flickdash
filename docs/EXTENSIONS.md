@@ -17,10 +17,10 @@
 
 - 内置搜索、剪贴板、片段、窗口管理、设置和商店。可选的第三方服务及垂直工具走同一套公开 SDK。移植先写功能用例、独立实现，复用源码和素材前在 THIRD_PARTY.md 登记具体版本与许可。
 - 客户端主仓库维护类型、运行时、协议、Rust 能力校验及交互规范。扩展仓库维护源码、作者说明、制品清单、审核与索引。SDK 主版本、商店索引 schemaVersion 和插件版本互相独立。
-- 当前运行器可加载 Node 模块，审核和类型检查不能提供沙箱。仅运行受信源码。宿主对每条消息检查会话、参数、权限表及目标，过期事件作废；默认不启动 Node，插件脚本不得进入主 WebView，派生运行时前清空继承环境变量。macOS 默认使用 Seatbelt + Node 20+ 权限模型（读取限运行时/Node/插件根目录，拒绝写入与网络，权限模型同时拒绝子进程与 Worker）；Windows 已接入 Job Object 强制容器（单活动进程、1 GiB 内存上限、句柄关闭即回收进程树，挂接失败则拒绝启动；见 `windows_sandbox.rs`）并叠加 Node 20+ 权限模型，但 Job 不限制文件/注册表/网络，AppContainer 或受限令牌隔离尚未实现，因此开放第三方安装前仍只允许受信插件。详见 [PLUGIN_SECURITY.md](PLUGIN_SECURITY.md)。
+- 当前运行器可加载 Node 模块，审核和类型检查不能提供沙箱。仅运行受信源码。宿主对每条消息检查会话、参数、权限表及目标，过期事件作废；默认不启动 Node，插件脚本不得进入主 WebView，派生运行时前清空继承环境变量。macOS 默认使用 Seatbelt + Node 20+ 权限模型（读取限运行时/Node/插件根目录，拒绝写入与网络，权限模型同时拒绝子进程与 Worker）；Windows 已接入 AppContainer + Job Object 强制容器（无 `internetClient` 能力、插件/运行时/Node 目录最小只读 ACL、受控句柄继承、挂起态绑入 Job 后恢复，失败即拒绝启动；见 `windows_sandbox.rs`）并叠加 Node 20+ 权限模型。Windows 真机行为尚未验收，因此开放第三方安装前仍只允许受信插件。详见 [PLUGIN_SECURITY.md](PLUGIN_SECURITY.md)。
 - 开放安装的门槛包括双端验证文件、网络、子进程、环境变量和跨插件数据隔离，拒绝未授权访问、可撤销授权（撤销即停会话）、超时取消与崩溃回收。凭证只进系统凭证库，日志不含内容。
 - 商店 v1 构建输出 dist/registry.json，客户端默认 URL 已对齐 `main/dist/registry.json`（`main/registry.json` 仅作 404 回退）；扩展仓库已将 `dist/registry.json`（Ed25519 签名）与 `dist/archives/` 提交到 `main` 并由 CI `verify-dist` 校验签名与哈希。CLI `keygen`/`sign`、扩展仓库自包含 `scripts/sign-registry.mjs` 与 Rust 校验逐字节互通；客户端内置生产公钥（`store_cmd.rs` `PRODUCTION_REGISTRY_PUBLIC_KEY`），私钥只存维护者 Keychain（`FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 为显式本地豁免，仅限非 release 构建）。`scripts/rotation-drill.mjs` 已完成纯内存轮换演练；`.github/workflows/publish-registry.yml` 已就绪，但需配置 GitHub secret 后才能实际签名发布。CLI 归档与 Rust 解析/校验/安装、v1→v2 更新权限保留与篡改/截断回滚已通过本地互操作测试；双端真机安装与真实密钥替换仍待验。
-- 安装路径 2026-12-28 起绑定已验签条目：客户端把索引条目（ID / 版本 / sha256）与索引 JSON 一并交给 Rust，Rust 重新验签、解包后逐项核对包内清单（版本、SDK、权限、域名、平台、命令入口与模式），并复核整包指纹。Windows 额外只允许商店验签安装并复核指纹，本地目录安装被拒绝；这属于受信门禁，不改变「AppContainer 未实现前只运行受信插件」的结论。
+- 安装路径 2026-12-28 起绑定已验签条目：客户端把索引条目（ID / 版本 / sha256）与索引 JSON 一并交给 Rust，Rust 重新验签、解包后逐项核对包内清单（版本、SDK、权限、域名、平台、命令入口与模式），并复核整包指纹。Windows 额外只允许商店验签安装并复核指纹，本地目录安装被拒绝；这属于受信门禁，不改变「AppContainer + Job 真机验收前只运行受信插件」的结论。
 
 ## 官网 TODO（尚未建站）
 

@@ -1,9 +1,9 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,11 +17,59 @@ use crate::tree;
 
 pub type MessageSink = Arc<dyn Fn(RuntimeMessage) + Send + Sync>;
 
+/// A runtime process created by the core or by a platform-specific sandbox.
+pub trait RuntimeChild: Send {
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>>;
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>>;
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>>;
+    fn kill(&mut self) -> io::Result<()>;
+    fn wait(&mut self) -> io::Result<()>;
+    fn try_wait(&mut self) -> io::Result<Option<()>>;
+}
+
+impl RuntimeChild for Child {
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        self.stdin
+            .take()
+            .map(|stdin| Box::new(stdin) as Box<dyn Write + Send>)
+    }
+
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.stdout
+            .take()
+            .map(|stdout| Box::new(stdout) as Box<dyn Read + Send>)
+    }
+
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.stderr
+            .take()
+            .map(|stderr| Box::new(stderr) as Box<dyn Read + Send>)
+    }
+
+    fn kill(&mut self) -> io::Result<()> {
+        Child::kill(self)
+    }
+
+    fn wait(&mut self) -> io::Result<()> {
+        Child::wait(self).map(|_| ())
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<()>> {
+        Child::try_wait(self).map(|status| status.map(|_| ()))
+    }
+}
+
 /// Operating-system containment hook attached to a freshly spawned runtime.
 ///
 /// It returns an opaque guard that releases the containment when dropped, or a
 /// technical detail when the runtime cannot be contained.
 pub type RuntimeContainment = fn(&Child) -> Result<Box<dyn Any + Send>, String>;
+
+/// Creates a runtime process inside a platform-specific sandbox.
+///
+/// The returned child owns its containment for as long as it lives. An error
+/// aborts startup instead of falling back to an uncontained process.
+pub type RuntimeSpawner = fn(&RuntimeLauncher) -> Result<Box<dyn RuntimeChild>, String>;
 
 const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 const WATCHDOG_INTERVAL: Duration = Duration::from_millis(250);
@@ -50,6 +98,7 @@ pub enum HostError {
 pub struct RuntimeLauncher {
     pub program: PathBuf,
     pub args: Vec<OsString>,
+    pub read_roots: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -65,11 +114,14 @@ pub struct HostConfig {
     /// The returned guard is kept for as long as the process runs. A failure
     /// aborts the spawn instead of running the runtime uncontained.
     pub containment: Option<RuntimeContainment>,
+    /// Platform-specific spawn path that creates the process already inside
+    /// its operating-system sandbox. When set, `containment` is not called.
+    pub spawner: Option<RuntimeSpawner>,
 }
 
 struct Process {
-    child: Child,
-    stdin: ChildStdin,
+    child: Box<dyn RuntimeChild>,
+    stdin: Box<dyn Write + Send>,
     generation: u64,
     /// Opaque OS containment handle; dropping it releases the containment.
     _containment: Option<Box<dyn Any + Send>>,
@@ -274,63 +326,75 @@ impl Inner {
             reap_process(&mut guard);
         }
 
-        let mut command = match &self.config.launcher {
-            Some(launcher) => {
-                let mut command = Command::new(&launcher.program);
-                command.args(&launcher.args);
-                command
-            }
-            None => {
-                let mut command = Command::new(&self.config.node_path);
-                command.arg(&self.config.runtime_path);
-                command
-            }
-        };
-        // The runtime never needs the launcher's environment. Clearing it keeps
-        // user tokens and paths out of an escaped VM context; on Windows Node
-        // still receives the two non-secret variables its loader uses.
-        command.env_clear();
-        #[cfg(target_os = "windows")]
-        for key in ["SystemRoot", "WINDIR"] {
-            if let Some(value) = std::env::var_os(key) {
-                command.env(key, value);
-            }
-        }
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            // Flickdash is a GUI-subsystem process; without this flag Windows
-            // would create a console window for the console-subsystem Node.
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| {
-                // Name both parts so the user can tell a missing interpreter
-                // apart from a missing runtime bundle.
-                HostError::SpawnDetail(format!(
-                    "{} (node: {}, runtime: {})",
-                    error,
-                    self.config.node_path.display(),
-                    self.config.runtime_path.display()
-                ))
-            })?;
-        let containment = match self.config.containment {
-            Some(adopt) => match adopt(&child) {
-                Ok(guard) => Some(guard),
-                Err(detail) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(HostError::SandboxUnavailable(detail));
+        let (mut child, containment): (Box<dyn RuntimeChild>, _) =
+            if let Some(spawner) = self.config.spawner {
+                let launcher = self.config.launcher.as_ref().ok_or_else(|| {
+                    HostError::SandboxUnavailable(
+                        "platform spawner requires a runtime launcher".into(),
+                    )
+                })?;
+                let child = spawner(launcher).map_err(HostError::SandboxUnavailable)?;
+                (child, None)
+            } else {
+                let mut command = match &self.config.launcher {
+                    Some(launcher) => {
+                        let mut command = Command::new(&launcher.program);
+                        command.args(&launcher.args);
+                        command
+                    }
+                    None => {
+                        let mut command = Command::new(&self.config.node_path);
+                        command.arg(&self.config.runtime_path);
+                        command
+                    }
+                };
+                // The runtime never needs the launcher's environment. Clearing it keeps
+                // user tokens and paths out of an escaped VM context; on Windows Node
+                // still receives the two non-secret variables its loader uses.
+                command.env_clear();
+                #[cfg(target_os = "windows")]
+                for key in ["SystemRoot", "WINDIR"] {
+                    if let Some(value) = std::env::var_os(key) {
+                        command.env(key, value);
+                    }
                 }
-            },
-            None => None,
-        };
-        let mut stdin = match child.stdin.take() {
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    // Flickdash is a GUI-subsystem process; without this flag Windows
+                    // would create a console window for the console-subsystem Node.
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    command.creation_flags(CREATE_NO_WINDOW);
+                }
+                let mut child = command
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .map_err(|error| {
+                        // Name both parts so the user can tell a missing interpreter
+                        // apart from a missing runtime bundle.
+                        HostError::SpawnDetail(format!(
+                            "{} (node: {}, runtime: {})",
+                            error,
+                            self.config.node_path.display(),
+                            self.config.runtime_path.display()
+                        ))
+                    })?;
+                let containment = match self.config.containment {
+                    Some(adopt) => match adopt(&child) {
+                        Ok(guard) => Some(guard),
+                        Err(detail) => {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            return Err(HostError::SandboxUnavailable(detail));
+                        }
+                    },
+                    None => None,
+                };
+                (Box::new(child) as Box<dyn RuntimeChild>, containment)
+            };
+        let mut stdin = match child.take_stdin() {
             Some(stdin) => stdin,
             None => {
                 let _ = child.kill();
@@ -338,7 +402,7 @@ impl Inner {
                 return Err(HostError::NotRunning);
             }
         };
-        let stdout = match child.stdout.take() {
+        let stdout = match child.take_stdout() {
             Some(stdout) => stdout,
             None => {
                 let _ = child.kill();
@@ -346,7 +410,7 @@ impl Inner {
                 return Err(HostError::NotRunning);
             }
         };
-        let stderr = match child.stderr.take() {
+        let stderr = match child.take_stderr() {
             Some(stderr) => stderr,
             None => {
                 let _ = child.kill();
@@ -947,6 +1011,7 @@ lines.on("line", (line) => {
             boot: BootConfig::default(),
             launcher: None,
             containment: None,
+            spawner: None,
         });
         let (sender, receiver) = mpsc::channel();
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
@@ -1031,6 +1096,7 @@ lines.on("line", (line) => {
             boot: BootConfig::default(),
             launcher: None,
             containment: None,
+            spawner: None,
         });
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
         let sink_target = Arc::clone(&collected);
@@ -1207,6 +1273,7 @@ lines.on("line", (line) => {
             boot: BootConfig::default(),
             launcher: None,
             containment: None,
+            spawner: None,
         });
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
         let sink_target = Arc::clone(&collected);
@@ -1280,6 +1347,7 @@ lines.on("line", (line) => {
             boot: BootConfig::default(),
             launcher: None,
             containment: None,
+            spawner: None,
         });
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
         let sink_target = Arc::clone(&collected);
@@ -1319,6 +1387,7 @@ lines.on("line", (line) => {
             boot: BootConfig::default(),
             launcher: None,
             containment: None,
+            spawner: None,
         });
         let collected: Collected = Arc::new(Mutex::new(Vec::new()));
         let sink_target = Arc::clone(&collected);
@@ -1693,6 +1762,7 @@ lines.on("line", (line) => {
             boot: BootConfig::default(),
             launcher: None,
             containment: Some(containment),
+            spawner: None,
         })
     }
 
@@ -1729,6 +1799,36 @@ lines.on("line", (line) => {
         assert_eq!(
             error.to_string(),
             "error.plugin.sandbox_unavailable: synthetic denial"
+        );
+        assert!(!host.is_running());
+    }
+
+    fn refusing_spawner(_launcher: &RuntimeLauncher) -> Result<Box<dyn RuntimeChild>, String> {
+        Err("synthetic appcontainer denial".into())
+    }
+
+    #[test]
+    fn a_refused_platform_spawner_aborts_with_a_stable_code() {
+        let host = PluginHost::new(HostConfig {
+            node_path: PathBuf::from("node"),
+            runtime_path: PathBuf::from("runtime.cjs"),
+            session_timeout: Duration::from_secs(30),
+            boot: BootConfig::default(),
+            launcher: Some(RuntimeLauncher {
+                program: PathBuf::from("node"),
+                args: Vec::new(),
+                read_roots: Vec::new(),
+            }),
+            containment: None,
+            spawner: Some(refusing_spawner),
+        });
+        let error = host
+            .inner
+            .ensure_process()
+            .expect_err("must refuse an unavailable sandbox");
+        assert_eq!(
+            error.to_string(),
+            "error.plugin.sandbox_unavailable: synthetic appcontainer denial"
         );
         assert!(!host.is_running());
     }

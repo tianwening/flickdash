@@ -51,7 +51,6 @@ export type ActionContext =
   | { type: "window-layout"; preset: LayoutPreset | null; enabled: boolean }
   | { type: "uninstall"; entry: UninstallRow }
   | { type: "processes"; process: ProcessGroup }
-  | { type: "monitor"; process: ProcessGroup }
   | { type: "bookmarks"; bookmark: BookmarkMatchItem }
   | {
       type: "browser";
@@ -100,8 +99,6 @@ export interface ActionDeps {
    * controller re-checks the process identity before the signal is sent.
    */
   killProcess: (entry: ProcessGroup, force: boolean) => void;
-  /** Opens the process manager, optionally selecting the group with `pid`. */
-  openProcesses?: (pid?: number) => void;
   openBookmark: (url: string) => void;
   activateBrowserTab?: (tab: { hostId: string; id: number; title: string; url: string; browser: string }) => void;
   closeBrowserTab?: (tab: { hostId: string; id: number; title: string; url: string; browser: string }) => void;
@@ -1102,6 +1099,23 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
           section: "copy",
           onSelect: () => deps.copyText(group.name, deps.t("process.nameCopied")),
         },
+        {
+          id: "process-copy-metrics",
+          title: deps.t("monitor.action.copyMetrics"),
+          icon: "copy",
+          keywords: ["copy", "metrics", "cpu", "memory", "指标", "复制"],
+          section: "copy",
+          onSelect: () =>
+            deps.copyText(
+              deps.t("monitor.metricsLine", {
+                name: group.name,
+                pid: group.pids[0] ?? 0,
+                cpu: group.cpuPercent,
+                memory: group.memory,
+              }),
+              deps.t("monitor.metricsCopied"),
+            ),
+        },
       );
       actions.push({
         id: "process-force-kill",
@@ -1112,58 +1126,6 @@ export function buildActionsForContext(context: ActionContext, deps: ActionDeps)
         destructive: true,
         onSelect: () => confirmKill(true),
       });
-      break;
-    }
-    case "monitor": {
-      // The monitor looks at readings, it never ends a process. Ending one is
-      // a separate page (`view/processes`) with its own confirmation.
-      const group = context.process;
-      const pid = group.pids[0] ?? 0;
-      const openProcesses = deps.openProcesses;
-      actions.push(
-        {
-          id: "monitor-process-detail",
-          title: deps.t("monitor.action.detail"),
-          icon: "open",
-          shortcut: ["↩"],
-          section: "primary",
-          disabled: !openProcesses,
-          onSelect: () => openProcesses?.(pid),
-        },
-        {
-          id: "monitor-copy-metrics",
-          title: deps.t("monitor.action.copyMetrics"),
-          icon: "copy",
-          keywords: ["copy", "metrics", "cpu", "memory", "指标", "复制"],
-          section: "copy",
-          onSelect: () =>
-            deps.copyText(
-              deps.t("monitor.metricsLine", {
-                name: group.name,
-                pid,
-                cpu: group.cpuPercent,
-                memory: group.memory,
-              }),
-              deps.t("monitor.metricsCopied"),
-            ),
-        },
-        {
-          id: "monitor-copy-pid",
-          title: deps.t("process.copyPid"),
-          icon: "copy",
-          keywords: ["copy", "pid", "process", "复制"],
-          section: "copy",
-          onSelect: () => deps.copyText(String(pid), deps.t("process.pidCopied")),
-        },
-        {
-          id: "monitor-open-processes",
-          title: deps.t("monitor.action.openProcesses"),
-          icon: "jump",
-          keywords: ["processes", "kill", "process manager", "进程管理"],
-          section: "page",
-          onSelect: () => openProcesses?.(),
-        },
-      );
       break;
     }
     case "notes": {

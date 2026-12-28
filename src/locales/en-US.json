@@ -953,6 +953,7 @@
   "process.action.terminate": "Terminate Process",
   "process.empty": "No matching processes",
   "process.group.count": "{count} processes",
+  "process.listHeading": "Processes",
   "process.killed": "Terminated {name} (PID {pid})",
   "process.killedForce": "Force killed {name} (PID {pid})",
   "process.killedGroup": "Terminated {count} processes of {name}",

@@ -111,8 +111,6 @@ export function Footer({
               ? t("footer.copy")
               : mode === "processes"
                 ? t("footer.terminate")
-              : mode === "monitor"
-                ? t("footer.terminate")
               : mode === "uninstall"
                 ? t("footer.uninstall")
               : mode === "packages"

@@ -19,7 +19,7 @@
    - `commands[].entry`（指向源码入口；编译后由 CLI 转为 `<name>.js`）
 5. 使用 `Secrets` 保存 API key/令牌；永远不要写入 `Storage`、日志、偏好或前端持久化。错误提示只使用稳定错误码和翻译后的文案，不回显用户输入。
 
-运行环境建议 Node 20+：宿主会为 Node 20+ 附加权限模型参数（读取限运行时与插件目录，拒绝写入/子进程/Worker/原生 addon；macOS 另有 Seatbelt；Windows 另有 Job Object 进程树与内存边界）。Job Object 不限制文件、注册表与网络，AppContainer/受限令牌尚未实现；插件仍须按最小权限声明，第三方安装尚未开放。
+运行环境建议 Node 20+：宿主会为 Node 20+ 附加权限模型参数（读取限运行时与插件目录，拒绝写入/子进程/Worker/原生 addon；macOS 另有 Seatbelt；Windows 另有 AppContainer + Job Object 文件/网络边界与进程树/内存边界）。Windows AppContainer 真机行为尚未验收；插件仍须按最小权限声明，第三方安装尚未开放。
 
 ## 构建、验证与测试
 

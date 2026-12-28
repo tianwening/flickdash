@@ -451,15 +451,12 @@ export interface LauncherController {
   togglePowerToysLightSwitch: () => void;
   setPowerToysLightSwitchMode: (mode: PowerToysLightSwitchMode) => void;
   togglePowerToysModule: (moduleId: string, enabled: boolean) => void;
-  processEntries: ProcessRow[];
   processGroups: ProcessGroup[];
   processSort: ProcessSort;
   setProcessSort: (value: ProcessSort) => void;
   killProcessAt: (entry: ProcessGroup, force: boolean) => void;
   /** Asks first, then re-checks the process identity before ending it. */
   requestKillProcess: (entry: ProcessGroup, force: boolean) => void;
-  /** Opens the process manager, selecting the group that holds `pid`. */
-  openProcesses: (pid?: number) => void;
   /** What the machine uses right now. It is only read while a page asks for it. */
   metrics: SystemMetrics | null;
   /** The reason the last reading failed, if it failed. */
@@ -659,7 +656,6 @@ export function useLauncher(): LauncherController {
   const [bookmarkBrowserFilter, setBookmarkBrowserFilter] = useState<string>("all");
   const [browserTabEntries, setBrowserTabEntries] = useState<BrowserTabMatch[]>([]);
   const [processes, setProcesses] = useState<ProcessRow[]>([]);
-  const [processFocusPid, setProcessFocusPid] = useState<number | null>(null);
   const [processSort, setProcessSort] = useState<ProcessSort>("cpu");
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [uninstallable, setUninstallable] = useState<UninstallRow[]>([]);
@@ -950,7 +946,7 @@ export function useLauncher(): LauncherController {
   // seconds and stops asking as soon as the page is left, so nothing is
   // sampled in the background.
   useEffect(() => {
-    if (mode !== "monitor" && mode !== "processes") {
+    if (mode !== "processes") {
       setMetrics(null);
       setMetricsError(null);
       return;
@@ -970,24 +966,6 @@ export function useLauncher(): LauncherController {
     };
     read();
     const timer = window.setInterval(read, 2000);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [mode]);
-
-  // The process list of the monitor page follows the machine. The kill page
-  // keeps its list, so the row under the highlight never moves away.
-  useEffect(() => {
-    if (mode !== "monitor") return;
-    let alive = true;
-    const timer = window.setInterval(() => {
-      void processList()
-        .then((rows) => {
-          if (alive) setProcesses(rows);
-        })
-        .catch(() => undefined);
-    }, 2000);
     return () => {
       alive = false;
       window.clearInterval(timer);
@@ -1895,15 +1873,13 @@ export function useLauncher(): LauncherController {
     );
   }, [mode, emojiEntries.length]);
   const processEntries = useMemo(() => {
-    if (mode !== "processes" && mode !== "monitor") return [];
+    if (mode !== "processes") return [];
     const needle = query.trim().toLowerCase();
     if (!needle) return processes;
     return processes.filter((row) => processMatchesQuery(row, needle));
   }, [mode, processes, query]);
   const processGroups = useMemo(() => {
     if (mode !== "processes") return [];
-    // The kill page sums one application's processes into one row and follows
-    // the chosen sort; the monitor keeps the memory order the machine reports.
     return sortProcessGroups(groupProcesses(processEntries), processSort);
   }, [mode, processEntries, processSort]);
   const uninstallEntries = useMemo(() => {
@@ -1915,14 +1891,6 @@ export function useLauncher(): LauncherController {
         row.name.toLowerCase().includes(needle) || row.location.toLowerCase().includes(needle),
     );
   }, [mode, uninstallable, query]);
-  // A requested process selection lands as soon as the list arrives.
-  useEffect(() => {
-    if (mode !== "processes" || processFocusPid === null) return;
-    if (processGroups.length === 0) return;
-    const index = processGroups.findIndex((group) => group.pids.includes(processFocusPid));
-    setProcessFocusPid(null);
-    if (index >= 0) setSubviewSelected(index);
-  }, [mode, processFocusPid, processGroups]);
   const packageEntries = useMemo(() => {
     if (mode !== "packages") return [];
     const byProvider =
@@ -1968,8 +1936,6 @@ export function useLauncher(): LauncherController {
                 ? 0
               : mode === "processes"
                 ? processGroups.length
-              : mode === "monitor"
-                ? processEntries.length
               : mode === "uninstall"
                 ? uninstallEntries.length
               : mode === "packages"
@@ -2098,23 +2064,6 @@ export function useLauncher(): LauncherController {
           .then((rows) => {
             if (subviewRequest.current !== ticket) return;
             setUninstallable(rows);
-            setSubviewError(null);
-          })
-          .catch((error) => {
-            if (subviewRequest.current !== ticket) return;
-            setSubviewError(errorMessage(error));
-          })
-          .finally(() => {
-            if (subviewRequest.current === ticket) setSubviewBusy(false);
-          });
-      }
-      if (view === "monitor") {
-        const ticket = subviewRequest.current;
-        setSubviewBusy(true);
-        void processList()
-          .then((rows) => {
-            if (subviewRequest.current !== ticket) return;
-            setProcesses(rows);
             setSubviewError(null);
           })
           .catch((error) => {
@@ -2292,15 +2241,6 @@ export function useLauncher(): LauncherController {
     focusInput();
     void refreshHistory();
   }, [applyMode, focusInput, refreshHistory]);
-
-  /** Opens the process manager, optionally selecting the group with `pid`. */
-  const openProcesses = useCallback(
-    (pid?: number) => {
-      openSubview("processes");
-      setProcessFocusPid(typeof pid === "number" && Number.isFinite(pid) ? pid : null);
-    },
-    [openSubview],
-  );
 
   /**
    * The clipboard actions. Each one reads the row that is on screen the moment
@@ -2711,7 +2651,7 @@ export function useLauncher(): LauncherController {
       onEvent("launcher://apple-shortcuts", () => openSubview("apple-shortcuts")),
       onEvent("launcher://powertoys", () => openSubview("powertoys")),
       onEvent("launcher://kill-process", () => openSubview("processes")),
-      onEvent("launcher://system-monitor", () => openSubview("monitor")),
+      onEvent("launcher://system-monitor", () => openSubview("processes")),
       onEvent("launcher://uninstall-app", () => openSubview("uninstall")),
       onEvent("launcher://packages", () => openSubview("packages")),
       onEvent<PackageTask[]>("packages://tasks", (tasks) => {
@@ -3107,16 +3047,6 @@ export function useLauncher(): LauncherController {
       return;
     }
 
-    if (mode === "monitor") {
-      const entry = processEntries[selectedRef.current];
-      if (entry) {
-        // The monitor only looks: its primary action opens the process
-        // details in the process manager, it never ends a process.
-        openProcesses(entry.pid);
-      }
-      return;
-    }
-
     if (mode === "uninstall") {
       const entry = uninstallEntries[selectedRef.current];
       if (entry) {
@@ -3175,7 +3105,6 @@ export function useLauncher(): LauncherController {
     openFileAt,
     packageEntries,
     appleShortcutEntries,
-    processEntries,
     processGroups,
     query,
     quickLinkTarget,
@@ -3185,7 +3114,6 @@ export function useLauncher(): LauncherController {
     selected,
     sessionId,
     submitQuickLink,
-    openProcesses,
     requestKillProcess,
     requestUninstallApp,
     uninstallEntries,
@@ -3636,8 +3564,6 @@ export function useLauncher(): LauncherController {
                 ? t("launcher.placeholder.emoji")
               : mode === "processes"
                 ? t("launcher.placeholder.processes")
-              : mode === "monitor"
-                ? t("launcher.placeholder.monitor")
               : mode === "uninstall"
                 ? t("launcher.placeholder.uninstall")
               : mode === "packages"
@@ -3864,13 +3790,11 @@ export function useLauncher(): LauncherController {
         })
         .finally(() => setPowerToysBusyId(null));
     },
-    processEntries,
     processGroups,
     processSort,
     setProcessSort,
     killProcessAt,
     requestKillProcess,
-    openProcesses,
     metrics,
     metricsError,
     uninstallEntries,

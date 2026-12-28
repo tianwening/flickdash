@@ -29,6 +29,8 @@ pub mod windows_uninstall;
 mod windows_clipboard_logic;
 mod windows_keyring_logic;
 mod windows_logic;
+#[cfg(any(target_os = "windows", test))]
+mod windows_spawn_logic;
 pub mod window_ops;
 
 #[cfg(target_os = "windows")]

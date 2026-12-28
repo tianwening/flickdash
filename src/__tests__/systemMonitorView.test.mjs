@@ -9,7 +9,7 @@ const noop = () => {};
 const i18nMock = await import("../i18n/i18n.ts");
 await i18nMock.loadLocale("en-US");
 const ipcMock = { processIcon: async () => null };
-const { SystemMonitorView } = loadTsx("./components/SystemMonitorView.tsx", {
+const { KillProcessView } = loadTsx("./components/KillProcessView.tsx", {
   "../i18n/i18n": i18nMock,
   "../ipc": ipcMock,
 });
@@ -26,80 +26,6 @@ const metrics = {
   diskTotal: "483 GB",
   diskPercent: 84.5,
 };
-
-const entries = [
-  {
-    pid: 123,
-    name: "Chrome",
-    cpuPercent: "12.4%",
-    cpuValue: 12.4,
-    memory: "512 MB",
-    memoryKb: 524288,
-    iconPath: "/Applications/Google Chrome.app",
-  },
-  {
-    pid: 456,
-    name: "syslogd",
-    cpuPercent: "0.5%",
-    cpuValue: 0.5,
-    memory: "64 MB",
-    memoryKb: 65536,
-    iconPath: null,
-  },
-];
-
-test("the monitor shows the cpu, the memory and the disk of the machine", () => {
-  const html = renderToStaticMarkup(
-    createElement(SystemMonitorView, {
-      metrics,
-      entries,
-      selectedIndex: 0,
-      loading: false,
-      error: null,
-      onSelect: noop,
-      onActivate: noop,
-    }),
-  );
-  assert.match(html, /22%/);
-  assert.match(html, /13 GB/);
-  assert.match(html, /16 GB/);
-  assert.match(html, /408 GB/);
-  assert.match(html, /483 GB/);
-  assert.match(html, /8 cores/);
-});
-
-test("the monitor lists the processes that use the most memory", () => {
-  const html = renderToStaticMarkup(
-    createElement(SystemMonitorView, {
-      metrics,
-      entries,
-      selectedIndex: 1,
-      loading: false,
-      error: null,
-      onSelect: noop,
-      onActivate: noop,
-    }),
-  );
-  assert.match(html, /Chrome/);
-  assert.match(html, /syslogd/);
-  assert.match(html, /512 MB/);
-  assert.match(html, /aria-selected="true"/);
-});
-
-test("the monitor reports a reading that failed", () => {
-  const html = renderToStaticMarkup(
-    createElement(SystemMonitorView, {
-      metrics: null,
-      entries: [],
-      selectedIndex: 0,
-      loading: false,
-      error: "the machine could not be read",
-      onSelect: noop,
-      onActivate: noop,
-    }),
-  );
-  assert.match(html, /the machine could not be read/);
-});
 
 const groups = [
   {
@@ -126,11 +52,7 @@ const groups = [
   },
 ];
 
-test("the kill page shows what the machine uses right now", () => {
-  const { KillProcessView } = loadTsx("./components/KillProcessView.tsx", {
-    "../i18n/i18n": i18nMock,
-    "../ipc": ipcMock,
-  });
+test("the merged process page shows what the machine uses right now", () => {
   const html = renderToStaticMarkup(
     createElement(KillProcessView, {
       entries: groups,
@@ -142,14 +64,34 @@ test("the kill page shows what the machine uses right now", () => {
       onRequestKill: noop,
     }),
   );
-  assert.match(html, /CPU 22%/);
-  assert.match(html, /Memory 13 GB \/ 16 GB/);
-  assert.match(html, /Disk 408 GB \/ 483 GB/);
+  assert.match(html, /22%/);
+  assert.match(html, /13 GB/);
+  assert.match(html, /16 GB/);
+  assert.match(html, /408 GB/);
+  assert.match(html, /483 GB/);
+  assert.match(html, /8 cores/);
   assert.match(html, /Google Chrome/);
   assert.match(html, /12 processes/);
   assert.match(html, /24.9%/);
   assert.match(html, /3.9 GB/);
   assert.match(html, /syslogd/);
+});
+
+test("the merged process page reports a metrics reading that failed", () => {
+  const html = renderToStaticMarkup(
+    createElement(KillProcessView, {
+      entries: [],
+      metrics: null,
+      metricsError: "the machine could not be read",
+      selectedIndex: 0,
+      loading: false,
+      error: null,
+      onSelect: noop,
+      onRequestKill: noop,
+    }),
+  );
+  assert.match(html, /the machine could not be read/);
+  assert.match(html, /No matching processes/);
 });
 
 test("the kill page folds one application's processes into a summed row and sorts them", async () => {

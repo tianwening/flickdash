@@ -41,7 +41,7 @@ import { EmojiPickerView, EMOJI_GLYPH_FONT_CLASS } from "./components/EmojiPicke
 import type { QuicklinkFormMode } from "./components/QuicklinkFormDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FilterDropdown, type FilterOption } from "./components/FilterDropdown";
-import { processGroupOf, type ProcessGroup, type ProcessSort } from "./lib/processSort";
+import { type ProcessGroup, type ProcessSort } from "./lib/processSort";
 import { Footer } from "./components/Footer";
 import { isOnboardingCompleted } from "./components/settings/importHistory";
 import type { StoreEmbeddedState } from "./components/ExtensionStoreView";
@@ -133,9 +133,6 @@ const QuicklinkFormDialog = lazy(() =>
 const SettingsView = lazy(() => import("./components/SettingsView"));
 const SnippetsView = lazy(() =>
   import("./components/SnippetsView").then((mod) => ({ default: mod.SnippetsView })),
-);
-const SystemMonitorView = lazy(() =>
-  import("./components/SystemMonitorView").then((mod) => ({ default: mod.SystemMonitorView })),
 );
 const UninstallView = lazy(() =>
   import("./components/UninstallView").then((mod) => ({ default: mod.UninstallView })),
@@ -405,7 +402,6 @@ export default function App() {
     launcher.clipEntries,
     launcher.fileEntries,
     launcher.emojiEntries,
-    launcher.processEntries,
     launcher.uninstallEntries,
     launcher.packageEntries,
     launcher.storeRowCount,
@@ -855,13 +851,6 @@ export default function App() {
   const selectedBrowserTab = mode === "browser" ? launcher.browserTabEntries[selected] ?? null : null;
   const selectedProcess: ProcessGroup | null =
     mode === "processes" ? launcher.processGroups[selected] ?? null : null;
-  const selectedMonitorProcess: ProcessGroup | null =
-    mode === "monitor"
-      ? (() => {
-          const row = launcher.processEntries[selected];
-          return row ? processGroupOf(row) : null;
-        })()
-      : null;
   const selectedUninstall =
     mode === "uninstall" ? launcher.uninstallEntries[selected] ?? null : null;
   const selectedPackage =
@@ -948,8 +937,6 @@ export default function App() {
           ? { type: "uninstall", entry: selectedUninstall }
           : mode === "processes" && selectedProcess
             ? { type: "processes", process: selectedProcess }
-            : mode === "monitor" && selectedMonitorProcess
-              ? { type: "monitor", process: selectedMonitorProcess }
             : mode === "bookmarks" && selectedBookmark
               ? { type: "bookmarks", bookmark: selectedBookmark }
             : mode === "browser" && selectedBrowserTab
@@ -1121,7 +1108,6 @@ export default function App() {
         },
       },
       confirm: requestLocalConfirm,
-      openProcesses: launcher.openProcesses,
     });
   } catch {
     sortedPanelActions = [];
@@ -1649,6 +1635,7 @@ export default function App() {
               <KillProcessView
                 entries={launcher.processGroups}
                 metrics={launcher.metrics}
+                metricsError={launcher.metricsError}
                 selectedIndex={selected}
                 loading={launcher.subviewBusy}
                 error={launcher.subviewError}
@@ -1663,16 +1650,6 @@ export default function App() {
                 error={launcher.subviewError}
                 onSelect={launcher.setSelected}
                 onRequestUninstall={launcher.requestUninstallApp}
-              />
-            ) : mode === "monitor" ? (
-              <SystemMonitorView
-                metrics={launcher.metrics}
-                entries={launcher.processEntries}
-                selectedIndex={selected}
-                loading={launcher.subviewBusy}
-                error={launcher.metricsError}
-                onSelect={launcher.setSelected}
-                onActivate={(entry) => launcher.openProcesses(entry.pid)}
               />
             ) : mode === "packages" ? (
               <PackagesView
@@ -1937,7 +1914,7 @@ export default function App() {
                   ? selectedBrowserTab?.title || selectedBrowserTab?.url
                     : mode === "uninstall"
                       ? selectedUninstall?.name
-                      : mode === "processes" || mode === "monitor"
+                      : mode === "processes"
                         ? selectedProcess?.name
                         : mode === "packages"
                           ? selectedPackage?.name
