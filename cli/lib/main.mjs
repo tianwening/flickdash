@@ -3,7 +3,8 @@ import { createPlugin } from "./create.mjs";
 import { devPlugin } from "./dev.mjs";
 import { packagePlugin } from "./package.mjs";
 import { testPlugin } from "./test.mjs";
-import { parseArgs } from "./util.mjs";
+import { atomicWrite, parseArgs, readJson } from "./util.mjs";
+import { generateRegistryKeyPair, signRegistry } from "./sign.mjs";
 import { validatePlugin } from "./validate.mjs";
 
 const VERSION = "1.0.0-preview.1";
@@ -21,6 +22,9 @@ Usage:
                             [--base-url https://example.invalid/archives/]
   flickdash-plugin dev [dir] [--dev-dir .flickdash/dev] [--once]
                        [--launch --app-dir <flickdash-checkout>]
+  flickdash-plugin keygen
+  flickdash-plugin sign <registry.json> [--out <path>] [--key-id <id>]
+                        (private key from FLICKDASH_REGISTRY_PRIVATE_KEY)
 
 Templates:
   no-view  Command that runs without a view (showHUD)
@@ -115,6 +119,34 @@ export async function main(argv = process.argv.slice(2)) {
             : process.env.FLICKDASH_APP_DIR ?? "",
       });
       if (options.once) out(`dev build ready: ${result.pluginRoot}`);
+      return;
+    }
+    case "keygen": {
+      const pair = generateRegistryKeyPair();
+      process.stderr.write(
+        "Keep FLICKDASH_REGISTRY_PRIVATE_KEY in a secret manager or CI secret; never commit it.\n",
+      );
+      out(`FLICKDASH_REGISTRY_PUBLIC_KEY=${pair.publicKey}`);
+      out(`FLICKDASH_REGISTRY_PRIVATE_KEY=${pair.privateKey}`);
+      return;
+    }
+    case "sign": {
+      if (!positionals[0]) throw new Error("sign needs a registry.json path");
+      const sourcePath = positionals[0];
+      const targetPath = typeof options.out === "string" ? options.out : sourcePath;
+      const keyId =
+        typeof options["key-id"] === "string"
+          ? options["key-id"]
+          : (process.env.FLICKDASH_REGISTRY_KEY_ID ?? "");
+      const privateKey = process.env.FLICKDASH_REGISTRY_PRIVATE_KEY ?? "";
+      if (!privateKey) {
+        throw new Error(
+          "set FLICKDASH_REGISTRY_PRIVATE_KEY to the base64 32-byte Ed25519 seed before signing",
+        );
+      }
+      const signed = signRegistry(readJson(sourcePath), { privateKey, keyId });
+      atomicWrite(targetPath, `${JSON.stringify(signed, null, 2)}\n`);
+      out(`signed ${sourcePath} -> ${targetPath} (keyId: ${signed.signature.keyId})`);
       return;
     }
     default:

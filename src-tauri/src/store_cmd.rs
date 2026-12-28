@@ -5,9 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use flickdash_core::registry::Registry;
 use flickdash_core::store_registry::{
     filter_extensions, install_status, parse_and_validate_registry, validate_archive_url,
-    verify_archive_bytes, verify_registry_signature, SignatureStatus, StoreExtensionView,
-    StoreError, DEFAULT_ALLOWED_HOSTS, DEFAULT_REGISTRY_URL, MAX_ARCHIVE_BYTES,
-    MAX_REGISTRY_BYTES,
+    verify_archive_bytes, verify_registry_signature, signature_required, SignatureStatus,
+    StoreExtensionView, StoreError, DEFAULT_ALLOWED_HOSTS, DEFAULT_REGISTRY_URL,
+    LEGACY_REGISTRY_URL, MAX_ARCHIVE_BYTES, MAX_REGISTRY_BYTES,
 };
 use flickdash_core::manifest::ExtensionManifest;
 use serde::Serialize;
@@ -107,19 +107,33 @@ fn installed_permission_metadata(
     (manifest.permissions, Some(manifest.network))
 }
 
+/// Public key compiled into the binary for production store indexes.
+///
+/// Release builds bake it in with
+/// `FLICKDASH_REGISTRY_PUBLIC_KEY=<base64 32-byte key>` at compile time; the
+/// private key never enters the repository.
+const BUILTIN_REGISTRY_PUBLIC_KEY: Option<&str> = option_env!("FLICKDASH_REGISTRY_PUBLIC_KEY");
+
 fn registry_public_key() -> Option<Vec<u8>> {
     use base64::Engine as _;
-    let value = std::env::var("FLICKDASH_REGISTRY_PUBLIC_KEY").ok()?;
-    base64::engine::general_purpose::STANDARD
-        .decode(value.trim())
+    let raw = std::env::var("FLICKDASH_REGISTRY_PUBLIC_KEY")
         .ok()
+        .or_else(|| BUILTIN_REGISTRY_PUBLIC_KEY.map(str::to_string))?;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(raw.trim())
+        .ok()?;
+    (decoded.len() == 32).then_some(decoded)
 }
 
-fn verify_registry(raw: &str) -> Result<(), String> {
-    match verify_registry_signature(raw.as_bytes(), registry_public_key().as_deref()) {
+fn verify_registry_with(
+    raw: &str,
+    public_key: Option<&[u8]>,
+    signature_required: bool,
+) -> Result<(), String> {
+    match verify_registry_signature(raw.as_bytes(), public_key) {
         Ok(SignatureStatus::Verified(_)) => Ok(()),
         Ok(SignatureStatus::Unsigned) => {
-            if std::env::var_os("FLICKDASH_REQUIRE_REGISTRY_SIGNATURE").is_some() {
+            if signature_required {
                 Err("error.store.signature_required".into())
             } else {
                 Ok(())
@@ -130,6 +144,21 @@ fn verify_registry(raw: &str) -> Result<(), String> {
         }
         Err(_) => Err("error.store.signature_invalid".into()),
     }
+}
+
+fn verify_registry(raw: &str) -> Result<(), String> {
+    let public_key = registry_public_key();
+    let required = signature_required(
+        std::env::var("FLICKDASH_REQUIRE_REGISTRY_SIGNATURE")
+            .ok()
+            .as_deref(),
+        std::env::var("FLICKDASH_ALLOW_UNSIGNED_REGISTRY")
+            .ok()
+            .as_deref(),
+        public_key.is_some() || BUILTIN_REGISTRY_PUBLIC_KEY.is_some(),
+        !cfg!(debug_assertions),
+    );
+    verify_registry_with(raw, public_key.as_deref(), required)
 }
 
 #[tauri::command]
@@ -193,10 +222,7 @@ fn download_archive(url: &str) -> Result<Vec<u8>, String> {
 fn registry_candidates(url: &str) -> Vec<String> {
     let mut candidates = vec![url.to_string()];
     if url == DEFAULT_REGISTRY_URL {
-        candidates.push(DEFAULT_REGISTRY_URL.replace(
-            "/main/registry.json",
-            "/main/dist/registry.json",
-        ));
+        candidates.push(LEGACY_REGISTRY_URL.to_string());
     }
     candidates
 }
@@ -344,17 +370,44 @@ mod tests {
     }
 
     #[test]
-    fn default_registry_url_falls_back_to_the_dist_index_path() {
+    fn default_registry_url_prefers_the_built_dist_index_and_falls_back_to_legacy_root() {
         let candidates = registry_candidates(DEFAULT_REGISTRY_URL);
         assert_eq!(candidates.len(), 2);
-        assert_eq!(candidates[0], DEFAULT_REGISTRY_URL);
+        assert_eq!(
+            candidates[0],
+            "https://raw.githubusercontent.com/tianwening/flickdash-extensions/main/dist/registry.json"
+        );
         assert_eq!(
             candidates[1],
-            "https://raw.githubusercontent.com/tianwening/flickdash-extensions/main/dist/registry.json"
+            "https://raw.githubusercontent.com/tianwening/flickdash-extensions/main/registry.json"
         );
         assert_eq!(
             registry_candidates("https://example.com/custom.json"),
             vec!["https://example.com/custom.json".to_string()]
+        );
+    }
+
+    #[test]
+    fn unsigned_registry_is_rejected_only_when_signature_is_required() {
+        let unsigned =
+            r#"{"schemaVersion":1,"updatedAt":"2026-01-01T00:00:00Z","extensions":[]}"#;
+        assert_eq!(
+            verify_registry_with(unsigned, None, true),
+            Err("error.store.signature_required".into())
+        );
+        assert_eq!(verify_registry_with(unsigned, None, false), Ok(()));
+        assert_eq!(
+            verify_registry_with(unsigned, Some(&[0u8; 32]), true),
+            Err("error.store.signature_required".into())
+        );
+        let signed = r#"{"schemaVersion":1,"updatedAt":"2026-01-01T00:00:00Z","extensions":[],"signature":{"algorithm":"ed25519","keyId":"fixture","value":"AAAA"}}"#;
+        assert_eq!(
+            verify_registry_with(signed, None, true),
+            Err("error.store.signature_unverified".into())
+        );
+        assert_eq!(
+            verify_registry_with(signed, Some(&[0u8; 32]), true),
+            Err("error.store.signature_invalid".into())
         );
     }
 

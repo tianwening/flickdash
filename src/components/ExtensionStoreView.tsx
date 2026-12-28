@@ -795,7 +795,7 @@ export function ExtensionStoreView({
             aria-label={t("store.indexUrlAria")}
             value={registryUrl}
             onChange={(event) => setRegistryUrl(event.target.value)}
-            placeholder="https://raw.githubusercontent.com/tianwening/flickdash-extensions/main/registry.json"
+            placeholder="https://raw.githubusercontent.com/tianwening/flickdash-extensions/main/dist/registry.json"
           />
           <button
             type="button"

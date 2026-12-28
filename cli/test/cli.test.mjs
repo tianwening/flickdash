@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -9,6 +10,13 @@ import { buildPlugin } from "../lib/build.mjs";
 import { createPlugin } from "../lib/create.mjs";
 import { devPlugin } from "../lib/dev.mjs";
 import { packagePlugin } from "../lib/package.mjs";
+import {
+  canonicalJsonText,
+  generateRegistryKeyPair,
+  registryPublicKeyFromSeed,
+  registrySigningPayload,
+  signRegistry,
+} from "../lib/sign.mjs";
 import { testPlugin } from "../lib/test.mjs";
 import { validatePlugin } from "../lib/validate.mjs";
 
@@ -247,4 +255,99 @@ test("the CLI binary creates, builds and validates a plugin", () => {
   });
   assert.notEqual(broken.status, 0);
   assert.match(broken.stderr, /package\.json not found/);
+});
+
+test("registry signing canonicalizes keys and produces verifiable ed25519 signatures", () => {
+  const pair = generateRegistryKeyPair();
+  assert.equal(Buffer.from(pair.publicKey, "base64").length, 32);
+  assert.equal(Buffer.from(pair.privateKey, "base64").length, 32);
+  const registry = {
+    schemaVersion: 1,
+    updatedAt: "2026-01-01T00:00:00Z",
+    extensions: [{ id: "fixture", nested: { b: 1, a: "中文" } }],
+  };
+  const signed = signRegistry(registry, { privateKey: pair.privateKey, keyId: "fixture-key" });
+  assert.equal(signed.signature.algorithm, "ed25519");
+  assert.equal(signed.signature.keyId, "fixture-key");
+  const reordered = {
+    extensions: registry.extensions,
+    updatedAt: registry.updatedAt,
+    schemaVersion: 1,
+  };
+  const payload = registrySigningPayload(registry);
+  assert.deepEqual(registrySigningPayload(signed), payload);
+  assert.deepEqual(registrySigningPayload(reordered), payload);
+  assert.equal(
+    payload.toString("utf8"),
+    '{"extensions":[{"id":"fixture","nested":{"a":"中文","b":1}}],"schemaVersion":1,"updatedAt":"2026-01-01T00:00:00Z"}',
+  );
+  const publicKey = crypto.createPublicKey({
+    key: Buffer.concat([
+      Buffer.from("302a300506032b6570032100", "hex"),
+      Buffer.from(pair.publicKey, "base64"),
+    ]),
+    format: "der",
+    type: "spki",
+  });
+  assert.equal(
+    crypto.verify(null, payload, publicKey, Buffer.from(signed.signature.value, "base64")),
+    true,
+  );
+  const tampered = registrySigningPayload({ ...signed, updatedAt: "2026-01-02T00:00:00Z" });
+  assert.equal(
+    crypto.verify(null, tampered, publicKey, Buffer.from(signed.signature.value, "base64")),
+    false,
+  );
+  assert.throws(() => signRegistry(registry, { privateKey: pair.privateKey, keyId: "  " }), /key id/);
+  assert.throws(() => canonicalJsonText({ bad: 1.5 }), /safe integer/);
+});
+
+test("the CLI binary generates keys and signs a registry from the environment", () => {
+  const root = workspace("sign");
+  const registryPath = path.join(root, "registry.json");
+  fs.writeFileSync(
+    registryPath,
+    JSON.stringify({ schemaVersion: 1, updatedAt: "2026-01-01T00:00:00Z", extensions: [] }),
+  );
+  const keygen = spawnSync(process.execPath, [cliBin, "keygen"], { encoding: "utf8" });
+  assert.equal(keygen.status, 0, keygen.stderr);
+  assert.match(keygen.stderr, /never commit/);
+  const publicKey = /FLICKDASH_REGISTRY_PUBLIC_KEY=(.+)/.exec(keygen.stdout)?.[1].trim();
+  const privateKey = /FLICKDASH_REGISTRY_PRIVATE_KEY=(.+)/.exec(keygen.stdout)?.[1].trim();
+  assert.ok(publicKey && privateKey);
+  assert.equal(registryPublicKeyFromSeed(privateKey), publicKey);
+
+  const missing = spawnSync(process.execPath, [cliBin, "sign", registryPath, "--key-id", "k"], {
+    encoding: "utf8",
+    env: { ...process.env, FLICKDASH_REGISTRY_PRIVATE_KEY: "" },
+  });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /FLICKDASH_REGISTRY_PRIVATE_KEY/);
+
+  const sign = spawnSync(
+    process.execPath,
+    [cliBin, "sign", registryPath, "--key-id", "fixture-key"],
+    { encoding: "utf8", env: { ...process.env, FLICKDASH_REGISTRY_PRIVATE_KEY: privateKey } },
+  );
+  assert.equal(sign.status, 0, sign.stderr);
+  const signed = JSON.parse(fs.readFileSync(registryPath, "utf8"));
+  assert.equal(signed.signature.algorithm, "ed25519");
+  assert.equal(signed.signature.keyId, "fixture-key");
+  assert.equal(Buffer.from(signed.signature.value, "base64").length, 64);
+  assert.equal(
+    crypto.verify(
+      null,
+      registrySigningPayload(signed),
+      crypto.createPublicKey({
+        key: Buffer.concat([
+          Buffer.from("302a300506032b6570032100", "hex"),
+          Buffer.from(publicKey, "base64"),
+        ]),
+        format: "der",
+        type: "spki",
+      }),
+      Buffer.from(signed.signature.value, "base64"),
+    ),
+    true,
+  );
 });

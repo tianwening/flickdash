@@ -12,6 +12,8 @@
 | `test [dir] [--out-dir dist]` | 先构建，再运行 `tests/` 下全部 `*.test.mjs/.cjs/.js`（`node --test --test-concurrency=1`） |
 | `dev [dir] [--dev-dir .flickdash/dev] [--once] [--launch --app-dir <dir>]` | 构建到项目内 `.flickdash/dev/<id>`，与正式安装目录隔离；默认监听源码/清单改动并重建，写入 `dev.json` |
 | `package [dir] [--out-dir dist] [--release-dir release] [--base-url <url>]` | 构建、校验后生成确定性 ZIP、sha256、sizeBytes、registry entry 与 metadata JSON |
+| `keygen` | 生成一组 Ed25519 商店索引签名密钥（32 字节 base64 私钥种子与公钥），只打印到标准输出并提醒私钥只能进密钥库/CI secret |
+| `sign <registry.json> [--out <path>] [--key-id <id>]` | 读取索引文件，按与 Rust 校验器一致的规范化字节签名，写入带 `signature` 的索引（默认原地覆盖，`--out` 可另存） |
 
 ```bash
 node cli/bin/flickdash-plugin.mjs create my-plugin --template list --id my-plugin
@@ -20,6 +22,8 @@ node cli/bin/flickdash-plugin.mjs validate my-plugin
 node cli/bin/flickdash-plugin.mjs test my-plugin
 node cli/bin/flickdash-plugin.mjs package my-plugin --release-dir release
 node cli/bin/flickdash-plugin.mjs dev my-plugin --once
+node cli/bin/flickdash-plugin.mjs keygen
+FLICKDASH_REGISTRY_PRIVATE_KEY=... node cli/bin/flickdash-plugin.mjs sign dist/registry.json --key-id flickdash-store-2026
 ```
 
 ## 编译合约
@@ -40,6 +44,14 @@ npm run app:dev
 ```
 
 `--launch` 必须同时提供 `--app-dir <Flickdash 仓库>`（或设置 `FLICKDASH_APP_DIR`），CLI 不会把插件目录误当成主程序目录。开发目录中的插件属于受信本地开发构建：仍需显式清单声明，但不写入已安装插件的授权表。
+
+## 商店索引签名
+
+`sign` 的签名载荷与 Rust `flickdash_core::store_registry::canonical_registry_payload` 一致：去掉顶层 `signature` 后，对象键按 UTF-8 字节序递归排序、紧凑 JSON 序列化（数字只接受安全整数，与 `serde_json::Value` 输出一致）。`cli/lib/sign.mjs` 提供 `generateRegistryKeyPair`、`signRegistry`、`registrySigningPayload`。
+
+- 私钥只从环境变量 `FLICKDASH_REGISTRY_PRIVATE_KEY` 读取（base64 32 字节 Ed25519 种子），不会被写入任何文件或日志；`keyId` 取 `--key-id` 或 `FLICKDASH_REGISTRY_KEY_ID`。
+- 公钥通过 `FLICKDASH_REGISTRY_PUBLIC_KEY`（base64 32 字节）在发布构建时编译进客户端（`option_env!`），也可在运行期用同名环境变量覆盖。
+- 互通回归：`cli_signs_registry_and_rust_verifies_the_same_canonical_payload`（Node 签 → Rust `verify_registry_signature` 通过，篡改与错误公钥被拒）。
 
 ## 自动化测试
 

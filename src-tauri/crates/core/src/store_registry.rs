@@ -4,6 +4,10 @@ use thiserror::Error;
 use crate::registry::Plugin;
 
 pub const DEFAULT_REGISTRY_URL: &str =
+    "https://raw.githubusercontent.com/tianwening/flickdash-extensions/main/dist/registry.json";
+
+/// Legacy root index path kept as a fetch fallback for the default registry.
+pub const LEGACY_REGISTRY_URL: &str =
     "https://raw.githubusercontent.com/tianwening/flickdash-extensions/main/registry.json";
 
 pub const DEFAULT_ALLOWED_HOSTS: &[&str] = &[
@@ -62,6 +66,31 @@ pub struct RegistrySignature {
 pub enum SignatureStatus {
     Unsigned,
     Verified(String),
+}
+
+fn env_flag(value: Option<&str>) -> bool {
+    matches!(
+        value.map(|raw| raw.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
+}
+
+/// Whether the store index must carry a valid Ed25519 signature.
+///
+/// `FLICKDASH_ALLOW_UNSIGNED_REGISTRY` wins so local fixtures and development
+/// builds can opt out explicitly. Otherwise a signature is required when
+/// `FLICKDASH_REQUIRE_REGISTRY_SIGNATURE` is set, when a trusted public key is
+/// compiled into the binary, or for release builds.
+pub fn signature_required(
+    require_env: Option<&str>,
+    allow_unsigned_env: Option<&str>,
+    has_trusted_public_key: bool,
+    release_build: bool,
+) -> bool {
+    if env_flag(allow_unsigned_env) {
+        return false;
+    }
+    env_flag(require_env) || has_trusted_public_key || release_build
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -312,9 +341,10 @@ pub fn canonical_registry_payload(raw: &[u8]) -> Result<Vec<u8>, StoreError> {
 
 /// Verifies the optional detached Ed25519 signature of a registry index.
 ///
-/// An unsigned registry is accepted for the current transitional store. A
-/// registry that carries a signature is rejected unless a trusted public key is
-/// supplied and the signature verifies.
+/// An unsigned registry returns [`SignatureStatus::Unsigned`]; whether that is
+/// acceptable is decided by the caller (see [`signature_required`]). A registry
+/// that carries a signature is rejected unless a trusted public key is supplied
+/// and the signature verifies.
 pub fn verify_registry_signature(
     raw: &[u8],
     public_key: Option<&[u8]>,
@@ -671,5 +701,29 @@ mod tests {
             ),
             Err(StoreError::InvalidSignature(_))
         ));
+    }
+
+    #[test]
+    fn signature_policy_requires_a_key_in_release_and_allows_explicit_opt_out() {
+        assert!(!signature_required(None, None, false, false));
+        assert!(!signature_required(Some("0"), Some("1"), true, true));
+        assert!(!signature_required(Some("false"), None, false, false));
+        assert!(signature_required(Some("1"), None, false, false));
+        assert!(signature_required(Some("true"), Some("0"), false, false));
+        assert!(signature_required(None, None, true, false));
+        assert!(signature_required(None, None, false, true));
+        assert!(!signature_required(None, Some("true"), true, true));
+    }
+
+    #[test]
+    fn default_registry_url_points_at_the_built_dist_index() {
+        assert_eq!(
+            DEFAULT_REGISTRY_URL,
+            "https://raw.githubusercontent.com/tianwening/flickdash-extensions/main/dist/registry.json"
+        );
+        assert_eq!(
+            LEGACY_REGISTRY_URL,
+            "https://raw.githubusercontent.com/tianwening/flickdash-extensions/main/registry.json"
+        );
     }
 }
