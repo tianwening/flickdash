@@ -4,6 +4,13 @@
 
 ## 迭代记录
 
+### 2026-12-28 · 隐藏自检、Release 性能基线与扩展审核流程
+
+- **扩展审核流程**。扩展仓库新增 `docs/REVIEW.md`（`main = 4013a83`），明确贡献者 / 审核者 / 发布者职责、提交证据、源码与产物一致性、权限与数据流、网络与凭证、取消与生命周期、双主题与双语验收、发布顺序、归档不可变、yank / 回滚 / 密钥泄露处理；`README` 与 `CONTRIBUTING` 已链接。CI run `52282852236` 成功。
+- **macOS 隐藏自检（fresh debug，不显示主面板）**。隔离 `HOME` / `FLICKDASH_DATA_DIR` / `FLICKDASH_PLUGIN_DIR`，`FLICKDASH_CLIPBOARD=memory`，`FLICKDASH_SELFTEST_INSTALL="$PWD/plugins/hello-world,$PWD/plugins/other-world"`；输出 `SELFTEST OK`，验证隐藏面板全屏 Space 属性、片段展开与内存剪贴板、Seatbelt 沙箱内真实插件渲染 / 动作 / 剪贴板 / Toast / no-view / 存储、跨扩展启动限制、运行中卸载与重扫一致性、偏好与 OAuth 状态机；结束后 `pgrep` 无 Flickdash 或 `runtime.cjs` 残留。
+- **Release 性能基线（无窗口）**。修复 `scripts/perf-report.sh` 在 macOS Bash 3.2 下把中文冒号并入 `$label` 变量名的问题，并让报告保留 grep 到的全部性能行。`--skip-build` 实测：索引 1 万条匹配 P95 **4.58 ms**、文件 1 万条匹配 P95 **2.55 ms**（预算均 ≤20 ms），空查询 P95 **2.08 ms**；`scripts/latency-run.sh --self-test` 通过。本轮未构建 DMG，安装包体积仍为待验。
+- **待验不变**。面板真实热键到可输入 P95、可见窗口交互、真实剪贴板/凭证/OAuth/DeepL/GitHub、Windows 全量真机与安装包体积仍需人工或在场/可连接环境；本轮未显示任何窗口。
+
 ### 2026-12-28 · 商店自包含签名、轮换演练与签名发布工作流（扩展仓库 main = 90b5749）
 
 - **自包含签名**。扩展仓库新增 `scripts/sign-registry.mjs`，不再依赖相邻的桌面仓库 CLI：只从 `FLICKDASH_REGISTRY_PRIVATE_KEY` 读取 32 字节 Ed25519 种子，拒绝落盘或输出私钥，签名前校验 keyId，签完立即用派生公钥复验。与桌面端 `canonical_registry_payload` / `verifyRegistrySignature` 保持一致。

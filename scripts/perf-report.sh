@@ -124,15 +124,17 @@ run_perf_test() {
     local log="$work/$name.log"
     echo "==> cargo test --release $name" >&2
     if (cd src-tauri && cargo test --release --offline -p flickdash-core "$name" -- --nocapture) >"$log" 2>&1; then
-        local line
-        line=$(grep -E '10k entries' "$log" | tail -1 || true)
-        if [[ -n $line ]]; then
-            echo "- $label：\`$line\`（退出码 0）" >>"$report"
+        local lines
+        lines=$(grep -E '10k entries' "$log" || true)
+        if [[ -n $lines ]]; then
+            while IFS= read -r line; do
+                echo "- ${label}：\`$line\`（退出码 0）" >>"$report"
+            done <<<"$lines"
         else
-            echo "- $label：用例通过但未打印统计行，日志 \`$log\`（退出码 0）" >>"$report"
+            echo "- ${label}：用例通过但未打印统计行，日志 \`$log\`（退出码 0）" >>"$report"
         fi
     else
-        echo "- $label：**失败**，见 \`$log\`" >>"$report"
+        echo "- ${label}：**失败**，见 \`$log\`" >>"$report"
         tail -20 "$log" >&2
     fi
 }

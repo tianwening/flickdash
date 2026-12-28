@@ -60,4 +60,4 @@ CLI `package` 产出：
 - 真机客户端验证：macOS Tauri Dev / release 包打开商店 → 拉取已签名索引 → 安装 `hello-flickdash` → 运行 `Say Hello`；以及未签名/篡改索引被 `error.store.signature_*` 拒绝的界面表现（自动化侧已用真实发布索引做过 Rust 解析 + 生产公钥验签 + 归档 digest 校验）。
 - macOS/Windows 真机下载、安装、更新、失败回滚、卸载与系统凭证清理。
 - 真实生产密钥轮换（更新 `store_cmd.rs` 与扩展仓库 `registry-public-key.txt` 后重新签名）；纯内存轮换演练脚本已完成并通过。CI 自动签名工作流已准备，仍需用户确认后才能把私钥写入 GitHub Actions secret 并实跑。
-- 真实登记扩展的审核流程；在双端隔离验证完成前仅允许受信插件进入索引。
+- 真实扩展提交的审核案例；审核与发布流程文档已落在扩展仓库 `docs/REVIEW.md`（`main = 4013a83`），但在双端隔离验证完成前仍仅允许受信插件进入索引。

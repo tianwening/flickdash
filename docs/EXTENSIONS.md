@@ -9,7 +9,7 @@
 | P0.1 | [数据迁移](RAYCAST_IMPORT.md) | 设置和首次引导均先预览八类数据。快捷键、剪贴板历史默认不选。便签写入本地，布局存为工作区。只写确认的类别，重复不增量。合成回归、两端真实导出与系统注册分开验收 |
 | P0.2 ✅(本地) | [原生 SDK 预览](SDK.md) | 类型、运行时、Rust 能力校验与测试同步；`List/Grid/Detail/Form/ActionPanel/Action`、Clipboard/Storage/Selection/Preferences/Navigation/Toast/Confirm/Open、Network/Secrets/OAuth 已有契约与正反测试；见 [SDK_API_MATRIX.md](SDK_API_MATRIX.md) |
 | P1.1 ✅(模拟) | 开发者工具、翻译、GitHub 三个自研样本 | `official-plugins/` 下三个原生插件完成 CLI 创建/构建/验证/测试/打包；翻译与 GitHub 使用模拟宿主/模拟 API 验证，真实服务与系统凭证待验 |
-| P1.2 ◐(索引已发布) | 作者工具与商店 | 见 [PLUGIN_CLI.md](PLUGIN_CLI.md) 与 [STORE_RELEASE.md](STORE_RELEASE.md)：三模板、源码→产物清单、确定性归档、隔离开发目录、权限差异确认、签名校验、更新失败回滚已完成本地验证；扩展仓库 `main = 90b5749` 已发布签名索引与原生合约 `hello-flickdash`，内置自包含签名器、轮换演练与手动签名发布工作流，客户端内置生产公钥；双端真机安装、真实密钥替换与 GitHub secret 配置后的签名发布实跑仍待验 |
+| P1.2 ◐(索引已发布) | 作者工具与商店 | 见 [PLUGIN_CLI.md](PLUGIN_CLI.md) 与 [STORE_RELEASE.md](STORE_RELEASE.md)：三模板、源码→产物清单、确定性归档、隔离开发目录、权限差异确认、签名校验、更新失败回滚已完成本地验证；扩展仓库 `main = 4013a83` 已发布签名索引与原生合约 `hello-flickdash`，内置自包含签名器、轮换演练、审核/发布/回滚流程与手动签名发布工作流，客户端内置生产公钥；双端真机安装、真实密钥替换与 GitHub secret 配置后的签名发布实跑仍待验 |
 | P1.3 | 可选迁移 | 验证独立搜索模板和更多布局格式。按插件和命令稳定 ID 维护人工审核的替代表，安装后再次确认绑定。禁止按相似名称安装 |
 | P2 | 外部开发者与官网 | 双端隔离及隐私验收后逐步放开第三方安装。网站文档可提前准备，发布独立排期 |
 
