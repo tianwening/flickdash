@@ -31,8 +31,16 @@ pub fn autostart_status() -> Result<AutostartStatus, String> {
 }
 
 /// `autostart_set`: turns the login item on or off.
+///
+/// A development build runs from `target/debug` and loads its UI from the Vite
+/// dev server. At login that server is not running, so a login item pointing
+/// at the dev binary would only ever show a blank web view (and keep fighting
+/// the dev instance for the global shortcut). Never register one.
 #[tauri::command]
 pub fn autostart_set(enabled: bool) -> Result<AutostartStatus, String> {
+    if enabled && cfg!(debug_assertions) {
+        return Err("error.autostart.dev_build".to_string());
+    }
     autostart::set_enabled(enabled).map_err(map_error)?;
     Ok(AutostartStatus { enabled })
 }
@@ -59,5 +67,15 @@ mod tests {
             map_error(AutostartError::Io(std::io::Error::other("disk"))),
             "error.autostart.io"
         );
+    }
+
+    #[test]
+    fn a_development_build_refuses_to_become_a_login_item() {
+        if cfg!(debug_assertions) {
+            assert_eq!(
+                autostart_set(true).unwrap_err(),
+                "error.autostart.dev_build"
+            );
+        }
     }
 }

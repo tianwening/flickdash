@@ -14,10 +14,12 @@
 | serde / serde_json | 1.0 | MIT / Apache-2.0 | 序列化 |
 | thiserror | 2.0 | MIT / Apache-2.0 | 错误类型 |
 | base64 | 0.23 | MIT / Apache-2.0 | 把应用图标 PNG 编码成 `data:` URL 供前端显示 |
+| image | 0.25.10 | MIT / Apache-2.0 | 书签 favicon 规范化（裁掉透明留白并缩放到 48×48 PNG）与视频封面缩略图的 JPEG 编码；features 为 `ico`、`jpeg`、`png`，版本已在 Cargo.lock 中随剪贴板插件引入，未新增 crate |
 | objc2 / objc2-app-kit / objc2-foundation | 0.6 / 0.3 | MIT | macOS 应用枚举、启动、前台应用与焦点还原 |
+| objc2-av-foundation / objc2-core-foundation / objc2-core-graphics / objc2-core-media | 0.3.2 | MIT（`objc2-av-foundation` 为 Zlib OR Apache-2.0 OR MIT） | macOS 视频封面抽帧：`AVURLAsset` + `AVAssetImageGenerator` 解码首帧，`CGBitmapContext` 转 RGBA；版本已在 Cargo.lock 中随 objc2-app-kit / Tauri 引入，未新增 crate |
 | security-framework | 3.7.0 | MIT / Apache-2.0 | macOS 系统钥匙串（Keychain）安全存储，仅在显式启用 `FLICKDASH_SECRET_STORE=system\|keychain` 时调用 |
 | plist | 1.10 | MIT | 读取 `Info.plist` |
-| windows | 0.101 | MIT / Apache-2.0 | Windows 启动、打开、前台窗口、`.lnk` 图标提取（GDI/DIB）、进程名查询、系统区域名（`Win32_Globalization`）、系统剪贴板（`Win32_System_DataExchange` / `Win32_System_Memory` / `Win32_System_Ole`）与系统凭证库（`Win32_Security_Credentials`）；features 为 `Win32_Foundation`、`Win32_Globalization`、`Win32_Graphics_Gdi`、`Win32_Security_Credentials`、`Win32_Storage_FileSystem`、`Win32_System_DataExchange`、`Win32_System_Memory`、`Win32_System_Ole`、`Win32_System_Threading`、`Win32_UI_Input_KeyboardAndMouse`、`Win32_UI_Shell`、`Win32_UI_WindowsAndMessaging`，未新增 crate |
+| windows | 0.101 | MIT / Apache-2.0 | Windows 启动、打开、前台窗口、`.lnk` 图标提取（GDI/DIB）、进程名查询、系统区域名（`Win32_Globalization`）、系统剪贴板（`Win32_System_DataExchange` / `Win32_System_Memory` / `Win32_System_Ole`）、系统凭证库（`Win32_Security_Credentials`）与视频封面缩略图（`IShellItemImageFactory` + `GetDIBits`）；features 为 `Win32_Foundation`、`Win32_Globalization`、`Win32_Graphics_Gdi`、`Win32_Security_Credentials`、`Win32_Storage_FileSystem`、`Win32_System_Com`、`Win32_System_DataExchange`、`Win32_System_Memory`、`Win32_System_Ole`、`Win32_System_Threading`、`Win32_UI_Input_KeyboardAndMouse`、`Win32_UI_Shell`、`Win32_UI_WindowsAndMessaging`，未新增 crate |
 | scrypt | 0.11 | MIT / Apache-2.0 | `RAYCFG3` 加密导入文件的口令密钥派生（`N=16384, r=8, p=1, dkLen=32`），仅在用户主动导入时于内存调用 |
 | aes-gcm | 0.10 | MIT / Apache-2.0 | `RAYCFG3` 加密导入文件的 `AES-256-GCM` 认证解密（含 16 字节 tag 校验） |
 | flate2 | 1.1 | MIT / Apache-2.0 | `RAYCFG3` header 与解密后 payload 的 gzip 解压（带上限保护） |
@@ -26,6 +28,12 @@
 > `tauri-nspanel` 要求打开 Tauri 的 `macos-private-api` feature，并在 `src-tauri/tauri.conf.json` 中设置 `app.macOSPrivateApi = true`。该开关只影响 macOS，且意味着本应用不能提交到 Mac App Store（本项目为私人自用，无影响）。
 
 ## 前端与插件运行时
+
+### 可选的 Windows 本机 OCR
+
+| 组件 | 版本 | 许可证 | 用途 |
+| --- | --- | --- | --- |
+| [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) | 5.x CLI | Apache-2.0 | 识别用户已授权的截图。只调用已安装在 Program Files 的程序，使用本机已有简体中文、繁体中文和英文字库。应用不下载、不捆绑 OCR 程序或模型。 |
 
 测试依赖另记：Rust crates.io `tempfile` 3.27.0（MIT / Apache-2.0），用于 core 与 platform 的隔离测试夹具（本轮起 platform dev-dependencies 亦使用）。
 
@@ -43,7 +51,7 @@
 | 数据 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
 | Unicode Unihan Database · `Unihan_Readings.txt`（仅取 `kHanyuPinlu` / `kMandarin` / `kXHC1983` / `kTGHZ2013` 字段） | Unicode 18.0.0 | Unicode Terms of Use / Unicode Data License（允许再分发，非 copyleft） | 生成 `src-tauri/crates/core/src/index/pinyin_table.rs`：GB2312 6763 个汉字的无声调音节表（约 62 KB rodata），供中文应用名的全拼与首字母匹配。派生表只存 ASCII 音节，不含词典原文；生成脚本 `scripts/generate_pinyin_table.py`。未引入任何第三方 crate。 |
-| Unicode CLDR · `emoji-test.txt` 与 `annotations/{en,zh}.xml`、`annotationsDerived/{en,zh}.xml` | CLDR main（Unicode 16+） | Unicode Terms of Use / Unicode Data License（允许再分发，非 copyleft） | 由 `scripts/generate-emoji-data.mjs` 生成前端按需懒加载模块 `src/lib/emojiCatalog.ts`（1,923 条完整 Emoji 含肤色支持标记与中英文名称/关键词，并合并 240 条常用排版/技术/数学/箭头/几何/希腊符号）。未引入第三方运行时依赖。 |
+| Unicode Emoji · [`emoji-test.txt`](https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt) 与 Unicode CLDR · `annotations/{en,zh}.xml`、`annotationsDerived/{en,zh}.xml` | Emoji 17.0；注释来自 CLDR main | Unicode Terms of Use / Unicode Data License（允许再分发，非 copyleft） | 由 `scripts/generate-emoji-data.mjs` 生成按需加载的 `src/lib/emojiCatalog.ts`。当前目录含 1,910 条 Emoji（含肤色支持标记与中英文名称/关键词）和 240 条常用符号。字符清单按发布版本固定，避免引入系统字体尚未覆盖的项目。 |
 
 ## 仅参考、未复制代码
 
@@ -51,6 +59,8 @@
 
 | 依赖 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
+| [@tanstack/react-virtual](https://github.com/TanStack/virtual/tree/main/packages/react-virtual) | 3.15.4 | MIT | npm React 适配器，支持 React / React DOM 19，共享虚拟列表 Hook，首页首用 |
+| [@tanstack/virtual-core](https://github.com/TanStack/virtual/tree/main/packages/virtual-core) | 3.22.2 | MIT | 上述适配器锁定的 npm 传递依赖，范围计算、尺寸测量和屏外定位 |
 | `lucide-react` | `^1.96.0` | ISC | 按需引入的统一矢量 UI 图标（内置命令、筛选下拉、操作面板等），支持 tree-shaking |
 | `tailwindcss` / `@tailwindcss/vite` | `^4` | MIT | Tailwind CSS v4 原子化样式框架与 Vite 插件，仅打包实际使用的类名 |
 | `clsx` | `^2` | MIT | 条件 className 拼接（shadcn/ui 工具函数 `cn()`） |

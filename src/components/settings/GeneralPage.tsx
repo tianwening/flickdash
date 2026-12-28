@@ -22,9 +22,9 @@ import {
   SettingsRowC,
   SettingsSelect,
   SettingsSwitch,
-  ThumbOption,
 } from "./Controls";
 import { HotkeyTrigger } from "./InlineTriggers";
+import { MaterialThumb, ThemeSwatch, ThemeThumb } from "./ThemeThumbs";
 import {
   SET_CMD_COLS,
   SET_CONFLICT,
@@ -200,22 +200,28 @@ export function GeneralPage({
       <SettingsCard>
         <SettingsRowC label={t("settings.theme.label")} tall>
           <div className={SET_THUMBS}>
-            <ThumbOption
+            <ThemeThumb
+              kind="auto"
               selected={theme === "auto"}
               label={t("settings.theme.auto")}
-              picClass="auto"
+              lightPreset={lightThemePreset}
+              darkPreset={darkThemePreset}
               onClick={() => changeTheme("auto")}
             />
-            <ThumbOption
+            <ThemeThumb
+              kind="light"
               selected={theme === "light"}
               label={t("settings.theme.light")}
-              picClass="light"
+              lightPreset={lightThemePreset}
+              darkPreset={darkThemePreset}
               onClick={() => changeTheme("light")}
             />
-            <ThumbOption
+            <ThemeThumb
+              kind="dark"
               selected={theme === "dark"}
               label={t("settings.theme.dark")}
-              picClass="dark"
+              lightPreset={lightThemePreset}
+              darkPreset={darkThemePreset}
               onClick={() => changeTheme("dark")}
             />
           </div>
@@ -223,77 +229,41 @@ export function GeneralPage({
 
         {changeLightThemePreset ? (
           <SettingsRowC label={t("settings.theme.lightPreset")}>
-            <div
-              className="flex flex-wrap items-center justify-end gap-1.5"
-              role="group"
-              aria-label={t("settings.theme.lightPreset")}
-            >
-              {LIGHT_THEME_PRESETS.map((id) => {
-                const preset = LIGHT_THEME_MAP[id];
-                const active = lightThemePreset === id;
-                const label = t(preset.labelKey);
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-label={label}
-                    aria-pressed={active}
-                    title={label}
-                    onClick={() => changeLightThemePreset(id)}
-                    className={`relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
-                      active
-                        ? "scale-105 border-primary ring-2 ring-primary/25"
-                        : "border-foreground/15 hover:scale-105 hover:border-foreground/35"
-                    }`}
-                    style={{ backgroundColor: preset.swatch }}
-                  >
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: preset.accent }}
-                      aria-hidden="true"
-                    />
-                  </button>
-                );
-              })}
-            </div>
+            <SettingsSelect
+              value={lightThemePreset}
+              options={LIGHT_THEME_PRESETS.map((id) => ({
+                value: id,
+                label: t(LIGHT_THEME_MAP[id].labelKey),
+              }))}
+              ariaLabel={t("settings.theme.lightPreset")}
+              leading={
+                <ThemeSwatch
+                  swatch={LIGHT_THEME_MAP[lightThemePreset].swatch}
+                  accent={LIGHT_THEME_MAP[lightThemePreset].accent}
+                />
+              }
+              onChange={(value) => changeLightThemePreset(value as LightThemePreset)}
+            />
           </SettingsRowC>
         ) : null}
 
         {changeDarkThemePreset ? (
           <SettingsRowC label={t("settings.theme.darkPreset")}>
-            <div
-              className="flex flex-wrap items-center justify-end gap-1.5"
-              role="group"
-              aria-label={t("settings.theme.darkPreset")}
-            >
-              {DARK_THEME_PRESETS.map((id) => {
-                const preset = DARK_THEME_MAP[id];
-                const active = darkThemePreset === id;
-                const label = t(preset.labelKey);
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-label={label}
-                    aria-pressed={active}
-                    title={label}
-                    onClick={() => changeDarkThemePreset(id)}
-                    className={`relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
-                      active
-                        ? "scale-105 border-primary ring-2 ring-primary/25"
-                        : "border-foreground/15 hover:scale-105 hover:border-foreground/35"
-                    }`}
-                    style={{ backgroundColor: preset.swatch }}
-                  >
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: preset.accent }}
-                      aria-hidden="true"
-                    />
-                  </button>
-                );
-              })}
-            </div>
+            <SettingsSelect
+              value={darkThemePreset}
+              options={DARK_THEME_PRESETS.map((id) => ({
+                value: id,
+                label: t(DARK_THEME_MAP[id].labelKey),
+              }))}
+              ariaLabel={t("settings.theme.darkPreset")}
+              leading={
+                <ThemeSwatch
+                  swatch={DARK_THEME_MAP[darkThemePreset].swatch}
+                  accent={DARK_THEME_MAP[darkThemePreset].accent}
+                />
+              }
+              onChange={(value) => changeDarkThemePreset(value as DarkThemePreset)}
+            />
           </SettingsRowC>
         ) : null}
 
@@ -303,16 +273,16 @@ export function GeneralPage({
           tall
         >
           <div className={SET_THUMBS}>
-            <ThumbOption
+            <MaterialThumb
+              kind="glass"
               selected={material === "glass"}
               label={t("settings.material.glass")}
-              picClass="glass"
               onClick={() => onMaterialChange("glass")}
             />
-            <ThumbOption
+            <MaterialThumb
+              kind="solid"
               selected={material === "solid"}
               label={t("settings.material.solid")}
-              picClass="solid"
               onClick={() => onMaterialChange("solid")}
             />
           </div>

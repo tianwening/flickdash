@@ -3,7 +3,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import SettingsView, { type Section } from "./components/SettingsView";
 import { ToastStack } from "./components/ToastStack";
 import type { Toast } from "./hooks/useLauncher";
-import type { ToastStyle } from "./launcher/toasts";
+import { toastDuration, type ToastStyle } from "./launcher/toasts";
 import {
   diagnostics,
   onEvent,
@@ -69,7 +69,7 @@ export default function SettingsWindowApp() {
     setToasts((prev) => [...prev.slice(-3), { id, title: message, message: "", style }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 3200);
+    }, toastDuration(style));
   }, []);
 
   useEffect(() => {

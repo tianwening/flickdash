@@ -21,10 +21,14 @@ import type {
   PluginPreferencesManifest,
 } from "./types";
 import type { BookmarkMatchItem } from "./lib/bookmarks";
+import type { RecentFileFilter } from "./lib/fileSearchLogic";
 import type { CommandHotkeyBinding } from "./settings/commandHotkeys";
 
-export const bookmarksSearch = (query: string, limit = 50) =>
-  invoke<BookmarkMatchItem[]>("bookmarks_search", { query, limit });
+export const bookmarksSearch = (query: string, limit?: number) =>
+  invoke<BookmarkMatchItem[]>(
+    "bookmarks_search",
+    limit === undefined ? { query } : { query, limit },
+  );
 export interface BookmarkBrowserInfo {
   browser: string;
   profiles: string[];
@@ -38,14 +42,27 @@ export interface ProcessRow {
   pid: number;
   name: string;
   cpuPercent: string;
+  cpuValue: number;
   memory: string;
+  memoryKb: number;
+  /** Platform creation identity used to reject PID reuse. */
+  startTime: number | null;
+  /** Application bundle or executable path; null for system processes. */
+  iconPath: string | null;
 }
 
 export const processList = (): Promise<ProcessRow[]> =>
   invoke<ProcessRow[]>("process_list");
 
-export const processKill = (pid: number, force = false): Promise<void> =>
-  invoke<void>("process_kill", { pid, force });
+export const processKill = (
+  pid: number,
+  force = false,
+  startTime: number | null = null,
+): Promise<void> =>
+  invoke<void>("process_kill", { pid, force, startTime });
+
+export const processIcon = (path: string): Promise<string | null> =>
+  invoke<string | null>("process_icon", { path });
 
 export interface SystemMetrics {
   cpuPercent: number;
@@ -248,6 +265,7 @@ export function toClip(raw: ClipRaw): Clip | null {
     byteSize: raw.byte_size,
     createdAt: raw.created_at,
     lastUsed: raw.last_used,
+    imageDimensions: isImage ? raw.image_dimensions : undefined,
     previewDataUrl,
     source,
   };
@@ -279,7 +297,72 @@ export const snippetExpand = (keyword: string, copy: boolean, now = new Date()) 
     date: now.toLocaleDateString(getLocale()),
     time: now.toLocaleTimeString(getLocale()),
   });
-export const fileSearch = (query: string) => invoke<FileRow[]>("file_search", { query });
+export const fileSearch = (
+  query: string,
+  home?: "preview" | "all",
+  recentFilter?: RecentFileFilter,
+) => invoke<FileRow[]>("file_search", { query, home, recentFilter });
+
+export const fileContentSearch = (query: string) =>
+  invoke<FileRow[]>("file_content_search", { query });
+
+export interface WindowSearchRow {
+  id: string;
+  title: string;
+  appName: string;
+  minimized: boolean;
+  screenId: number | null;
+  screenIndex: number | null;
+  screenPrimary: boolean;
+}
+
+export const windowSearch = (query: string) =>
+  invoke<WindowSearchRow[]>("window_search", { query });
+
+export const windowActivate = (id: string) =>
+  invoke<void>("window_activate", { id });
+
+export const windowMinimize = (id: string) =>
+  invoke<void>("window_minimize", { id });
+
+export const windowMove = (id: string, screenId: number) =>
+  invoke<void>("window_move", { id, screenId });
+
+export interface WorkspaceView {
+  id: string;
+  name: string;
+  windowCount: number;
+}
+
+export interface WorkspaceRestoreResult {
+  applied: number;
+  missing: number;
+  failed: number;
+  matched: number;
+}
+
+export const workspaceList = () => invoke<WorkspaceView[]>("workspace_list");
+export const workspaceSave = (name: string) => invoke<WorkspaceView>("workspace_save", { name });
+export const workspaceRestore = (id: string, dryRun: boolean) =>
+  invoke<WorkspaceRestoreResult>("workspace_restore", { id, dryRun });
+export const workspaceRemove = (id: string) => invoke<void>("workspace_remove", { id });
+
+export interface ScreenshotSearchRow {
+  name: string;
+  path: string;
+  modified: number | null;
+  size: number | null;
+  matchText: string | null;
+}
+
+export interface ScreenshotSearchResult {
+  rows: ScreenshotSearchRow[];
+  ocrAvailable: boolean;
+  indexing: boolean;
+}
+
+export const screenshotsSearch = (query: string) =>
+  invoke<ScreenshotSearchResult>("screenshots_search", { query });
 export const layoutPreview = (command: string) => invoke<Layout>("layout_preview", { command });
 
 /** The state of the clipboard privacy engine. */
@@ -333,6 +416,42 @@ export interface FileTextPreview {
 
 export const filePreviewText = (path: string): Promise<FileTextPreview | null> =>
   invoke<FileTextPreview | null>("file_preview_text", { path });
+
+/** Extracts the readable text of a zipped document (docx, xlsx, pptx, epub). */
+export const filePreviewDocument = (path: string): Promise<FileTextPreview | null> =>
+  invoke<FileTextPreview | null>("file_preview_document", { path });
+
+/**
+ * Returns a cached JPEG data URL of the video's cover frame. `null` lets the
+ * video element paint its own first frame instead.
+ */
+export const fileVideoPoster = (path: string): Promise<string | null> =>
+  invoke<string | null>("file_video_poster", { path });
+
+/** The private URI scheme that streams authorized video, audio and PDF files. */
+export const FILE_MEDIA_PROTOCOL = "flickdash-media";
+
+/**
+ * Builds the URL the media elements load. In the webview Tauri owns the
+ * platform spelling (`scheme://` on macOS, `http://scheme.localhost/` on
+ * Windows); outside Tauri the macOS form keeps server-side tests deterministic.
+ */
+export function fileMediaUrl(path: string): string {
+  const internals =
+    typeof window === "undefined"
+      ? undefined
+      : (
+          window as unknown as {
+            __TAURI_INTERNALS__?: {
+              convertFileSrc?: (filePath: string, protocol: string) => string;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+  if (internals && typeof internals.convertFileSrc === "function") {
+    return internals.convertFileSrc(path, FILE_MEDIA_PROTOCOL);
+  }
+  return `${FILE_MEDIA_PROTOCOL}://localhost/${encodeURIComponent(path)}`;
+}
 
 /** Opens (or focuses) the standalone preview window for a file. */
 export const previewOpen = (path: string, name?: string): Promise<void> =>
@@ -902,9 +1021,12 @@ export const browserStatus = (): Promise<BrowserStatus> =>
 export const browserTabsSearch = (
   query: string,
   refresh = false,
-  limit = 100,
+  limit?: number,
 ): Promise<BrowserTabMatch[]> =>
-  invoke<BrowserTabMatch[]>("browser_tabs_search", { query, refresh, limit });
+  invoke<BrowserTabMatch[]>(
+    "browser_tabs_search",
+    limit === undefined ? { query, refresh } : { query, refresh, limit },
+  );
 
 export const browserTabActivate = (
   hostId: string,

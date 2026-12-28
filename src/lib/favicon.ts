@@ -17,11 +17,31 @@ export function normalizeHost(rawUrl: string | null | undefined): string | null 
   }
 }
 
+/** How long a host without a usable icon waits before another attempt. */
+const FAILURE_RETRY_MS = 5 * 60 * 1000;
+
+interface CachedIcon {
+  icon: string | null;
+  expiresAt: number;
+}
+
 /** The icons that are already known, by host. */
-const cache = new Map<string, string | null>();
+const cache = new Map<string, CachedIcon>();
 
 /** The requests that are still running, by host. */
 const pending = new Map<string, Promise<string | null>>();
+
+function remember(host: string, icon: string | null) {
+  if (cache.size >= 256) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(host, {
+    icon,
+    expiresAt: icon === null ? Date.now() + FAILURE_RETRY_MS : Number.POSITIVE_INFINITY,
+  });
+  pending.delete(host);
+}
 
 /**
  * The icon of a host as a data URL.
@@ -32,18 +52,21 @@ const pending = new Map<string, Promise<string | null>>();
  */
 export function faviconDataUrl(host: string): Promise<string | null> {
   const cached = cache.get(host);
-  if (cached !== undefined) return Promise.resolve(cached);
+  if (cached) {
+    if (cached.icon !== null || cached.expiresAt > Date.now()) {
+      return Promise.resolve(cached.icon);
+    }
+    cache.delete(host);
+  }
   const running = pending.get(host);
   if (running) return running;
   const request = faviconFetch(host)
     .then((url) => {
-      cache.set(host, url ?? null);
-      pending.delete(host);
+      remember(host, url ?? null);
       return url ?? null;
     })
     .catch(() => {
-      cache.set(host, null);
-      pending.delete(host);
+      remember(host, null);
       return null;
     });
   pending.set(host, request);

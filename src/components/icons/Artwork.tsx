@@ -26,6 +26,8 @@ const surfaces = {
   "empty-trash": silver,
   clipboard: ["#ffb433", "#fb8b10", "#e56507"],
   files: ["#70dcff", "#239bff", "#1260d6"],
+  "file-contents": ["#40d6d4", "#087d9b"],
+  screenshots: ["#ad8bff", "#6643ce"],
   quicklinks: ["#36a9ff", "#1362e1"],
   snippets: ["#ff7892", "#ed3c67", "#be194d"],
   notes: paper,
@@ -33,9 +35,11 @@ const surfaces = {
   "search-notes": paper,
   "daily-note": ["#fff", "#fefefe", "#ebecf1"],
   layout: silver,
+  "search-windows": ["#777c8b", "#363a46"],
+  workspaces: ["#689bdf", "#344e94"],
   bookmarks: ["#04a9ee", "#006ad5"],
   browser: ["#0ca8ff", "#1a68e8"],
-  "install-browser-extension": ["#0ca8ff", "#1a68e8"],
+  "install-browser-extension": ["#3ad77f", "#12985a"],
   packages: ["#dfb17a", "#ae723e"],
   plugins: ["#1bc8b6", "#008a80"],
   store: ["#be7bfd", "#7e38dc"],
@@ -44,7 +48,7 @@ const surfaces = {
   powertoys: charcoal,
   calculator: ["#8b8171", "#6c6151"],
   monitor: charcoal,
-  processes: ["#fa675c", "#da2e3d"],
+  "kill-process": ["#fa675c", "#da2e3d"],
   uninstall: silver,
   generic: silver,
 } as const;
@@ -75,7 +79,7 @@ const commands = {
   emoji: "emoji",
   "apple-shortcuts": "apple-shortcuts",
   powertoys: "powertoys",
-  "kill-process": "processes",
+  "kill-process": "kill-process",
   "system-monitor": "monitor",
   "uninstall-app": "uninstall",
   packages: "packages",
@@ -411,6 +415,43 @@ function lens(id: string) {
 
 function featureObject(name: ArtName, id: string) {
   switch (name) {
+    case "file-contents":
+      return (
+        <g strokeLinecap="round">
+          <path d="M12 8h16l7 7v23H12Z" fill="#e3fffc" />
+          <path d="M27 8v8h8M17 20h12m-12 5h8m-8 5h5" stroke="#369da4" strokeWidth="2" fill="none" />
+          <circle cx="31" cy="31" r="6" fill="#126277" stroke="#fff" strokeWidth="2" />
+          <path d="m35 35 5 5" stroke="white" strokeWidth="2.5" />
+        </g>
+      );
+    case "screenshots":
+      return (
+        <g strokeLinecap="round" strokeLinejoin="round">
+          <path d="M14 8H8v6m26-6h6v6M8 34v6h6m26-6v6h-6" stroke="#efe7ff" strokeWidth="2.3" fill="none" />
+          <rect x="13" y="14" width="22" height="20" rx="5" fill="#d8c8ff" />
+          <circle cx="27" cy="20" r="2.1" fill="#fff" />
+          <path d="m15 30 6-8 5 6 4-4 4 6Z" fill="#7653ce" />
+        </g>
+      );
+    case "search-windows":
+      return (
+        <g strokeLinecap="round">
+          <rect x="8" y="9" width="29" height="24" rx="4" fill="#eceef1" />
+          <path d="M8 17h29M13 13h.1m4 0h.1m4 0h.1" stroke="#969aa2" strokeWidth="2" />
+          <circle cx="31" cy="30" r="7" fill="#596375" stroke="#fff" strokeWidth="2" />
+          <path d="m36 35 5 5" stroke="#fff" strokeWidth="3" />
+        </g>
+      );
+    case "workspaces":
+      return (
+        <>
+          <rect x="8" y="10" width="32" height="28" rx="5" fill="#e7f0ff" />
+          <path d="M8 17h32" stroke="#a4b8d9" strokeWidth="2" />
+          <rect x="12" y="21" width="10" height="13" rx="2" fill="#496cab" />
+          <rect x="25" y="21" width="11" height="5" rx="2" fill="#83a8e3" />
+          <rect x="25" y="29" width="11" height="5" rx="2" fill="#83a8e3" />
+        </>
+      );
     case "clipboard":
       return (
         <>
@@ -420,17 +461,17 @@ function featureObject(name: ArtName, id: string) {
           <circle cx="15.5" cy="19.5" r="1.5" fill="#ff8c3e" />
           <circle cx="15.5" cy="25" r="1.5" fill="#49b7ff" />
           <circle cx="15.5" cy="30.5" r="1.5" fill="#8cc257" />
-          <path d="M19.5 19.5H32M19.5 25H30M19.5 30.5H32" stroke="#989aa1" strokeWidth="1.65" />
+          <path d="M19.5 19.5H32M19.5 25H30M19.5 30.5H32" stroke="#989aa1" strokeWidth="2.3" />
           <path d="M15.5 10H32.5V15H15.5Z" fill="#323033" opacity=".18" />
           <path
             d="M15.5 13.5V10Q15.5 8 17.5 8H20A4 4 0 0 1 28 8H30.5Q32.5 8 32.5 10V13.5Z"
             fill={`url(#metal-${id})`}
             stroke="#333844"
             strokeOpacity=".35"
-            strokeWidth=".6"
+            strokeWidth="1"
           />
           <circle cx="24" cy="7.5" r="1.5" fill="#37383c" />
-          <path d="M18 12H30" stroke="white" opacity=".65" />
+          <path d="M18 12H30" stroke="white" strokeWidth="1.6" opacity=".65" />
         </>
       );
     case "files":
@@ -472,8 +513,8 @@ function featureObject(name: ArtName, id: string) {
             </linearGradient>
           </defs>
           <path d="M4 16.5V15Q4 4 15 4H33Q44 4 44 15V16.5Z" fill={`url(#cap-${id})`} />
-          <path d="M5 17H43" stroke="#ce951e" opacity=".45" />
-          <path d="M9.5 22.5H38M9.5 27.5H38M9.5 32.5H31M9.5 37.5H31" stroke="#c9a86f" />
+          <path d="M5 17H43" stroke="#ce951e" strokeWidth="1.6" opacity=".45" />
+          <path d="M9.5 22.5H38M9.5 27.5H38M9.5 32.5H31M9.5 37.5H31" stroke="#c9a86f" strokeWidth="2.2" />
           {name === "create-note" ? (
             <g transform="translate(33.5 32.5)">
               <defs>
@@ -521,13 +562,15 @@ function featureObject(name: ArtName, id: string) {
     case "bookmarks":
       return (
         <>
-          <path d="M10 10h.1" stroke="#fff" strokeWidth="4.5" />
-          <path d="M19 10h17" stroke="#9fe5ff" strokeWidth="4.3" />
-          <g stroke="white" strokeWidth="2.1" fill="none">
-            <circle cx="24" cy="28" r="10.5" />
-            <ellipse cx="24" cy="28" rx="4.5" ry="10.5" />
-            <path d="M14 28h20" />
-          </g>
+          <path
+            d="M14.5 10.6a2.4 2.4 0 0 1 2.4-2.4h14.2a2.4 2.4 0 0 1 2.4 2.4v27.8l-9.5-6.4-9.5 6.4z"
+            fill="#8ad9ff"
+            transform="rotate(13 24 24) translate(4 -1.8)"
+          />
+          <path
+            d="M14.5 9.8a2.4 2.4 0 0 1 2.4-2.4h14.2a2.4 2.4 0 0 1 2.4 2.4v27.8l-9.5-6.4-9.5 6.4z"
+            fill="white"
+          />
         </>
       );
     case "browser":
@@ -543,13 +586,13 @@ function featureObject(name: ArtName, id: string) {
     case "install-browser-extension":
       return (
         <>
-          <g stroke="white" strokeWidth="2.1" fill="none">
-            <circle cx="22" cy="22" r="10.5" />
-            <ellipse cx="22" cy="22" rx="4.5" ry="10.5" />
-            <path d="M12 22h20" />
+          <g stroke="white" strokeWidth="2.2" fill="none">
+            <circle cx="21.5" cy="21.5" r="10.2" />
+            <ellipse cx="21.5" cy="21.5" rx="4.4" ry="10.2" />
+            <path d="M11.5 21.5h20" />
           </g>
-          <circle cx="34" cy="34" r="7.5" fill="#fff" />
-          <path d="M34 30v6.5m-2.8-2.6 2.8 2.8 2.8-2.8" stroke="#1a68e8" strokeWidth="2.1" fill="none" />
+          <circle cx="33.6" cy="33.6" r="9.4" fill="#fff" />
+          <path d="M33.6 28.9v9.4m-4.7-4.7h9.4" stroke="#0c7a45" strokeWidth="2.8" fill="none" />
         </>
       );
     case "packages":
@@ -637,11 +680,17 @@ function featureObject(name: ArtName, id: string) {
           <path d="M6 25h8l5-13 8 24 5-14h10" stroke="#4eeb94" strokeWidth="3.7" fill="none" />
         </>
       );
-    case "processes":
+    case "kill-process":
       return (
         <>
-          <path d="M12 15h.1M12 24h.1M12 33h.1" stroke="white" strokeWidth="5" />
-          <path d="M21 15h14M21 24h10M21 33h16" stroke="#fff" strokeWidth="4" />
+          <path
+            d="M24 7.2c-8.8 0-15.2 6.2-15.2 14.2 0 4.4 1.8 7.8 5 10v5.2c0 2.1 1.7 3.8 3.8 3.8h12.8c2.1 0 3.8-1.7 3.8-3.8v-5.2c3.2-2.2 5-5.6 5-10 0-8-6.4-14.2-15.2-14.2z"
+            fill="#fff"
+          />
+          <circle cx="18.2" cy="21.2" r="4.2" fill="#a1121f" />
+          <circle cx="29.8" cy="21.2" r="4.2" fill="#a1121f" />
+          <path d="M24 25.8l2.4 4.3h-4.8z" fill="#a1121f" />
+          <path d="M20 35v4M24 35v4M28 35v4" stroke="#a1121f" strokeWidth="2.1" />
         </>
       );
     case "calculator":
@@ -661,7 +710,19 @@ function featureObject(name: ArtName, id: string) {
         </>
       );
     case "generic":
-      return <path d="M14 10h24l-3 7H21l-1 5h12l-3 7H18l-3 10H7z" fill={ink} />;
+      return (
+        <>
+          <circle cx="24" cy="24" r="13.4" fill="none" stroke={ink} strokeWidth="3.4" />
+          <path
+            d="M19.7 19.8a4.6 4.6 0 1 1 6.6 4.1c-1.7.9-2.3 2-2.3 3.8"
+            fill="none"
+            stroke={ink}
+            strokeWidth="3.4"
+            strokeLinecap="round"
+          />
+          <circle cx="24" cy="32.9" r="2" fill={ink} />
+        </>
+      );
     default:
       return systemObject(name);
   }

@@ -8,13 +8,11 @@ import { useI18n } from "../i18n/i18n";
 interface SearchBarProps {
   value: string;
   placeholder: string;
+  activeResult?: number;
+  activeList?: { id: string; optionId: string };
   inputRef: RefObject<HTMLInputElement | null>;
   /** Accessible back label shown when inside a subview, plugin view, or quick link parameter. */
   crumb?: string | null;
-  /** Active view title shown next to the back icon on the left. */
-  viewTitle?: string | null;
-  /** Active view icon shown inside the left back control. */
-  leadingIcon?: ReactNode;
   /** Optional right-side control such as a view-level FilterDropdown (`⌘P`). */
   accessory?: ReactNode;
   /** Optional inline parameter input following the selected or active parameterized quick link. */
@@ -44,10 +42,8 @@ interface SearchBarProps {
 export function SearchBar({
   value,
   placeholder,
-  inputRef,
+  inputRef, activeResult, activeList,
   crumb,
-  viewTitle,
-  leadingIcon,
   accessory,
   quickLinkParam,
   onChange,
@@ -56,6 +52,9 @@ export function SearchBar({
   onCrumb,
 }: SearchBarProps) {
   const { t } = useI18n();
+  const activeOption = activeList ?? (activeResult === undefined ? undefined : {
+    id: "home-results", optionId: `home-row-${activeResult}`,
+  });
   const fav = useFavicon(quickLinkParam?.url ? normalizeHost(quickLinkParam.url) : null);
   return (
     <div className="flex h-[52px] shrink-0 items-center gap-2.5 px-4">
@@ -72,7 +71,6 @@ export function SearchBar({
       ) : (
         <Artwork name="about" brandPlacement="search" size={28} className="-mx-0.5 select-none" />
       )}
-      {crumb && leadingIcon ? <span title={viewTitle ?? undefined}>{leadingIcon}</span> : null}
       <span
         className={
           quickLinkParam
@@ -90,6 +88,10 @@ export function SearchBar({
         ) : null}
         <input
           ref={inputRef}
+          role={activeOption ? "combobox" : undefined}
+          aria-expanded={activeOption ? true : undefined}
+          aria-controls={activeOption?.id}
+          aria-activedescendant={activeOption?.optionId}
           autoFocus
           value={value}
           placeholder={quickLinkParam ? quickLinkParam.label : placeholder}
@@ -123,11 +125,7 @@ export function SearchBar({
           )}
           <div
             data-no-drag
-            className={`relative inline-flex h-[30px] max-w-full items-center rounded-[7px] border px-2.5 transition-[border-color,background-color,box-shadow] ${
-              quickLinkParam.active
-                ? "min-w-[84px] flex-1 border-primary/60 bg-elevated ring-2 ring-primary/15"
-                : "min-w-[64px] cursor-text border-border/80 bg-sunken/70 hover:border-border-strong hover:bg-sunken"
-            }`}
+            className="relative inline-flex h-7 min-w-[128px] items-center overflow-hidden rounded-lg border border-transparent bg-foreground/[0.06] px-2 text-[15px] font-normal tracking-[-0.01em] transition-colors hover:bg-foreground/[0.09] focus-within:border-border-strong focus-within:bg-foreground/[0.09] motion-reduce:transition-none"
             onMouseDown={(event) => {
               if (!quickLinkParam.active) {
                 event.preventDefault();
@@ -135,20 +133,16 @@ export function SearchBar({
               }
             }}
           >
-            {!quickLinkParam.active ? (
-              <span
-                aria-hidden="true"
-                className="invisible block max-w-full overflow-hidden whitespace-pre text-[15px] font-normal tracking-[-0.01em]"
-              >
-                {quickLinkParam.value || quickLinkParam.placeholder}
-              </span>
-            ) : null}
+            {/* Size the field from its text in both focus states. The input handles horizontal scrolling. */}
+            <span aria-hidden="true" className="invisible block whitespace-pre pr-1">
+              {quickLinkParam.value || quickLinkParam.placeholder}
+            </span>
             <input
               ref={quickLinkParam.inputRef}
               tabIndex={quickLinkParam.active ? 0 : -1}
               value={quickLinkParam.value}
               placeholder={quickLinkParam.placeholder}
-              className="absolute inset-0 h-full w-full bg-transparent px-2.5 text-[15px] font-normal tracking-[-0.01em] text-foreground caret-primary placeholder:text-placeholder focus:outline-none"
+              className="absolute inset-0 h-full w-full bg-transparent px-2 text-foreground caret-primary placeholder:text-placeholder focus:outline-none"
               onFocus={() => {
                 if (!quickLinkParam.active) quickLinkParam.onActivate();
               }}

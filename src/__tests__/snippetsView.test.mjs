@@ -321,3 +321,8 @@ test("query and content never reach logs, storage, system clipboard, or attribut
   assert.ok(!/console\s*\./.test(source), "component must never log");
   assert.ok(!/localStorage|sessionStorage|navigator\.clipboard/.test(source));
 });
+
+test("snippet preview box keeps a fixed height across snippets of different lengths", () => {
+  assert.ok(source.includes("m-0 h-[180px] overflow-y-auto"));
+  assert.ok(!source.includes("max-h-[180px]"));
+});

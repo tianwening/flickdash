@@ -38,6 +38,7 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.23"
+image = { version = "0.25", default-features = false, features = ["ico", "jpeg", "png"] }
 rfd = "0.17"
 # The store of extensions downloads its index and the archives of the
 # extensions. The client is blocking and small, so the panel stays light.

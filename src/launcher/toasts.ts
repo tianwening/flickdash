@@ -29,6 +29,10 @@ export const TOAST_LIMIT = 3;
 /** The default lifetime of a message. */
 export const TOAST_TIMEOUT = 3200;
 
+export function toastDuration(style: string, duration = TOAST_TIMEOUT): number {
+  return style === "error" ? duration * 2 : duration;
+}
+
 /**
 //! Adds a message and keeps the queue within its limit.
 //!

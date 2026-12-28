@@ -3,6 +3,7 @@ pub mod calculator;
 pub mod capabilities;
 pub mod clipboard;
 pub mod command_hotkey;
+pub mod document_preview;
 pub mod files;
 pub mod fuzzy;
 pub mod history;
@@ -27,6 +28,7 @@ pub mod store;
 pub mod store_registry;
 pub mod tree;
 pub mod window_layout;
+pub mod workspace;
 
 #[cfg(test)]
 fn fixture_dir() -> tempfile::TempDir {

@@ -1,4 +1,12 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+} from "react";
 import { Calculator, CornerDownLeft, History, X } from "lucide-react";
 import { useI18n } from "../i18n/i18n";
 
@@ -9,12 +17,16 @@ import {
   parseCalculatorAnswer,
   tokenizeExpression,
 } from "../lib/calculatorDisplay";
-import { CALC_HISTORY_ID_PREFIX } from "../lib/calculatorHistory";
-import { isFallbackResult } from "../lib/fallbackCommands";
+import { homeRows } from "../launcher/home";
+import { useVirtualRows } from "../hooks/useVirtualRows";
 import type { SearchResult } from "../types";
 
 interface ResultListProps {
   results: SearchResult[];
+  viewport: RefObject<HTMLDivElement | null>;
+  navigation: number;
+  resetKey: string;
+  frozen: boolean;
   selected: number;
   icons: Record<string, string>;
   stale: boolean;
@@ -24,7 +36,7 @@ interface ResultListProps {
   onSelect: (index: number) => void;
   onRun: (result: SearchResult) => void;
   /** Called when a row comes into view, so its icon can be loaded. */
-  onVisible: (result: SearchResult) => void;
+  onVisible: (results: SearchResult[]) => void;
   onReorderFavorites?: (orderedIds: string[]) => void;
   onCopyCalcInsight?: (value: string) => void;
   onFillCalcExpression?: (expression: string) => void;
@@ -40,6 +52,10 @@ interface ResultListProps {
  */
 export function ResultList({
   results,
+  viewport,
+  navigation,
+  resetKey,
+  frozen,
   selected,
   icons,
   stale,
@@ -55,8 +71,7 @@ export function ResultList({
   onRemoveCalcHistory,
   onClearCalcHistory,
 }: ResultListProps) {
-  const { t } = useI18n();
-  const listRef = useRef<HTMLUListElement | null>(null);
+  const { t, locale } = useI18n();
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; edge: "top" | "bottom" } | null>(null);
@@ -81,76 +96,52 @@ export function ResultList({
     [onSelect],
   );
 
+  const { rows, byId, favoriteIds } = useMemo(
+    () => homeRows(results, isEmptyQuery),
+    [results, isEmptyQuery],
+  );
+  const active = byId.get(results[selected]?.id) ?? -1;
+  const retain = useMemo(
+    () => [active, byId.get(dragId ?? "") ?? -1, byId.get(dropTarget?.id ?? "") ?? -1],
+    [active, byId, dragId, dropTarget],
+  );
+  const { visible, height, measure, start } = useVirtualRows({
+    rows,
+    viewport,
+    active: selected === 0 ? 0 : active,
+    navigation,
+    resetKey,
+    locale,
+    retain,
+    footer: 56,
+    gap: 1,
+    start: 4,
+  });
+  const entered = useRef(new Map<string, number>());
   useEffect(() => {
-    const list = listRef.current;
-    if (!list) return;
-    if (typeof IntersectionObserver === "undefined") {
-      // Without an observer every icon is loaded. The backend keeps the
-      // concurrency low, so this stays within the budget.
-      for (const result of results) onVisible(result);
-      return;
+    const near: SearchResult[] = [];
+    for (const item of visible) {
+      const row = rows[item.index];
+      if ("index" in row) near.push(results[row.index]);
     }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          const index = Number((entry.target as HTMLElement).dataset.index);
-          const result = results[index];
-          if (result) onVisible(result);
-        }
-      },
-      { root: list.parentElement, rootMargin: "120px 0px" },
-    );
-    for (const row of Array.from(list.querySelectorAll("[data-index]"))) {
-      observer.observe(row);
-    }
-    return () => observer.disconnect();
-  }, [results, onVisible]);
-
-  const listMeta = useMemo(() => {
-    const favoriteIds = isEmptyQuery
-      ? results.filter((item) => item.favorite === true).map((item) => item.id)
-      : [];
-    const favoriteCount = favoriteIds.length;
-    const firstSuggestionIndex = favoriteCount;
-    const firstOtherIndex = isEmptyQuery
-      ? results.findIndex(
-          (item, index) => index >= firstSuggestionIndex && item.suggested !== true,
-        )
-      : -1;
-    const suggestionCount = isEmptyQuery
-      ? (firstOtherIndex === -1 ? results.length : firstOtherIndex) - firstSuggestionIndex
-      : 0;
-    const showCalculatorBestMatch = !isEmptyQuery && results[0]?.kind === "calculator";
-    const isFallbackList =
-      !isEmptyQuery &&
-      results.length > 0 &&
-      results.every((item) => isFallbackResult(item));
-    const hasFileResults = !isEmptyQuery && results.some((item) => item.kind === "file");
-    return {
-      favoriteIds,
-      favoriteCount,
-      firstSuggestionIndex,
-      firstOtherIndex,
-      suggestionCount,
-      showCalculatorBestMatch,
-      isFallbackList,
-      hasFileResults,
-    };
-  }, [results, isEmptyQuery]);
-
-  const {
-    favoriteIds,
-    favoriteCount,
-    firstSuggestionIndex,
-    firstOtherIndex,
-    suggestionCount,
-    showCalculatorBestMatch,
-    isFallbackList,
-    hasFileResults,
-  } = listMeta;
-
-  const canDragFavorites = Boolean(isEmptyQuery && onReorderFavorites && favoriteCount > 1);
+    // Skip transient rows on a fast fling without starving a slow continuous scroll.
+    const now = performance.now();
+    const times = new Map<string, number>();
+    const stable = near.filter((row) => {
+      const since = entered.current.get(row.id) ?? now;
+      times.set(row.id, since);
+      return now - since >= 32;
+    });
+    entered.current = times;
+    onVisible(stable);
+    if (stable.length === near.length) return;
+    const timer = window.setTimeout(() => onVisible(near), 32);
+    return () => window.clearTimeout(timer);
+  }, [visible, rows, results, onVisible]);
+  useEffect(() => () => onVisible([]), [onVisible]);
+  const canDragFavorites = Boolean(
+    !frozen && isEmptyQuery && onReorderFavorites && favoriteIds.length > 1,
+  );
 
   const handleDragStartFavorite = useCallback((event: DragEvent<HTMLLIElement>, id: string) => {
     dragIdRef.current = id;
@@ -161,32 +152,41 @@ export function ResultList({
     event.dataTransfer.setData("text/plain", id);
   }, []);
 
-  const handleDragOverFavorite = useCallback((event: DragEvent<HTMLLIElement>, targetId: string) => {
-    const currentDragId = dragIdRef.current;
-    if (!currentDragId || currentDragId === targetId) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    const rect = event.currentTarget.getBoundingClientRect();
-    const edge = event.clientY < rect.top + rect.height / 2 ? "top" : "bottom";
-    const currentTarget = dropTargetRef.current;
-    if (currentTarget?.id !== targetId || currentTarget.edge !== edge) {
-      const nextTarget = { id: targetId, edge } as const;
-      dropTargetRef.current = nextTarget;
-      setDropTarget(nextTarget);
-    }
-  }, []);
+  const handleDragOverFavorite = useCallback(
+    (event: DragEvent<HTMLLIElement>, targetId: string) => {
+      const currentDragId = dragIdRef.current;
+      if (!currentDragId || currentDragId === targetId) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      const rect = event.currentTarget.getBoundingClientRect();
+      const edge = event.clientY < rect.top + rect.height / 2 ? "top" : "bottom";
+      const currentTarget = dropTargetRef.current;
+      if (currentTarget?.id !== targetId || currentTarget.edge !== edge) {
+        const nextTarget = { id: targetId, edge } as const;
+        dropTargetRef.current = nextTarget;
+        setDropTarget(nextTarget);
+      }
+    },
+    [],
+  );
 
   const handleDropFavorite = useCallback(
     (event: DragEvent<HTMLLIElement>, targetId: string) => {
       event.preventDefault();
-      const sourceId = dragIdRef.current || event.dataTransfer.getData("text/plain");
+      const sourceId = dragIdRef.current;
       const currentTarget = dropTargetRef.current;
       const edge = currentTarget?.id === targetId ? currentTarget.edge : "top";
       dragIdRef.current = null;
       dropTargetRef.current = null;
       setDragId(null);
       setDropTarget(null);
-      if (!sourceId || sourceId === targetId || !onReorderFavorites) return;
+      if (
+        !sourceId ||
+        !favoriteIds.includes(sourceId) ||
+        sourceId === targetId ||
+        !onReorderFavorites
+      )
+        return;
       const next = favoriteIds.filter((id) => id !== sourceId);
       const targetIdx = next.indexOf(targetId);
       if (targetIdx === -1) return;
@@ -213,88 +213,81 @@ export function ResultList({
     </li>
   );
 
+  const labels = {
+    favorites: t("result.section.favorites"),
+    suggestions: t("result.section.suggestions"),
+    results: t("result.section.results"),
+    files: t("result.section.files"),
+    fallback: t("result.section.fallback", { query: query.trim() }),
+    calculator: t("calculator.sectionTitle"),
+  };
   return (
-    <ul
+    <div
+      id="home-results"
       role="listbox"
-      className={`m-0 flex animate-[panel-enter_120ms_ease-out] scroll-py-1 list-none flex-col gap-px p-0 motion-reduce:animate-none${stale ? " opacity-60 transition-opacity" : ""}`}
-      ref={listRef}
+      aria-busy={stale}
+      className={`relative m-0 shrink-0 animate-[panel-enter_120ms_ease-out] [overflow-anchor:none] motion-reduce:animate-none${stale ? " opacity-60 transition-opacity" : ""}${frozen ? " pointer-events-none" : ""}`}
+      style={{ height }}
     >
-      {results.map((result, index) => {
-        const isCalcHistoryRow =
-          showCalculatorBestMatch && result.id.startsWith(CALC_HISTORY_ID_PREFIX);
-        let heading: string | null = null;
-        if (isEmptyQuery) {
-          if (favoriteCount > 0 && index === 0) {
-            heading = t("result.section.favorites");
-          } else if (suggestionCount > 0 && index === firstSuggestionIndex) {
-            heading = t("result.section.suggestions");
-          } else if (
-            firstOtherIndex !== -1 &&
-            index === firstOtherIndex &&
-            (favoriteCount > 0 || suggestionCount > 0)
-          ) {
-            heading = t("result.section.results");
-          }
-        } else if (isFallbackList) {
-          if (index === 0) {
-            heading = t("result.section.fallback", { query: query.trim() });
-          }
-        } else if (showCalculatorBestMatch) {
-          if (index === 0) heading = t("calculator.sectionTitle");
-          else if (index === 1 && !isCalcHistoryRow) heading = t("result.section.results");
-        } else if (
-          result.kind === "file" &&
-          (index === 0 || results[index - 1]?.kind !== "file")
-        ) {
-          heading = t("result.section.files");
-        } else if (result.kind !== "file" && index === 0 && hasFileResults) {
-          heading = t("result.section.results");
-        } else if (
-          result.kind !== "file" &&
-          index > 0 &&
-          results[index - 1]?.kind === "file"
-        ) {
-          heading = t("result.section.results");
+      {visible.map((item) => {
+        const row = rows[item.index];
+        const geometry = {
+          "data-virtual-index": item.index,
+          role: "presentation",
+          className: "absolute top-0 left-0 m-0 w-full list-none p-0",
+          style: { transform: `translateY(${item.start - start}px)` },
+        };
+        if ("group" in row) {
+          return (
+            <ul key={row.key} {...geometry} ref={measure}>
+              {row.group === "history" ? (
+                <li
+                  role="presentation"
+                  className="flex items-center justify-between px-2.5 pt-3 pb-1"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.06em] uppercase text-faint-foreground">
+                    <History size={11} aria-hidden="true" />
+                    <span>{t("calculator.history.title")}</span>
+                  </span>
+                  {onClearCalcHistory ? (
+                    <button
+                      type="button"
+                      className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
+                      onClick={onClearCalcHistory}
+                    >
+                      {t("calculator.history.clear")}
+                    </button>
+                  ) : null}
+                </li>
+              ) : (
+                sectionHeading(labels[row.group], item.index === 0, row.group === "fallback")
+              )}
+            </ul>
+          );
         }
-        const isFavoriteRow = isEmptyQuery && result.favorite === true;
-        const showCalcHistoryHeader = showCalculatorBestMatch && index === 1 && isCalcHistoryRow;
+        const { index, history } = row;
+        const result = results[index];
+        const card = index === 0 && result.kind === "calculator";
         return (
-          <Fragment key={result.id}>
-            {heading ? sectionHeading(heading, index === 0, isFallbackList) : null}
-            {showCalcHistoryHeader ? (
-              <li
-                role="presentation"
-                className="flex items-center justify-between px-2.5 pt-3 pb-1"
-              >
-                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.06em] uppercase text-faint-foreground">
-                  <History size={11} aria-hidden="true" />
-                  <span>{t("calculator.history.title")}</span>
-                </span>
-                {onClearCalcHistory ? (
-                  <button
-                    type="button"
-                    className="cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
-                    onClick={onClearCalcHistory}
-                  >
-                    {t("calculator.history.clear")}
-                  </button>
-                ) : null}
-              </li>
-            ) : null}
-            {showCalculatorBestMatch && index === 0 ? (
+          <ul key={row.key} {...geometry} ref={card || history ? measure : undefined}>
+            {card ? (
               <CalculatorCard
                 result={result}
                 index={index}
+                total={results.length}
                 selected={index === selected}
                 onPointerMove={handlePointerMove}
                 onRun={onRun}
                 onCopyInsight={onCopyCalcInsight}
               />
-            ) : isCalcHistoryRow ? (
+            ) : history ? (
               <li
                 role="option"
                 aria-selected={index === selected}
                 data-index={index}
+                id={`home-row-${index}`}
+                aria-posinset={index + 1}
+                aria-setsize={results.length}
                 onMouseMove={(event) => handlePointerMove(index, event.clientX, event.clientY)}
                 onClick={() => onRun(result)}
                 className={
@@ -353,26 +346,27 @@ export function ResultList({
                 ) : null}
               </li>
             ) : (
-            <ResultRow
-              result={result}
-              index={index}
-              selected={index === selected}
-              icon={icons[result.id]}
-              aliases={aliasesById?.[result.id]}
-              onPointerMove={handlePointerMove}
-              onRun={onRun}
-              draggableFavorite={canDragFavorites && isFavoriteRow}
-              isDragging={dragId === result.id}
-              dropEdge={dropTarget?.id === result.id ? dropTarget.edge : null}
-              onDragStartFavorite={handleDragStartFavorite}
-              onDragOverFavorite={handleDragOverFavorite}
-              onDropFavorite={handleDropFavorite}
-              onDragEndFavorite={handleDragEndFavorite}
-            />
+              <ResultRow
+                result={result}
+                index={index}
+                total={results.length}
+                selected={index === selected}
+                icon={icons[result.id]}
+                aliases={aliasesById?.[result.id]}
+                onPointerMove={handlePointerMove}
+                onRun={onRun}
+                draggableFavorite={canDragFavorites && result.favorite}
+                isDragging={dragId === result.id}
+                dropEdge={dropTarget?.id === result.id ? dropTarget.edge : null}
+                onDragStartFavorite={handleDragStartFavorite}
+                onDragOverFavorite={handleDragOverFavorite}
+                onDropFavorite={handleDropFavorite}
+                onDragEndFavorite={handleDragEndFavorite}
+              />
             )}
-          </Fragment>
+          </ul>
         );
       })}
-    </ul>
+    </div>
   );
 }

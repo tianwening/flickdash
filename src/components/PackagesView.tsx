@@ -86,8 +86,7 @@ function LoadingSkeleton() {
 
       <LoadingState
         variant="inline"
-        label={t("packages.loading")}
-        hint={t("packages.loadingHint")}
+        detail={t("packages.loadingHint")}
         delayMs={0}
         className="mt-3 px-0.5"
       />

@@ -3,10 +3,10 @@ import { useI18n } from "../../i18n/i18n";
 import { cn } from "../../lib/utils.ts";
 
 export interface LoadingStateProps {
-  /** Status text displayed with the breathing dots. Defaults to `common.loading`. */
+  /** Accessible status for dots-only loading. Defaults to `common.loading`. */
   label?: string;
-  /** Optional secondary hint shown below the label (`panel`) or after a dot (`inline`). */
-  hint?: string;
+  /** Visible status for a wait that benefits from a specific explanation. */
+  detail?: string;
   /**
    * - `panel`: centered layout for empty initial loads.
    * - `inline`: compact horizontal layout for background refreshes alongside existing content.
@@ -17,11 +17,34 @@ export interface LoadingStateProps {
   className?: string;
 }
 
-const DOT_DELAYS_MS = [0, 120, 240] as const;
+const DOT_PHASES = ["[--loading-delay:0ms]", "[--loading-delay:220ms]", "[--loading-delay:440ms]"] as const;
+
+function LoadingDots({ compact = false }: { compact?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-end",
+        compact ? "h-3 gap-1.5 [--loading-lift:-4px]" : "h-5 gap-2 [--loading-lift:-7px]",
+      )}
+      aria-hidden="true"
+    >
+      {DOT_PHASES.map((phase) => (
+        <span
+          key={phase}
+          className={cn(
+            "rounded-full bg-muted-foreground opacity-65 motion-safe:animate-loading-wave",
+            compact ? "size-[7px]" : "size-2.5",
+            phase,
+          )}
+        />
+      ))}
+    </span>
+  );
+}
 
 export function LoadingState({
   label,
-  hint,
+  detail,
   variant = "panel",
   delayMs = 150,
   className,
@@ -42,33 +65,7 @@ export function LoadingState({
   const visible = delayMs <= 0 || elapsed;
   if (!visible) return null;
 
-  const text = label ?? t("common.loading");
-
-  if (variant === "inline") {
-    return (
-      <div
-        role="status"
-        aria-live="polite"
-        aria-busy="true"
-        className={cn(
-          "inline-flex items-center gap-2 text-[11.5px] text-muted-foreground",
-          className,
-        )}
-      >
-        <span className="inline-flex items-center gap-1.5" aria-hidden="true">
-          {DOT_DELAYS_MS.map((delay) => (
-            <span
-              key={delay}
-              className="loading-dot"
-              style={{ animationDelay: `${delay}ms` }}
-            />
-          ))}
-        </span>
-        <span className="font-medium text-foreground/85">{text}</span>
-        {hint ? <span className="text-faint-foreground">· {hint}</span> : null}
-      </div>
-    );
-  }
+  const compact = variant === "inline";
 
   return (
     <div
@@ -76,23 +73,16 @@ export function LoadingState({
       aria-live="polite"
       aria-busy="true"
       className={cn(
-        "flex flex-1 flex-col items-center justify-center gap-2.5 px-5 py-12 text-center",
+        compact
+          ? "inline-flex items-center gap-2 text-[11.5px] text-muted-foreground"
+          : "flex flex-1 flex-col items-center justify-center gap-2.5 px-5 py-12 text-center text-[13px] text-muted-foreground",
         className,
       )}
     >
-      <span className="inline-flex items-center gap-1.5" aria-hidden="true">
-        {DOT_DELAYS_MS.map((delay) => (
-          <span
-            key={delay}
-            className="loading-dot"
-            style={{ animationDelay: `${delay}ms` }}
-          />
-        ))}
+      <LoadingDots compact={compact} />
+      <span className={detail ? undefined : "sr-only"}>
+        {detail ?? label ?? t("common.loading")}
       </span>
-      <div className="flex flex-col items-center gap-1">
-        <span className="text-[13px] font-medium text-muted-foreground">{text}</span>
-        {hint ? <span className="text-[12px] text-faint-foreground">{hint}</span> : null}
-      </div>
     </div>
   );
 }

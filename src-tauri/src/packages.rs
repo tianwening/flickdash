@@ -187,6 +187,7 @@ fn error_code(error: &flickdash_platform::PlatformError) -> String {
         PlatformError::LaunchFailed(_) => "error.packages.not_found".to_string(),
         PlatformError::OpenFailed(_) => "error.packages.terminal_failed".to_string(),
         PlatformError::ApplicationNotRunning(_) => "error.packages.not_found".to_string(),
+        PlatformError::AutomationDenied => "error.system.automation_denied".to_string(),
         PlatformError::Io(_) => "error.packages.failed".to_string(),
     }
 }

@@ -125,6 +125,44 @@ fn plugin_entry(app: &AppHandle, command_id: &str) -> Result<(String, PluginMode
     }
 }
 
+#[cfg(target_os = "macos")]
+fn verify_launcher_spaces(app: &AppHandle) -> Result<(), String> {
+    use objc2_app_kit::{NSWindowCollectionBehavior, NSWindowStyleMask};
+    use objc2_foundation::NSProcessInfo;
+    use tauri_nspanel::ManagerExt;
+
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let result = handle.get_webview_panel("main").is_ok_and(|panel| {
+            let window = panel.as_panel();
+            let behavior = window.collectionBehavior();
+            let cross_app = behavior.contains(NSWindowCollectionBehavior::CanJoinAllApplications);
+            let modern_spaces = NSProcessInfo::processInfo()
+                .operatingSystemVersion()
+                .majorVersion
+                >= 13;
+            behavior.contains(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary,
+            ) && cross_app == modern_spaces
+                && window
+                    .styleMask()
+                    .contains(NSWindowStyleMask::NonactivatingPanel)
+                && !window.isVisible()
+        });
+        let _ = sender.send(result);
+    })
+    .map_err(|error| error.to_string())?;
+    match receiver.recv_timeout(WAIT) {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            Err("expected a hidden, non-activating launcher eligible for fullscreen Spaces".into())
+        }
+        Err(error) => Err(format!("launcher Space check did not complete: {error}")),
+    }
+}
+
 fn execute(app: &AppHandle) -> Result<String, String> {
     let state = app.state::<AppState>();
     let mut report = Vec::new();
@@ -136,6 +174,13 @@ fn execute(app: &AppHandle) -> Result<String, String> {
             .is_empty()
     {
         return Err("isolated data and memory clipboard required".into());
+    }
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("FLICKDASH_WINDOW_BUILTIN").is_none() {
+        verify_launcher_spaces(app)?;
+        report.push(
+            "hidden launcher fullscreen Space eligibility and non-activating style verified".into(),
+        );
     }
     let source = std::env::var("FLICKDASH_SELFTEST_INSTALL").ok();
     if let Some(path) = &source {
@@ -157,7 +202,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         )?;
         let clips = tools::clip_history(app.clone(), app.state(), app.state::<Tools>(), ClipAction::Capture)?;
         if expanded.cursor != Some(1)
-            || clips.first().and_then(|entry| entry.text.as_deref()) != Some("字2026-12-21")
+            || clips.first().and_then(|row| row.entry.text.as_deref()) != Some("字2026-12-21")
         {
             return Err("memory clip expansion failed".into());
         }
@@ -261,7 +306,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
             .read()
             .map_err(|_| "sensitivity is poisoned".to_string())?;
         let rows = tools::search_rows(tools.files(), "", sensitivity);
-        if rows.len() != status.files().min(50) {
+        if rows.len() != status.files() {
             return Err("file rows do not match the injected listing".into());
         }
         report.push(format!(

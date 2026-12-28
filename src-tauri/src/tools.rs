@@ -1,8 +1,8 @@
 use crate::state::{now_seconds, AppState};
 use flickdash_core::{
     clipboard::{
-        AdmitOutcome, ClipboardEntry, ClipboardHistory, ClipboardPolicy, ClipboardPrivacy,
-        PushOutcome, SourceApp,
+        AdmitOutcome, ClipboardEntry, ClipboardHistory, ClipboardKind, ClipboardPolicy,
+        ClipboardPrivacy, PushOutcome, SourceApp,
     },
     files::{
         self, AuthorizedRoots, DirectoryListings, FileChange, FileIndex, IgnoreRules, ListedChild,
@@ -15,8 +15,9 @@ use flickdash_core::{
 };
 use flickdash_platform::fs_watch::{FsWatcher, DEFAULT_WATCH_INTERVAL};
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::sync::{Mutex, MutexGuard};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::State;
 
@@ -31,6 +32,8 @@ pub struct Tools {
     authorized_roots: Mutex<AuthorizedRoots>,
     ignore_rules: Mutex<IgnoreRules>,
     incremental_files: Arc<Mutex<FileIndex>>,
+    file_index_revision: Arc<AtomicU64>,
+    pub(crate) screenshots: crate::screenshot_search::ScreenshotIndex,
     watcher: Mutex<Option<FsWatcher>>,
     rescanning: Arc<AtomicBool>,
     preview: bool,
@@ -45,6 +48,8 @@ impl Default for Tools {
             authorized_roots: Mutex::new(AuthorizedRoots::default()),
             ignore_rules: Mutex::new(IgnoreRules::default_rules()),
             incremental_files: Arc::new(Mutex::new(FileIndex::default())),
+            file_index_revision: Arc::new(AtomicU64::new(0)),
+            screenshots: Default::default(),
             watcher: Mutex::new(None),
             rescanning: Arc::new(AtomicBool::new(false)),
             preview: false,
@@ -195,6 +200,39 @@ fn injected(raw: &str) -> Result<FileIndex, String> {
 }
 
 impl Tools {
+    pub(crate) fn authorized_file_roots(&self) -> Result<AuthorizedRoots, String> {
+        self.authorized_roots
+            .lock()
+            .map(|roots| roots.clone())
+            .map_err(|_| "error.listing.allowlist_unavailable".into())
+    }
+
+    pub(crate) fn file_ignore_rules(&self) -> Result<IgnoreRules, String> {
+        self.ignore_rules
+            .lock()
+            .map(|rules| rules.clone())
+            .map_err(|_| "error.file_content.unavailable".into())
+    }
+
+    pub(crate) fn file_index_revision(&self) -> u64 {
+        self.file_index_revision.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn is_file_index_refreshing(&self) -> bool {
+        self.rescanning.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn screenshot_index_candidates(&self) -> Result<(u64, Vec<files::FileEntry>), String> {
+        let index = self.incremental_files.lock().map_err(|_| "error.files.index_unavailable")?;
+        Ok((
+            self.file_index_revision(),
+            index.entries().iter()
+                .filter(|entry| !entry.is_dir && crate::screenshot_search::is_supported_image(&entry.path))
+                .cloned()
+                .collect(),
+        ))
+    }
+
     /// The injected listing, so a caller outside this module can search it.
     pub fn files(&self) -> &FileIndex {
         &self.files
@@ -239,7 +277,12 @@ impl Tools {
             Err(_) => return,
         };
         for path in paths {
-            if !path.trim().is_empty() && !files::has_parent_traversal(std::path::Path::new(&path)) {
+            let folder = std::path::Path::new(&path);
+            if !folder.is_absolute() || files::has_parent_traversal(folder) {
+                continue;
+            }
+            if roots.add_root(&path).is_err() {
+                // Keep unavailable folders visible in settings.
                 roots.add_canonical_root(path);
             }
         }
@@ -255,6 +298,7 @@ impl Tools {
                     if !cached.is_empty() {
                         if let Ok(mut indexed) = self.incremental_files.lock() {
                             *indexed = FileIndex::new(cached);
+                            self.file_index_revision.fetch_add(1, Ordering::Release);
                         }
                         self.restart_watcher(&roots);
                         return;
@@ -270,6 +314,7 @@ impl Tools {
             let _ = store.set_setting(FILE_INDEX_VERSION_KEY, FILE_INDEX_VERSION);
             if let Ok(mut indexed) = self.incremental_files.lock() {
                 *indexed = rebuilt;
+                self.file_index_revision.fetch_add(1, Ordering::Release);
             }
         }
         self.restart_watcher(&roots);
@@ -313,6 +358,7 @@ impl Tools {
             }
         };
         let index_slot = Arc::clone(&self.incremental_files);
+        let revision = Arc::clone(&self.file_index_revision);
         let flag = Arc::clone(&self.rescanning);
         let _ = std::thread::Builder::new()
             .name("flickdash-file-rescan".into())
@@ -329,6 +375,7 @@ impl Tools {
                 }
                 if let Ok(mut guard) = index_slot.lock() {
                     *guard = rebuilt;
+                    revision.fetch_add(1, Ordering::Release);
                 }
                 flag.store(false, Ordering::Release);
             });
@@ -493,7 +540,7 @@ pub fn clip_history(
     state: State<'_, AppState>,
     tools: State<'_, Tools>,
     action: ClipAction,
-) -> Result<Vec<ClipboardEntry>, String> {
+) -> Result<Vec<ClipHistoryRow>, String> {
     if !state.simulated_clipboard {
         let limits = flickdash_core::clipboard::ClipboardLimits::default();
         let now = now_seconds();
@@ -556,9 +603,14 @@ pub fn clip_history(
                 let _ = db(&state)?.touch_clipboard(&id, now);
             }
         }
-        return db(&state)?
+        let entries = db(&state)?
             .clipboard_history(limits.max_items)
-            .map_err(|_| "error.read_failed".into());
+            .map_err(|_| "error.read_failed")?;
+        let cache_dir = clipboard_image_cache_dir(&app);
+        return Ok(entries
+            .into_iter()
+            .map(|entry| ClipHistoryRow::new(entry, cache_dir.as_deref()))
+            .collect());
     }
     let mut history = tools.history.lock().map_err(|_| "error.history.unavailable")?;
     let mut mirror = state
@@ -566,6 +618,56 @@ pub fn clip_history(
         .lock()
         .map_err(|_| "error.clipboard.unavailable")?;
     update_history(state.simulated_clipboard, &mut history, &mut mirror, action)
+        .map(|entries| {
+            entries
+                .into_iter()
+                .map(|entry| ClipHistoryRow::new(entry, None))
+                .collect()
+        })
+}
+
+#[derive(Serialize)]
+pub struct ClipHistoryRow {
+    #[serde(flatten)]
+    pub(crate) entry: ClipboardEntry,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_dimensions: Option<ImageDimensions>,
+}
+
+impl ClipHistoryRow {
+    fn new(entry: ClipboardEntry, cache_dir: Option<&std::path::Path>) -> Self {
+        let image_dimensions = if entry.kind == ClipboardKind::Image {
+            cache_dir
+                .and_then(|dir| safe_image_cache_path(dir, &entry.content_hash))
+                .and_then(|path| png_dimensions(std::fs::File::open(path).ok()?))
+        } else {
+            None
+        };
+        Self {
+            entry,
+            image_dimensions,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct ImageDimensions {
+    width: u32,
+    height: u32,
+}
+
+fn png_dimensions(mut png: impl Read) -> Option<ImageDimensions> {
+    // PNG stores both dimensions in the first chunk. No pixel decode is needed.
+    const IHDR_PREFIX: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";
+    let mut header = [0; 33];
+    png.read_exact(&mut header).ok()?;
+    if !header.starts_with(IHDR_PREFIX) {
+        return None;
+    }
+    let width = u32::from_be_bytes(header[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(header[20..24].try_into().ok()?);
+    let valid = 1..=i32::MAX as u32;
+    (valid.contains(&width) && valid.contains(&height)).then_some(ImageDimensions { width, height })
 }
 
 fn clipboard_image_cache_dir(handle: &tauri::AppHandle) -> Option<std::path::PathBuf> {
@@ -591,20 +693,17 @@ fn safe_image_cache_path(
     Some(dir.join(format!("{content_hash}.png")))
 }
 
-fn cache_clipboard_image(handle: &tauri::AppHandle, content_hash: &str, png: &[u8]) {
+fn cache_clipboard_image(dir: &std::path::Path, content_hash: &str, png: &[u8]) {
     if png.is_empty() || png.len() > flickdash_platform::clipboard::MAX_CLIPBOARD_IMAGE_BYTES {
         return;
     }
-    let Some(dir) = clipboard_image_cache_dir(handle) else {
-        return;
-    };
-    let Some(path) = safe_image_cache_path(&dir, content_hash) else {
+    let Some(path) = safe_image_cache_path(dir, content_hash) else {
         return;
     };
     if path.exists() {
         return;
     }
-    if std::fs::create_dir_all(&dir).is_ok() {
+    if std::fs::create_dir_all(dir).is_ok() {
         let _ = std::fs::write(path, png);
     }
 }
@@ -622,11 +721,10 @@ fn remove_cached_clipboard_image(handle: &tauri::AppHandle, content_hash: &str) 
 }
 
 fn read_cached_clipboard_image(
-    handle: &tauri::AppHandle,
+    dir: &std::path::Path,
     content_hash: &str,
 ) -> Option<Vec<u8>> {
-    let dir = clipboard_image_cache_dir(handle)?;
-    let path = safe_image_cache_path(&dir, content_hash)?;
+    let path = safe_image_cache_path(dir, content_hash)?;
     let bytes = std::fs::read(path).ok()?;
     if bytes.is_empty() || bytes.len() > flickdash_platform::clipboard::MAX_CLIPBOARD_IMAGE_BYTES {
         return None;
@@ -650,12 +748,15 @@ pub fn clip_image_preview(
     else {
         return Ok(None);
     };
-    let Some(bytes) = read_cached_clipboard_image(&app, &entry.content_hash) else {
-        return Ok(None);
-    };
+    Ok(clipboard_image_cache_dir(&app)
+        .and_then(|dir| clipboard_preview_data_url(&dir, &entry.content_hash)))
+}
+
+fn clipboard_preview_data_url(dir: &std::path::Path, content_hash: &str) -> Option<String> {
+    let bytes = read_cached_clipboard_image(dir, content_hash)?;
     use base64::Engine;
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Ok(Some(format!("data:image/png;base64,{encoded}")))
+    Some(format!("data:image/png;base64,{encoded}"))
 }
 
 #[tauri::command]
@@ -677,7 +778,8 @@ pub fn clip_restore_and_paste(
         .find(|e| e.id == id)
         .ok_or("error.record.not_found")?;
     if entry.kind == flickdash_core::clipboard::ClipboardKind::Image {
-        let bytes = read_cached_clipboard_image(&app, &entry.content_hash)
+        let bytes = clipboard_image_cache_dir(&app)
+            .and_then(|dir| read_cached_clipboard_image(&dir, &entry.content_hash))
             .ok_or("error.record.not_found")?;
         let backend = flickdash_platform::clipboard::SystemClipboardBackend::new(true);
         backend
@@ -807,7 +909,9 @@ pub fn start_clipboard_watcher(handle: tauri::AppHandle) {
                     if !png.is_empty() {
                         let item =
                             ClipboardEntry::image(byte_size, &png, now).with_source(source.clone());
-                        cache_clipboard_image(&handle, &item.content_hash, &png);
+                        if let Some(dir) = clipboard_image_cache_dir(&handle) {
+                            cache_clipboard_image(&dir, &item.content_hash, &png);
+                        }
                         Some(item)
                     } else {
                         None
@@ -970,40 +1074,105 @@ impl FileRow {
 /// Searches the injected listing and maps the hits onto what the panel draws.
 ///
 /// The bound on the query length is the core's: a second limit here would be a
-/// second rule, and the two would disagree about what a search is.
+/// second rule, and the two would disagree about what a search is. There is no
+/// row cap either: an empty query is the complete recent listing, not a sample.
 pub fn search_rows(index: &FileIndex, query: &str, sensitivity: Sensitivity) -> Vec<FileRow> {
+    limited_rows(index, query, sensitivity, index.len(), None)
+}
+
+fn limited_rows(
+    index: &FileIndex,
+    query: &str,
+    sensitivity: Sensitivity,
+    limit: usize,
+    recent_filter: Option<&RecentFileFilter>,
+) -> Vec<FileRow> {
     if query.trim().is_empty() {
-        return index
-            .recent(50)
+        let entries = match recent_filter {
+            Some(filter) => index.recent_matching(limit, |entry| filter.matches(entry)),
+            None => index.recent(limit),
+        };
+        return entries
             .into_iter()
             .cloned()
             .map(FileRow::from_entry)
             .collect();
     }
     index
-        .search(query, sensitivity, 50)
+        .search(query, sensitivity, limit)
         .into_iter()
         .map(|hit| FileRow::from_entry(hit.entry))
         .collect()
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HomeFiles {
+    Preview,
+    All,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum RecentFileFilter {
+    Directories,
+    Extensions { extensions: Vec<String> },
+    Other { excluded: Vec<String> },
+}
+
+impl RecentFileFilter {
+    fn matches(&self, entry: &files::FileEntry) -> bool {
+        let (listed_extensions, exclude) = match self {
+            Self::Directories => return entry.is_dir,
+            Self::Extensions { extensions } => (extensions, false),
+            Self::Other { excluded } => (excluded, true),
+        };
+        let extension = std::path::Path::new(&entry.name)
+            .extension()
+            .and_then(|part| part.to_str())
+            .unwrap_or_default();
+        let listed = listed_extensions
+            .iter()
+            .any(|candidate| extension.eq_ignore_ascii_case(candidate));
+        !entry.is_dir && listed != exclude
+    }
+}
+
+/// The row budget of a file search. The home preview keeps its short sample;
+/// the file page and the expanded home listing show every row in the index.
+fn file_search_limit(home: Option<&HomeFiles>) -> usize {
+    match home {
+        Some(HomeFiles::Preview) => 8,
+        Some(HomeFiles::All) | None => usize::MAX,
+    }
+}
+
 #[tauri::command]
-pub fn file_search(
+pub async fn file_search(
     state: State<'_, AppState>,
     tools: State<'_, Tools>,
     query: String,
+    home: Option<HomeFiles>,
+    recent_filter: Option<RecentFileFilter>,
 ) -> Result<Vec<FileRow>, String> {
     let sensitivity = *state.sensitivity.read().map_err(|_| "error.search.unavailable")?;
-    if let Some(direct) = files::resolve_direct_path(&query, 50) {
+    let limit = file_search_limit(home.as_ref());
+    if home.is_some() && query.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Some(direct) = files::resolve_direct_path(&query, limit) {
         return Ok(direct.into_iter().map(FileRow::from_entry).collect());
     }
+    let rows = |index: &FileIndex| {
+        limited_rows(index, &query, sensitivity, limit.min(index.len()), recent_filter.as_ref())
+    };
     let _ = tools.schedule_refresh_if_changed(state.data_dir.clone());
     if let Ok(indexed) = tools.incremental_files.lock() {
         if !indexed.is_empty() {
-            return Ok(search_rows(&indexed, &query, sensitivity));
+            return Ok(rows(&indexed));
         }
     }
-    Ok(search_rows(&tools.files, &query, sensitivity))
+    Ok(rows(&tools.files))
 }
 
 fn preview(enabled: bool, command: &str) -> Result<Rect, String> {
@@ -1098,7 +1267,11 @@ pub fn file_roots_add_canonical(
         .authorized_roots
         .lock()
         .map_err(|_| "error.listing.allowlist_unavailable")?;
-    roots.add_canonical_root(root);
+    let folder = std::path::Path::new(&root);
+    if !folder.is_absolute() || !folder.is_dir() {
+        return Err("error.listing.invalid_format".into());
+    }
+    roots.add_root(root).map_err(|_| "files.error.permissionDenied")?;
     let rules = tools
         .ignore_rules
         .lock()
@@ -1107,6 +1280,7 @@ pub fn file_roots_add_canonical(
     persist_file_index(&state, &rebuilt);
     if let Ok(mut indexed) = tools.incremental_files.lock() {
         *indexed = rebuilt;
+        tools.file_index_revision.fetch_add(1, Ordering::Release);
     }
     tools.restart_watcher(&roots);
     let list: Vec<String> = roots
@@ -1163,6 +1337,7 @@ pub fn file_roots_remove(
     persist_file_index(&state, &rebuilt);
     if let Ok(mut indexed) = tools.incremental_files.lock() {
         *indexed = rebuilt;
+        tools.file_index_revision.fetch_add(1, Ordering::Release);
     }
     tools.restart_watcher(&roots);
     let list: Vec<String> = roots
@@ -1299,6 +1474,54 @@ pub fn file_preview_text(path: String) -> Result<Option<FileTextPreview>, String
     Ok(Some(FileTextPreview { content, truncated }))
 }
 
+const MAX_DOCUMENT_PREVIEW_BYTES: u64 = 48 * 1024 * 1024;
+const MAX_DOCUMENT_PREVIEW_CHARS: usize = 40_000;
+
+/// Extracts the readable text of a zipped document (docx, xlsx, pptx, epub)
+/// for the inline preview. Unsupported or malformed packages return `None`.
+fn file_preview_document_blocking(path: String) -> Result<Option<FileTextPreview>, String> {
+    let target = std::path::PathBuf::from(&path);
+    if path.trim().is_empty() || !target.is_absolute() || files::has_parent_traversal(&target) {
+        return Err("error.target.not_absolute".into());
+    }
+    let extension = target
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(extension.as_str(), "docx" | "xlsx" | "pptx" | "epub") {
+        return Ok(None);
+    }
+    let Ok(metadata) = std::fs::metadata(&target) else {
+        return Ok(None);
+    };
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_DOCUMENT_PREVIEW_BYTES {
+        return Ok(None);
+    }
+    let Ok(bytes) = std::fs::read(&target) else {
+        return Ok(None);
+    };
+    Ok(
+        flickdash_core::document_preview::preview_document_text(
+            &bytes,
+            &extension,
+            MAX_DOCUMENT_PREVIEW_CHARS,
+        )
+        .map(|preview| FileTextPreview {
+            content: preview.content,
+            truncated: preview.truncated,
+        }),
+    )
+}
+
+/// Async wrapper so reading and unpacking a document never blocks the panel.
+#[tauri::command]
+pub async fn file_preview_document(path: String) -> Result<Option<FileTextPreview>, String> {
+    tauri::async_runtime::spawn_blocking(move || file_preview_document_blocking(path))
+        .await
+        .map_err(|_| "error.read_failed".to_string())?
+}
+
 #[tauri::command]
 pub fn file_apply_changes_simulated(
     tools: State<'_, Tools>,
@@ -1314,6 +1537,7 @@ pub fn file_apply_changes_simulated(
         .lock()
         .map_err(|_| "error.files.index_unavailable")?;
     *index = merge_authorized_changes(&roots, &rules, &index, &changes);
+    tools.file_index_revision.fetch_add(1, Ordering::Release);
     Ok(index.len())
 }
 
@@ -1323,6 +1547,56 @@ mod tests {
     use flickdash_core::clipboard::{default_sensitive_rules, CaptureDecision, RetentionPolicy};
     use flickdash_core::files::FileEntry;
     use std::path::PathBuf;
+
+    #[test]
+    fn clipboard_reads_png_dimensions_from_the_header() {
+        let mut header = [0; 33];
+        header[..16].copy_from_slice(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR");
+        header[16..20].copy_from_slice(&1632_u32.to_be_bytes());
+        header[20..24].copy_from_slice(&1802_u32.to_be_bytes());
+        assert_eq!(
+            png_dimensions(header.as_slice()),
+            Some(ImageDimensions {
+                width: 1632,
+                height: 1802,
+            })
+        );
+        assert_eq!(png_dimensions(&header[..24]), None);
+        header[20..24].fill(0);
+        assert_eq!(png_dimensions(header.as_slice()), None);
+        header[20..24].copy_from_slice(&1802_u32.to_be_bytes());
+        header[12..16].copy_from_slice(b"IDAT");
+        assert_eq!(png_dimensions(header.as_slice()), None);
+    }
+
+    #[test]
+    fn stored_clipboard_image_keeps_its_identity_and_preview() {
+        use base64::Engine;
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNMcAAAAASUVORK5CYII=";
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        let fixture = tempfile::Builder::new()
+            .disable_cleanup(true)
+            .tempdir_in(root)
+            .unwrap();
+        let dir = fixture.path().join("clipboard_images");
+        let png = base64::engine::general_purpose::STANDARD.decode(PNG).unwrap();
+        let image = ClipboardEntry::image(png.len(), &png, 11);
+        cache_clipboard_image(&dir, &image.content_hash, &png);
+        let store = Store::open_in_memory().unwrap();
+        let limits = flickdash_core::clipboard::ClipboardLimits::default();
+        store.push_clipboard(image.clone(), &limits, 11).unwrap();
+        let entry = store.clipboard_history(limits.max_items).unwrap().remove(0);
+        let hash = entry.content_hash.clone();
+        let row = serde_json::to_value(ClipHistoryRow::new(entry, Some(&dir))).unwrap();
+        assert_eq!(row["id"], image.id);
+        assert_eq!(row["kind"], "image");
+        assert!(row["text"].is_null());
+        assert_eq!(row["image_dimensions"], serde_json::json!({"width": 1, "height": 1}));
+        assert_eq!(
+            clipboard_preview_data_url(&dir, &hash),
+            Some(format!("data:image/png;base64,{PNG}"))
+        );
+    }
 
     #[test]
     fn clip_is_opt_in_and_pins_survive_clear() {
@@ -1369,6 +1643,78 @@ mod tests {
         assert_ne!(subtitles[0], subtitles[1]);
         assert!(rows.iter().all(|row| row.name == "report.pdf"));
         assert!(rows.iter().all(|row| !row.is_dir));
+    }
+
+    #[test]
+    fn home_files_keep_the_preview_separate_from_the_complete_listing() {
+        let entries: Vec<_> = (0..120)
+            .map(|i| serde_json::json!({"name": format!("report-{i:03}.pdf"), "is_dir":false}))
+            .collect();
+        let index = injected(&serde_json::json!({"demo": entries}).to_string()).unwrap();
+        let query = "report";
+        assert_eq!(limited_rows(&index, query, Sensitivity::Medium, 8, None).len(), 8);
+        assert_eq!(search_rows(&index, query, Sensitivity::Medium).len(), 120);
+        let all = limited_rows(&index, query, Sensitivity::Medium, index.len(), None);
+        assert_eq!(all.len(), 120);
+        assert_eq!(all[119].name, "report-119.pdf");
+        // An empty query is the complete recent listing, not a 50 row sample.
+        assert_eq!(search_rows(&index, "", Sensitivity::Medium).len(), 120);
+    }
+
+    #[test]
+    fn only_the_home_preview_keeps_a_row_budget() {
+        assert_eq!(file_search_limit(None), usize::MAX);
+        assert_eq!(file_search_limit(Some(&HomeFiles::All)), usize::MAX);
+        assert_eq!(file_search_limit(Some(&HomeFiles::Preview)), 8);
+        assert!(file_search_limit(None) > 50);
+    }
+
+    #[test]
+    fn recent_file_type_filter_covers_the_complete_listing() {
+        let mut entries: Vec<_> = (0..60)
+            .map(|i| ListedChild::file(format!("report-{i:03}.txt"), 5, i + 10))
+            .collect();
+        entries.extend([
+            ListedChild::file("older.PNG", 68, 2),
+            ListedChild::file("oldest.jpg", 68, 1),
+            ListedChild::directory("folder.png", 5),
+            ListedChild::file("custom.bin", 4, 7),
+            ListedChild::file("custom.ttf", 4, 8),
+        ]);
+        let index = injected(&serde_json::json!({"demo": entries}).to_string()).unwrap();
+        let limit = file_search_limit(None).min(index.len());
+        let all = limited_rows(&index, "", Sensitivity::Medium, limit, None);
+        assert_eq!(all.len(), 65);
+        assert_eq!(all[59].name, "report-000.txt");
+        assert_eq!(all[60].name, "custom.ttf");
+        assert_eq!(all[61].name, "custom.bin");
+        assert_eq!(all[62].name, "folder.png");
+        assert_eq!(all[63].name, "older.PNG");
+        assert_eq!(all[64].name, "oldest.jpg");
+
+        let images: RecentFileFilter = serde_json::from_value(serde_json::json!({
+            "kind": "extensions", "extensions": ["png", "jpg"]
+        }))
+        .unwrap();
+        let rows = limited_rows(&index, "", Sensitivity::Medium, limit, Some(&images));
+        assert_eq!(
+            rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+            ["older.PNG", "oldest.jpg"]
+        );
+        let directories = RecentFileFilter::Directories;
+        let rows = limited_rows(&index, "", Sensitivity::Medium, limit, Some(&directories));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "folder.png");
+
+        let other: RecentFileFilter = serde_json::from_value(serde_json::json!({
+            "kind": "other", "excluded": ["txt", "png", "jpg"]
+        }))
+        .unwrap();
+        let rows = limited_rows(&index, "", Sensitivity::Medium, limit, Some(&other));
+        assert_eq!(
+            rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+            ["custom.ttf", "custom.bin"]
+        );
     }
 
     #[test]
@@ -1533,6 +1879,37 @@ mod tests {
         let _ = std::fs::remove_file(&text_path);
         let _ = std::fs::remove_file(&big_path);
         let _ = std::fs::remove_file(&bin_path);
+        let _ = std::fs::remove_dir(&base);
+    }
+
+    #[test]
+    fn file_preview_document_rejects_traversal_and_unsupported_or_missing_files() {
+        assert_eq!(
+            file_preview_document_blocking("/tmp/../etc/passwd.docx".into()).unwrap_err(),
+            "error.target.not_absolute"
+        );
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("flickdash-doc-preview-test-{stamp}"));
+        std::fs::create_dir_all(&base).unwrap();
+        let plain = base.join("notes.txt");
+        std::fs::write(&plain, b"plain text").unwrap();
+        assert!(file_preview_document_blocking(plain.to_string_lossy().into_owned())
+            .unwrap()
+            .is_none());
+        let broken = base.join("broken.docx");
+        std::fs::write(&broken, b"not a zip").unwrap();
+        assert!(file_preview_document_blocking(broken.to_string_lossy().into_owned())
+            .unwrap()
+            .is_none());
+        let missing = base.join("missing.docx");
+        assert!(file_preview_document_blocking(missing.to_string_lossy().into_owned())
+            .unwrap()
+            .is_none());
+        let _ = std::fs::remove_file(&plain);
+        let _ = std::fs::remove_file(&broken);
         let _ = std::fs::remove_dir(&base);
     }
 }

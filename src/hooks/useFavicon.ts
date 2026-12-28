@@ -16,10 +16,13 @@ export function useFavicon(host: string | null): string | null {
     }
     let alive = true;
     setIcon(null);
-    void faviconDataUrl(host).then((url) => {
-      if (alive) setIcon(url);
-    });
+    const timer = window.setTimeout(() => {
+      void faviconDataUrl(host).then((url) => {
+        if (alive) setIcon(url);
+      });
+    }, 32);
     return () => {
+      window.clearTimeout(timer);
       alive = false;
     };
   }, [host]);

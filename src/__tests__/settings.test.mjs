@@ -25,6 +25,7 @@ import {
   parseDarkThemePreset,
   parseLightThemePreset,
 } from "../settings/themes.ts";
+import { themePreviewColors } from "../settings/themePreview.ts";
 
 test("alias input needs both fields", () => {
   assert.equal(validateAlias("", "Xcode").ok, false);
@@ -159,4 +160,40 @@ test("theme presets expose 7 distinct palettes per mode and map legacy ids", () 
   assert.equal(parseDarkThemePreset("nord"), "ocean");
   assert.equal(parseDarkThemePreset("graphite"), "obsidian");
   assert.equal(parseDarkThemePreset("unknown"), "default");
+});
+
+test("theme previews resolve the real palette colours for each preset", () => {
+  assert.deepEqual(themePreviewColors("light", "sand"), {
+    bg: "#f7f2e9",
+    elevated: "#fdfbf6",
+    border: "#c9beae",
+    text: "#211d17",
+    accent: "#9c4a12",
+  });
+  assert.deepEqual(themePreviewColors("dark", "forest"), {
+    bg: "#111a15",
+    elevated: "#18241d",
+    border: "#36463d",
+    text: "#edf5f0",
+    accent: "#5ec98f",
+  });
+  assert.notDeepEqual(themePreviewColors("light", "sand"), themePreviewColors("light", "slate"));
+  assert.notDeepEqual(themePreviewColors("dark", "forest"), themePreviewColors("dark", "ocean"));
+});
+
+test("theme previews fall back to the CSS defaults for default presets", () => {
+  assert.deepEqual(themePreviewColors("light", "default"), {
+    bg: "#f6f6f7",
+    elevated: "#ffffff",
+    border: "#c0c3c9",
+    text: "#17181c",
+    accent: "#0055cc",
+  });
+  assert.deepEqual(themePreviewColors("dark", "default"), {
+    bg: "#15161a",
+    elevated: "#1c1e23",
+    border: "#3e4249",
+    text: "#fafbfc",
+    accent: "#4aa3ff",
+  });
 });

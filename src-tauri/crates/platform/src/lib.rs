@@ -5,6 +5,7 @@ pub mod bookmarks;
 pub mod browser_host;
 pub mod clipboard;
 pub mod drag_guides;
+pub mod file_contents;
 pub mod fs_watch;
 mod focus;
 mod icon;
@@ -15,11 +16,13 @@ pub mod packages;
 pub mod paste;
 pub mod powertoys;
 pub mod processes;
+pub mod screenshot_ocr;
 mod lnk;
 mod paths;
 mod png;
 pub mod selection;
 pub mod system;
+pub mod thumbnails;
 pub mod uninstall;
 pub mod windows_uninstall;
 mod windows_clipboard_logic;
@@ -30,7 +33,10 @@ pub mod window_ops;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{center_on_pointer, place_on_builtin, preview_builtin, set_panel_size_keep_top};
+pub use macos::{
+    center_on_pointer, configure_launcher_spaces, place_on_builtin, preview_builtin,
+    restore_panel_positions, set_panel_size_keep_top, snapshot_panel_positions,
+};
 pub use drag_guides::{drag_guides_begin, drag_guides_end, drag_guides_update};
 #[cfg(target_os = "windows")]
 mod windows;
@@ -91,6 +97,8 @@ pub enum PlatformError {
     OpenFailed(String),
     #[error("unsupported on this platform: {0}")]
     Unsupported(String),
+    #[error("automation permission denied")]
+    AutomationDenied,
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }

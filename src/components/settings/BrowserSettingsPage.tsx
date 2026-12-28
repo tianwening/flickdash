@@ -11,6 +11,7 @@ import {
   browserStatus,
   type BrowserStatus,
 } from "../../ipc";
+import { InlineError } from "../ui/InlineError";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
 import {
   SettingsArtTile,
@@ -219,7 +220,7 @@ export function BrowserSettingsPage({
           </div>
         </SettingsRowC>
         {error ? (
-          <SettingsRowC label={<span className="text-rose-500">{error}</span>} />
+          <SettingsRowC label={<InlineError message={error} />} />
         ) : null}
       </SettingsCard>
 

@@ -12,10 +12,11 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSEvent, NSEventMask, NSScreen, NSWindow,
-    NSWorkspace, NSWorkspaceDidActivateApplicationNotification,
+    NSWindowCollectionBehavior, NSWorkspace, NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{
-    NSBundle, NSNotification, NSObjectProtocol, NSOperationQueue, NSPoint, NSString, NSURL,
+    NSBundle, NSNotification, NSObjectProtocol, NSOperationQueue, NSPoint, NSProcessInfo, NSString,
+    NSSize, NSURL,
 };
 
 use crate::blur::{
@@ -64,6 +65,18 @@ unsafe extern "C" {
     fn CGWindowListCopyWindowInfo(options: u32, relative_to_window: u32) -> *mut c_void;
 }
 
+/// Lets the non-activating launcher appear in the current Space, including
+/// over another app's native fullscreen window.
+pub fn configure_launcher_spaces(window: &NSWindow) {
+    let mut behavior = NSWindowCollectionBehavior::CanJoinAllSpaces
+        | NSWindowCollectionBehavior::FullScreenAuxiliary;
+    if NSProcessInfo::processInfo().operatingSystemVersion().majorVersion >= 13 {
+        // Ventura introduced an explicit opt-in for cross-app overlays.
+        behavior |= NSWindowCollectionBehavior::CanJoinAllApplications;
+    }
+    window.setCollectionBehavior(behavior);
+}
+
 pub fn preview_builtin(pointer: *mut core::ffi::c_void) -> Result<(), String> {
     let dry_run = std::env::var_os("FLICKDASH_PREVIEW_SHOW").is_none();
     let thread = MainThreadMarker::new().ok_or("preview requires main thread")?;
@@ -92,12 +105,89 @@ pub fn place_on_builtin(pointer: *mut core::ffi::c_void) -> Result<(f64, f64, f6
     Ok((x, y, width, height))
 }
 
-/// Moves the panel onto the screen that holds the mouse pointer and centres
-/// it there.
+thread_local! {
+    static PANEL_POSITIONS: RefCell<Vec<(objc2_foundation::NSRect, NSPoint)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn finite_rect(values: [f64; 4]) -> bool {
+    values.iter().all(|value| value.is_finite()) && values[2] > 0.0 && values[3] > 0.0
+}
+
+fn finite_point(values: [f64; 2]) -> bool {
+    values.iter().all(|value| value.is_finite())
+}
+
+/// Loads persisted screen anchors before the first panel placement.
+pub fn restore_panel_positions(entries: &[([f64; 4], [f64; 2])]) {
+    PANEL_POSITIONS.with(|positions| {
+        let mut positions = positions.borrow_mut();
+        positions.clear();
+        for (screen, top_left) in entries {
+            if !finite_rect(*screen) || !finite_point(*top_left) {
+                continue;
+            }
+            positions.push((
+                objc2_foundation::NSRect::new(
+                    NSPoint::new(screen[0], screen[1]),
+                    NSSize::new(screen[2], screen[3]),
+                ),
+                NSPoint::new(top_left[0], top_left[1]),
+            ));
+        }
+    });
+}
+
+/// Returns the anchors the user has set during this session for persistence.
+pub fn snapshot_panel_positions() -> Vec<([f64; 4], [f64; 2])> {
+    PANEL_POSITIONS.with(|positions| {
+        positions
+            .borrow()
+            .iter()
+            .map(|(screen, top_left)| {
+                (
+                    [
+                        screen.origin.x,
+                        screen.origin.y,
+                        screen.size.width,
+                        screen.size.height,
+                    ],
+                    [top_left.x, top_left.y],
+                )
+            })
+            .collect()
+    })
+}
+
+pub(crate) fn remember_panel_position(pointer: *mut core::ffi::c_void) {
+    let Some(thread) = MainThreadMarker::new() else {
+        return;
+    };
+    let Ok(window) = window_for_pointer(thread, pointer) else {
+        return;
+    };
+    let frame = window.frame();
+    let middle = NSPoint::new(
+        frame.origin.x + frame.size.width / 2.0,
+        frame.origin.y + frame.size.height / 2.0,
+    );
+    let Some(screen) = screen_at(thread, middle) else {
+        return;
+    };
+    let screen_frame = screen.frame();
+    let top_left = NSPoint::new(frame.origin.x, frame.origin.y + frame.size.height);
+    PANEL_POSITIONS.with(|positions| {
+        let mut positions = positions.borrow_mut();
+        if let Some(saved) = positions.iter_mut().find(|saved| saved.0 == screen_frame) {
+            saved.1 = top_left;
+        } else {
+            positions.push((screen_frame, top_left));
+        }
+    });
+}
+
+/// Restores the user-dragged position on the pointer's screen, or centres it.
 ///
-/// A panel that already sits on that screen keeps the place the user dragged
-/// it to; only a panel that is somewhere else is moved. The result is the
-/// frame the panel ends up with.
+/// The result is the frame the panel ends up with.
 pub fn center_on_pointer(pointer: *mut core::ffi::c_void) -> Result<(f64, f64, f64, f64), String> {
     let thread = MainThreadMarker::new().ok_or("placement requires main thread")?;
     let window = window_for_pointer(thread, pointer)?;
@@ -105,36 +195,15 @@ pub fn center_on_pointer(pointer: *mut core::ffi::c_void) -> Result<(f64, f64, f
     let Some(screen) = screen_at(thread, pointer_location) else {
         return Err("no screen under the pointer".into());
     };
-    let area = screen.visibleFrame();
-    let frame = window.frame();
-    let size = frame.size;
-    let middle = NSPoint::new(
-        frame.origin.x + size.width / 2.0,
-        frame.origin.y + size.height / 2.0,
-    );
-    // The user may have dragged the panel somewhere on this screen; that
-    // position is kept.
-    if rect_contains(area, middle) {
-        return Ok((
-            frame.origin.x,
-            frame.origin.y,
-            size.width,
-            size.height,
-        ));
-    }
-    if size.width > area.size.width || size.height > area.size.height {
-        return Err("screen too small for the panel".into());
-    }
-    const PANEL_REFERENCE_HEIGHT: f64 = 460.0;
-    let reference_height = size.height.max(PANEL_REFERENCE_HEIGHT).min(area.size.height);
-    let reference_top = area.origin.y + (area.size.height + reference_height) / 2.0;
-    let target_y = (reference_top - size.height)
-        .clamp(area.origin.y, area.origin.y + area.size.height - size.height);
-    let target = NSPoint::new(
-        area.origin.x + (area.size.width - size.width) / 2.0,
-        target_y,
-    );
-    window.setFrameOrigin(target);
+    let saved_top_left = PANEL_POSITIONS.with(|positions| {
+        positions
+            .borrow()
+            .iter()
+            .find(|saved| saved.0 == screen.frame())
+            .map(|saved| saved.1)
+    });
+    let target = panel_frame_for_show(screen.visibleFrame(), window.frame(), saved_top_left)?;
+    window.setFrameOrigin(target.origin);
     let actual = window.frame();
     Ok((
         actual.origin.x,
@@ -261,18 +330,9 @@ fn builtin_screen(
 }
 
 fn center_on_screen(window: &NSWindow, screen: &NSScreen) -> Result<(f64, f64, f64, f64), String> {
-    use objc2_foundation::NSPoint;
-
     let area = screen.visibleFrame();
-    let size = window.frame().size;
-    if size.width > area.size.width || size.height > area.size.height {
-        return Err("built-in display too small".into());
-    }
-    let target = NSPoint::new(
-        area.origin.x + (area.size.width - size.width) / 2.0,
-        area.origin.y + (area.size.height - size.height) / 2.0,
-    );
-    window.setFrameOrigin(target);
+    let target = centered_panel_frame(area, window.frame())?;
+    window.setFrameOrigin(target.origin);
     let actual = window.frame();
     if actual.origin.x < area.origin.x
         || actual.origin.y < area.origin.y
@@ -287,6 +347,40 @@ fn center_on_screen(window: &NSWindow, screen: &NSScreen) -> Result<(f64, f64, f
         actual.size.width,
         actual.size.height,
     ))
+}
+
+fn centered_panel_frame(
+    area: objc2_foundation::NSRect,
+    frame: objc2_foundation::NSRect,
+) -> Result<objc2_foundation::NSRect, String> {
+    let size = frame.size;
+    if size.width > area.size.width || size.height > area.size.height {
+        return Err("screen too small for the panel".into());
+    }
+    let target = NSPoint::new(
+        area.origin.x + (area.size.width - size.width) / 2.0,
+        area.origin.y + (area.size.height - size.height) / 2.0,
+    );
+    Ok(objc2_foundation::NSRect::new(target, size))
+}
+
+fn panel_frame_for_show(
+    area: objc2_foundation::NSRect,
+    frame: objc2_foundation::NSRect,
+    saved_top_left: Option<NSPoint>,
+) -> Result<objc2_foundation::NSRect, String> {
+    let mut target = centered_panel_frame(area, frame)?;
+    if let Some(top_left) = saved_top_left {
+        target.origin.x = top_left.x.clamp(
+            area.origin.x,
+            area.origin.x + area.size.width - frame.size.width,
+        );
+        target.origin.y = (top_left.y - frame.size.height).clamp(
+            area.origin.y,
+            area.origin.y + area.size.height - frame.size.height,
+        );
+    }
+    Ok(target)
 }
 
 /// Recognises the built-in panel by the name macOS reports for it, in both the
@@ -1287,6 +1381,68 @@ pub fn application_icon(path: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn panel_placement_recenters_same_screen_offsets_at_every_height() {
+        use objc2_foundation::{NSRect, NSSize};
+
+        for screen_origin in [NSPoint::new(0.0, 25.0), NSPoint::new(-1920.0, -900.0)] {
+            let area = NSRect::new(screen_origin, NSSize::new(1920.0, 1055.0));
+            for height in [112.0, 460.0, 480.0, 520.0] {
+                let shifted = NSRect::new(
+                    NSPoint::new(screen_origin.x + 250.0, screen_origin.y + 20.0),
+                    NSSize::new(720.0, height),
+                );
+                let centered = panel_frame_for_show(area, shifted, None).unwrap();
+                assert_eq!(centered.size, shifted.size);
+                assert_eq!(centered.origin.x + 360.0, screen_origin.x + 960.0);
+                assert_eq!(
+                    centered.origin.y + height / 2.0,
+                    screen_origin.y + 1055.0 / 2.0
+                );
+                assert_eq!(centered_panel_frame(area, centered).unwrap(), centered);
+            }
+        }
+    }
+
+    #[test]
+    fn panel_placement_rejects_screens_smaller_than_panel() {
+        use objc2_foundation::{NSRect, NSSize};
+
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(720.0, 460.0));
+        for size in [NSSize::new(700.0, 1080.0), NSSize::new(1920.0, 400.0)] {
+            let area = NSRect::new(NSPoint::new(0.0, 0.0), size);
+            assert!(centered_panel_frame(area, frame).is_err());
+        }
+    }
+
+    #[test]
+    fn panel_placement_restores_user_position_despite_automatic_moves_and_resizes() {
+        use objc2_foundation::{NSRect, NSSize};
+
+        let area = NSRect::new(NSPoint::new(-1920.0, 25.0), NSSize::new(1920.0, 1055.0));
+        let saved_top_left = NSPoint::new(-1600.0, 800.0);
+        for height in [112.0, 460.0, 480.0, 520.0, 460.0] {
+            let shifted = NSRect::new(NSPoint::new(-1000.0, 25.0), NSSize::new(720.0, height));
+            let restored = panel_frame_for_show(area, shifted, Some(saved_top_left)).unwrap();
+            assert_eq!(restored.origin.x, -1600.0);
+            assert_eq!(restored.origin.y + height, 800.0);
+        }
+    }
+
+    #[test]
+    fn panel_placement_clamps_user_position_without_losing_saved_anchor() {
+        use objc2_foundation::{NSRect, NSSize};
+
+        let area = NSRect::new(NSPoint::new(0.0, 25.0), NSSize::new(1920.0, 1055.0));
+        let saved_top_left = NSPoint::new(1500.0, 200.0);
+        let large = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(720.0, 520.0));
+        let clamped = panel_frame_for_show(area, large, Some(saved_top_left)).unwrap();
+        assert_eq!(clamped.origin, NSPoint::new(1200.0, 25.0));
+        let small = NSRect::new(clamped.origin, NSSize::new(720.0, 112.0));
+        let restored = panel_frame_for_show(area, small, Some(saved_top_left)).unwrap();
+        assert_eq!(restored.origin, NSPoint::new(1200.0, 88.0));
+    }
+
     fn fixture() -> PathBuf {
         let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
         let root = tempfile::tempdir_in(target).unwrap().keep();
@@ -1405,5 +1561,17 @@ mod tests {
         let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
         assert!(width <= 256 && height <= 256, "icon is {width}x{height}");
         println!("icon png: {width}x{height}, {} bytes", bytes.len());
+    }
+
+    #[test]
+    fn restores_and_snapshots_panel_positions_round_trip() {
+        let entries = vec![
+            ([-1920.0, 0.0, 1920.0, 1080.0], [-1600.0, 800.0]),
+            ([0.0, 25.0, 1440.0, 875.0], [120.0, 760.0]),
+        ];
+        restore_panel_positions(&entries);
+        assert_eq!(snapshot_panel_positions(), entries);
+        restore_panel_positions(&[([f64::NAN, 0.0, 1.0, 1.0], [0.0, 0.0])]);
+        assert!(snapshot_panel_positions().is_empty());
     }
 }

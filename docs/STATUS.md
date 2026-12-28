@@ -1,8 +1,381 @@
 # 开发进度
 
-最后更新于 2026-12-26 交互系统 P0/P1/P2 统一修复之后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
+最后更新于 2026-12-28 阶段性提交前门禁复核后。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
 
 ## 迭代记录
+
+### 2026-12-28 · 阶段性提交前门禁复核
+
+- **范围**。把近期累积的未提交改动固化为本地检查点：上下文动作面板优化阶段 A–C、长列表虚拟化与筛选菜单统一、桌面搜索（窗口 / 工作区 / 文件正文 / 截图 OCR）、视频封面缓存、文档预览与窗口操作等；含 110 个已跟踪文件修改与 44 个新增文件（源码、测试、设计文档与对照图）。各条目详述见下方同名记录。
+- **门禁（本次实跑）**。
+  - `npm run check:all`：已通过（lint 零警告、`check:css`、`test` 528/528、`typecheck`、`check:ipc` 159/159、`check:i18n` 1788 键、`check:contrast` 全部通过）。
+  - `npm run build`：已通过（`vite build` 401ms）。
+  - `cargo test --workspace`：已通过 856 项（`flickdash` 146、`flickdash-core` 450 + 集成 12、`flickdash-platform` 209、`flickdash-browser-bridge` 19、`flickdash-geom` 10、`flickdash-packages` 10），0 失败。
+  - `cargo clippy --workspace --all-targets -- -D warnings`：已通过，零警告。
+  - `git diff --check`：无空白错误。
+- **待验**。各条目中已列的 macOS 实机与 Windows 实机场景仍为待验；本次只重跑自动门禁，未打包、未推送。
+- **下一步**。继续按各条目待验清单做实机确认；本提交仅为本地检查点。
+
+### 2026-12-28 · 搜索匹配高亮改为纯文字色
+
+- **改动**。主结果列表 `src/components/ResultRow.tsx` 的命中字符去掉 `bg-primary/15`、`rounded-sm`、`px-0.5`，改为 `bg-transparent text-primary`；设置侧栏搜索共用常量 `SET_MARK`（`src/components/settings/styles.ts`）由 30% 强调色底改为 `bg-transparent text-primary`。`bg-transparent` 用于清除浏览器 `<mark>` 默认黄底。`src/components/Highlighted.tsx` 的 `<mark>` 输出结构不变，仅样式收敛为纯文字强调色，命中字符之间不再有独立底色小方块。
+- **规范**。`docs/design/RAYCAST_UI_REDESIGN.md` 主搜索视图条款改为「匹配关键词高亮只改变文字颜色为强调色，禁止底色块、内边距、圆角与边框」；`docs/design/UI_PARITY_STANDARD.md` C5 补充同一判据；`AGENTS.md` UI 强约定新增「搜索匹配高亮只用文字色」。
+- **已通过**。`node --test src/__tests__/highlighted.test.mjs` 4/4（新增回归：主列表 `mark` 与 `SET_MARK` 均为 `bg-transparent text-primary`，且无其他底色、内边距、圆角、边框）；`npm run check:all`（528/528，lint 零警告、`check:css` 330/350、typecheck、`check:ipc` 159/159、`check:i18n` 1788 键、`check:contrast`）、`npm run build`。仅前端样式与文档改动，未改 Rust，未新增文案与 i18n 键。
+- **待验**。macOS Dev（WKWebView）与 Windows WebView2 真实面板：主结果列表（选中/未选中、别名、浅深色与不同主题强调色）和设置侧栏搜索的目视，确认无底色块、无浏览器默认黄底。未打包、提交或推送。
+
+### 2026-12-28 · 视频封面首屏空闲预热
+
+- **实现**。`src/lib/fileSearchLogic.ts` 新增纯函数 `onScreenVideoPaths`：按虚拟列表窗口筛出真正在视口内的视频行（跳过表头、非视频与屏外 overscan），按显示顺序最多返回 `limit` 条。`src/lib/videoPreview.ts` 新增 `VIDEO_POSTER_WARM_DELAY_MS = 250` 与 `VIDEO_POSTER_WARM_LIMIT = 4`。`FileSearch.tsx` 在列表与滚动停止 250 ms 后于空闲时逐个调用既有 `file_video_poster` 预热首屏最多 4 条视频封面：请求前等待当前选中项的封面请求结束，每条之间留 60 ms 间隔让选中项优先拿到后端单生成槽；每条路径每次会话只请求一次（记录上限 400 条后清空），列表/搜索/滚动变化会取消未完成的预热循环。仅前端改动，未新增 IPC 命令、文案或 Rust 代码；封面仍走后端同一份内存与磁盘缓存，已缓存文件命中为毫秒级。
+- **已通过**。`node --test src/__tests__/fileSearch.test.mjs` 30/30（新增 `onScreenVideoPaths` 视口/上限/滚动/零高度与预热接线断言）；`npm run check:all`（527/527，lint 零警告、typecheck、`check:ipc` 159/159、`check:i18n`、`check:css`、`check:contrast`）、`npm run build`、`git diff --check`。未改 Rust，未重跑 Rust 测试。
+- **待验**。macOS Dev 真实面板：列表打开后首屏视频封面出现速度、按住方向键时选中项封面不被预热拖慢、滚动时逐屏预热；Windows WebView2 真机。未打包、提交或推送。
+
+### 2026-12-28 · 视频封面缩略图本机缓存
+
+- **平台抽帧**。新增 `src-tauri/crates/platform/src/thumbnails.rs`，`video_thumbnail(path, max_edge)` 等比缩放、不放大。macOS 用 `AVURLAsset` + `AVAssetImageGenerator`（0.1 s 处取帧、应用 preferred transform、`maximumSize` 限最长边、`CGBitmapContext` 转 RGBA）；Windows 用 Shell `IShellItemImageFactory::GetImage`（`SIIGBF_THUMBNAILONLY`）+ `GetDIBits` 读 32 位像素；其余平台返回 `None`，由前端回退到视频首帧。`docs/THIRD_PARTY.md` 已登记新增的 objc2 四个 crate 与 `windows` 的 `Win32_System_Com` feature，均已在锁文件中，未新增 crate。
+- **本机缓存**。新增 `src-tauri/src/video_posters.rs` 与命令 `file_video_poster`（校验绝对路径、无 `..`、视频扩展名，且必须在文件搜索已授权根内，否则返回 `None`）。最长边 480 px、JPEG 质量 78、单张上限 512 KB；缓存键为 `v1` + 规范化路径 + 文件大小 + mtime（纳秒），文件被替换或修改后自动换键重生成，未变化文件不再调用解码。内存 LRU 128 条 / 8 MB，磁盘 LRU `<data_dir>/video-posters/` 2000 条 / 64 MB（按 mtime 淘汰并保留刚写入项，临时文件写完后原子改名）；抽取失败负缓存 256 条 / 5 分钟，文件变化后会重试。单生成槽并在等待后复查缓存，避免连按方向键堆积重复解码。
+- **前端复用**。`src/lib/videoPreview.ts` 增加 `VIDEO_POSTER_DELAY_MS = 120`；`FileSearch.tsx` 右侧预览在视频稳定 120 ms 后才请求封面，切走后丢弃过期响应；`PreviewWindowApp.tsx` 的 `⌘Y` 独立预览窗直接请求同一命令并共享同一份内存/磁盘缓存；两处都保留 `preload="auto"` + `primeVideoCover` 首帧兜底，返回 `null` 时无感回退。未新增用户可见文案。
+- **已通过**。Rust：`cargo test --workspace --offline -- --test-threads=1` 856 项全通过（`flickdash` 146、`flickdash-core` 450 + 集成 12、`flickdash-platform` 209、`flickdash-browser-bridge` 19、`flickdash-geom` 10、`flickdash-packages` 10）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 与 `cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings` 零警告。实测 1920×1080 MP4：首次生成 175–223 ms，输出 480×270 JPEG 约 6.1 KB 且方向正确；WKWebView 探针确认 CSP `img-src 'self' data:` 下 `poster="data:image/jpeg;base64,…"` 正常显示。前端最终 `npm run check:all`（519/519，lint 零警告、`check:css` 330/350、`typecheck`、`check:ipc` 159/159 含 `file_video_poster`、`check:i18n` 1777 键、`check:contrast`）、`npm run build`、`git diff --check` 全通过；文件预览相关 `fileSearch` / `virtualLists` / `subviewFlow` 45/45 通过。期间遇到的两处报错均来自并行进行中的上下文动作改动，待其提交后复跑已恢复全绿，本轮未触碰那些文件。
+- **待验**。macOS Dev 真实面板与 `⌘Y` 独立预览窗的封面出现速度、深浅色与不同 DPI 观感；Windows 真机 Shell 缩略图（含无系统解码器的编码返回 `null` 走首帧回退）与完整构建；主程序 crate 的 Windows 目标本机无法交叉检查（`ring` 需要 Windows SDK 头文件），只验证了平台 crate。临时探针示例 `src-tauri/examples/poster_probe.rs` 已删除。未打包、提交或推送。
+
+### 2026-12-28 · 右侧预览切换防抖动
+
+- **复现与根因**。文件搜索右侧预览舞台高度随状态变化：加载占位 108 px，图片随固有比例在 108–180 px 间变化，视频未拿到元数据前按默认 2:1 渲染（宽约 330 px 时高 165 px），加载 16:9 元数据后变成 180 px，文字/音频与占位高度也各不相同，切换选中项时右侧整块与下方元数据一起上下跳动。
+- **改动**。`FileSearch.tsx` 的 `FilePreviewBody` 统一使用 180 px 固定预览舞台（`PREVIEW_STAGE_CLASS`）：目录/不支持占位、加载态、图片、文本/文档（内部滚动，截断提示固定在舞台底部）、PDF、视频、音频全部占用同一高度；视频与图片在舞台内使用 `h-full w-full object-contain`，视频盒不再因元数据到达改变尺寸。`PreviewWindowApp.tsx` 的独立预览窗视频同步改为 `h-full w-full object-contain`。同类排查中，`ClipboardHistory.tsx` 右侧信息区由 `max-h-[46%]` 改为固定 `h-[46%]`，避免不同条目的信息行数变化带动上方预览区伸缩；`SnippetsView.tsx` 右侧代码预览框由 `max-h-[180px]` 改为固定 `h-[180px]`，切换不同长度片段时不再跳动。未改 Rust、IPC、文案与键盘逻辑。
+- **已通过**。`node --test` 定向回归 `fileSearch.test.mjs`、`clipboardHistory.test.mjs`、`snippetsView.test.mjs` 共 56/56（新增固定舞台高度、视频/图片 `object-contain`、独立预览窗视频尺寸、剪贴板信息区与片段预览固定高度用例）；`npm run typecheck`；改动文件的 `eslint --max-warnings=0`；`npm run check:css`（330/350）、`check:i18n`（1777 键）、`check:ipc`（159/159）、`check:contrast`；`npm run build`；`git diff --check`。
+- **失败（既有、非本次改动）**。全仓 `npm run lint` 在 `src/hooks/useLauncher.ts:3322` 报 `react-hooks/exhaustive-deps`（多余依赖 `clearQuickLink`、`quickLinkArg`、`refreshHistory`、`searching`、`stale`）；全量 `npm test` 为 518/519，`actionRegistry.test.mjs` 的 root link 动作顺序断言与当前工作区 `src/actions/registry.ts` 不一致。两者均未触碰。
+- **待验**。macOS Tauri Dev（WKWebView）与 Windows WebView2 真机目视：文件搜索在视频/图片/文本/文档/音频/目录间快速切换、连续方向键切换多个视频、`⌘Y` 预览窗视频加载、剪贴板文本/图片切换、文本片段长短切换。未运行 `cargo test`/Clippy（未改 Rust），未打包、提交或推送。
+
+### 2026-12-28 · 筛选图标 15px 与文件分类 A 版
+
+- **实现**。55 枚 FilterGlyph 默认尺寸从 13px 调到 15px，沿用 16px 图标槽。菜单触发按钮、选项、文件与剪贴板列表共用新尺寸，文件预览显式 24px 保持不变。重绘或微调 20 枚，包括播放屏、折角文档、图片、音符、压缩盒、分屏、键盘、分类和指标。共用 MetricGlyphs 的 CPU 和内存同步精简，指标行本身尺寸不变。未调整文字、间距、列表或键盘逻辑。同步[筛选规范](design/FILTER_MENUS.md)和尺寸回归。
+- **验证**。用实际组件 SVG 在合成菜单中对照深浅色、选中和高亮，见[前后对比](design/FILTER_GLYPHS_V2.png)。筛选、文件、剪贴板和系统监控相关测试 54/54。全量检查初次遇到并行修改中的 Hook 依赖和进程确认测试失败，清理 useLauncher 中多余的模块级 t 依赖，未改进程测试。最终 npm run check:all（509/509）和 npm run build（仓库内新输出目录 .tmp-ui-preview/glyphs-1798416063）通过。
+- **待验**。macOS WKWebView 与 Windows WebView2 原生磨砂、不同 DPI 下的文字对齐、图标清晰度和选中态，Windows 完整构建。未执行 Rust 测试、打包、提交或推送。
+
+### 2026-12-28 · 上下文动作规范与自动检查
+
+- **规程**。AGENTS.md 和交互规范要求新增类型、子页和状态先设计动作并补回归。[上下文动作规范](design/CONTEXT_ACTIONS.md)第 0、4 节为约束，登记 7 类主页结果和 19 个子页。另提供[后续实施提示词](design/CONTEXT_ACTIONS_PROMPT.md)。
+- **代码**。主页提供器改为非空元组，文件使用真实提供器，动作上下文穷尽检查。快速预览与定位归当前项，保留原顺序与键位。提取面板默认选中函数和商店动作计划，商店面板卸载独立 ID 并移至危险组。专项测试覆盖真实动作构建、文档登记、键位和 ID 冲突、组序、危险默认项和主页派发，随 npm test 进入完整检查。
+- **已通过**。本机 npm run check:actions 54/54，npm run check:all 503/503，npm run build 使用仓库内全新输出目录 .tmp-ui-preview/actions-1798415305，避免清空既有构建目录。仅合成数据与前端构建，未运行 Rust 测试或打包。
+- **待验及下一步**。macOS 与 Windows 原生深浅色、键盘焦点、四入口和 Windows 构建均待验。自动检查不证明每个 UI 入口已接线。商店列表、底栏直接卸载及监控共用进程操作仍待处理，先执行提示词 A，再按 B、C 优化文件、应用、快捷链接及其他对象。未提交或推送。
+
+### 2026-12-28 · 视频预览首帧封面修复
+
+- **复现与根因**。文件搜索右侧预览与 `⌘Y` 独立预览窗的 `<video>` 使用 `preload="metadata"`，WKWebView 只加载元数据（`readyState=1`），不解码首帧，预览区整块黑底只有原生播放按钮。用独立 WKWebView 探针（模拟 `flickdash-media` 自定义协议、Range 206 与 4 MiB 分块）对 1920×1080 MP4 复现：`metadata` 方案 `readyState=1` 且非黑像素为 0；`preload="auto"` 或 `loadedmetadata` 时设 `currentTime=0.01` 均达到 `readyState=4` 并绘制出首帧，首帧方案请求量约 78 KB（元数据方案约 44 KB），不会整文件预读。
+- **改动**。新增 `src/lib/videoPreview.ts`：`VIDEO_PRELOAD = "auto"` 与 `primeVideoCover`（仅在 `currentTime === 0` 且 `readyState < 2` 时把时间推到 0.01s，不打断已可绘制或已播放的视频）。`FileSearch.tsx` 与 `PreviewWindowApp.tsx` 的视频元素改用 `preload={VIDEO_PRELOAD}` 并挂 `onLoadedMetadata={primeVideoCover}`；音频保持 `preload="metadata"`。未改 Rust、媒体协议或 CSP。
+- **已通过**。`npm run check:all`（449/449，lint 零警告、CSS 预算、typecheck、`check:ipc` 158/158、`check:i18n` 1750 键、550 组对比度）、`npm run build`、`git diff --check`。新增回归：`FilePreviewBody` 的视频元素输出 `preload="auto"`；`primeVideoCover` 在仅有元数据时推进到 0.01s、已可绘制或已播放时不改时间；`PreviewWindowApp.tsx` 同样接入共享常量与处理函数。WKWebView 探针截图可见 SayMint 视频首帧（`target/fd-media-probe/scheme-auto-seek.png`，位于忽略目录）。
+- **待验**。macOS Dev 真实 Tauri 面板与独立预览窗中的点击播放、拖动进度、连续切换视频；MKV/AVI/WMV 等 WKWebView/WebView2 不支持编码的回退提示；Windows WebView2 与完整构建。未打包、提交或推送。
+
+### 2026-12-28 · 上下文操作面板规划复核（仅文档）
+
+- 更新[上下文动作规划](design/CONTEXT_ACTIONS.md)，按文件类型、应用状态、快捷链接参数阶段与网址来源列出推荐顺序，修正旧提案里已实现的事项。
+- 已静态核对动作注册表、主面板、参数替换和操作面板。未改运行代码，未运行构建或测试。macOS、Windows 新方案交互与深浅色实测均待实施后验证。
+- 下一步用合成视频、文件夹、应用和参数链接验证首屏顺序、四入口一致性、复制目标与危险操作隔离。
+
+### 2026-12-28 · 进程身份校验、窗口移到显示器、面板位置持久化与门禁收尾
+
+- **门禁与临时产物**。`package.json` 的 `npm test` 改为 `node --test --test-concurrency=1 ...`，消除 1 万条文件搜索性能用例在并发跑测时与其它用例抢 CPU 导致的假红（规模与 20 ms 预算未改）；`.gitignore` 新增 `.tmp-ui-preview/` 与 `.codex-attachments/`。`scripts/home-browser.mjs` 的主页虚拟列表挂载上限由 `ceil(height / 39) + 12` 调整为 `ceil(height / 39) + 24 + 1`，与共享 `useVirtualRows` 默认上下各 12 行 overscan 及必要保留行对齐，仍保留有界断言。
+- **跨平台进程身份与 Windows CPU**。`ProcessEntry` / `ProcessRow` 新增可选 `start_time` / `startTime`：macOS 用 `proc_pidinfo(PROC_PIDTBSDINFO)` 读取 `pbi_start_tvsec` + `pbi_start_tvusec`，Windows 用 `GetProcessTimes` 读取进程创建时间。新增 `kill_process_checked`：结束进程前重查启动身份，PID 被复用或进程已退出时返回 `error.process.target_unavailable`（中英文词典已补齐）；`ProcessGroup` 携带 `startTimes`，前端 `process_kill` 按 PID 对应传回 `startTime`。Windows 进程列表用 `GetProcessTimes` 的 kernel + user 时间补充 `cpu_value` / `cpu_percent` 供显示与排序（当前为自创建以来的生命周期均值，单核 100% 封顶为逻辑核数 × 100，四舍五入到 0.1%），并非两次采样间的瞬时占用。新增 Rust 单测：Windows CPU 百分比边界、macOS 当前进程启动身份稳定、进程分组保留 `startTimes`。
+- **窗口移动到指定显示器**。`Displays::of` 修正主屏判断、显示器 ID 统一从 1 开始，并新增供真实执行路径使用的 native 坐标显示器集合。新增 `window_move(id, screen_id)`：按稳定身份重新定位窗口，用 `scale_between_displays` 保留跨屏相对位置并换算 DPI，经既有平台薄适配 `set_desktop_window_bounds` 执行；目标不存在或窗口身份已变化返回目标不可用。窗口搜索页同时拉取真实窗口与显示器，动作面板为当前窗口列出「移动到 {显示器}」（不含当前所在屏）；新增 `DesktopOperation = "move"`、`DesktopScreen`、动作图标 `move` 与中英文 `desktop.windows.moveTo` / `desktop.windows.movedNotice`。同时修正窗口布局真实执行的坐标口径：dry-run 继续输出逻辑坐标，真实移动改用 native 坐标与 DPI 换算。
+- **macOS 面板位置持久化**。面板手动拖动位置由进程内 `thread_local` 升级为落本机 SQLite 设置 `window.panel_positions`：启动时在首次定位前从设置恢复屏幕锚点（只接受有限数值且宽高为正），隐藏窗口与拖动结束时异步快照保存。`macos.rs` 增加 `restore_panel_positions` / `snapshot_panel_positions` 与 round-trip 单测；手动拖动优先、无记录才居中的规则不变。
+- **已通过**。`npm run check:all`（448/448，lint 零警告、CSS 预算、typecheck、`check:ipc` 158/158、`check:i18n` 1750 键、550 组对比度）、`npm run build`、`git diff --check`。Rust：`cargo test --workspace --offline -- --test-threads=1` 共 846 项全通过（`flickdash-core` 450 + 集成 12、`flickdash-platform` 207、主程序 138、`flickdash-browser-bridge` 19、`flickdash-geom` 10、`flickdash-packages` 10）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 与 `cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings` 均零警告。本机 `cargo-fmt` 组件未安装，改用 `/opt/homebrew/bin/rustfmt --edition 2021 --check` 核对了本轮新增代码；仓库既有部分文件本就不符合 rustfmt，本轮未整体重排。
+- **待验**。Windows 真机：进程 CPU 数值与资源管理器对照、结束进程的身份校验、窗口枚举与「移动到显示器」/跨屏 DPI、完整 Windows 构建与 WebView2。macOS 真机（Dev）：窗口搜索与移到另一台显示器（需辅助功能授权）、拖动面板后隐藏并重启应用恢复位置、不同 DPI 多屏与全屏 Space。`scripts/home-browser.mjs` 依赖 Playwright，本机无该模块，本轮未重跑其 `check` 挂载断言。Windows 原生拖动虚线覆盖层（`drag_guides.rs` 仍为 no-op 桩）与 Windows 选区读取仍未实现。未打包、提交或推送。
+
+### 2026-12-28 · 文件搜索行图标与右侧预览（文本 / 文档 / 图片 / 视频）
+
+- **行图标**。`FileSearch.tsx` 的行图标由通用 Lucide `FileText` / `Folder` 改为复用 `FileKindIcon` / `FilterGlyphs`：`fileSearchLogic.ts` 新增 `kindIdOf`（区分文本、代码、文档、图片、视频、音频、压缩包、目录，以及字体、磁盘映像、可执行文件）与 `filterKindOf`（仍把后三者折叠到筛选菜单的「文件」类）。`FilterGlyphs.tsx` 新增 `font`、`diskImage`、`executable` 三个同网格字标；行图标、筛选菜单与右侧占位图标现在使用同一套字标。未改筛选菜单选项与键盘动作。
+- **右侧预览**。`FileSearch.tsx` 右侧按 `previewKindOf(row)` 分流：文本 / 代码调用已有 `file_preview_text` 显示原文（代码等宽字体，空文件与 128 KB 截断各有提示）；文档调用新增 `file_preview_document` 提取文字（`docx` / `xlsx` / `pptx` / `epub`，含行、表格单元格与分页顺序，最长 40,000 字符并截断提示）；图片沿用 `file_preview_image`；PDF 使用 `<iframe>`、视频使用 `<video controls>`、音频使用 `<audio controls>`；目录保持文件夹占位，不支持或加载失败的类型显示「暂不支持预览此文件」而不是空白。
+- **文档提取与媒体流**。`src-tauri/crates/core/src/document_preview.rs` 新增纯逻辑 ZIP/XML 文本提取（无新依赖，复用 `flate2`，限制条目数、解压体积与输出长度，跳过脚本 / 样式 / 域代码并解码实体），随工作区单测覆盖 docx / xlsx / pptx / epub 与损坏包。`src-tauri/src/preview_media.rs` 新增私有 `flickdash-media` URI 协议：只允许已授权目录内白名单视频 / 音频 / PDF，支持 `Range`（206、`Content-Range`、4 MiB 分块、416）、`HEAD` 与整文件上限；`tools.rs` 新增异步 `file_preview_document`；`lib.rs` 注册协议与命令，`tauri.conf.json` 的 CSP 增加 `media-src` / `frame-src`。`src/ipc.ts` 新增 `filePreviewDocument` 与 `fileMediaUrl`。`PreviewWindowApp.tsx`（`⌘Y` 独立预览窗）接入同一套类型分类、文档提取与媒体播放。
+- **文案**。`src/locales/zh-CN.json` / `en-US.json` 新增 `files.preview.documentTruncated`、`files.preview.empty`，两语言键集合保持一致；未新增 Rust 错误码（沿用 `error.target.not_absolute`、`error.read_failed`）。
+- **已通过**。`npm run check:all`（447/447，lint 零警告、CSS 预算通过、typecheck、`check:ipc` 157/157、`check:i18n` 1747 键、550 组对比度）、`npm run build`、`git diff --check`。Rust：`cargo clippy --workspace --all-targets --offline -- -D warnings` 零警告；`cargo test --workspace --offline -- --test-threads=1` 全通过（`flickdash-core` 450 项，其中新增文档提取 6 项；主程序 137 项，其中新增媒体协议 5 项、文档命令 1 项）。前端新增回归覆盖：行图标逐个匹配 `FileKindIcon`、预览类型分类、文本 / 文档截断与空文件、图片 / 视频 / PDF 元素、失败与不支持回退。
+- **待验**。macOS Dev（WKWebView）与 Windows WebView2 真机：实际 Tauri 窗口中的 `flickdash-media` 视频/音频播放与拖动、PDF `<iframe>` 内嵌显示、CSP 是否放行自定义协议（尤其 Windows 的 `http://flickdash-media.localhost` 形式）、授权目录校验与真实 office / epub 文件；Windows 完整构建。当前仅验证了合成 ZIP / 媒体字节与 Chromium/SSR 层，不是原生实测。`.doc` / `.xls` / `.ppt` / `.pages` / `.numbers` / `.key`、`tiff` / `heic` / `avif` 等暂走不支持回退提示。未打包、提交或推送。
+
+### 2026-12-28 · 外观设置主题预览与配色下拉
+
+- **改动**。设置 → 外观的「主题」与「窗口材质」缩略图不再使用固定的紫蓝渐变与色条，改为按当前选择的预设令牌绘制迷你窗口：跟随系统展示浅 / 深两扇窗；浅色、深色各使用对应模式的真实背景、浮层、文字与强调色；毛玻璃以半透明面板叠背景光斑与模糊，实色用不透明浮层；选中态沿用主题强调色描边。新增 `src/settings/themePreview.ts` 统一解析预设取色（默认预设回退 `src/styles.css` 基线）；新增 `src/components/settings/ThemeThumbs.tsx` 承载 `ThemeThumb`、`MaterialThumb`、`ThemeSwatch`；`ThumbOption` 改由调用方传入预览内容，`SettingsSelect` 支持前置色块。
+- **下拉框**。「白天配色」「夜间配色」由一排 24px 圆形色点改为带当前色块的标准下拉选择器（沿用设置页既有的 `SettingsSelect`），各 7 套预设，保留原 aria 标签与选项文案；未提供回调时仍隐藏这两行。
+- **规范**。`docs/design/UI_PARITY_STANDARD.md` 新增 S5：主题与材质缩略图必须按真实预设令牌绘制迷你窗口，禁止固定装饰渐变；白天 / 夜间配色使用带色块的紧凑下拉，不得平铺圆点按钮行；毛玻璃与实色必须能直观看出半透明与不透明差异。
+- **已通过**。`npm run check:all`（442/442，lint 零警告、CSS 预算 330/350、`check:ipc` 157/157、`check:i18n` 1747 键、550 组对比度检查）、`npm run build`、`git diff --check`。新增回归：`GeneralPage` 的两组配色下拉各含 7 个预设且选中值与缩略图 `aria-pressed` 一致；`themePreviewColors` 返回真实预设颜色与默认回退。顺带补齐 3 个既有文件页测试桩缺失的 `FileKindIcon` 与 `fileMediaUrl` 等 mock（不改生产代码），使全量测试恢复通过。
+- **对照**。用 SSR 渲染真实 `GeneralPage` 并加载最新生产 CSS，在无头 Chrome 2× 下核对中文 / 英文、浅色 / 深色及不同选中项共 6 组外观区块：缩略图取色随预设变化，毛玻璃与实色可辨，下拉色块与选中值一致，英文长标签不溢出。以上为 Chromium 合成数据核对，不是 WKWebView 或 WebView2 原生实测。
+- **待验**。macOS Dev（WKWebView）与 Windows WebView2 真实设置窗口中的目视、原生下拉弹出菜单、玻璃材质及系统浅深切换；Windows 完整构建。本轮未改 Rust，未重跑 `cargo test` 与 Clippy。未打包、提交或推送。
+
+### 2026-12-27 · 筛选字标确认稿落地（文本 / 文档 / 图片 / 视频 / 压缩包）
+
+- **改动**。按确认稿替换 `src/components/icons/FilterGlyphs.tsx` 的五个文件分类字标：文本取方案 A（带底座的大写 T 线形）；文档、图片取方案 B（软底 + 实心折角/横条、软底画框 + 实心太阳与山形）；视频、压缩包取方案 C（实心圆角屏 + `evenodd` 镂空播放三角；实心收纳盒 + 镂空盒盖缝与提槽）。其余字标与筛选交互、文案不变。
+- **规范**。`docs/design/FILTER_MENUS.md` 的 G2 由「单一描边风格」改为允许线稿、双色实心、实心负形三种统一画法，并新增 G8 记录五类文件字标的确认形态与「先出预览图确认再改代码」的要求。
+- **已通过**。`npm run check:all`（439/439，零 lint 警告、CSS 预算 330/350、typecheck、`check:ipc` 156/156、`check:i18n` 1745 键、550 组对比度）、`npm run build`、`git diff --check`。用 SSR 渲染真实 `FilterGlyph` 在 13px 深浅菜单与 52px 放大下核对，与确认的 A/B/C 组合一致。
+- **待验**。macOS WKWebView 与 Windows WebView2 实际深浅色及玻璃材质下的 13px 观感、Windows 完整构建。未打包、提交或推送。
+
+### 2026-12-27 · 书签与标签页兜底图标升级
+
+- **改动**。无 favicon 时的兜底图标原先由 `row-icon kind-link` 暗底加 13px 蓝色 Lucide 地球组成，在 24px 站点头像旁显得又小又灰。现统一改用 `Artwork` 的 `browser` 功能图标（蓝色渐变圆角底 + 白色地球，24px），与其余功能图标共用单一真源，尺寸和视觉重量与规范后的站点 favicon 一致。`BookmarksView` 与同类的 `BrowserTabsView` 均已替换并移除 Lucide `Globe` 引用。
+- **已通过**。`node --test src/__tests__/bookmarksView.test.mjs src/__tests__/virtualLists.test.mjs`（8/8），`npm run check:all`（439/439、CSS 330/350、i18n 1745 键、IPC 156/156、对比度全过）、`npm run build`、`git diff --check`。新增回归断言 favicon 存在时渲染 `<img>`、缺失时渲染 24px `<svg>` 的 `Artwork` 而非旧 `row-icon kind-link`。以无头 Chrome 3x 在深色行背景上对比当前小地球与 `browser` / `bookmarks` / `quicklinks` 三套 24px 候选，选定蓝底白地球 `browser`。
+- **待验**。实际 macOS Dev（WKWebView）选中行与深浅色主题目视、Windows WebView2 与完整构建。本轮未改 Rust，沿用上一轮 830 项测试与 Clippy 结果。未打包、提交或推送。
+
+### 2026-12-27 · 书签 favicon 统一尺寸与缓存规范化
+
+- **定位**。截图里图标大小不一并非行内尺寸未限制：`BookmarksView` 已将每行固定为 24×24 `object-contain`，但各站图标自带的透明留白差异很大。抽样缓存：`hxlm.org` 的 256×256 图标有效内容仅 142×213（左右各 57 px 留白，占宽 55%，显示时实际只有约 13×20 px），`jestjs.io` 的 48×48 图标内容 38×42，`docusaurus.io` 为 32×27 非方形。单纯 CSS 无法裁掉这些不同的透明边距。
+- **改动**。`src-tauri/src/favicon.rs` 新增 `prepare_icon`：对 PNG / ICO / JPEG 图标按 alpha 边界裁掉透明留白，保持比例缩放后居中放入统一的 48×48 透明方形画布（PNG），使内容最大边稳定填满 24 px 图标槽；已经铺满自身的方形图标原样返回，SVG 等未解码格式原样透传，全透明图标视为无图标。抓取与读取缓存的入口都经过规范化；旧缓存首次读取时会原地重写为 48×48 PNG，无需手动清缓存。`src-tauri/Cargo.toml` 将已在 `Cargo.lock` 中随剪贴板插件引入的 `image` 0.25 升为直接依赖（features：`ico`、`jpeg`、`png`，未新增 crate），已登记到 `docs/THIRD_PARTY.md`。前端渲染尺寸不变。
+- **缓存机制**。Rust 侧有内存缓存（256 条上限，失败结果 5 分钟过期）与磁盘缓存 `<data_dir>/favicons/<host>.icon`（macOS 实测位于 `~/Library/Application Support/dev.flickdash.app/favicons/`）；抓取成功后写盘，后续请求及重启后优先读盘。前端 `src/lib/favicon.ts` 另有会话内内存缓存与并发去重，失败结果 5 分钟后允许重试；成功图标不再重复请求。
+- **已通过**。`cargo test --workspace --offline` 830 项、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`rustfmt --check src-tauri/src/favicon.rs`、`npm run check:all`（435/435、CSS 330/350、i18n 1745 键、IPC 156/156、对比度全过）、`npm run build`、`git diff --check`。新增 Rust 回归覆盖透明留白裁剪、竖图等比缩放、48×48 输出、重复规范化幂等、ICO 内嵌 PNG 解码、全透明拒绝、SVG/损坏数据透传。
+- **真实样本验证**。以临时探针（验证后已移除）把本机旧缓存复制到临时目录读取并规范化：`hxlm.org` 输出 48×48 PNG，可见边界 32×48（显示约 16×24，原约 13×20）；`jestjs.io` 42×48；`docusaurus.io` 48×41；`wproxy.org` 等已满铺方形图标保持原样。在线重新抓取 `hxlm.org` / `jestjs.io` / `docusaurus.io` 同样返回 48×48 PNG。
+- **待验**。实际 macOS Dev（WKWebView）书签列表视觉一致性、旧缓存首次打开后的刷新效果；Windows WebView2 与完整构建。非方形 SVG 图标仍按原比例透传，可能略窄。未打包、提交或推送。
+
+### 2026-12-27 · 文件搜索移除 50 条截断并核对虚拟滚动
+
+- **复现与修复**。`file_search` 在文件页（`home` 为 `None`）空查询仍硬编码取最近 50 条，因此索引超过 50 条时只能看见前 50 项，换成图片等分类后也会漏掉更早的匹配。现在文件页空查询返回当前索引的全部最近记录，类型筛选仍先应用再取该分类的全集；首页的 8 条文件预览预算与 `home=all` 展开后的全量保持不变。`tools::search_rows` 同步改为完整索引，`selftest` 的行数断言由 `status.files().min(50)` 改为 `status.files()`。
+- **同类截断排查**。主页 `search` → `index.home` 返回全部匹配（`SUGGESTION_LIMIT` 只限制建议标签）；`bookmarks_search`、`browser_tabs_search` 缺省 `limit` 时均返回全部（显式传 `limit` 仍按调用方预算生效）；`commands_list`、`window_search`、`screenshots_search`、`file_content_search`、便签/文本片段/别名/快捷链接列表都没有固定条数截断。其余是有意保留的局部预算或数据边界：首页文件预览 8 条、Emoji 常用区 16 条与置顶/最近记录存储上限、计算器历史保留 15 条并在算式页显示最多 5 条、剪贴板保留策略默认最多 200 条（返回全部已保留项）、扩展商店每批 20 条并带“加载更多”与已展示/总数、设置侧栏搜索的应用快捷项最多 8 条、Raycast 导入预览 200 条并带 `truncated` 提示（实际候选与导入计数完整）、工作区/脚本/索引的容量上限（文件索引扫描上限 100,000 条与深度 6）。未发现其他把完整列表静默截成固定 50 条的位置。
+- **虚拟滚动核对与加固**。文件搜索已经接入共享 `useVirtualRows`（TanStack Virtual），逻辑序列仍由 `visibleRows` 给出，渲染只取可视窗口加缓冲，并用 `rowByFileIndex` 把选中文件映射到虚拟行、在 `navigation` 变化时 `scrollToIndex`，屏幕外选中项通过 `retain` 保留。本次把 `visibleRows`、重名消歧与分组布局用 `useMemo` 记忆化，避免方向键移动时对整个列表重复计算；虚拟行把真实高度交给 `measureElement` 测量，防止估算高度与实际行高偏差累积。
+- **已通过**。`npm run check:all`（439/439，含 typecheck、lint、CSS 预算、i18n 1,745 键、IPC 156/156、对比度）、`npm run build`、`git diff --check`；Rust `cargo test --workspace -- --test-threads=1`（828 项，其中 `tools` 15 项，含 120 条空查询全量、65 条完整最近列表与图片/目录/其他分类的全量筛选、只有首页预览保留行预算）与 `cargo clippy --workspace --all-targets -- -D warnings`。新增前端 10,000 条 SSR 断言确认 `aria-setsize="10000"`、末项保留且挂载行数有界。
+- **Chromium 实测**。720×500、Chromium 159、合成 IPC、浅色 macOS 与深色 Windows 键位两套配置。10,000 条空查询显示 `aria-setsize=10000`，挂载行数首屏 21、中段 35、末屏 20–22、滚到底 21（均少于 80），滚动高度 490,130 px；从首项按 `ArrowUp` 回绕到第 10,000 项并滚入视口，`ArrowDown` 回到第 1 项且 `scrollTop` 归零，连按 55 次到第 56 项（`data-index=55`）后回车派发一次正确的 `file_open`，滚到 50% 与底部都能看到对应行，视口内相邻挂载行间距 0–2 px。真实步进滚动 3×10 秒（1,800 px/s，首/中/尾各一轮）：每轮 601 帧，帧间隔 P95 16.7–16.8 ms，超过 33.3 ms 的帧 0，空白采样 0，峰值挂载 35 行；往返首尾 10 轮前后 DOM 371→384、JS 堆 9,986→10,788 KiB，三轮结束后 551 节点 / 11,313 KiB（中段双侧缓冲行同时挂载）。方向键 110 次（含两次 rAF 等待）P50/P95 为 33.3/34.1 ms；首次打开含懒加载块 329.5 ms，回到主页后再次进入 19.8 ms。`file-types` 回归同时确认 65 条文本加较早 PNG 的完整最近列表下，图片分类、四入口派发、空查询第 65 项以及筛选切换不闪现仍通过。
+- **Rust 侧代价**。Release 合成 50 / 1,000 / 10,000 / 100,000 条完整最近列表，`FileIndex::recent` P50/P95 为 0.02/0.02、1.04/2.12、9.29/15.22、114.95/127.49 ms，对应轻量行 JSON 编码 0.03/0.44/3.70/44.09 ms，载荷 9,441 / 189,891 / 1,909,915 / 19,280,939 B。10,000 条时排序加编码约 20 ms、约 1.9 MB；接近索引上限 100,000 条时一次返回约 19 MB、约 170 ms。本次沿用主页“完整轻量 JSON + 共享虚拟列表”的选择，尚未分批。
+- **待验**。macOS WKWebView 与 Windows WebView2 的真实 Tauri 窗口、真实目录索引与系统主题；Windows 完整构建。接近 100,000 条索引上限时的 IPC 传输、解码和首帧时间需真机实测，若不可接受再评估保持完整序列的分批方案。当前工作区另有并行的未提交改动，生产构建 JS 总量 1,369,193 B，逐块 gzip 433,142 B，`FileSearch` 懒加载块 8,019 B，总量不能单独归因于本条。未打包、提交或推送。
+
+### 2026-12-27 · 筛选菜单统一字标与「全部」文案
+
+- **问题**。文件搜索筛选下拉的「全部 / 图片 / 文本 / 视频」等 Lucide 细线图标在 13px 下发虚、辨识度低；同时多个视图的「不限」选项写成「全部类型 / 全部便签 / 全部浏览器 / 全部文件夹 / 全部分组 / 全部窗口 / 全部分类 / 全部平台」，撑宽筛选按钮且口径不一；便签、布局、书签、包管理、商店、快捷指令、窗口范围、设置与进程排序的筛选选项没有图标。
+- **改动**。新增 `src/components/icons/FilterGlyphs.tsx`（唯一直源），自绘 52 个 16×16 单色字标，统一 1.5px 圆头描边与最多 20% 同色软填充；覆盖文件 10 类、剪贴板 8 类、Emoji 18 类、布局分组、窗口范围、包管理器、浏览器、快捷指令文件夹、商店分类、设置筛选与进程排序（CPU/内存经 `FilterGlyph` 委托 `MetricGlyphs`）。`FileKindIcon`、`ClipboardTypeIcon` 改为委托 `FilterGlyph`；`FilterOption.iconNode` 改为必填，`FilterDropdown` 的触发按钮与选项行统一使用固定 16px 图标槽，App.tsx 与 SettingsView.tsx 全部筛选选项补齐 `iconNode`。
+- **文案**。`files.filter.all`、`notes.filter.all`、`window.filter.all`、`bookmarks.filter.all`、`appleShortcuts.filterAll`、`desktop.windows.filterAll`、`store.allCategories`、`store.allPlatforms` 的中英文统一为「全部」/“All”；其余筛选原本已是「全部」。`scripts/home-browser.mjs` 中两处旧文案选择器同步更新。
+- **规范**。新增 `docs/design/FILTER_MENUS.md`（A1–A4 文案、G1–G7 图标、L1–L4 布局与可访问性、回归门禁）；`AGENTS.md` 的 UI 强约定、`docs/design/INTERACTION_SYSTEM.md` 第 4 节与 `docs/design/UI_PARITY_STANDARD.md` 第 9 节 IC9 均已加入约束与链接。
+- **已通过**。`npm run check:all`（439/439，零 lint 警告、CSS 预算、typecheck、`check:ipc` 156/156、`check:i18n` 1745 键、550 组对比度）、`npm run build`、`git diff --check`。新增 `src/__tests__/filterMenus.test.mjs` 4 项回归：52 个字标渲染唯一、文件与剪贴板同义字标完全一致、`FilterOption.iconNode` 必填、12 个「全部」筛选条目双语为「全部」/“All”。
+- **对照**。用 SSR 渲染真实 `FilterDropdown` 并加载生产 CSS，在无头 Chrome 2x 下核对深/浅两套主题的四组筛选菜单：13px 字标清晰可辨，图标槽与文字对齐，「全部」按钮不再被旧后缀撑宽。本次生产构建 JS 合计 1,369,193 B，逐块 gzip 433,142 B（含并行合入的书签 favicon 改动，上一份构建基线未在本轮重测）。
+- **待验**。macOS WKWebView 与 Windows WebView2 实际深浅色及玻璃材质下的 13px 观感、各筛选下拉滚动到末项、Windows 完整构建。未打包、提交或推送。
+
+### 2026-12-27 · 书签 favicon 与图标抓取容错
+
+- **定位**。书签页 `src/components/BookmarksView.tsx` 的每行图标固定写死为 `<Globe />`，没有像快捷链接一样调用 favicon。站点直连抓取、磁盘缓存与兜底链路原本只接入了主搜索快捷链接、搜索栏和快捷链接设置。
+- **前端改动**。`BookmarksView` 新增顶层 `BookmarkIcon`，用 `useFavicon(normalizeHost(bookmark.url))` 取站点图标，按 24 px `object-contain` 渲染；只有抓取结果为空（站点不可达、没有可用图标或地址不合法）时才回退到原有地球图标与 `row-icon kind-link` 底色。`src/lib/favicon.ts` 的失败结果改为 5 分钟后过期重试，成功结果在会话内保持缓存，避免一次瞬时断网让图标整场会话都无法恢复。
+- **抓取容错**。`src-tauri/src/favicon.rs` 仍优先直连站点：先试 `/favicon.ico` 与 `/apple-touch-icon.png`，再读取首页 `<link rel="icon">` / `apple-touch-icon` 声明并解析相对路径与 HTML 实体，最后才回退父域名与 Google s2。修正 MIME 判断（PNG、ICO、GIF、JPEG、WebP、AVIF、SVG），拒绝把 HTML 错误页误当图片返回；单主机连接级失败后不再重复尝试同主机路径；新增主机名校验，防止异常 host 拼出目录穿越的缓存路径；内存负缓存 5 分钟过期。
+- **已通过**。`npm run check:all`（435/435，零 lint 警告、CSS 预算 330/350、typecheck、`check:ipc` 156/156、`check:i18n` 1745 键、550 组对比度）、`npm run build`、`git diff --check`、`rustfmt --check src-tauri/src/favicon.rs`；Rust 工作区串行测试 828 项与 `cargo clippy --workspace --all-targets -- -D warnings`。新增 `src/__tests__/favicon.test.mjs`（主机名归一化、失败缓存 5 分钟重试）与 `bookmarksView.test.mjs` 的 favicon/兜底渲染回归；Rust 侧 7 条 favicon 单测覆盖 MIME、声明解析与相对路径、拒绝不安全地址、主机校验、父域回退和负缓存过期。
+- **联网探针**。以临时测试（验证后已移除）直接调用 `resolve`：`svgviewer.dev` 与 `checkout.expressvpn.com` 返回 `image/x-icon` data URL；`dg.tianweneng.ccwu.cc` 在当前环境 TLS 连接失败，返回 `None` 并走地球兜底。
+- **待验**。实际 macOS Dev（WKWebView）书签页目视各站点图标与兜底切换；Windows WebView2 与完整构建。截图中的 `*.tianweneng.ccwu.cc` 域名在当前环境不可达，若本机可访问且站点提供图标才会显示站点图标。未打包、提交或推送。
+
+### 2026-12-27 · 文件搜索类型筛选补图标
+
+- **改动**。文件搜索右上角 `⌘P` / `Ctrl+P` 的类型筛选此前只有文字，没有像剪贴板分类那样带图标。新增 `src/components/icons/FileKindIcon.tsx`，按 `FileKindFilter` 统一映射 13px Lucide 字标：全部类型 `LayoutGrid`、目录 `Folder`、代码 `Code2`、文本 `FileText`、文档 `FileType`、图片 `Image`、视频 `Video`、音频 `Music`、压缩包 `Archive`、文件 `File`，线宽 1.9，与 `ClipboardTypeIcon` 同规格。`App.tsx` 的 `fileFilterOptions` 每项附带 `iconNode`，筛选按钮与下拉每一行都显示对应当前分类的图标。未新增用户文案，词典未改。
+- **已通过**。`npm run check:all`（431/431，零 lint 警告、CSS 预算、typecheck、`check:ipc` 156/156、`check:i18n` 1745 键、550 组对比度）、`npm run build`、`git diff --check`。`fileSearch.test.mjs` 新增回归：十个分类各自渲染出不同 SVG，`App.tsx` 的选项表覆盖全部分类并挂上 `FileKindIcon`。
+- **对照**。以无头 Chrome 3x 比例渲染 220px 下拉，深色背景下 13px 字标清晰可辨，与既有剪贴板筛选菜单风格一致。相对上一份生产构建，JS 1,362,083→1,363,384 B（+1,301），逐块 gzip 431,416→431,937 B（+521）。
+- **待验**。实际 macOS WKWebView 与 Windows WebView2 深浅色主题下的显示效果、筛选按钮切换分类时的图标联动，以及 Windows 完整构建。未打包、提交或推送。
+
+### 2026-12-27 · 主搜索占位文案优化
+
+- **改动**。主搜索占位符由「搜索应用、命令或输入计算式」改为「搜索应用、命令，或直接输入算式…」，英文由 “Search apps, commands, or expressions” 改为 “Search apps, commands, or type an expression…”。原句把「搜索…」和「输入…」两种动宾结构混在一句里，且「计算式」不如应用内已用的「算式」自然；现在与空状态提示的「或直接输入算式」保持一致，并补上单字符省略号 `…`，与「搜索包名…」「搜索设置…」等输入提示同一写法。仅修改 `src/locales/zh-CN.json` 与 `src/locales/en-US.json` 的 `launcher.placeholder.root`，未增删键、未改组件；720×460 固定面板下原占位文字本就完整显示，本次不涉及裁切或截断。
+- **已通过**。macOS `npm run check:all`（430/430，含 `check:i18n` 1745 键对齐与 550 组对比度）、`npm run build`、`git diff --check`。
+- **对照**。相对上次生产构建，JS 1,362,064→1,362,083 B，逐块 gzip 431,445→431,416 B。
+- **待验**。实际 macOS WKWebView 与 Windows WebView2 的占位文案显示宽度与观感，Windows 完整构建待验。下一步可把其余搜索占位符混用的 `…` 与 `...` 统一。未打包、提交或推送。
+
+### 2026-12-27 · 文件搜索按类型筛选完整最近记录
+
+- **复现与修复**。文件搜索空查询默认先取最近 50 项，图片分类此前只在这 50 项中筛选，因此即使索引中有图片，只要前面有 50 个更新的文件，「图片」就会为空。现在前端把分类条件传给 `file_search`，后端先按分类筛选再取该分类的最近 50 项，并沿用相同扩展名映射、大小写不敏感与目录排除规则。输入文件名时仍搜索完整匹配集后按类型筛选；分类与查询并存时不会漏项。切换筛选或查询后，迟到的旧响应不会覆盖或闪现到新结果中。
+- **对照复现**。合成 65 条较新的文本和 1 条较早的 PNG，旧版生产构建在图片分类中 5 秒内未出现该图片；修复版在 macOS 浅色、Windows 深色键位配置中均立即显示较早 PNG，预览正常，回车、点击、底栏、动作面板四入口各派发一次正确路径的 `file_open`。无匹配时回车零派发，恢复全部类型后第 51 项与第 65 项可达；筛选切换期间的旧响应不闪现。以上为 Chromium 159 合成 IPC 回归，不是 WKWebView 或 WebView2 原生实测。
+- **已通过**。macOS 前端全量门禁（430/430）、生产构建、Rust 工作区串行测试（824 项）、Clippy 与 `git diff --check`。Rust 回归验证先筛后限、大小写、未知扩展名和字体文件、「其他文件」排除及目录分类。相对上次生产构建，JS 1,362,058→1,362,064 B，逐块 gzip 431,425→431,445 B。
+- **待验**。macOS WKWebView 与 Windows WebView2 的真实 Tauri 窗口、系统索引和实际图片文件，以及 Windows 完整构建。本次只修正文件搜索的最近列表筛选，不改剪贴板历史。
+
+### 2026-12-27 · 调整快捷链接参数框默认宽度
+
+- **改动**。空参数框的最小宽度设为 128 px，保留随输入伸展、清空后缩回和在框内横向滚动的行为。默认宽度不再等于占位文字本身的宽度。
+- **已通过**。720×500 Chromium 159 的浅色 macOS 与深色 Windows 键位配置均测得空框聚焦前后为 128 px，八字短词为 141 px，长文本为 569 px 且可滚动到末端。回归同时验证清空、Tab 与点击聚焦、空框退格和回车只派发一次完整参数 URL。macOS 前端全量门禁（429/429）、生产构建和 `git diff --check` 通过。生产 JS 1,361,755→1,362,058 B，逐块 gzip 431,362→431,425 B。
+- **待验**。macOS WKWebView 和 Windows WebView2 实际外观及 Windows 完整构建。
+
+### 2026-12-27 · 快捷链接参数输入框
+
+- **改动**。参数框按占位符或实际输入内容调整宽度，空框聚焦时不跳宽，长文本到达搜索栏右缘后在框内横向滚动。使用 28 px 高的圆角淡底，聚焦时显示单层中性细描边。
+- **已通过**。720×500 Chromium 159，浅色 macOS 与深色 Windows 键位配置均通过参数框回归。空框在聚焦前后为 61→61 px，旧版为 62→567 px。八字输入为 139 px，长文本为 567 px 并可滚动到末端。验证了清空后缩回、Tab 和点击聚焦、空框退格、模拟输入法组合时回车不触发，以及回车只派发一次含完整编码参数的 URL。macOS 前端全量门禁（429/429）复跑、生产构建和 `git diff --check` 通过。首次运行既有万条文件搜索性能用例为 23.28 ms，超出 20 ms 预算，复跑通过。生产 JS 1,361,883→1,361,755 B，逐块 gzip 431,383→431,362 B。
+- **待验**。下一步在 macOS WKWebView 和 Windows WebView2 验证系统输入法及主题效果，Windows 完整构建待验。
+
+### 2026-12-27 · 剪贴板图片搜索与预览
+
+- **复现与修复**。图片记录没有文本，原有搜索会将其排除，即使输入了列表所显示的「图片」或像素尺寸。图片标题与搜索现在共用同一份元数据，尺寸兼容 `×` 和 `x`。重新进入剪贴板时恢复「全部」分类，避免沿用上次会隐藏图片的筛选。预览读取遇到临时错误时，后续重新筛选可重试。
+- **已通过**。Chromium 159 浅色 macOS 与深色 Windows 键位配置用合成记录验证图片分类、尺寸搜索、失败后重试、缩略图延迟、重新打开、迟到响应隔离，以及从第 51 项之后找到图片并按正确 ID 恢复一次。双配置链接筛选回归通过。独立 macOS WKWebView 深浅色下，用模拟 IPC 验证 PNG 解码、尺寸搜索与恢复派发。Rust 回归从 SQLite 读回合成图片记录并验证缓存和 IPC 返回形状。
+- **门禁**。macOS 前端全量门禁（429/429）、生产前端构建、Rust 工作区串行测试（823 项）、Clippy 与 `git diff --check` 通过。首轮并发运行时既有万条文件搜索性能用例超时，独立复跑通过。相对上次构建，生产 JS 1,361,730→1,361,883 B，逐块 gzip 431,270→431,383 B。
+- **待验**。下一步核对真正 Tauri 窗口中的系统剪贴板采集与回贴，以及 Windows 完整构建和 WebView2。
+
+### 2026-12-27 · 剪贴板图片标题首帧稳定
+
+- **复现与修复**。延迟两张合成图片的预览响应，旧版首帧显示「图片占位 · 2048 B」，之后通过缩略图加载事件替换为像素尺寸并插入详情行。历史接口现在从本机缓存 PNG 的 33 字节头部读取尺寸，列表标题与详情在首次绘制时共用该值。旧缓存也适用，缓存丢失或头部无效时保留原有占位文案。图片预览仍独立加载，同一次访问内按 ID 去重；退出后迟到的历史响应会被忽略。
+- **已通过**。720×500 Chromium 159 浅色 macOS 与深色 Windows 键位配置验证首帧标题、预览延迟与缺失、详情位置不变、退出重进后的旧响应隔离，以及方向键选择和回车恢复的 ID 与次数。双配置剪贴板链接筛选回归通过。macOS 前端全量门禁（429/429）、生产构建、Rust 工作区串行测试（822 项）、Clippy 与 `git diff --check` 通过。Rust 首轮并发测试中的 OAuth 模拟服务器用例失败，串行重跑通过。相比修复前的生产构建，JS 1,361,945→1,361,730 B，逐块 gzip 431,425→431,270 B。
+- **待验**。下一步在 macOS WKWebView 和 Windows WebView2 用合成图片验证初次打开及快速返回重进的实际绘制。Windows 完整构建待验。
+
+### 2026-12-27 · 搜索栏与筛选菜单简化
+
+- **改动**。共享搜索栏移除二级页返回箭头后的重复功能图标。右侧共享筛选按钮以淡底圆角显示当前分类、图标和展开方向。快捷键保留在悬停提示和辅助技术属性，按钮内省去键帽。下拉采用半透明浮层、独立搜索区和统一行距，沿用分类名称、搜索规则和共享滚动条。筛选与操作互切后关闭时，如果旧焦点已卸载，将焦点交还搜索框。
+- **已通过**。macOS `npm run check:all`（428/428）、生产构建与 `git diff --check`。首轮既有万条文件搜索性能用例超时，独立复跑通过。Chromium 159 浅色 macOS、深色 Windows 键位验证了返回键、点击筛选、同键关闭、操作与筛选双向切换、焦点恢复、跨屏及末项、分类筛选和四入口 IPC 参数。另复测剪贴板链接分类派发与桌面搜索，并核对浅深色截图。
+- **对照**。720×500 Chromium，从发送筛选键到后续两次绘制回调，每种主题预热 10 次、采样 30 次。打开 P95 浅色 34.0→33.7 ms，深色 34.1→34.3 ms。Emoji 首屏 88 项、末屏 77 项。生产 JS 1,363,606→1,361,945 B，逐块 gzip 431,469→431,425 B。
+- **待验**。实际 macOS WKWebView 与 Windows WebView2 的半透明效果和系统键位，Windows 完整构建。未打包、提交或推送。
+
+### 2026-12-27 · 统一加载提示
+
+- **改动**。共享 `LoadingState` 的普通等待只显示三点，可访问状态保留具体的双语说明。沿用 150 ms 延迟和减少动态效果设置。首页搜索、文件名和正文搜索、文件预览、设置及其他子页复用该规则。包管理器首次读取额外显示一行具体说明。进度、错误、重试和授权提示各自保留原有语义。
+- **已通过**。macOS `npm run check:all` 复跑通过（428/428），生产前端构建与 `git diff --check` 通过。既有万条文件搜索性能用例在个别运行中超出 20 ms，复跑通过。Chromium 浅色 macOS 与深色 Windows 键位配置均验证首页等待期无动作派发、结果返回后可正常激活、正文输入法组合期无搜索请求、包管理加载说明显示并在读取完成后消失。Emoji 键盘、筛选和滚轮浏览回归通过，慢加载覆盖三点波形、辅助技术文案、减少动态效果和返回后重新进入。
+- **扩展验证与待验**。主页大列表浏览器脚本在改动前后的构建均于千条数据第 51 项处报告 37 个挂载行，高于脚本的 24 行断言。macOS WKWebView、完整 Windows 构建及 WebView2 实机待验。下一步在原生环境核对加载状态和系统减少动态效果设置。
+
+### 2026-12-27 · Emoji 快速滚动时缓冲行延迟绘制
+
+- **复现与定位**。放大后的匀速脚本测试没有覆盖 macOS 滚轮事件的异步滚动。独立 WKWebView 使用合成 IPC 和 macOS 合成像素滚轮事件，可复现长帧和视口采样落在空区。同一构建将字号从 36 降至 24 px 能缩短帧间隔，但连续采不到格子的情况仍存在。仅关闭缓冲行的 `content-visibility: auto` 后，连续未命中明显减少。虚拟列表已限制挂载范围，额外的延后绘制会让滚进视口的部分缓冲行晚于滚动更新。
+- **修复**。Emoji 缓冲行交给现有虚拟列表控制，移除额外的延后绘制样式。保留 36 px 字形、76 px 高格子、八列布局、词库字体修复和 10 px 悬停滚动条。
+- **macOS WKWebView 对照**。720×500，同一 36 px 网格和完整 2,150 项词库。浅色两组、深色一组，每组在独立进程中用相同的系统滚轮输入从顶部到底部再返回。向下三次的帧间隔 P95 从 25–40 ms 降至 22 ms，六段合计超过 33.3 ms 的帧从 19 降至 3，最长帧从 102 降至 39 ms。五点命中采样连续未命中格子的最长区间从 22 帧降至 1 帧。首个格子出现时间为 42–61→55–73 ms（单组样本，两次变慢、一次变快）。
+- **已通过**。macOS `npm run check:all`（428/428）、生产前端构建和 `git diff --check`。Chromium 浅色 macOS、深色 Windows 键位配置均验证实际滚轮到达目录末项、跨屏方向键、四入口派发和滚动条拖拽；首屏 88 项、末屏 77 项。相对上一份生产构建记录，JS 总量 1,363,632→1,363,606 B，逐块 gzip 431,477→431,469 B。
+- **待验**。用户实际触控板的惯性滚动、Windows 完整构建与 WebView2 真机。以上对照为系统合成滚轮输入，触控板手势和 Tauri 窗体合成未纳入。未打包、提交或推送。
+
+### 2026-12-27 · 文件正文搜索误命中与加载提示
+
+- **复现与修复**。用应用实际的 Spotlight 正文条件复现了系统索引返回当前正文不含查询词的源码文件。正文搜索改为在原有授权、忽略及去重检查后，复核常见纯文本格式中不超过 1 MiB、可完整读取的 UTF-8 文件。以忽略大小写的字面匹配复核，空白按查询规则折叠。PDF、Office 文件和无法完整复核的候选由系统索引判断。复核循环检查新查询和 2 秒预算，超时返回现有错误。正文只在本地参与匹配，结果仍只返回文件信息。
+- **界面**。文件正文页空查询显示输入提示，输入法选字期间暂停搜索和加载状态。实际等待搜索时显示三点动效，加载文案仅供辅助技术使用。列表渲染、键盘目标和文件打开路径沿用原实现。
+- **已通过**。macOS 前端 `npm run check:all` 复跑通过（428/428），生产构建、Rust 工作区测试（821 项）、Clippy 与 `git diff --check` 通过。首轮与 Rust 构建并发时，既有万条文件搜索前端性能用例超出 20 ms，独立复跑通过。Chromium 159 用浅色 macOS 与深色 Windows 键位验证输入法组合时无搜索请求、提交后只搜索一次、三点与读屏文案、回车打开对应文件。生产 JS 为 1,363,460 → 1,363,632 B，逐块 gzip 为 431,409 → 431,477 B。
+- **待验**。macOS 已复现原生 Spotlight 的误命中，修复后的原生搜索界面与 WKWebView 输入法联动待验。Windows 平台 crate 的 MSVC 目标检查通过，完整 Windows 构建、Windows Search 与 WebView2 实机待验。下一步用两端系统索引验证新建、改写后尚未更新索引、以及依赖解析器的文档样本。
+
+### 2026-12-27 · 悬浮滚动条移入即加宽
+
+- **改动**。指针移入已显示的全局滚动条时，滑块立即从 3.5 px 加宽至 10 px，按下与拖拽共用展开样式。12 px 槽轨加 2 px 右边距，完整落在现有 14 px 安全槽。鼠标移开且未拖动时，滑块收细后按原节奏淡出。沿用共享样式和指针捕获，CSS 为 330/350 行。
+- **已通过**。macOS `npm run check:all`（427/427）、前端生产构建和 `git diff --check`。浅色 macOS 配置、深色 Windows 配置的 Chromium 测试均断言移入后未按下时已达 10 px、拖出槽轨时仍达 10 px、松手在槽轨内保持展开，且能拖到 Emoji 末项并移开淡出。完整 macOS Dev、Windows 构建和 WebView2 实机待验。
+
+### 2026-12-27 · 悬浮滚动条拖拽加宽
+
+- **改动**。全局滚动条悬停时滑块为 5 px，按下立即在同一条 9 px 槽轨内加宽到 8 px。指针在槽轨外继续拖动时保持该宽度。松手停在槽轨内恢复至 5 px，槽轨外恢复至 3.5 px 并淡出。保留 14 px 内容安全槽和现有底栏避让。拖拽视觉状态由全局单例维护，需要在现有 `.fd-sb` 全局规则中按指针捕获状态切换同一滑块的样式，CSS 为 331/350 行。
+- **已通过**。macOS `npm run check:all`（427/427）、前端生产构建和 `git diff --check`。720×500 Chromium 合成测试覆盖浅色 macOS、深色 Windows 配置，实测普通滚动、悬停、按下加宽、移出轨道持续拖至 Emoji 目录末项、松手复位、自动淡出及搜索框焦点。
+- **待验**。完整 macOS Dev、Windows 构建和 WebView2 实机。未打包、提交或推送。
+
+### 2026-12-27 · 放大 Emoji 网格
+
+- **改动**。沿用主面板宽度和八列布局，将 Emoji 从 24 放大到 36 px，常用符号从 19 放大到 28 px。点击格高从 44 增至 76 px，间距从 4 增至 8 px。普通格使用主题浅底填充，当前格沿用无边框选中底色。共享虚拟列表的缓冲从 10 行改为 6 行，保持接近 500 px 的缓冲距离。分组顺序、悬浮底栏、安全槽和字体回退修复沿用现有实现。
+- **已通过**。macOS `npm run check:all`（427/427）和前端生产构建。720×500 Chromium 合成测试覆盖浅色 macOS、深色 Windows 键位，断言八列、76 px 格高、36 px 字号与 84 px 行距。通过方向键到第 51 项之后并核对当前格在底栏上方，分类和四入口实际派发参数一致，末项可达。首屏挂载项目由 152 降至 88。另用浅深色旗帜截图核对点击格和悬浮底栏。两次对照构建的 JS 总量 1,363,057→1,363,097 B，逐块 gzip 431,350→431,322 B。
+- **macOS WKWebView 滚动**。同机、同视口、合成 IPC，浅深色各连续浏览全库 3 × 10 秒。前后帧间隔 P95 均为 17–18 ms，峰值挂载 256→160 项，采样均未见白屏。改动后 60 秒合计两帧超过 33.3 ms（浅色 55 ms、深色 66 ms），旧版六轮合计五帧超过 33.3 ms。
+- **Chromium 滚动与内存**。同一视口滚动 3 × 10 秒，P95 为 16.7–16.8 ms，一帧超过 33.3 ms，采样未见白屏。往返首尾十次前后均为 281 个 DOM 节点，回收后 JS 堆 7,461→7,829 KiB。旧版同口径为 425 个节点、7,498→7,876 KiB。
+- **待验**。完整 macOS Dev 的触控板惯性滚动，Windows 构建和 WebView2 实机。未打包、提交或推送。
+
+### 2026-12-27 · 应用错误反馈与系统命令文案
+
+- **排查结果**。检查主面板的命令启动、搜索与内容加载，子视图的文件、剪贴板、窗口、书签和扩展，以及内嵌设置、独立设置与表单。原「执行系统命令失败」由八条系统命令共用。文件、插件、导入、快捷键等模块已有各自的错误码，主面板的部分失败仍绕过共享通知直接写到底栏。
+- **展示改动**。主面板动作失败复用共享通知，主面板和独立设置的错误通知采用可换行的卡片样式，停留 6.4 秒。底栏状态恢复为中性色。首页搜索失败在结果区显示并提供重试，保留原查询和搜索框焦点。常见页级错误复用行内提示，字段校验保留在相关表单控件附近。
+- **文案改动**。八条系统命令各自返回双语失败提示，另区分平台不支持和 macOS 自动化权限拒绝。清空失败提示到访达检查占用或锁定项目。应用启动失败、索引不可用和结果已失效各自有提示，未知异常用通用提示，界面和错误翻译器不输出原始异常内容。
+- **已通过**。macOS 开发构建包含更新。前端 `npm run check:all`（427 项，双语 1,747 键）及生产构建通过，Rust 工作区 821 项测试和 Clippy 通过，Windows 平台 crate 的 `x86_64-pc-windows-msvc` 交叉检查通过，`git diff --check` 通过。Chromium 合成 IPC 以浅色 macOS 和深色 Windows 键位验证四个失败入口各向同一 ID 派发一次、错误换行、搜索失败时不误触发、重试保留查询和焦点，并复测链接、剪贴板筛选与桌面搜索。独立 macOS WKWebView 使用合成 IPC 验证深浅色错误卡片和搜索重试。
+- **待验**。使用测试账号验证真实 Finder 权限拒绝与废纸篓清空。Windows 完整构建和 WebView2 实机待验。
+
+### 2026-12-27 · Emoji 首次滚动时的缺字回退
+
+- **定位**。在独立 macOS WKWebView 中加载完整主面板和合成 IPC。反向覆盖为原通用字体栈后，最慢帧间隔达 6.6 秒。当前工作区的 Emoji 专用字体栈已避开大部分开销，但首次滚到食物区附近仍可稳定复现 62–79 ms 帧。CoreText 核对发现 Apple Color Emoji 缺少词库中的 6 个新字符（腌黄瓜、帝王蝶、灯塔、流星、橡皮擦、带柄网）。已有采样栈显示 WebKit 在字形缺失时会逐个扫描系统字体。
+- **修复**。将字符清单固定到 [Unicode Emoji 17.0 发布版](https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt)，既有 4 个兼容性排除项移到生成阶段。词库从 2,156 项变为 2,150 项，其中 Emoji 1,910 项、常用符号 240 项。对照生成文件仅去掉 6 个新增字符，其他条目的顺序、搜索词与肤色标记一致。保留共享虚拟网格、键盘和动作路径。生成校验时一个 CLDR 源文件返回 HTTP 503，临时通过同一上游仓库的镜像读取，重新生成的词库与仓库内容逐字节一致。
+- **macOS WKWebView 已测**。MacBookPro18,3、macOS 27.3、720×500、合成 IPC，浅色和深色各滚动首尾 3 轮，每轮 10 秒。首轮最慢帧浅色 118→46 ms（发生在顶部），深色 79→32 ms。首轮食物区的可重复停顿未再出现。所有轮次帧间隔 P95 为 17–18 ms，峰值挂载 256 项，采样未见白屏。修复后仍偶发 42–53 ms 的长帧。生产前端 JS 总量 1,363,943→1,363,057 B，逐块 gzip 431,767→431,350 B。
+- **食物区定点复测**。浅色 WKWebView 每次重新打开完整面板，从相同位置按每帧 20 px 滚动。三组对照中，最慢帧分别从 62 / 62 / 56 ms 降至 36 / 31 / 28 ms。修复前每次最大停顿都出现在滚动偏移 3,730 px。
+- **已通过**。macOS `npm run check:all`（427/427）、前端生产构建和 `git diff --check`。新增回归覆盖按编码搜索已排除项、读取旧置顶记录和正常食物 Emoji。Chromium 合成环境覆盖 macOS 和 Windows 键位下的跨屏选择、分类、四入口派发、目录末项、目录慢加载与退格返回。
+- **Chromium 滚动与内存**。同一视口，前后各 3 × 10 秒，P95 均为 16.7 ms，未出现超过 33.3 ms 的帧或采样空白。往返首尾 10 次前后均为 425 个 DOM 节点，回收后 JS 堆由基线 7,504→7,881 KiB、修复后 7,498→7,876 KiB。
+- **待验**。完整 macOS Dev 的触控板惯性滚动、Windows 构建与 WebView2 实机。下一步优先对照真实触控板滚动的帧间隔。未打包、提交或推送。
+
+### 2026-12-27 · Emoji 冷滚卡死：WebKit 系统回退字体扫描修复
+
+- **现象**。Emoji 网格冷滚（首次滚动经过尚未挂载的行）每帧卡顿数百毫秒到 1 秒，“滑一下就卡死”，回滚已看过的区域则流畅；旧的自研虚拟实现同样存在。独立 WKWebView（900×700，离屏，dev 源码 harness，60 帧 × 40 px）实测 top-cold 帧间隔 p50 17 ms / p95 557 ms / max 818 ms，超过 33.3 ms 的帧 15 个。
+- **根因**。`sample` 采样 WebContent 进程的主线程（`.tmp-ui-preview/sample-57026.txt`，临时文件未入库）显示卡顿帧全部在布局：`LocalFrameViewLayoutContext::layout` → Grid/Flex 布局 → `LineLayout` → `SystemFallbackFontCache::systemFallbackFontForCharacterCluster` → `CTFontCreateForCharactersWithLanguageAndOption` → 遍历系统字体 cmap。对全部 2,156 个目录字符逐个强制首次布局探测：根字体栈（`-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`）总耗时 33.2 s，72 个簇 ≥ 50 ms（ZWJ 序列 560–690 ms、国旗二元组约 275 ms、🫬 / 🛙 / 🪋 等较新 Unicode 55–615 ms）；仅当字体栈**不含**无法覆盖该簇的族时（`system-ui`、`-apple-system`、`"Apple Color Emoji"` 单独，或它们互相组合）总耗时 1.4 s、0 个簇 ≥ 50 ms；追加 `sans-serif` 或 `"PingFang SC"` 立刻回到 33 s。`content-visibility`、ARIA/title、`contain`、字号、`text-rendering`、`lang` 均无影响（前轮已逐一排除）。
+- **改动**。`src/components/EmojiPickerView.tsx` 导出 `EMOJI_GLYPH_FONT_CLASS`（Tailwind 任意属性 `[font-family:'Apple_Color_Emoji','Segoe_UI_Emoji',system-ui]`），只加在字形内层 `<span>` 上：`button { font-family: inherit }` 是未分层规则，会盖过 Tailwind 工具类，放在按钮上不生效。`src/App.tsx` 底栏选中项预览字形（`footerLeftContent`）复用同一常量，避免选中 ZWJ emoji 时底栏首次布局再次卡顿。`src/__tests__/emojis.test.mjs` 新增回归断言（常量不得含通用族，渲染字形 span 带该类）。`docs/design/LARGE_LISTS.md` 第 3 节补一条防复发说明。未改虚拟化结构，也保留了其他会话新增的 `content-visibility:auto` 行包裹。
+- **已通过**。同一 WKWebView 复测三轮：top-cold 帧间隔 p50 17 ms / p95 19 ms / max 21–32 ms / 超过 33.3 ms 的帧 0（`sum ≈ 1000 ms`）；mid-cold p50 17 ms / p95 19 ms，仅食物区第 97 行（🥭…🫐）首次挂载剩 1 帧 67–69 ms（单个较新 Unicode 字符的首次回退，不再卡死）。截图核对表情、ZWJ 职业、国旗、键帽方块、希腊字母/符号渲染正常。`node --test src/__tests__/emojis.test.mjs` 11/11；`npm run check:all`（426 项测试、lint 0 警告、CSS 预算、IPC 157/157、i18n 1747 键、对比度全过）与 `npm run build` 通过；默认并发下既有 `fileSearch` 万条性能用例偶发 p95 22.24 ms 假红，`--test-concurrency=1` 复测 26/26、p95 3.31 ms。
+- **待验**。真实 Flickdash Dev 窗口（热键唤起 + 真实鼠标滚轮/拖动悬浮滚动条，含底栏选中项切换）目视与手感需在本机实机确认；Windows WebView2 未实机（字体栈含 `Segoe UI Emoji` + `system-ui`，Chromium 不走该回退扫描）。本轮临时复现脚本与截图在 `.tmp-ui-preview/`（按删除规则未清理，需手动删除）。未提交或推送。
+
+### 2026-12-27 · 结束进程：指标图标自绘与顶部摘要胶囊
+
+- **改动**。新增 `src/components/icons/MetricGlyphs.tsx`：`CpuGlyph`（圆角芯片 + 引脚 + 实心核心）、`MemoryGlyph`（横向内存条 + 内核 + 触点齿）、`DiskGlyph`（盘体 + 槽线 + 指示灯），均为 16 视框、`currentColor` 单色字标，13px 下笔画约 1.2px。`KillProcessView` 顶部原先的纯文本「CPU / 内存 / 磁盘」摘要改为带对应字标的轻量无边框胶囊（`bg-foreground/[0.055] dark:bg-white/[0.08]`）；每行右侧两列指标图标由 Lucide `Cpu` / `MemoryStick` 换为同一套自绘字标（`opacity-60`），数值字号 11.5px → 12px 并加 `font-medium`，列宽 66px / 80px。未改文案键，词典无需新增条目。
+- **已通过**。`npm run check:all`（425 项测试、CSS 预算、IPC 156/156、i18n 1747 键、对比度全过）、`npm run build`；用无头 Chrome 以 2x 渲染深色面板预览（`.tmp-ui-preview/shots/metrics-new.png`），13px 下 CPU 芯片、内存条、磁盘三枚字标均可辨识。
+- **待验**。Dev 实机目视（深浅色主题、选中行、长数值列对齐）；浅色主题仅靠令牌推断未截图；Windows 未验。未提交或推送。
+
+### 2026-12-27 · 结束进程：按应用聚合、两列指标与可搜索排序
+
+- **按应用聚合**。`src/lib/processSort.ts` 新增 `groupProcesses`：按 `iconPath` 把同一应用的进程折叠为一行，显示应用名（bundle 文件名去掉 `.app` / `.exe`）与 `{count} processes`（仅 count > 1 时显示），CPU 与内存取组内合计并重新格式化；无 `iconPath` 的系统进程保持单行。搜索同时匹配进程名、PID 与应用名，先筛选再分组、排序；结束进程页按聚合值排序（默认 CPU，切换后选中首项），系统监控页仍用逐进程的内存次序。
+- **行样式对齐参考**。结束进程行改为：应用图标 + 名称 + 进程数，右侧两列分别为芯片图标 + CPU%、内存图标 + 内存值；移除行内 PID 子文案（PID 仍用于确认弹窗与执行）。`Cpu` / `MemoryStick` 来自 Lucide，仅作指标图标。
+- **排序菜单**。`FilterDropdown` 新增可选 `heading`（显示「排序方式 / Sort By」）与 `searchable` 搜索框；结束进程页搜索栏右侧的排序菜单可搜索「CPU 占用 / 内存占用」，仍由 `⌘P` / `Ctrl+P` 打开。
+- **分组执行与确认**。`killProcessAt` 改为接收 `ProcessGroup`，逐个结束组内 PID（`Promise.allSettled`），全部失败报错、部分失败先汇总成功再报错；成功后移除已结束 PID。强制结束确认在 N > 1 时使用 `process.action.forceKillGroupConfirm` 标明应用名与进程数；动作面板上下文与系统监控行统一包装为单进程组。新增 `process.group.count`、`process.killedGroup`、`process.killedGroupForce`、`process.action.forceKillGroupConfirm`、`process.sort.heading`、`process.sort.searchPlaceholder`（双语）。
+- **已通过**。`npm run check:all` 全通过（425 项测试、IPC 156/156、i18n 1747 键、对比度全过）、`npm run build` 通过；用真实组件 + 构建后 CSS 做了 4 行合成预览核对行布局与列对齐。Rust 本轮未改，上轮 821 项测试与 Clippy 结果沿用。
+- **待验**。Dev 实机目视：应用图标加载、40 进程聚合行、排序菜单搜索与键盘操作、整组结束与部分失败提示；Windows 图标路径与 CPU 排序（无 CPU 数据时退化为内存次序）仍未实机。未提交或推送。
+
+### 2026-12-27 · 结束进程：应用图标与 CPU / 内存排序
+
+- **差距**。对照 Raycast Kill Process：进程行显示对应应用图标而不是统一占位图形；支持按 CPU 占用 / 内存占用排序。
+- **后端**。`ProcessEntry` / `ProcessRow` 增加数值字段 `cpuValue`、`memoryKb` 与 `iconPath`。macOS 由 `ps` 的 `comm` 提取最外层 `.app` 包（Chrome / Electron 助手进程归到主应用）；Windows 通过已有 `QueryFullProcessImageNameW` 填进程映像路径（`tasklist` 仍无 CPU 百分比）。新增 `process_icon(path)` 命令，复用有界 `IconCache` 与提取并发限制，同路径请求合并去重。
+- **前端**。新增 `ProcessIcon`（按路径缓存、进入视口附近才请求、无路径或读取失败回退原 `Activity` / `Cpu` 图标），接入结束进程与系统监控两张列表；新增 `src/lib/processSort.ts` 纯函数排序（主指标降序 → 次指标 → 名称 / PID）。结束进程页状态 `processSort` 默认 `cpu`，搜索栏右侧通过共享 `FilterDropdown` 提供「CPU 占用 / 内存占用」（`⌘P` / `Ctrl+P`），切换后选中首项；先筛选再排序，仍按可见序列的 PID 执行操作。`processes` 纳入 `FILTERABLE_VIEWS` 并更新对应契约断言；双语补齐 `process.sort.aria` / `process.sort.cpu` / `process.sort.memory`。
+- **已通过**。`cargo test --workspace` 821 项、Clippy 无警告；`npm run lint`、`typecheck`、`check:i18n`（1741 键）、`check:ipc`（156/156）、`check:css`（330/350）、相关单元测试 16 项、`npm run build`。`npm run check:all` 首轮 424/425，仅既有 `fileSearch` 万条性能用例在并发下 p95 20.92 ms 假红，串行复测 19/19 通过。
+- **待验与剩余差距**。macOS Dev 实机目视应用图标与 450 行进场加载；Windows 图标路径与进程 CPU 数值未实机，CPU 排序在 Windows 因无 CPU 数据会退化为内存次序；尚未按应用分组（Raycast 会把同一应用的多个进程折叠为一行并汇总占用）。未提交或推送。
+
+### 2026-12-27 · 结束进程图标改名与重绘（kill-process）
+
+- **改动**。图标键 `processes` 改名为 `kill-process`，与内置命令 ID、标题键 `builtin.kill-process.title` 对齐；语义由「进程列表」改为「结束进程」。字形改为红色渐变底板上的白色骷髅剪影（深红眼窝、鼻孔与三枚牙缝，单层剪影无徽标），在 16–20px 仍能读出轮廓；首版「进程列表 + 圆形 ✕ 徽标」因视觉杂乱被否，已替换。同步修改 `Artwork.tsx`、`KillProcessView.tsx` 空状态、`scripts/make-icon-preview.mjs` 列表和 `docs/design/mockups/flickdash-icons.html` 条目（id `kill-process`、中文名「结束进程」），并重出 `docs/design/ICON_PREVIEW.png`。子视图 / 模式 ID `processes` 属内部名称，未改动。
+- **已通过**。`node --test src/__tests__/artwork.test.mjs` 9/9；`npm run check:all` 全通过（424 项测试、CSS 330/350、IPC 155/155、i18n 1738 键、对比度全过）；`npm run build` 通过。
+- **待验**。Dev 模式下 20 / 16px 实机目视（主搜索列表、结束进程空状态、快捷键总览）；Windows 端未验。未提交或推送。
+
+### 2026-12-27 · Dev 启动编译修复
+
+- 包管理的错误映射补齐 `PlatformError::AutomationDenied` 分支，复用现有双语自动化权限提示。macOS 的 Dev 会话已重新编译并启动 Flickdash 进程。Rust 工作区测试 820 项、Clippy、国际化检查和 `git diff --check` 均通过。Windows 构建与实机待验。
+
+### 2026-12-27 · Emoji 首屏与三点加载动效
+
+- **改动**。Emoji 网格随主面板组件加载，约 243 KB 的完整目录仍保留独立分块，主面板空闲时预载，直接打开 Emoji 时立即开始读取。网格继续使用共享虚拟列表，固定行高不变，视口外的缓冲行使用 `content-visibility: auto` 延后字形布局。共享加载组件的面板圆点从 6 px 增至 10 px，依次错开 220 ms 上升 7 px，周期 1.6 s。保留 150 ms 防闪烁延迟，系统启用「减少动态效果」时显示静态圆点。波形由 Tailwind 主题中的关键帧定义，原有独立 CSS 类已移除。
+- **macOS 独立 WKWebView 已通过**。同一台 Mac、720×500 视口、生产前端、合成 IPC，页面就绪后等待 400 ms 打开 Emoji。浅色和深色各测一次，计时至首个 Emoji 按钮具有布局盒，旧版 1428 / 1451 ms，新版 35 / 28 ms。两版首屏均挂载 152 项。仅验证独立 WebView，实际桌面热键和输入法待验。
+- **Chromium 回归已通过**。浅色 macOS 键位、深色 Windows 键位均覆盖键盘跨屏至第 51 项之后、分类切换、四入口向同一 Emoji 各派发一次、滚动到目录末项。人为延迟目录响应，验证三个点分时到达最高点、减少动态效果时静止，以及空搜索框退格先返回主页、目录到达后可再次打开。完整 macOS Dev 和 Windows WebView2 真机、Windows 构建待验。未打包、提交或推送。
+- **Chromium 滚动复测**。同一视口，2,156 个原目录条目，首尾往返 10 次后 DOM 节点数分别保持在旧版 427、新版 425。回收后 JS 堆分别为 7,571→7,945 KiB、7,097→7,520 KiB。前后各连续滚动 3 × 10 秒，每轮 601 帧、挂载峰值 256 项，帧间隔 P95 16.7–16.8 ms，未采到超过 33.3 ms 的帧或视口采样空白。对应对照构建的 JS 原始字节数 1,354,963→1,355,169（+206），逐块 gzip 429,672→428,695（−977）。
+- **构建和门禁已通过**。最终 `npm run check:all`（423/423、CSS 330/350、双语 1,737 键）和 `npm run build` 通过。中途并发运行时既有万条文件搜索用例一度报告 P95 21.62 ms，最终全量复跑通过；为同期引入的 `InlineError` 补齐子视图测试的组件替身后，子视图回归通过。
+
+### 2026-12-27 · 应用内图标 P0 修订与预览图重出
+
+- **复核方法**：用 `Artwork.tsx` 直接做单树 SSR，把 45 枚图形、22 个窗口预设和 18 个面板操作按 44 / 28 / 20 / 16 四档渲染成浅色与深色总览。确认 4 项 P0：`browser` / `install-browser-extension` / `bookmarks` 三枚蓝底地球在 20px 分不出（前两枚渐变同为 `#0ca8ff→#1a68e8`）；便签四条横线 `stroke=1`（20px 下 0.5px）、剪贴板文字行 `strokeWidth=1.65`（0.83px）跌破 1px；`generic` 兜底与 `about` 都是银白底黑 F；`docs/design/ICON_PREVIEW.png` 仍是 22a6745 改写前（12-26 17:37）的旧图。
+- **改动**：`bookmarks` 由窗口地球改为蓝色底白色书签缎带（后叠一条浅蓝缎带）；`install-browser-extension` 底板改绿 `#3ad77f→#12985a`、地球缩至 r 10.2、右下徽标放大到 r 9.4 并改白底深绿＋；`generic` 改为灰底圆环问号；`notes` / `create-note` / `search-notes` 四条横线 1→2.2、上沿接缝 1→1.6；`clipboard` 文字行 1.65→2.3、白色高光线补 1.6、金属夹描边 0.6→1。`browser` 保持蓝色地球，与绿底徽标和书签缎带区分。
+- **预览图**：新增 `scripts/make-icon-preview.mjs`（加载 `Artwork.tsx` 与 `ActionIcon.tsx` 做单树 SSR，用本机 Chrome 无头截图，macOS 上经 `sips` 缩到 1760 宽；`CHROME_BIN` 可覆盖路径）。重出 `docs/design/ICON_PREVIEW.png`（1760×918，24 功能 + 21 系统 + 22 布局预设 + 18 操作，共 85 枚），`daily-note` 为当天日期，与 IC7「由实际组件渲染」一致。
+- **已通过**：`node --test src/__tests__/artwork.test.mjs` 9/9；`npm run lint`（0 警告）、`check:css`（331/350）、串行全量 `node --test --test-concurrency=1`（423/423，`fileSearch` 万条 p95 1.89 ms）、`typecheck`、`check:ipc`（155/155）、`check:i18n`（1726 键）、`check:contrast`、`npm run build`、`cargo test --manifest-path src-tauri/Cargo.toml`（122 项）、`cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings`。默认并发 `npm test` 下 `fileSearch` 万条性能用例仍会假红（本轮未改动搜索与预算）。
+- **待验和下一步**：Dev 模式（`npm run app:dev`）下 20px 实机目视（主搜索列表、剪贴板 / 文件 / 书签子页、设置侧栏）待你确认；P1（炭黑底板深色勾边、`apps` 白条、高光一致性）与 P2 未处理。未提交或推送。
+
+### 2026-12-27 · macOS 清空废纸篓报错
+
+- **现象与改动**。Ghostty 的 Dev 日志显示 Finder 两次返回 `-128`，界面统一显示「执行系统命令失败」。Finder 在废纸篓为空时也可能返回该错误。现在由 Finder 先检查废纸篓项目数，仅在有项目时执行清空。其他 Finder 错误仍按原有路径上报。
+- **已通过**。macOS Dev 已重编译并重启，确认运行的构建包含检查。AppleScript 编译检查及合成空列表、非空列表分支验证通过。`cargo test --workspace --offline -- --test-threads=1`（818 项）、`cargo clippy --workspace --all-targets --offline -- -D warnings` 和 `git diff --check` 已通过。
+- **待验**。macOS 真机的空废纸篓界面反馈与非空废纸篓的实际清空，留待使用测试账号和合成文件验收。Windows 构建与实机本轮待验。
+
+### 2026-12-27 · Dev 启动白屏排查：残留的登录自启开发版实例
+
+- **根因**。此前在 Dev 设置中开启「登录时启动」写入了 `~/Library/LaunchAgents/dev.flickdash.flickdash.plist`，ProgramArguments 指向 `src-tauri/target/debug/flickdash`。13:04 登录/唤醒时 launchd 启动了这个实例（PID 862）；当时 Vite（1421）尚未启动，主文档加载失败 `NSURLErrorCannotConnectToHost`（-1004），WebView 停在白页。13:08 新开的 `npm run tauri dev` 实例本身正常（DOM、搜索栏、结果都在，`report_ready` 也成立），但旧实例还在响应同一个全局快捷键，所以呼出时看到的仍是它的白页。系统日志确认旧实例主文档加载失败，之后未再重试。
+- **已处理**。`launchctl bootout gui/<uid>/dev.flickdash.flickdash`、终止残留实例并删除该 plist。没有改其它文件。
+- **防复发**。`autostart_set(true)` 在 `cfg!(debug_assertions)` 下返回 `error.autostart.dev_build`（关闭仍允许），中英文词典各补一条；`src-tauri/src/autostart.rs` 增加对应的 debug 测试。Release 包的开机自启路径未改。
+- **已通过**。`npm run check:all`、`npm run build`、`cargo test --workspace --offline -- --test-threads=1`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`git diff --check`。
+- **待验**。Dev 设置页点开「登录时启动」应看到错误提示且开关保持关闭；Release 安装包的开机自启仍待实机复核。未打包、提交或推送。
+
+### 2026-12-27 · 窗口搜索与工作区、文件正文与截图搜索
+
+- **窗口搜索**。新增「搜索窗口」子页：按标题与应用名枚举当前打开的窗口，模糊排序后回车聚焦。macOS 走辅助功能（AX）枚举与激活，Windows 走窗口枚举与置前；权限不足时给出前往系统授权的入口。窗口以稳定 ID 标识，关闭后激活失败返回 `error.window.target_unavailable`，不按应用名猜测目标。
+- **工作区**。新增「工作区」子页，可把当前窗口布局保存为具名工作区并一键恢复。主动作是**模拟预览**（`workspace_restore` 带 `dryRun=true`，只回报命中/缺失数量），真实恢复放在操作面板里显式的「恢复工作区」动作；删除工作区走破坏性确认。布局类改动一律先模拟，避免预览产生真实副作用。
+- **文件正文搜索**。新增「搜索文件正文」子页，在已授权目录内按正文内容检索，macOS 走 Spotlight，Windows 走 Windows Search 索引；未授权目录返回 `files.error.permissionDenied` 并在操作面板提供授权入口。正文索引缺失时结果为空，不做猜测。
+- **截图搜索**。新增「截图搜索」子页，按文件名匹配，并可对截图做 OCR 后按识别文字检索。macOS 用系统 Vision 框架本地识别，Windows 需要 Tesseract，缺失时界面提示 `desktop.screenshots.ocrUnavailableWindows`。OCR 在后台线程批量执行，索引未完成时底栏显示进度。
+- **前端**。新增 `src/launcher/desktopSearch.ts`（视图配置与行映射）、`src/hooks/useDesktopSearch.ts`（按模式轮询、稳定游标、激活守卫）、`src/components/DesktopSearchView.tsx`（接入共享虚拟列表的 `role=listbox` 列表）、`src/components/WorkspaceSaveDialog.tsx`（保存命名弹窗）。`src/launcher/subviews.ts` 把 `search-windows`、`workspaces`、`file-contents`、`screenshots` 纳入 `SUBVIEWS` 单一真源，Esc / 空搜索框退格 / 左上角返回均按统一规则回主页。`src/actions/registry.ts` 新增 `desktop-search` 上下文；`src/components/icons/Artwork.tsx` 新增四个 `ArtName`（`file-contents`、`screenshots`、`search-windows`、`workspaces`），主列表与设置侧栏复用同一图形。
+- **本轮修复**。保存工作区弹窗原先依赖表单的原生提交，而 Chromium 对 ⌘/Ctrl+Enter 不触发隐式提交，改为显式监听该组合键并复用既有 `submit` 逻辑，与快捷链接表单行为一致。浏览器回归脚本同步修正两处与实际交互不符的断言：进入子视图会清空共享搜索词（回到主页需要连按两次 Esc），文件正文视图需要在该视图内重新输入关键词。
+- **已通过**。macOS 本机 `npm run check:all`（`421/421` 测试、零 lint 警告、CSS `346/350` 行、IPC `154/154` 命令、双语 `1,718` 键对齐、对比度全通过）与 `npm run build`。`cargo test --workspace --offline -- --test-threads=1`（816 项：`flickdash` 120、`flickdash-core` 444、`flickdash-platform` 201、其余 51）与 `cargo clippy --workspace --all-targets --offline -- -D warnings` 全部通过。
+- **浏览器模拟已通过**。Chromium 159 使用合成 IPC，覆盖浅色 macOS 键位与深色 Windows 键位：窗口行回车与点击各派发一次聚焦、工作区列表与模拟预览、显式恢复、命名保存后弹窗关闭、文件正文结果回车打开文件。通过 `scripts/home-browser.mjs <构建目录> desktop` 复测；上一轮的 `link-filter` 用例同批复测通过，互不影响。独立生产构建的 JS 合计 `1,351,202` B（较上一轮 `1,286,057` B 增 `65,145` B），逐块 gzip `428,803` B（增 `21,689` B）。
+- **失败与待验**。整包 `x86_64-pc-windows-msvc` 交叉检查在本机失败于 `ring` 的 C 依赖（需要 Windows 目标 C 交叉编译器），与本次改动无关；平台 crate 的 Windows 目标检查单独通过。macOS WKWebView 真机、Windows WebView2 真机、Spotlight 与 Windows Search 的正文索引命中率、Windows 上的 Tesseract OCR 均待验。既有主页浏览器 `check` 在千条数据第 51 项处报告挂载 37 行、超过脚本的 24 行断言，改动前基线同条件复现，本轮未调整。未打包、提交或推送。
+
+### 2026-12-27 · 窗口页的按应用/屏幕筛选与最小化
+
+- **窗口筛选**。「搜索窗口」子页接入统一的 ⌘P / Ctrl+P 筛选下拉（`FILTERABLE_VIEWS` 增加 `search-windows`）。下拉按当前窗口列表给出「全部窗口」、每个应用和每个屏幕三种范围，选项来自屏幕上真实存在的窗口，不会指向不存在的范围。选中范围后列表、底栏与操作面板共用同一批筛选后的稳定 ID，范围在离开该页时复位。窗口行副标题补充所在屏幕（「应用名 · 屏幕 2」，主屏显示「主屏幕」）。
+- **屏幕归属**。`window_search` 返回每个窗口所在屏幕（ID、序号、是否主屏）。macOS 用窗口几何与 `NSScreen` 求交集判定，Windows 用窗口矩形与显示器求交集；重叠为零时按中心距离取最近的屏幕，没有屏幕信息时留空而不是猜测。
+- **最小化**。窗口行新增「最小化窗口」动作（操作面板次级项，不破坏数据，因此不进确认弹窗）。macOS 通过辅助功能设置窗口的最小化属性，Windows 用 `ShowWindow(SW_MINIMIZE)`；最小化后列表刷新，该行显示「已最小化」。聚焦一个已最小化的窗口时会先把它还原，避免「切过去了但看不到」。
+- **本轮修复**。筛选范围变化后游标仍指向筛选前的首行，导致选中项丢失、操作面板只剩页面级动作；现在游标跟随可见行的首行。
+- **已通过**。macOS 本机 `npm run check:all`（`423/423` 测试、零 lint 警告、CSS `346/350` 行、IPC 对齐、双语 `1,725` 键对齐、对比度全通过）与 `npm run build`。`cargo test --workspace --offline -- --test-threads=1`（817 项）与 `cargo clippy --workspace --all-targets --offline -- -D warnings` 全部通过；平台 crate 的 `x86_64-pc-windows-msvc` 交叉检查通过（首次因 `ShowWindow` 返回值未消费报错，已改为 `let _ =`）。
+- **浏览器模拟已通过**。Chromium 159 使用合成 IPC，覆盖浅色 macOS 键位与深色 Windows 键位：窗口列表按 ⌘P 打开筛选下拉（5 个范围）、按屏幕收窄到 2 行、操作面板出现「最小化窗口」并派发 `window_minimize`、切回「全部窗口」恢复 3 行。通过 `scripts/home-browser.mjs <构建目录> desktop` 复测，`link-filter` 同批复测通过。
+- **失败与待验**。一次并行 `npm run check:all` 中，文件搜索的万条前端预算用例 P95 为 `20.89 ms`（预算 20 ms），单独复测与随后全量复测均通过，与既有记录中的同项偶发一致，本轮未改动该用例与预算。macOS 实机的辅助功能最小化、真实多屏归属与 Windows 的最小化与显示器归属均待验。未打包、提交或推送。
+
+### 2026-12-27 · 主搜索框网址操作与剪贴板筛选图标
+
+- **网址操作**。主搜索框里的临时网址以「在默认浏览器中打开」为主动作。操作面板增加「复制链接」和「存为快捷链接」。选中临时网址时可用 ⌘⇧C / Ctrl+Shift+C 直接复制打开时使用的完整目标，包括查询参数与锚点。保存复用快捷链接表单，预填网址，由用户命名并确认。
+- **筛选图标**。剪贴板 ⌘P / Ctrl+P 下拉的七个现有分类均有图标。文本、链接、邮箱、代码和图片复用历史行的图形，颜色选项用调色盘，历史行仍显示实际色块。分类、筛选结果与入口保持现有行为。
+- **已通过**。macOS 本机 `npm run check:all`（416/416，零 lint 警告，CSS 346/350 行，双语 1,670 键）和 `npm run build`。前端 JS 合计 1,284,486→1,286,057 B（+1,571 B），逐块 gzip 406,674→407,114 B（+440 B）。
+- **浏览器模拟已通过**。Chromium 159 使用合成 IPC，覆盖浅色 macOS 键位、深色 Windows 键位、网址四入口各派发一次、菜单和快捷键复制完整网址、搜索不到动作时不复制、输入法组合和重复按键不触发、保存确认及取消、七个筛选图标和链接筛选后的实际恢复 ID。通过 `scripts/home-browser.mjs <构建目录> link-filter` 复测。
+- **失败与待验**。既有主页浏览器 `check` 在千条数据第 51 项处报告挂载 37 行，超过脚本的 24 行断言。改动前基线同条件复现同一结果，共享窗口缓冲和该断言本轮未调整。macOS WKWebView、Windows WebView2 真机以及 Windows 构建待验，下一步在 Dev 模式确认系统剪贴板和浅深色显示。未打包、提交或推送。
+
+### 2026-12-27 · macOS 全屏视频时的主面板唤醒
+
+- **定位与改动**。主面板已有非激活浮窗和键盘焦点交接，初始化时缺少加入其他 Space 和作为全屏辅助窗的 AppKit 配置。普通启动时为主面板启用这两项，macOS 13 及以上另启用加入其他应用全屏空间的选项。专用内建屏预览和测量保留原有 Space 隔离条件。焦点交接继续走既有路径。
+- **已通过**。macOS `cargo test --workspace --offline -- --test-threads=1`（800 项）、`cargo clippy --workspace --all-targets --offline -- -D warnings`、Debug 构建和 `git diff --check`。隐藏应用自检在 AppKit 主线程回读实际 `NSPanel`，确认全屏配置、非激活样式和启动时隐藏。Windows `x86_64-pc-windows-msvc` 平台 crate 交叉检查通过。
+- **失败与复测**。首次隐藏自检未预置文件授权范围，旧启动逻辑将主目录文件元数据索引到隔离测试库，随后在原有文件夹具检查中失败。已清除该临时索引和应用缓存。以空授权范围及合成文件重跑后，隐藏自检通过。
+- **待验**。现有 macOS Dev 会话已自动重启。浏览器视频全屏、应用原生全屏下真实按热键、输入、Esc 后留在同一 Space，以及多屏切换仍待实机验收。Windows 完整构建与实机待验。本轮只修改 Rust 和记录，未打包或推送。
+
+### 2026-12-27 · 主面板唤醒优先恢复手动位置
+
+- **需求澄清与定位**：用户明确要求手动设置的位置优先，撤回本轮最初的「每次强制居中」方案。旧 macOS 逻辑只要面板中心仍在当前屏可见区域就沿用当前位置，没有区分手动拖动与自动布局产生的坐标，因此自动偏移也会一直保留。截图中首次向下偏移的具体触发过程尚未实机复现，不能仅凭旧坐标保留逻辑确定起因。
+- **最终改动**：macOS 复用原生拖动追踪，仅超过拖动阈值后记录所在屏与面板左上角锚点；同一进程内按屏幕分别记忆，唤醒时优先恢复手动位置，没有手动位置才按当前实际窗口尺寸居中。恢复时避让屏幕边缘，自动移动、窗口高度变化和边界钳制不会覆盖手动锚点。Windows 恢复原行为（首次居中、后续保留位置）。显式测试坐标入口保持原样。
+- **已通过（修订后）**：4 项定位回归覆盖无手动位置居中、重复定位、负坐标屏幕、小屏拒绝、手动位置优先、自动偏移与多次高度变化后恢复、边界钳制不污染保存位置；`cargo test --workspace --offline -- --test-threads=1`（800 项）、`cargo clippy --workspace --all-targets --offline -- -D warnings` 与 `git diff --check` 全部通过。
+- **已通过（本轮前段，前端未再修改）**：`cargo test --workspace --offline -- --test-threads=1`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`git diff --check`。前端 lint、CSS 预算、typecheck、IPC、i18n、contrast 与 `npm run build` 均通过；前端串行全量测试 `415/415` 通过。
+- **失败记录**：默认并发的 `npm run check:all` 两次均为 `414/415`，已有文件搜索万条数据性能用例 P95 为 27.88ms / 24.04ms（预算 20ms），其余通过。该用例单独复测 P95 为 4.29ms，串行全量通过；本轮未修改搜索代码或测试预算，不能将默认门禁记为通过。
+- **待验与下一步**：macOS Dev 随源码变更自动重编译，真实热键多次唤醒、拖动后重开、多屏切换与设置返回的目视验收仍待验；手动位置目前仅在进程内记忆，重启应用后的持久化未实现。Windows 构建、DPI 与实机唤醒待验。未构建 Release 安装包，未提交或推送。
 
 ### 2026-12-27 · 应用图标接入 macOS 分层图标与 16–64px 小尺寸母版
 
@@ -15,6 +388,112 @@
 - **已通过**：`actool` 单独编译分层包成功（`Assets.car` 1,070,440 B，assetutil 显示 Aqua / DarkAqua / Tintable 三类外观）。调试打包 `npx tauri build --debug --bundles app` 成功，`src-tauri/target/debug/bundle/macos/Flickdash.app` 内 `Contents/Resources/Assets.car` 1,070,440 B、`CFBundleIconName=Icon`、`CFBundleIconFile=icon.icns`（133,845 B，仍是全分辨率而非 actool 的 256px 兜底）。
 - **已通过（深色与着色外观）**：临时用 `lsregister` 注册调试包，再用 Swift 调 `NSWorkspace` 渲染系统图标。默认样式为均匀 `#F8F8F8` 底黑 F；深色样式为 `#343539` 底白 F；色调样式为近黑底加系统强调色 F（来自 `mono.png`）。三种样式的砖框（412/512）、圆角曲线与系统阴影完全一致，与系统计算器逐点相差 1–2px；字形占砖 11.6%，与扁平版 11.4% 持平，说明按 `1024 / 824` 放大字形的换算正确。背景是均匀色而非 `icon.icns` 的 255→233 渐变，确认系统走的是分层图标。样式已恢复为「默认」，调试包已从 LaunchServices 注销。
 - **待验和下一步**：Release 包与 DMG 卷标图标、Windows CI 在 `bundle.icon` 多出 `.icon` 条目后是否受影响、「透明」样式（未提供 clear 变体，由系统推导）均未实测。**Release 打包必须带 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`**：当前 `xcode-select` 指向 CommandLineTools，actool 找不到时 Tauri 只记一条日志就退回纯 icns，不会报错。提交前门禁：`npm run lint`、`check:css`（346/350）、串行全量 `node --test --test-concurrency=1`（423/423，`fileSearch` 万条 p95 1.76 ms）、`typecheck`、`check:ipc`（155/155）、`check:i18n`（1726 键）、`check:contrast`、`npm run build`、`cargo test`（122 项）、`cargo clippy -- -D warnings` 全部通过。默认并发的 `npm test` 下 `fileSearch` 万条性能用例会因并发抢占假红（22.58 / 29.93 ms，预算 20 ms），单独复测 2.17–4.34 ms，未改规模与预算。未提交或推送。
+
+### 2026-12-26 · 文件搜索、书签、标签页与 Emoji 统一接入共享虚拟列表
+
+- **本轮改动**：共享 Hook `src/hooks/useVirtualRows.ts` 新增可选 `initialHeight`（用于首帧与 SSR 初始视口估算）并补充 `rows[index]` 空值保护。独立文件搜索（`src/components/FileSearch.tsx`）、书签（`src/components/BookmarksView.tsx`）、浏览器标签页（`src/components/BrowserTabsView.tsx`）和 Emoji 选择器（`src/components/EmojiPickerView.tsx`）全部接入 `useVirtualRows`（`@tanstack/react-virtual`），移除 `EmojiPickerView` 自研的 `buildVirtualLayout` / `findFirstVisibleIndex` / 手动 `scroll` 与 `ResizeObserver` 引擎。`src/hooks/useLauncher.ts` 在子视图方向键移动及 Emoji 网格上下左右导航时递增 `navigation` 计数，确保键盘跟随滚动且不干扰普通鼠标滚动。
+- **数据上限放开**：独立 `file_search`（`home` 为 `None`）非空查询改为返回全部索引匹配，空词保留 50 条最近文件；`bookmarks_search` 与 `browser_tabs_search` 在 `limit` 缺省时返回全部匹配条目，`src/ipc.ts` 与 `src/hooks/useLauncher.ts` 移除前端硬传的 `50` / `100` 上限。保留 `tools::search_rows` 原有 50 条语义供自检与历史调用方使用。
+- **测试与回归**：更新 `bookmarksView.test.mjs`、`fileSearch.test.mjs`、`subviewFlow.test.mjs` 的自定义加载器接入真实 `useVirtualRows`；新增 `src/__tests__/virtualLists.test.mjs` 校验 4 个视图的长列表分片挂载（非全量渲染）与屏外选中项保留（含完整 Emoji 词表末尾项）。
+- **已通过**：macOS 本机 `npm run check:all`（`eslint` 0 警告、`check:css` 346/350 行、`npm test` 415/415、`typecheck`、`check:ipc`、`check:i18n` 1,669 键、`check:contrast`）、`npm run build`（`FileSearch` 7.93 kB / `EmojiPickerView` 3.55 kB / `BrowserTabsView` 2.56 kB / `BookmarksView` 1.94 kB，构建耗时 368 ms）、`cargo test --manifest-path src-tauri/Cargo.toml`（112 项）、`cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings`。
+- **待验和下一步**：macOS WKWebView 与 Windows WebView2 深浅色下的 4 个视图真机滚动帧率、内存与长列表键盘跨屏定位仍待实测（本次仅完成 SSR/单元与构建校验）。后续按实测表现和上限调整情况再评估剪贴板历史、进程列表和商店是否接入 `useVirtualRows`。未提交或推送。
+- **滚动卡顿与白屏修复（同轮补充）**：排查发现 `useVirtualRows` 存在多项问题——默认 `useFlushSync: true` 会在滚动事件内同步阻塞提交、挂载首帧无条件调用 `virtual.measure()` 清空缓存并强制二次重渲染、`resetKey` 未变化且已在顶部时仍调 `scrollToOffset(0)`、默认 `overscan: 5`（约 210–240 px）在快速拖动滑块时容易跳出已挂载区；同时 `BookmarksView` / `BrowserTabsView` / `FileSearch` 给固定高度行挂了 `ref={measure}` 且估算高度偏差（`42` vs 实际 `38 px`），`EmojiPickerView` 网格按钮带 `transition-colors` 且缺少 `[contain:layout_style]` 与 `translate3d`。已统一改为 `useFlushSync: false`、`useAnimationFrameWithResizeObserver: true`、默认 `overscan = 12`（Emoji `10`）、跳过首帧冗余 `measure()`、以 `retainKey` 稳定 `rangeExtractor`、移除固定行 `ref={measure}` 并修正高度估算，容器加 `[contain:layout_style]` 且改用 `translate3d`。`npm run check:all`（415/415、0 警告）与 `npm run build`（323 ms）已通过，待你在 Dev 模式真机复测拖动与首进体感。
+
+### 2026-12-26 · 首页搜索栏去掉计数和分类筛选
+
+- 首页空词、输入中和快捷链接参数态均不显示结果计数或「全部」下拉，不接管 ⌘P / Ctrl+P。移除前端首页分类状态与对应词条。保留完整混合结果、读屏位置与总数、⌘K 操作和各子页筛选。选中文件后可从操作面板展开当前查询的所有匹配文件，保留其他结果和选中 ID，换词恢复 8 条预览。更新规划、交互和长列表规范。
+- **已通过**。macOS 本机 `npm run check:all`（411 项、双语 1,669 键）、`npm run build`（独立输出目录）、`cargo test`（112 项）、`cargo clippy -- -D warnings`、`git diff --check`。新增首页无筛选断言在改动前失败、改动后通过。首次全量检查的万条文件搜索性能用例 P95 32.15 ms 超过 20 ms，单项复测通过，全量重跑 15.47 ms，阈值与规模未改。
+- **界面回归**。按下条记录的方法运行 scripts/home-browser.mjs。Chromium 深浅色合成 188 条结果和 Query 参数框，验证主搜索栏无计数和筛选、两平台按键未被拦截、操作面板不切换至筛选、文件子页 K/P 双向切换正常。另测第 51 条、末项、跨屏拖拽、旧请求、重新显示、混合结果中第 81 条链接与展开后第 100 个文件的四入口派发。macOS 独立 WKWebView 深浅色使用合成数据，万条末项按 ⌘P 后筛选按钮和选项均为零，仍选中第 10,000 条，滚动偏移保持 389,607 px。
+- **生产前端复测**。同下条基线，JS 1,283,480 → 1,281,609 B（−1,871），gzip 405,858 → 405,439 B（−419）。50 / 1,000 / 10,000 条各测 100 次，输入至可见 P50/P95 依次为 33.3/33.5、33.3/33.5、33.3/34.2 ms（上轮 P95 34、34.1、34.1）。三档首次/峰值仍挂载 17/24 行，首次及首尾往返 10 轮后 DOM 均由 174 降至 160，JS 堆分别 5,403→6,637、5,987→7,517、10,797→15,649 KiB，图标请求均 17→33。每档 3 × 10 秒滚动，每轮 601 帧，帧间隔 P95 16.7–16.8 ms，未采到超 33.3 ms 帧、空白或跳动。
+- **模拟时延**。万条页面首次 ready 单次 134.9 ms，模拟唤醒 100 次 P50/P95 0.2/0.4 ms。Rust Release 与浏览器串联，三档各 100 次，空词 P50/P95 50/50.3、50/50.6、66.7/83.3 ms，宽匹配 50/50.3、50/50.8、83.3/84.2 ms。Rust 排名与返回结构未改，单独匹配与字节数沿用下条测量。
+- **待验和下一步**。完整 macOS Tauri、Windows 构建与 WebView2、原生热键和输入法仍待真机复核。未打包、提交或推送。
+
+### 2026-12-26 · 首页完整搜索、⌘P 分类和共享虚拟列表
+
+**本轮范围**。首页空词与有词查询都能到达全部启用且可见的匹配命令。未启用命令、分类之外的项不参与排名。没有给结果、键盘序列或 DOM 挂载量另设固定总上限。其他页面暂不迁移，Emoji 保留原网格。
+
+- 旧链路在 Rust 排序后取 50 条，再过滤禁用应用、补收藏，React 逐条渲染，键盘依赖已挂载行，图标按行观察。新链路在核心索引按 ID 去重，缓存 ID 位置与折叠标题，先过滤、借用命令评分、同分同名以 ID 决胜。ASCII 快径和分配前的未命中检查减少模糊匹配开销。独立调用方仍可指定预算。
+- 首页异步返回完整轻量快照，仅携带显示字段、匹配位置和必要标志。省去使用次数、为假的标志、图标与详情。空词按用户顺序排收藏，最多 6 条智能建议后接完整余项。⌘P / Ctrl+P 提供全部、应用、文件、快捷链接、文本片段、内置命令、插件命令七个范围。切换保留词并回首项，关闭重开回全部。混合文件独立预览 8 条，支持查看全部匹配文件。纯文件范围对非空查询返回完整索引匹配或直接路径结果，空词不扫盘。文件子页原查询预算不变。
+- 搜索词、范围、索引版本、请求序号与窗口代次隔离迟到请求。文件与片段异步合并，按 ID 维持选择，失效后不顺延。面板动作按 ID 高亮，过滤掉的快捷键失效，⌘K 与 ⌘P 互斥。文件四入口改为直接打开，⌘K 保留按路径进入文件搜索子页的次动作，并与子页共用预览、定位及复制路径。
+- 先登记 [TanStack Virtual 依赖](THIRD_PARTY.md)再锁定 React 适配器 3.15.4、核心 3.22.2（MIT）。[共享 Hook](../src/hooks/useVirtualRows.ts) 复用外层 .body、全局滑块、14 px 右槽、底部渐隐和悬浮底栏。上下各缓冲 5 行，额外保留活动行及拖拽源、目标。普通行 38 px，间距 1 px，标题、计算器和历史动态测量，响应尺寸及语言变化。[首页映射](../src/launcher/home.ts) 分开逻辑序号与标题，提供可访问位置与总数。方向键、翻页及空词 Home / End 主动定位，普通滚动不回拉。分类内拖动只改可见收藏槽。
+- 图标按近视口停留时间调度，跳过快速甩过的行，撤销已离屏队列。应用图标并发 4、正负缓存合计 256、按帧刷新并沿用索引失效机制。站点图标延迟加载，限制前后端内存缓存。未新增样式表或第二套滚动条。
+
+#### Rust 搜索与返回量
+
+macOS 27.3 / Apple M1 Pro arm64，Rust Release 核心示例，固定排列 (i × 7919 + 42) mod N，每十条一条含中文，均有别名。每格预热 10 次、采样 100 次，计时为 P50/P95 毫秒。旧版测原索引匹配排序及截断，按旧字段模拟 JSON（重排时建议标志按 false 估算）。新版含完整结果组装，单列 serde_json 编码。字节为最后一次 JSON 正文，不含 Tauri 封装和额外文件流量。未使用个人索引。
+
+| 规模 | 场景 | 旧搜索 | 新搜索 | 行数 旧→新 | JSON B 旧→新 | 新编码 |
+|---:|---|---:|---:|---:|---:|---:|
+| 50 | 空词 | 0.027/0.034 | 0.015/0.019 | 50→50 | 6871→4471 | 0.031/0.039 |
+| 50 | 宽匹配 | 0.077/0.085 | 0.043/0.092 | 50→50 | 7221→4821 | 0.015/0.031 |
+| 50 | 中文 | 0.034/0.037 | 0.017/0.018 | 5→5 | 730→490 | 0.003/0.003 |
+| 50 | 别名 | 0.069/0.072 | 0.061/0.073 | 50→50 | 6871→4471 | 0.020/0.023 |
+| 50 | 无结果 | 0.030/0.031 | 0.011/0.011 | 0→0 | 2→2 | 0.000/0.000 |
+| 50 | 重排 | 0.024/0.030 | 0.010/0.012 | 50→50 | 6932→4573 | 0.019/0.021 |
+| 1000 | 空词 | 0.821/0.928 | 0.184/0.221 | 50→1000 | 6842→90491 | 0.257/0.318 |
+| 1000 | 宽匹配 | 1.757/1.863 | 0.880/0.955 | 50→1000 | 7192→97491 | 0.293/0.327 |
+| 1000 | 中文 | 0.726/0.810 | 0.186/0.216 | 50→100 | 7340→9890 | 0.028/0.031 |
+| 1000 | 别名 | 1.705/1.843 | 0.792/0.857 | 50→1000 | 6842→90491 | 0.246/0.260 |
+| 1000 | 无结果 | 0.596/0.648 | 0.137/0.144 | 0→0 | 2→2 | 0.000/0.000 |
+| 1000 | 重排 | 0.855/0.956 | 0.204/0.244 | 50→1000 | 6986→90593 | 0.248/0.265 |
+| 10000 | 空词 | 11.023/11.570 | 2.379/2.965 | 50→10000 | 6842→914891 | 2.458/2.543 |
+| 10000 | 宽匹配 | 20.472/21.013 | 9.539/10.429 | 50→10000 | 7192→984891 | 2.925/3.171 |
+| 10000 | 中文 | 7.836/8.167 | 1.905/2.052 | 50→1000 | 7340→99890 | 0.271/0.291 |
+| 10000 | 别名 | 19.909/20.433 | 8.924/12.335 | 50→10000 | 6842→914891 | 2.481/3.179 |
+| 10000 | 无结果 | 6.026/6.378 | 1.470/2.330 | 0→0 | 2→2 | 0.000/0.000 |
+| 10000 | 重排 | 11.416/11.846 | 3.021/4.319 | 50→10000 | 7037→914993 | 2.537/3.371 |
+
+**搜索达标**。中间版万条别名曾到 22.741 ms、宽匹配到 20.539 ms。针对重复字符分配、排序中反复转小写调整后，最终六类 P95 最大值 12.335 ms，均低于 20 ms。宽匹配 50 行正文缩小约 33%，万条全量则要 984,891 B，较旧截断版明显增加。当前选择一次传完整轻量集，仍有随结果数线性增长的编码、传输和常驻数据成本。
+
+#### 前端对照与滚动
+
+Node 24.14.1，Vite 生产构建，Chromium 161.0.8219.4 无头模式，720×500、60 Hz。用模拟 Tauri 给旧版逐行列表和新版虚拟列表注入相同完整数据，旧版 1,000 / 10,000 行仅用于隔离渲染成本，旧产品搜索实际只取 50 条。首屏后交替输入宽词和空词，10 次预热、100 次计时，等待解码、双帧和目标文字。解码统计取本轮全部解析样本。延迟均为 P50/P95 毫秒。随后首尾往返 10 轮，再连续全程往返滚动 3 × 10 秒。
+
+| 规模 | 挂载行 首次/峰值 旧→新 | 解码 旧→新 | 输入到可见 旧→新 | 每轮帧间隔 P95 旧→新 | 每轮 >33.3 ms 帧数 旧→新 |
+|---:|---|---|---|---|---|
+| 50 | 50/50→17/24 | 0/0.1→0/0.1 | 33.3/34→33.3/34 | 16.7/16.7/16.8→16.8/16.8/16.7 | 0/0/0→0/0/0 |
+| 1000 | 1000/1000→17/24 | 0.1/0.2→0.1/0.2 | 33.3/33.5→33.3/34.1 | 16.8/16.7/16.8→16.8/16.7/16.8 | 1/0/0→0/0/0 |
+| 10000 | 10000/10000→17/24 | 1.2/1.4→1.2/1.4 | 229/256.6→33.3/34.1 | 116.7/100/83.3→16.7/16.7/16.7 | 91/68/28→0/0/0 |
+
+旧版三档各轮帧数依次为 601/601/601、593/601/601、162/283/476。新版每轮均 601 帧，接近 60 FPS。两版各轮采样均为 0 空白、0 跳动（视口内固定点附近命中检查、滚动偏移误差 >2 px 计跳动），不能排除采样点之外的视觉问题。
+
+每格为整页 DOM 元素数 / 强制 GC 后 JS 堆 KiB（含测试夹具）/ 累计模拟图标请求数。未测进程 RSS、原生图像解码或真实网络。
+
+| 规模 | 首次 旧→新 | 输入及首尾 10 轮后 旧→新 | 三轮滚动后 旧→新 |
+|---:|---|---|---|
+| 50 | 309/5388/15→174/5493/17 | 309/6270/29→174/6792/33 | 309/6445/50→174/7124/50 |
+| 1000 | 5059/10989/15→174/6077/17 | 5059/11923/29→174/7670/33 | 5059/12376/1000→174/8056/33 |
+| 10000 | 50059/61359/15→174/10893/17 | 50059/64522/29→174/15806/33 | 50059/65089/1505→198/16267/33 |
+
+千条快速滚动中间版累计 5,884 次图标请求。加入 32 ms 停留判定并淘汰过期队列后同条件降至 33 次。慢滚与停留仍会载入新图标。小列表存在虚拟引擎固定开销，万条 JS 堆在首尾往返后仍比首次高约 4.8 MiB。未观察到 DOM 随列表规模持续扩张，长期堆趋势需另外跟踪。
+
+**前端包体**。按 assets 内全部 JS 分块逐个 gzip 后求和。原始 1,229,690→1,283,480 B（+53,790 B），gzip 389,811→405,858 B（+16,047 B）。含本轮全部功能。未构建安装包，主包大小、首次下载、安装占用、Node 与插件增量待发版验收。
+
+#### 端到端模拟与原生边界
+
+- 单独用万条全量数据只往返首尾，不交替输入。0、10、20、30、40、50 轮的 DOM 均 174 个，JS 堆依次 10,881、11,211、11,342、11,361、11,369、11,393 KiB。图标请求从首次 17 次增至 33 次，后 40 轮无新增。第 20 到 50 轮堆仍增长 51 KiB，短测未见按每轮加载量累积。
+- 串联真实 Rust Release 匹配与编码、标准输入输出、Playwright 桥、JSON 解析、React 和双帧确认。空词、宽匹配分别预热 10 次再各测 100 次。按规模 50 / 1,000 / 10,000，空词 P50/P95 为 50/50.9、50/50.2、66.7/83.3 ms，宽匹配为 49.9/50.9、50/50.1、83.3/83.4 ms。包含跨进程测试桥与等待帧，不能当作原生 Tauri IPC 时延；20 ms 目标仅适用于本地匹配与排名。
+- Chromium 万条模拟唤醒。旧、新各 100 次隐藏后重新显示，主动失焦再从 shown 计到输入框报告 ready，P50/P95 为 0.2/0.3→0.3/0.5 ms。页面首次导航至 ready 单次 77.2→74.6 ms，旧版另一次冷页 219.2 ms，冷页波动大。未计操作系统启动、热键注册、窗口显示及真实焦点切换，不能判定原生热唤醒 P95 ≤50 ms。
+- macOS **独立 WKWebView 已测**。非持久、隐藏且不激活的 720×500 容器，生产前端、合成 IPC。分别确认浅色与深色，万条视口高 446、总高 390,053 px，End 至逻辑序号 10,000、偏移 389,607 px、挂载 16 行。⌘P 显示 7 个范围，选应用后首项、偏移 0。未启动会读取本机应用索引的完整桌面程序，未触发系统热键或真实文件动作。
+
+#### 回归、门禁与复测
+
+- **已通过**。macOS 本机在 src-tauri 运行 cargo test（112 项）、cargo clippy -- -D warnings、cargo test --workspace --offline（796 项，含前述 112 项）、cargo clippy --workspace --all-targets --offline -- -D warnings。前端 npm run check:all（零 lint 警告、CSS 346/350、411 项通过、类型检查、IPC 146/146、双语 1,678 键、对比度），npm run build 指向全新独立产物目录，git diff --check 通过。未打包、提交或推送。
+- **已修复或复测通过**。新增完整性用例在旧接口上先失败。工作区示例的 Clippy 取模警告已修复。首次前端检查与旧版万行渲染并跑时，原文件搜索性能用例 P95 为 30.12 ms，单独复测 2.53 ms，最终完整检查 18.31 ms。未改规模、阈值或跳过测试。
+- **自动回归**。Rust 覆盖第 51 条、末项、100 个同名链接后按类别找到应用、禁用应用、稳定排序、收藏及建议去重、计算器范围和 120 个文件的独立预算。Chromium 真实滚动容器测浅色三档、深色万条，复核活动行与总数、底栏及全局滑块末端、普通滚动不回拉、跨分组导航、拖拽源跨屏保留及落点、卡片变高、旧响应、索引重排保留 ID、目标消失、零结果、重开复位、键盘互斥、外部点击、焦点恢复及隐藏动作热键。链接和第 100 个文件分别校验回车、行点击、底栏、操作首项的实际调用参数和次数，含重复回车拦截。浏览器均使用合成事件与模拟系统调用。
+- **复测方法**。在 src-tauri 运行 `cargo run -p flickdash-core --release --example home_bench`。仓库根目录用 `npm run build -- --outDir src-tauri/target/home-bench/<新目录>`，再运行 `node scripts/home-browser.mjs <构建目录> check`。同一脚本的 after、pipeline、wake、memory 模式分别测完整渲染及滚动、Rust 串联、模拟唤醒和单独首尾往返。before 与 wake-before 需指向旧版独立产物。使用现成 Playwright，可用 PLAYWRIGHT_MODULE 指定模块入口、CHROME_BIN 指定 Chromium。测试日志留在忽略目录，未带入个人数据。
+- **待验和下一步**。macOS 完整 Tauri 与 Windows WebView2 的深浅色真机、Windows 构建及原生回归、两端冷启动和 100 次真实热键唤醒、120 Hz、输入法与读屏、真实拖放和多屏缩放、原生 IPC 及进程内存均待验。优先复核万条传输与大文件索引宽匹配。若原生传输成为瓶颈，评估同一快照的连续分页并保留全量导航。后续按页评估文件搜索、剪贴板、浏览器标签和书签。安装包目标 ≤15 MB 留待发版流程。
+
+### 2026-12-26 · 主页完整搜索与长列表规范（文档）
+
+- 新增[强约定](design/LARGE_LISTS.md)和[执行提示词](design/LARGE_LISTS_PROMPT.md)，接入 AGENTS.md、规划、动作方案及交互验收清单。取消主页命令固定总量上限列为实施要求，区分建议数量、文件预览和渲染缓冲。
+- **已核对**：Emoji 自研虚拟网格，主页逐项渲染。当前前端清单和锁文件没有 TanStack Virtual。候选 React 适配器 3.15.4，核心 3.22.2，安装时复核。文档链接及差异检查通过。
+- **待验**：未安装依赖或修改运行代码，未执行构建和性能测试。下一步按提示词先建立合成基线，再实施首页并分别验收 macOS 和 Windows。
+
+### 2026-12-26 · 按对象设计操作与按页面筛选（规划）
+
+- 新增[动作与筛选方案](design/CONTEXT_ACTIONS.md)，覆盖主页、15 个子视图、插件和设置。区分窗口布局预设与未来的真实窗口搜索。
+- **已核对**：现有动作来源、分组、面板键位、筛选入口、搜索截断及文档本地链接。仅修改文档，未改变运行行为。
+- **待验**：方案尚未实施，macOS 和 Windows 构建、回归与深浅色原生实测均未运行。下一步先修复隐藏动作快捷键与动态选择，再打通主页应用、文件和快捷链接。
 
 ### 2026-12-26 · Browser 浏览器桥接、标签页搜索与设置页落地
 
@@ -2713,3 +3192,59 @@ window_count=30（无窗口覆盖整屏 → 主屏当前没有全屏窗口）
 - **待验项**：
   - macOS 实机（深/浅 × 玻璃/实色 4 组，以及各主题预设）截图验收。
   - Windows 实机验收（对比度、`panel_set_height` 缩放、隐私与数据页）。
+
+## 上下文动作面板优化 · 阶段 A（优先解决误操作）
+
+- **已完成**：
+  - 扩展商店（`src/components/ExtensionStoreView.tsx`、`src/App.tsx`、`src/components/SettingsView.tsx`）：已安装项的主动作改为「管理已安装扩展」（`store.manage`，经 `openSettings("extensions", id)` 进入设置中的扩展详情），行点击、回车、底栏与操作面板首项共用该动作；卸载只保留末组 `store.uninstall`（无快捷键、`destructive`），经共享确认框显示扩展名，确认回调里用 `storeUninstallTarget()` 重验 ID 与 `installed` 状态，同一 ID 在飞行中只发一次 `storeUninstallExtension`，取消/状态变化时零调用（`store.toast.uninstallStale`）。设置内嵌商店同样接入确认与详情页跳转。
+  - 确认框（`src/components/ConfirmDialog.tsx`）：打开时焦点落在「取消」，Enter 只在按钮自身聚焦时由浏览器原生点击，不再全局把 Enter 当作确认；同一请求只回应一次（`answeredRef`），Esc 仍取消。
+  - 系统监控 / 进程管理拆分：`ActionContext` 新增 `monitor`，`src/actions/registry.ts` 的 `view/monitor` 主动作是 `monitor-process-detail`（`openProcesses(pid)` 进入进程管理并选中该进程），另有复制指标摘要、复制 PID、`monitor-open-processes` 页面动作，面板内不存在任何结束动作；`view/processes` 的 ↵（`process-terminate`）只打开确认框，强制结束（`process-force-kill`）同样确认，新增复制 PID / 复制名称。`useLauncher.killProcessAt()` 发信号前用 `findLiveProcessGroup()` 按 PID 与启动时间复核，失效提示 `process.error.gone` 且不调用 `process_kill`。
+  - `SystemMonitorView` 行点击改为 `onActivate`（查看详情，不再结束进程）；`KillProcessView` 行点击改为 `onRequestKill`（只打开确认）；`UninstallView` 行点击与回车改为 `onRequestUninstall`（确认并复核行仍在列表中，失效提示 `uninstall.stale`）。
+  - `src/components/ActionPanel.tsx` 抽出纯函数 `filterActions` / `hotkeyAction` / `resolveHighlight`：热键只在过滤后的可见动作里匹配，禁用项不响应，输入法与连按不触发，动作消失后不高亮任何项。
+  - 词典新增 `store.action.manage`、`store.uninstallConfirmTitle`、`store.uninstallConfirm`、`store.toast.uninstallStale`、`process.*`（确认文案、复制、`process.error.gone`）、`monitor.action.*`、`monitor.metrics*`、`uninstall.stale` 等中英对齐键；`src/__tests__/contextActions.test.mjs` 新增监控零结束、进程/商店确认与取消、PID 复用与启动时间、仅剩危险项、无匹配搜索、热键被过滤、异步详情选中等回归（`59/59`）。
+- **实测（模拟数据）**：
+  - `npm run check:actions`：已通过（`59/59`）。
+  - `npm test`：已通过（`509/509`）。
+  - `npm run typecheck`：已通过。
+  - `npm run lint`：已通过（0 warnings）。
+- **待验项**：
+  - macOS / Windows 实机：商店卸载确认框焦点与 Esc/Enter 行为、进程结束确认与启动身份变化场景、监控页进入进程管理的选中定位。
+  - 原生进程身份复核依赖真实 `process_list` 刷新时机，需实机确认。
+
+## 上下文动作面板优化 · 阶段 B（文件、应用与 Quick Links）
+
+- **已完成**：
+  - 文件动作（`src/actions/registry.ts` 的 `fileActions` / `canPreviewFile` / `filePreviewKindOf`）：复用 `fileSearchLogic.previewKindOf` 判定预览能力；视频等可预览类型顺序为 `file-open` ↵ → `file-quick-look` Mod+Y → `file-reveal` Mod+Enter → `file-copy-path` Mod+Shift+C → `file-copy-name`（新增「复制文件名」）；目录与不支持预览的文件（如 `.zip`）不生成预览动作，同时 `src/App.tsx` 的 Mod+Y 处理器以 `canPreviewFile` 拦下快捷键，文件夹仍保留打开、定位、复制路径与名称。
+  - `view/files` 增加 `files-open-settings`（直达文件设置）；`files-search-contents` 改为只在非空查询时出现，标题「用当前关键词搜索文件正文」，执行时 `open("file-contents")` 并 `setQuery(原词)`；空查询只在主页内置命令保留入口。`ActionContext` 的 `files` 增加 `query`。
+  - 应用：主动作标题按真实运行状态变化（`details.isRunning === true` → `action.switchToApp`「切换到「名称」」，未运行或 `details === null` 未知 → 「打开」）；生命周期动作只在运行中显示，隐藏限 macOS，路径 / Bundle ID / 更新 / 卸载按各自真实数据出现；收藏排序仍在管理组末尾。`footerPrimaryLabel` 在详情确认运行中时显示 `footer.switchToTarget`。
+  - Quick Links：新增 `linkActionState()`，复用 `src/lib/quicklink.ts` 的 `hasQuickLinkPlaceholder` / `applyQuickLinkPlaceholder`。固定链接：`link-edit`（当前项）→ `link-copy-url` → `link-copy-name` → 复制快捷链接、收藏、`link-open-settings` → `link-delete`。模板：未填写时主动作「填写参数」、`link-edit` 改名「编辑模板」、`link-copy-template` 复制原文（保留占位符）、无实际网址可复制；参数输入激活后主动作改为打开链接，`link-copy-url` 与打开共用同一 `actualUrl`，空白参数禁用主动作与复制、`link-delete` 隐藏。合成数据 `https://example.com/search?q={Query}` + `A & B` 验证得到 `https://example.com/search?q=A%20%26%20B`，模板复制仍为 `{Query}`。临时网址保持打开 / 复制完整网址 / 存为快捷链接。
+  - `useLauncher` 抽出 `submitQuickLink` 并导出；`App.tsx` 在根上下文传入 `quickLink` 状态与 `openQuickLink` 依赖，回车、底栏与面板首项走同一条打开路径。
+  - `src/__tests__/contextActions.test.mjs` 新增视频顺序、目录/无预览隐藏、关键词带入、应用三态、Quick Link 多状态、临时网址、同名对象命中（文件 / 链接 / 应用）；`src/__tests__/actionRegistry.test.mjs` 与 `src/__tests__/clipboardHistory.test.mjs` 同步旧行为断言。
+- **实测（模拟数据）**：
+  - `npm run check:actions`：已通过（`72/72`）。
+  - `npm test`：已通过（`525/525`）。
+  - `npm run check:all`：已通过（`lint` 0 warnings、`check:css`、`typecheck`、`check:ipc` 159 条、`check:i18n` 1788 键对齐、`check:contrast` 全部通过）。
+  - `npm run build`：已通过（`vite build` `321ms`）。
+- **待验项**：
+  - macOS / Windows 实机：目录与 `.zip` 焦点按 Mod+Y 不预览、视频五项顺序与键帽展示、应用运行/未运行切换文案、Quick Link 参数输入期间打开与复制一致。
+  - 未改动 Rust，未重跑 `cargo test` / `cargo clippy`；本轮无 Rust 改动。
+
+## 上下文动作面板优化 · 阶段 C（其他对象与跨入口一致性）
+
+- **已完成**：
+  - 剪贴板（`src/components/ClipboardHistory.tsx`、`src/lib/clipboardLogic.ts`）：`clipboardActionPlan` 按内容类型给真实动作——链接（仅 http/https）`open-link`，颜色 `copy-hex` / `copy-rgb`（新增 `parseClipColor` / `formatColorHex` / `formatColorRgb`，支持 #rgb/#rgba/#rrggbb/#rrggbbaa、rgb()/rgba()、hsl()/hsla()），文本/代码/邮箱/文件提示 `copy-text`；图片不伪造图片动作（只保留恢复、置顶、移除）；忙碌时动作禁用。面板回调经 `ipc.clipWrite` / `ipc.bookmarkOpen` 执行。
+  - 书签：新增 `bookmark-copy-title`、`bookmark-save-quicklink`（存为 Flickdash 快捷链接，不改浏览器来源）。
+  - 标签页：新增 `browser-tab-copy-title`；`browser-tab-close` 改为 `destructive` 且先弹确认，确认后按 `hostId + id` 重验再调用 `closeBrowserTab`（取消零关闭）。
+  - 片段：主页与子页共用 `snippetActions()`（`snippet-copy`、`snippet-manage`），子页另加 `snippet-create` 页面动作；仍以 `snippet-expand` 为主动作。
+  - 计算器：去掉与主动作重复的 `calc-copy-result`，保留 `calc-copy-expression`、`calc-copy-equation`、`calc-continue`。
+  - 布局：确认 `layout-preview` 只走模拟，真实应用为显式 `layout-apply-real`；禁用时两者均不执行（新增回归）。
+  - `src/__tests__/contextActions.test.mjs` 新增剪贴板内容类型与颜色转换、书签、标签页确认、片段统一、计算器去重、布局仅模拟等用例（`72/72`）。
+- **实测（模拟数据）**：
+  - `npm run check:actions`：已通过（`72/72`）。
+  - `npm run check:all`：已通过（`lint`、`check:css`、`test` `525/525`、`typecheck`、`check:ipc`、`check:i18n`、`check:contrast`）。
+  - `npm run build`：已通过。
+- **剩余风险与依赖（未交付 / 待验）**：
+  - 需要新增平台能力后才能做的专属动作：按应用限定浏览器标签页（「搜索此浏览器的标签页」）、编辑器最近项目、Emoji 单条肤色选择、PowerToys 模块级专属动作；本轮不展示，也未用空回调占位。
+  - 插件视图保留既有作者分组、会话快照与权限校验，本轮未改动 `PluginView`，插件内部动作的实机派发仍按既有待验项。
+  - macOS / Windows 实机（深/浅色）未运行，全部列待验：剪贴板链接打开与颜色复制、书签存为快捷链接、标签页关闭确认、片段与计算器动作、布局模拟零副作用。
+  - 本轮未改 Rust；`cargo test` / `cargo clippy -- -D warnings` 沿用上一轮记录，未重跑。

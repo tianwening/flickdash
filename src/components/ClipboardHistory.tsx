@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { AppWindow, Code2, File, FileText, Image as ImageIcon, Link2, Mail } from "lucide-react";
+import { AppWindow } from "lucide-react";
+import { ClipboardTypeIcon } from "./icons/ClipboardTypeIcon";
 import { t } from "../i18n/i18n";
 import { isActionShortcut, platformModifierKeys } from "../interaction/contract";
 import * as ipc from "../ipc";
@@ -12,6 +13,8 @@ import {
   clipRows,
   contentTypeOf,
   filterClips,
+  formatColorHex,
+  formatColorRgb,
   idOf,
   isPinned,
   pinnedBadge,
@@ -23,6 +26,7 @@ import {
 import type { Clip } from "../types";
 import { ActionPanel, type ActionItem } from "./ActionPanel";
 import { EmptyState } from "./ui/EmptyState";
+import { InlineError } from "./ui/InlineError";
 import { LoadingState } from "./ui/LoadingState";
 
 /**
@@ -103,6 +107,49 @@ export function clipboardActionPlan(input: {
       disabled: running,
       destructive: false,
     });
+    // What the entry can actually be used for depends on its content type.
+    const text = typeof active.clip.text === "string" ? active.clip.text.trim() : "";
+    if (active.contentType === "link" && /^https?:\/\//i.test(text)) {
+      rows.push({
+        id: "open-link",
+        title: t("clipboard.action.openLink"),
+        icon: "external",
+        section: "item",
+        disabled: running,
+        destructive: false,
+      });
+    }
+    if (active.contentType === "color") {
+      if (formatColorHex(text)) {
+        rows.push({
+          id: "copy-hex",
+          title: t("clipboard.action.copyHex"),
+          icon: "copy",
+          section: "copy",
+          disabled: running,
+          destructive: false,
+        });
+      }
+      if (formatColorRgb(text)) {
+        rows.push({
+          id: "copy-rgb",
+          title: t("clipboard.action.copyRgb"),
+          icon: "copy",
+          section: "copy",
+          disabled: running,
+          destructive: false,
+        });
+      }
+    } else if (active.contentType !== "image" && text !== "") {
+      rows.push({
+        id: "copy-text",
+        title: t("clipboard.action.copyText"),
+        icon: "copy",
+        section: "copy",
+        disabled: running,
+        destructive: false,
+      });
+    }
     rows.push({
       id: "toggle-pin",
       title: active.pinned ? t("clipboard.unpin") : t("clipboard.pin"),
@@ -212,42 +259,18 @@ function formatCopiedTime(epochSeconds: number): string | null {
   const dd = String(date.getDate()).padStart(2, "0");
   return `${yyyy}/${mon}/${dd} ${time}`;
 }
-/**
- * The label of an entry that carries no text.
- *
- * Core stores an image as a placeholder: a size and a fingerprint, no bytes.
- * The extra fields are read through a widening cast, so the view works with
- * both the three-field shape it was specified with and the full backend
- * entry. Without a kind the entry is simply reported as text-less.
- */
-function placeholderLabel(clip: Clip): string {
-  const extra = clip as { kind?: unknown; byteSize?: unknown; byte_size?: unknown };
-  const size = Number(extra.byteSize ?? extra.byte_size ?? NaN);
-  if (extra.kind !== "image") return t("clipboard.noText");
-  return Number.isFinite(size) && size > 0
-    ? t("clipboard.imageSize", { size })
-    : t("clipboard.imagePlaceholder");
-}
-
 /** One row of the list, with the pointer actions next to it. */
 function ClipHistoryRow(props: {
   row: ClipRow;
   index: number;
   selected: boolean;
   previewUrl?: string | null;
-  dimensions?: { width: number; height: number } | null;
-  onImageDimensions?: (id: string, width: number, height: number) => void;
   onSelect: (index: number) => void;
   onRun: (clip: Clip, index: number) => void;
 }) {
-  const { row, index, selected, previewUrl, dimensions, onImageDimensions, onSelect, onRun } = props;
+  const { row, index, selected, previewUrl, onSelect, onRun } = props;
   const isImage = row.contentType === "image";
-  const rowTitle =
-    row.preview !== ""
-      ? row.preview
-      : isImage && dimensions
-        ? t("clipboard.imageDimensions", { width: dimensions.width, height: dimensions.height })
-        : placeholderLabel(row.clip);
+  const rowTitle = row.preview || t("clipboard.noText");
   return (
     <li
       className={selected ? "row selected" : "row"}
@@ -263,12 +286,6 @@ function ClipHistoryRow(props: {
             src={previewUrl}
             alt=""
             className="h-6 w-6 shrink-0 rounded-[5px] border border-border object-cover"
-            onLoad={(event) => {
-              const { naturalWidth, naturalHeight } = event.currentTarget;
-              if (naturalWidth > 0 && naturalHeight > 0 && onImageDimensions) {
-                onImageDimensions(row.clip.id, naturalWidth, naturalHeight);
-              }
-            }}
           />
         ) : row.pinned ? (
           "📌"
@@ -313,9 +330,7 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
   const [localFilter] = useState<ClipboardTypeFilter>("all");
   const [actionsOpen, setActionsOpen] = useState(false);
   const [imagePreviews, setImagePreviews] = useState<Record<string, string | null>>({});
-  const [imageDimensions, setImageDimensions] = useState<
-    Record<string, { width: number; height: number }>
-  >({});
+  const requestedPreviews = useRef(new Set<string>());
   const [previewHasMoreBelow, setPreviewHasMoreBelow] = useState(false);
   const listScrollRef = useRef<HTMLUListElement | null>(null);
   const textPreviewRef = useRef<HTMLDivElement | null>(null);
@@ -351,50 +366,27 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
 
   useEffect(() => {
     if (!enabled) return;
-    const pendingIds = rows
-      .filter(
-        (row) =>
-          row.contentType === "image" &&
-          !row.clip.previewDataUrl &&
-          row.clip.id !== "" &&
-          !(row.clip.id in imagePreviews),
-      )
-      .map((row) => row.clip.id);
-    if (pendingIds.length === 0) return;
-    let cancelled = false;
-    for (const id of pendingIds) {
+    for (const { clip, contentType } of rows) {
+      const { id, previewDataUrl } = clip;
+      if (contentType !== "image" || previewDataUrl || !id || requestedPreviews.current.has(id)) {
+        continue;
+      }
+      requestedPreviews.current.add(id);
       ipc
         .clipImagePreview(id)
-        .then((dataUrl) => {
-          if (!cancelled) {
-            setImagePreviews((prev) => (id in prev ? prev : { ...prev, [id]: dataUrl }));
-          }
-        })
+        .then((dataUrl) => setImagePreviews((prev) => ({ ...prev, [id]: dataUrl })))
         .catch(() => {
-          if (!cancelled) {
-            setImagePreviews((prev) => (id in prev ? prev : { ...prev, [id]: null }));
-          }
+          requestedPreviews.current.delete(id);
+          setImagePreviews((prev) => ({ ...prev, [id]: null }));
         });
     }
-    return () => {
-      cancelled = true;
-    };
-  }, [enabled, rows, imagePreviews]);
-
-  const handleImageDimensions = (id: string, width: number, height: number) => {
-    setImageDimensions((prev) => {
-      const existing = prev[id];
-      if (existing && existing.width === width && existing.height === height) return prev;
-      return { ...prev, [id]: { width, height } };
-    });
-  };
+  }, [enabled, rows]);
 
   const activePreviewUrl =
     activeRow?.contentType === "image"
       ? activeRow.clip.previewDataUrl ?? imagePreviews[activeRow.clip.id] ?? null
       : null;
-  const activeDimensions =
-    activeRow?.contentType === "image" ? imageDimensions[activeRow.clip.id] ?? null : null;
+  const activeDimensions = activeRow?.clip.imageDimensions;
   const activeByteSize = (() => {
     if (!activeRow || activeRow.contentType !== "image") return null;
     const extra = activeRow.clip as { byteSize?: unknown; byte_size?: unknown; size?: unknown };
@@ -528,14 +520,23 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
       else if (action.id === "restore") onRun(activeRow.clip, active);
       else if (action.id === "toggle-pin") onTogglePin(activeRow.clip);
       else if (action.id === "remove") onRemove(activeRow.clip);
+      else if (action.id === "open-link") {
+        const url = textOf(activeRow.clip).trim();
+        if (/^https?:\/\//i.test(url)) void ipc.bookmarkOpen(url).catch(() => undefined);
+      } else if (action.id === "copy-text") {
+        const text = textOf(activeRow.clip);
+        if (text !== "") void ipc.clipWrite(text).catch(() => undefined);
+      } else if (action.id === "copy-hex") {
+        const hex = formatColorHex(textOf(activeRow.clip));
+        if (hex) void ipc.clipWrite(hex).catch(() => undefined);
+      } else if (action.id === "copy-rgb") {
+        const rgb = formatColorRgb(textOf(activeRow.clip));
+        if (rgb) void ipc.clipWrite(rgb).catch(() => undefined);
+      }
     },
   }));
 
-  const panelTitle = activeRow
-    ? activeRow.preview === ""
-      ? placeholderLabel(activeRow.clip)
-      : activeRow.preview
-    : undefined;
+  const panelTitle = activeRow ? activeRow.preview || t("clipboard.noText") : undefined;
 
   useEffect(() => {
     if (!externalActions || !onActionStateChange) return;
@@ -561,9 +562,7 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
   return (
     <section className="clip-history" aria-busy={running}>
       {error ? (
-        <p className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
-          {error}
-        </p>
+        <InlineError message={error} />
       ) : null}
 
       {rows.length === 0 ? (
@@ -634,10 +633,6 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
                           ? row.clip.previewDataUrl ?? imagePreviews[row.clip.id] ?? null
                           : null
                       }
-                      dimensions={
-                        row.contentType === "image" ? imageDimensions[row.clip.id] ?? null : null
-                      }
-                      onImageDimensions={handleImageDimensions}
                       onSelect={onSelect}
                       onRun={onRun}
                     />
@@ -660,6 +655,8 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
                         alt={t("clipboard.preview.imageAlt")}
                         className="max-h-full max-w-full rounded-lg border border-border bg-sunken/40 object-contain"
                       />
+                    ) : activeClipId && imagePreviews[activeClipId] === undefined ? (
+                      <LoadingState label={t("clipboard.loading")} />
                     ) : (
                       <div className="text-center text-[12.5px] leading-relaxed text-muted-foreground">
                         {t("clipboard.preview.imageNote")}
@@ -692,12 +689,12 @@ export function ClipboardHistory(props: ClipboardHistoryProps) {
                           : "whitespace-pre-wrap break-words text-[13px] leading-relaxed text-foreground"
                       }
                     >
-                      {activeText || placeholderLabel(activeRow.clip)}
+                      {activeText || t("clipboard.noText")}
                     </div>
                   </div>
                 </div>
               )}
-              <div className="flex max-h-[46%] shrink-0 flex-col pt-1.5">
+              <div className="flex h-[46%] min-h-0 shrink-0 flex-col pt-1.5">
                 <div className="mb-1 px-2 text-[11px] font-medium text-faint-foreground">
                   {t("clipboard.preview.info")}
                 </div>
@@ -765,28 +762,12 @@ function typeIcon(type: ClipboardContentType, text: string) {
     file: "bg-sky-500/12 text-sky-700 dark:text-sky-400",
     image: "bg-amber-500/12 text-amber-700 dark:text-amber-400",
   };
-  const icon = (() => {
-    switch (type) {
-      case "text":
-        return <FileText size={13} strokeWidth={1.9} />;
-      case "link":
-        return <Link2 size={13} strokeWidth={1.9} />;
-      case "email":
-        return <Mail size={13} strokeWidth={1.9} />;
-      case "code":
-        return <Code2 size={13} strokeWidth={1.9} />;
-      case "file":
-        return <File size={13} strokeWidth={1.9} />;
-      case "image":
-        return <ImageIcon size={13} strokeWidth={1.9} />;
-    }
-  })();
   return (
     <span
       className={`inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6px] ${tone[type]}`}
       aria-hidden="true"
     >
-      {icon}
+      <ClipboardTypeIcon type={type} />
     </span>
   );
 }

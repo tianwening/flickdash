@@ -10,6 +10,7 @@ import {
   normalizeShortcut,
   shortcutFromKeyEvent,
 } from "../settings/commandHotkeys.ts";
+import { loadTsx as loadAppTsx } from "./tsxHarness.mjs";
 
 function loadTsx(relativePath, localMocks = {}) {
   const url = new URL(relativePath, import.meta.url);
@@ -36,8 +37,25 @@ function loadTsx(relativePath, localMocks = {}) {
 const noop = () => {};
 const i18nMock = await import("../i18n/i18n.ts");
 await i18nMock.loadLocale("en-US");
+const faviconLib = loadTsx("../lib/favicon.ts", {
+  "../ipc": { faviconFetch: async () => null },
+});
+let faviconResponse = null;
+const faviconHosts = [];
+const useFaviconMock = {
+  useFavicon: (host) => {
+    faviconHosts.push(host);
+    return host && faviconResponse ? faviconResponse : null;
+  },
+};
+const useVirtualRowsMod = loadAppTsx("./hooks/useVirtualRows.ts");
+const artworkMod = loadAppTsx("./components/icons/Artwork.tsx");
 const { BookmarksView } = loadTsx("../components/BookmarksView.tsx", {
   "../i18n/i18n": i18nMock,
+  "../lib/favicon": faviconLib,
+  "../hooks/useFavicon": useFaviconMock,
+  "../hooks/useVirtualRows": useVirtualRowsMod,
+  "./icons/Artwork": artworkMod,
   "./ui/EmptyState": {
     EmptyState: ({ title, hint, hintRole }) =>
       createElement(
@@ -62,7 +80,7 @@ test("BookmarksView renders loading, error, empty, and active row states", () =>
       onOpen: noop,
     }),
   );
-  assert.match(loadingHtml, /Opening folded pages…/);
+  assert.match(loadingHtml, /Loading bookmarks…/);
 
   const errorHtml = renderToStaticMarkup(
     createElement(BookmarksView, {
@@ -110,6 +128,54 @@ test("BookmarksView renders loading, error, empty, and active row states", () =>
   assert.match(listHtml, /Rust Docs/);
   assert.match(listHtml, /doc\.rust-lang\.org/);
   assert.match(listHtml, /aria-selected="true"/);
+  assert.doesNotMatch(listHtml, /<img/);
+  assert.match(listHtml, /<svg[^>]*width="24"[^>]*height="24"[^>]*viewBox="4 4 40 40"/);
+});
+
+test("BookmarksView shows the site favicon and falls back only without one", () => {
+  const items = [
+    {
+      bookmark: {
+        id: "b1",
+        browser: "chrome",
+        profile: "Default",
+        title: "Example Docs",
+        url: "https://www.example.com/guide",
+        folder_path: "Dev",
+        date_added: null,
+      },
+      score: 100,
+      domain: "www.example.com",
+    },
+  ];
+
+  faviconResponse = "data:image/png;base64,AAAA";
+  faviconHosts.length = 0;
+  const withIcon = renderToStaticMarkup(
+    createElement(BookmarksView, {
+      items,
+      selectedIndex: 0,
+      onSelect: noop,
+      onOpen: noop,
+    }),
+  );
+  assert.deepEqual(faviconHosts, ["example.com"]);
+  assert.match(withIcon, /<img[^>]+src="data:image\/png;base64,AAAA"/);
+  assert.doesNotMatch(withIcon, /<svg/);
+
+  faviconResponse = null;
+  faviconHosts.length = 0;
+  const fallback = renderToStaticMarkup(
+    createElement(BookmarksView, {
+      items,
+      selectedIndex: 0,
+      onSelect: noop,
+      onOpen: noop,
+    }),
+  );
+  assert.deepEqual(faviconHosts, ["example.com"]);
+  assert.doesNotMatch(fallback, /<img/);
+  assert.match(fallback, /<svg[^>]*width="24"[^>]*height="24"[^>]*viewBox="4 4 40 40"/);
 });
 
 test("command hotkey recording and conflict detection regressions", () => {

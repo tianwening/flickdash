@@ -5,7 +5,7 @@ const MAX_THUMB_HEIGHT = 32;
 const DEFAULT_INSET_TOP = 6;
 const DEFAULT_INSET_BOTTOM = 6;
 const RAIL_INSET_RIGHT = 2;
-const RAIL_WIDTH = 9;
+const RAIL_WIDTH = 12;
 const THUMB_INSET_Y = 2;
 
 const SCROLL_INTENT_KEYS = new Set([
@@ -125,6 +125,7 @@ export function initOverlayScrollbar(): () => void {
 
   const rail = document.createElement("div");
   rail.className = "fd-sb";
+  rail.style.width = `${RAIL_WIDTH}px`;
   rail.setAttribute("aria-hidden", "true");
   rail.setAttribute("data-no-drag", "");
 
@@ -139,7 +140,7 @@ export function initOverlayScrollbar(): () => void {
   let cached: CachedGeometry | null = null;
   let hideTimer: number | null = null;
   let hovering = false;
-  let dragging = false;
+  let dragPointerId: number | null = null;
   let dragStartY = 0;
   let dragStartScrollTop = 0;
   let dragRafId: number | null = null;
@@ -183,10 +184,10 @@ export function initOverlayScrollbar(): () => void {
 
   const scheduleHide = () => {
     clearHideTimer();
-    if (hovering || dragging) return;
+    if (hovering || dragPointerId !== null) return;
     hideTimer = window.setTimeout(() => {
       hideTimer = null;
-      if (!hovering && !dragging) {
+      if (!hovering && dragPointerId === null) {
         invalidateCache();
         delete rail.dataset.visible;
         delete rail.dataset.expanded;
@@ -228,7 +229,7 @@ export function initOverlayScrollbar(): () => void {
     }
 
     const nextTop = Math.round(rect.top + insetTop);
-    const nextLeft = Math.round(rect.right - RAIL_WIDTH - RAIL_INSET_RIGHT);
+    const nextLeft = rect.right - RAIL_WIDTH - RAIL_INSET_RIGHT;
     if (nextTop !== renderedTop) {
       rail.style.top = `${nextTop}px`;
       renderedTop = nextTop;
@@ -287,7 +288,7 @@ export function initOverlayScrollbar(): () => void {
       if (!active) return;
       if (!syncGeometry()) return;
       rail.dataset.visible = "true";
-      if (hovering || dragging) {
+      if (hovering || dragPointerId !== null) {
         rail.dataset.expanded = "true";
       }
       scheduleHide();
@@ -308,7 +309,7 @@ export function initOverlayScrollbar(): () => void {
     const raw = event.target;
     const target = raw === document ? document.documentElement : raw;
     if (!(target instanceof HTMLElement)) return;
-    if (dragging && active === target) {
+    if (dragPointerId !== null && active === target) {
       lastScrollTops.set(target, target.scrollTop);
       return;
     }
@@ -341,12 +342,12 @@ export function initOverlayScrollbar(): () => void {
   };
 
   const handleDragPointerMove = (event: PointerEvent) => {
-    if (!dragging || !active) return;
+    if (event.pointerId !== dragPointerId || !active) return;
     pendingDragClientY = event.clientY;
     if (dragRafId !== null) return;
     dragRafId = window.requestAnimationFrame(() => {
       dragRafId = null;
-      if (!dragging || !active || !active.isConnected) return;
+      if (dragPointerId === null || !active || !active.isConnected) return;
       const geometry =
         cached &&
         cached.element === active &&
@@ -378,14 +379,14 @@ export function initOverlayScrollbar(): () => void {
 
   const handleRailLeave = () => {
     hovering = false;
-    if (!dragging) {
+    if (dragPointerId === null) {
       delete rail.dataset.expanded;
       scheduleHide();
     }
   };
 
   const handleRailPointerDown = (event: PointerEvent) => {
-    if (event.button !== 0 || !active) return;
+    if (event.button !== 0 || !active || dragPointerId !== null) return;
     event.preventDefault();
     event.stopPropagation();
     const geometry = measureActive();
@@ -401,7 +402,7 @@ export function initOverlayScrollbar(): () => void {
       applyThumbOffset(computeThumbOffset(nextScrollTop, geometry.maxScroll, geometry.travel));
     }
 
-    dragging = true;
+    dragPointerId = event.pointerId;
     dragStartY = event.clientY;
     dragStartScrollTop = active.scrollTop;
     rail.dataset.visible = "true";
@@ -412,15 +413,24 @@ export function initOverlayScrollbar(): () => void {
   };
 
   const endDrag = (event?: PointerEvent) => {
-    if (!dragging) return;
-    dragging = false;
+    if (dragPointerId === null || (event && event.pointerId !== dragPointerId)) return;
+    const pointerId = dragPointerId;
+    dragPointerId = null;
     window.removeEventListener("pointermove", handleDragPointerMove);
     if (dragRafId !== null) {
       window.cancelAnimationFrame(dragRafId);
       dragRafId = null;
     }
-    if (event && rail.hasPointerCapture(event.pointerId)) {
-      rail.releasePointerCapture(event.pointerId);
+    if (rail.hasPointerCapture(pointerId)) {
+      rail.releasePointerCapture(pointerId);
+    }
+    // Pointer capture can suppress pointerleave until the drag ends.
+    hovering = false;
+    if (event?.type === "pointerup" && event.pointerType !== "touch") {
+      const bounds = rail.getBoundingClientRect();
+      hovering =
+        event.clientX >= bounds.left && event.clientX < bounds.right &&
+        event.clientY >= bounds.top && event.clientY < bounds.bottom;
     }
     if (!hovering) {
       delete rail.dataset.expanded;
@@ -459,6 +469,7 @@ export function initOverlayScrollbar(): () => void {
   rail.addEventListener("pointerenter", handleRailEnter);
   rail.addEventListener("pointerleave", handleRailLeave);
   rail.addEventListener("pointerdown", handleRailPointerDown);
+  rail.addEventListener("lostpointercapture", endDrag);
 
   return () => {
     clearHideTimer();
@@ -477,6 +488,7 @@ export function initOverlayScrollbar(): () => void {
     rail.removeEventListener("pointerenter", handleRailEnter);
     rail.removeEventListener("pointerleave", handleRailLeave);
     rail.removeEventListener("pointerdown", handleRailPointerDown);
+    rail.removeEventListener("lostpointercapture", endDrag);
     rail.remove();
   };
 }

@@ -42,3 +42,20 @@ test("the last searchable character is marked and the full suffix survives", () 
   assert.deepEqual(html.match(/<mark>.*?<\/mark>/g), ["<mark>Ｂ</mark>"]);
   assert.ok(!html.includes("undefined"));
 });
+
+test("match highlight is text-only with no background, padding, radius or border", () => {
+  const row = readFileSync(new URL("../components/ResultRow.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../components/settings/styles.ts", import.meta.url), "utf8");
+  const rowMarkClasses = row.match(/\[&_mark\]:[^\s"]+/g) ?? [];
+  assert.ok(rowMarkClasses.includes("[&_mark]:bg-transparent"));
+  assert.ok(rowMarkClasses.includes("[&_mark]:text-primary"));
+  assert.equal(rowMarkClasses.some((name) => /^\[&_mark\]:bg-(?!transparent$)/.test(name)), false);
+  assert.equal(rowMarkClasses.some((name) => /^\[&_mark\]:(?:rounded|p[xytrbl]?-|border)/.test(name)), false);
+  const setMark = styles.match(/export const SET_MARK =\s*"([^"]+)"/);
+  assert.ok(setMark);
+  const setMarkClasses = setMark[1].split(/\s+/);
+  assert.ok(setMarkClasses.includes("bg-transparent"));
+  assert.ok(setMarkClasses.includes("text-primary"));
+  assert.equal(setMarkClasses.some((name) => /^bg-(?!transparent$)/.test(name)), false);
+  assert.equal(setMarkClasses.some((name) => /^(?:rounded|p[xytrbl]?-|border)/.test(name)), false);
+});

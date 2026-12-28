@@ -2,22 +2,60 @@ use std::collections::HashMap;
 
 mod pinyin;
 
-use crate::fuzzy::{self, MatchScore, Sensitivity};
-use crate::model::Command;
-use crate::rank::{frecency, sort_ranked, RankedCommand};
+use crate::fuzzy::{self, Sensitivity};
+use crate::model::{Command, CommandKind};
+use crate::rank::{frecency, is_suggestion_eligible, RankedCommand, SUGGESTION_LIMIT};
 
 pub type UsageMap = HashMap<String, (u32, i64)>;
+
+#[derive(Default)]
+pub struct HomeScope<'a> {
+    pub kind: Option<CommandKind>,
+    pub exclude_apps: bool,
+    pub favorites: &'a [String],
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HomeRow {
+    pub id: String,
+    pub kind: &'static str,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub positions: Vec<usize>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub suggested: bool,
+}
+
+struct Hit<'a> {
+    command: &'a Command,
+    title_key: &'a str,
+    score: i32,
+    exact: bool,
+    frecency: f64,
+    positions: Vec<usize>,
+    count: u32,
+    last: i64,
+}
 
 #[derive(Debug, Default)]
 pub struct CommandIndex {
     commands: Vec<Command>,
+    title_keys: Vec<String>,
+    by_id: HashMap<String, usize>,
 }
 
 impl CommandIndex {
     pub fn new(commands: Vec<Command>) -> Self {
-        CommandIndex {
-            commands: commands.into_iter().map(pinyin::expand).collect(),
+        let mut index = Self::default();
+        for command in commands {
+            if !index.by_id.contains_key(&command.id) {
+                index.upsert(command);
+            }
         }
+        index
     }
 
     pub fn replace(&mut self, commands: Vec<Command>) {
@@ -37,7 +75,7 @@ impl CommandIndex {
     }
 
     pub fn find(&self, id: &str) -> Option<&Command> {
-        self.commands.iter().find(|command| command.id == id)
+        self.by_id.get(id).map(|&i| &self.commands[i])
     }
 
     /// Adds a user alias to a command, keeping the list free of duplicates.
@@ -85,20 +123,29 @@ impl CommandIndex {
     /// Inserts a command, replacing an existing one with the same id.
     pub fn upsert(&mut self, command: Command) {
         let command = pinyin::expand(command);
-        match self
-            .commands
-            .iter()
-            .position(|existing| existing.id == command.id)
-        {
-            Some(position) => self.commands[position] = command,
-            None => self.commands.push(command),
+        let key = command.title.to_lowercase();
+        if let Some(&i) = self.by_id.get(&command.id) {
+            self.title_keys[i] = key;
+            self.commands[i] = command;
+        } else {
+            self.by_id.insert(command.id.clone(), self.commands.len());
+            self.title_keys.push(key);
+            self.commands.push(command);
         }
     }
 
     pub fn remove(&mut self, id: &str) -> bool {
-        let before = self.commands.len();
-        self.commands.retain(|command| command.id != id);
-        before != self.commands.len()
+        let Some(i) = self.by_id.remove(id) else {
+            return false;
+        };
+        self.title_keys.remove(i);
+        self.commands.remove(i);
+        for position in self.by_id.values_mut() {
+            if *position > i {
+                *position -= 1;
+            }
+        }
+        true
     }
 
     pub fn search(
@@ -109,17 +156,120 @@ impl CommandIndex {
         now: i64,
         limit: usize,
     ) -> Vec<RankedCommand> {
+        self.ranked(query, sensitivity, usage, now, |_| true)
+            .into_iter()
+            .take(limit)
+            .map(|hit| RankedCommand {
+                command: hit.command.clone(),
+                score: hit.score,
+                exact: hit.exact,
+                frecency: hit.frecency,
+                positions: hit.positions,
+            })
+            .collect()
+    }
+
+    /// All visible matches in display order. A suggestion budget never limits the tail.
+    pub fn home(
+        &self,
+        query: &str,
+        sensitivity: Sensitivity,
+        usage: &UsageMap,
+        now: i64,
+        scope: HomeScope<'_>,
+    ) -> Vec<HomeRow> {
+        let hits = self.ranked(query, sensitivity, usage, now, |cmd| {
+            (!scope.exclude_apps || cmd.kind != CommandKind::App)
+                && (scope.kind.is_none() || scope.kind == Some(cmd.kind))
+        });
+        let empty = query.trim().is_empty();
+        let order: HashMap<_, _> = scope
+            .favorites
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id.as_str(), i))
+            .collect();
+        let mut pinned = Vec::new();
+        let mut suggestions = Vec::new();
+        let mut rows = Vec::with_capacity(hits.len() + 1);
+        if scope.kind.is_none() && crate::calculator::looks_like_expression(query) {
+            if let Some(result) = crate::calculator::evaluate_text(query) {
+                rows.push(HomeRow {
+                    id: format!("calculator:{query}"),
+                    kind: "calculator",
+                    title: format!("= {result}"),
+                    subtitle: Some(query.trim().into()),
+                    positions: vec![],
+                    favorite: false,
+                    suggested: false,
+                });
+            }
+        }
+        for hit in hits {
+            let cmd = hit.command;
+            let position = order.get(cmd.id.as_str());
+            let suggested = empty
+                && position.is_none()
+                && suggestions.len() < SUGGESTION_LIMIT
+                && is_suggestion_eligible(&cmd.id, hit.count, hit.last, now);
+            let row = HomeRow {
+                id: cmd.id.clone(),
+                kind: match cmd.kind {
+                    CommandKind::App => "app",
+                    CommandKind::Link => "link",
+                    CommandKind::Plugin => "plugin",
+                    CommandKind::Builtin => "builtin",
+                },
+                title: cmd.title.clone(),
+                subtitle: cmd.subtitle.clone(),
+                positions: hit.positions,
+                favorite: position.is_some(),
+                suggested,
+            };
+            if let Some(&i) = position.filter(|_| empty) {
+                pinned.push((i, row));
+            } else if suggested {
+                suggestions.push(row);
+            } else {
+                rows.push(row);
+            }
+        }
+        if pinned.is_empty() && suggestions.is_empty() {
+            return rows;
+        }
+        pinned.sort_unstable_by_key(|(i, _)| *i);
+        let mut output = Vec::with_capacity(pinned.len() + suggestions.len() + rows.len());
+        output.extend(pinned.into_iter().map(|(_, row)| row));
+        output.extend(suggestions);
+        output.extend(rows);
+        output
+    }
+
+    fn ranked(
+        &self,
+        query: &str,
+        sensitivity: Sensitivity,
+        usage: &UsageMap,
+        now: i64,
+        include: impl Fn(&Command) -> bool,
+    ) -> Vec<Hit<'_>> {
         let trimmed = query.trim();
         let prepared = fuzzy::prepare_query(trimmed);
         let mut results = Vec::new();
 
-        for command in &self.commands {
+        for (command, title_key) in self.commands.iter().zip(&self.title_keys) {
+            if !include(command) {
+                continue;
+            }
             let (use_count, last_used) = usage.get(&command.id).copied().unwrap_or((0, 0));
             let entry_frecency = frecency(use_count, last_used, now);
 
             if trimmed.is_empty() {
-                results.push(RankedCommand {
-                    command: command.clone(),
+                results.push(Hit {
+                    command,
+                    title_key,
+                    count: use_count,
+                    last: last_used,
                     score: 0,
                     exact: false,
                     frecency: entry_frecency,
@@ -129,7 +279,7 @@ impl CommandIndex {
             }
 
             let title_match = fuzzy::matches_prepared(&prepared, &command.title, sensitivity);
-            let mut best: Option<MatchScore> = title_match.clone();
+            let mut best = title_match.as_ref().map(|m| (m.exact, m.score));
             for field in command
                 .subtitle
                 .iter()
@@ -137,30 +287,33 @@ impl CommandIndex {
                 .chain(command.aliases.iter())
             {
                 if let Some(result) = fuzzy::matches_prepared(&prepared, field, sensitivity) {
-                    let better = match &best {
-                        None => true,
-                        Some(current) => {
-                            (result.exact, result.score) > (current.exact, current.score)
-                        }
-                    };
-                    if better {
-                        best = Some(result);
-                    }
+                    best = best.max(Some((result.exact, result.score)));
                 }
             }
 
-            let Some(best) = best else { continue };
-            results.push(RankedCommand {
-                command: command.clone(),
-                score: best.score,
-                exact: best.exact,
+            let Some((exact, score)) = best else { continue };
+            results.push(Hit {
+                command,
+                title_key,
+                count: use_count,
+                last: last_used,
+                score,
+                exact,
                 frecency: entry_frecency,
                 positions: title_match.map(|value| value.positions).unwrap_or_default(),
             });
         }
 
-        sort_ranked(&mut results);
-        results.truncate(limit);
+        // The index owns folded title keys. ID also breaks equal title ties.
+        results.sort_unstable_by(|a, b| {
+            b.exact
+                .cmp(&a.exact)
+                .then_with(|| b.score.cmp(&a.score))
+                .then_with(|| b.frecency.total_cmp(&a.frecency))
+                .then_with(|| b.command.kind.priority().cmp(&a.command.kind.priority()))
+                .then_with(|| a.title_key.cmp(b.title_key))
+                .then_with(|| a.command.id.cmp(&b.command.id))
+        });
         results
     }
 }
@@ -465,5 +618,153 @@ mod tests {
         assert!(index.remove("link:1"));
         assert_eq!(index.len(), 3);
         assert!(!index.remove("link:1"));
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::*;
+    use crate::model::CommandKind;
+
+    #[test]
+    fn all_matches_include_the_51st_tail_and_filtered_commands() {
+        let mut commands: Vec<_> = (0..100)
+            .map(|i| Command::builtin(format!("cmd-{i:03}"), format!("Tool {i:03}"), None, vec![]))
+            .collect();
+        commands.push(Command::app("last", None, "Tool Extra"));
+        commands.push(commands[0].clone());
+        let index = CommandIndex::new(commands);
+        let usage = UsageMap::new();
+        for query in ["", "tool"] {
+            let all = index.home(
+                query,
+                Sensitivity::Medium,
+                &usage,
+                100,
+                HomeScope::default(),
+            );
+            assert_eq!(all.len(), 101);
+            assert_eq!(all[50].title, "Tool 049");
+            assert_eq!(all[100].title, "Tool 099");
+            let scoped = index.home(
+                query,
+                Sensitivity::Medium,
+                &usage,
+                100,
+                HomeScope {
+                    kind: Some(CommandKind::Builtin),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(scoped.len(), 100);
+            assert_eq!(scoped[50].title, "Tool 050");
+            assert_eq!(
+                index
+                    .home(
+                        query,
+                        Sensitivity::Medium,
+                        &usage,
+                        100,
+                        HomeScope {
+                            exclude_apps: true,
+                            ..Default::default()
+                        }
+                    )
+                    .len(),
+                100
+            );
+        }
+    }
+
+    #[test]
+    fn filters_before_ranking_and_never_truncates_the_tail() {
+        let mut commands: Vec<_> = (0..100)
+            .map(|i| {
+                Command::link(
+                    format!("link:{i}"),
+                    "Same",
+                    "https://example.invalid",
+                    vec![],
+                )
+            })
+            .collect();
+        commands.push(Command::app("deep", None, "Same"));
+        let index = CommandIndex::new(commands);
+        let usage = UsageMap::new();
+        let app = HomeScope {
+            kind: Some(CommandKind::App),
+            ..Default::default()
+        };
+        assert_eq!(
+            index.home("same", Sensitivity::Medium, &usage, 0, HomeScope::default())[100].id,
+            "app:deep"
+        );
+        assert_eq!(
+            index.home("same", Sensitivity::Medium, &usage, 0, app)[0].id,
+            "app:deep"
+        );
+        assert!(index
+            .home(
+                "2+2",
+                Sensitivity::Medium,
+                &usage,
+                0,
+                HomeScope {
+                    kind: Some(CommandKind::App),
+                    ..Default::default()
+                }
+            )
+            .is_empty());
+        assert_eq!(
+            index.home("2+2", Sensitivity::Medium, &usage, 0, HomeScope::default())[0].kind,
+            "calculator"
+        );
+    }
+
+    #[test]
+    fn favorites_then_six_suggestions_then_unique_deterministic_tail() {
+        let mut commands: Vec<_> = (0..100)
+            .rev()
+            .map(|i| Command::app(format!("{i:02}"), None, "Same"))
+            .collect();
+        commands.push(Command::builtin("quit", "Same", None, vec![]));
+        let usage = commands
+            .iter()
+            .map(|cmd| (cmd.id.clone(), (2, 99)))
+            .collect();
+        let favorites = ["app:99".into(), "missing".into(), "app:07".into()];
+        let mut index = CommandIndex::new(commands);
+        let rows = index.home(
+            "",
+            Sensitivity::Medium,
+            &usage,
+            100,
+            HomeScope {
+                favorites: &favorites,
+                ..Default::default()
+            },
+        );
+        assert_eq!(rows.len(), 101);
+        assert_eq!((&rows[0].id, &rows[1].id), (&favorites[0], &favorites[2]));
+        assert!(rows[..2].iter().all(|r| r.favorite && !r.suggested));
+        assert!(rows[2..8].iter().all(|r| r.suggested && !r.favorite));
+        assert!(rows[8..].iter().all(|r| !r.suggested && !r.favorite));
+        assert_eq!(
+            rows.iter()
+                .map(|r| &r.id)
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            101
+        );
+        assert_eq!(rows[2].id, "app:00");
+        index.remove("app:98");
+        index.upsert(Command::app("00", None, "ZZZ"));
+        assert_eq!(index.find("app:00").unwrap().title, "ZZZ");
+        assert_eq!(
+            index.search("", Sensitivity::Medium, &usage, 100, 1)[0]
+                .command
+                .id,
+            "app:01"
+        );
     }
 }

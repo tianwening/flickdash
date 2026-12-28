@@ -191,7 +191,12 @@ export interface PluginPreferencesManifest {
 export interface ExpandedSnippet { text: string; cursor: number | null }
 export interface Layout { x: number; y: number; width: number; height: number }
 export interface Snippet { id: string | null; name: string; keyword: string; body: string }
-/** One entry exactly as the backend serialises `ClipboardEntry`. */
+export interface ClipImageDimensions {
+  width: number;
+  height: number;
+}
+
+/** One entry as returned by the clipboard history command. */
 export interface ClipRaw {
   id: string;
   kind: string;
@@ -201,6 +206,7 @@ export interface ClipRaw {
   pinned: boolean;
   created_at: number;
   last_used: number;
+  image_dimensions?: ClipImageDimensions;
   source?: ClipSource | null;
 }
 /** The application an entry was copied from, when the platform reported it. */
@@ -208,7 +214,7 @@ export interface ClipSource {
   process_name: string;
   bundle_id?: string | null;
 }
-/** One entry as the views use it. Placeholders without text never reach it. */
+/** One entry as the views use it, including image placeholders. */
 export interface Clip {
   id: string;
   text: string;
@@ -217,6 +223,7 @@ export interface Clip {
   byteSize: number;
   createdAt: number;
   lastUsed: number;
+  imageDimensions?: ClipImageDimensions;
   previewDataUrl?: string;
   source?: ClipSource | null;
 }

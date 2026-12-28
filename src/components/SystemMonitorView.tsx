@@ -1,6 +1,7 @@
 import { Cpu } from "lucide-react";
 import type { ProcessRow, SystemMetrics } from "../ipc";
 import { useI18n } from "../i18n/i18n";
+import { ProcessIcon } from "./ProcessIcon";
 import { LoadingState } from "./ui/LoadingState";
 
 interface SystemMonitorViewProps {
@@ -10,7 +11,8 @@ interface SystemMonitorViewProps {
   loading: boolean;
   error: string | null;
   onSelect: (index: number) => void;
-  onKill: (entry: ProcessRow, force: boolean) => void;
+  /** Enter or a click on a row: looks at the process, never ends it. */
+  onActivate: (entry: ProcessRow) => void;
 }
 
 function Gauge({
@@ -61,7 +63,7 @@ export function SystemMonitorView({
   loading,
   error,
   onSelect,
-  onKill,
+  onActivate,
 }: SystemMonitorViewProps) {
   const { t } = useI18n();
 
@@ -140,11 +142,14 @@ export function SystemMonitorView({
               aria-selected={isSelected}
               data-index={index}
               onMouseEnter={() => onSelect(index)}
-              onClick={() => onKill(entry, false)}
+              onClick={() => onActivate(entry)}
               className={isSelected ? "row selected" : "row"}
             >
               <span className="row-icon text-muted-foreground" aria-hidden="true">
-                <Cpu size={13} strokeWidth={1.9} />
+                <ProcessIcon
+                  path={entry.iconPath}
+                  fallback={<Cpu size={13} strokeWidth={1.9} />}
+                />
               </span>
               <span className="row-main">
                 <span className="row-title">{entry.name}</span>

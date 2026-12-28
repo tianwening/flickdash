@@ -5,6 +5,7 @@ mod browser_tabs;
 mod command_hotkey;
 mod commands;
 mod favicon;
+mod file_contents;
 mod hotkey;
 mod icons;
 mod import;
@@ -15,8 +16,11 @@ mod oauth_host;
 mod packages;
 mod plugin;
 mod preferences;
+mod preview_media;
+mod video_posters;
 mod preview_window;
 mod scripts;
+mod screenshot_search;
 mod secret_backend;
 mod selftest;
 mod settings_window;
@@ -27,6 +31,7 @@ mod test_support;
 mod tools;
 mod tray;
 mod window_bridge;
+mod workspaces;
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -388,6 +393,7 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
         plugin::stop_active_session(app);
     }
     flickdash_platform::drag_guides_end();
+    persist_panel_positions(app);
     #[cfg(target_os = "macos")]
     {
         if let Ok(panel) = app.get_webview_panel("main") {
@@ -428,6 +434,27 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
         }
     }
     let _ = app.emit("launcher://hidden", ());
+}
+
+fn persist_panel_positions(_app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let entries = flickdash_platform::snapshot_panel_positions();
+        if entries.is_empty() {
+            return;
+        }
+        let Ok(value) = serde_json::to_string(&entries) else {
+            return;
+        };
+        let app = _app.clone();
+        std::thread::spawn(move || {
+            let state = app.state::<AppState>();
+            let Ok(store) = state.store.lock() else {
+                return;
+            };
+            let _ = store.set_setting(state::PANEL_POSITIONS_SETTING, &value);
+        });
+    }
 }
 
 fn toggle_window(app: &AppHandle) {
@@ -682,6 +709,15 @@ pub fn run() {
         }
     }
     builder
+        .register_asynchronous_uri_scheme_protocol(
+            preview_media::MEDIA_SCHEME,
+            |ctx, request, responder| {
+                let app = ctx.app_handle().clone();
+                std::thread::spawn(move || {
+                    responder.respond(preview_media::handle(&app, &request));
+                });
+            },
+        )
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -712,6 +748,12 @@ pub fn run() {
                             );
                             panel.set_hides_on_deactivate(false);
                             panel.set_level(i64::from(tauri_nspanel::PanelLevel::Floating));
+                            // Built-in-screen diagnostics depend on an isolated Space.
+                            if !builtin_preview()
+                                && std::env::var_os("FLICKDASH_WINDOW_BUILTIN").is_none()
+                            {
+                                flickdash_platform::configure_launcher_spaces(panel.as_panel());
+                            }
                         }
                         Err(error) => {
                             eprintln!("flickdash: could not create the panel: {error}");
@@ -723,6 +765,16 @@ pub fn run() {
             let tools_state = tools::Tools::from_env();
             if let Ok(store) = state.store.lock() {
                 tools_state.load_persisted_roots(&store);
+                #[cfg(target_os = "macos")]
+                if let Some(raw) = store
+                    .get_setting(state::PANEL_POSITIONS_SETTING)
+                    .ok()
+                    .flatten()
+                {
+                    if let Ok(entries) = serde_json::from_str::<Vec<([f64; 4], [f64; 2])>>(&raw) {
+                        flickdash_platform::restore_panel_positions(&entries);
+                    }
+                }
             }
             app.manage(tools_state);
             app.manage(state);
@@ -823,6 +875,8 @@ pub fn run() {
             tools::snippet_remove,
             tools::snippet_expand,
             tools::file_search,
+            file_contents::file_content_search,
+            screenshot_search::screenshots_search,
             tools::layout_preview,
             tools::clip_privacy_get,
             tools::clip_privacy_set,
@@ -837,6 +891,8 @@ pub fn run() {
             tools::file_reveal,
             tools::file_preview_image,
             tools::file_preview_text,
+            tools::file_preview_document,
+            video_posters::file_video_poster,
             tools::file_apply_changes_simulated,
             import::raycast_import_preview,
             import::raycast_import_pick_file,
@@ -900,9 +956,18 @@ pub fn run() {
             commands::window_layout_commands,
             commands::window_layout_screens,
             commands::window_layout_apply,
+            workspaces::window_search,
+            workspaces::window_activate,
+            workspaces::window_minimize,
+            workspaces::window_move,
+            workspaces::workspace_list,
+            workspaces::workspace_save,
+            workspaces::workspace_restore,
+            workspaces::workspace_remove,
             commands::window_open_accessibility_settings,
             commands::process_list,
             commands::process_kill,
+            commands::process_icon,
             commands::system_metrics,
             commands::uninstall_list,
             commands::uninstall_run,

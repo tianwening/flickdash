@@ -24,13 +24,27 @@ const i18nMock = await import("../i18n/i18n.ts");
 const dateGroupMock = await import("../lib/dateGroup.ts");
 await i18nMock.loadLocale("zh-CN");
 const fileSearchLogicMock = loadTsx("./lib/fileSearchLogic.ts", { "../i18n/i18n": i18nMock });
+const useVirtualRowsMod = loadTsx("./hooks/useVirtualRows.ts");
+const fileKindIconMod = loadTsx("./components/icons/FileKindIcon.tsx");
+const videoPreviewMock = loadTsx("./lib/videoPreview.ts");
 const baseRequire = createRequire(import.meta.url);
 new Function("require", "exports", outputText)(
   (id) => {
     if (id === "../i18n/i18n") return i18nMock;
+    if (id === "../hooks/useVirtualRows") return useVirtualRowsMod;
     if (id === "../lib/dateGroup") return dateGroupMock;
     if (id === "../lib/fileSearchLogic") return fileSearchLogicMock;
-    if (id === "../ipc") return { filePreviewImage: async () => null };
+    if (id === "../lib/videoPreview") return videoPreviewMock;
+    if (id === "./icons/FileKindIcon") return fileKindIconMod;
+    if (id === "../ipc") {
+      return {
+        filePreviewImage: async () => null,
+        filePreviewText: async () => null,
+        filePreviewDocument: async () => null,
+        fileVideoPoster: async () => null,
+        fileMediaUrl: (filePath) => `flickdash-media://local${filePath}`,
+      };
+    }
     if (id === "./ui/EmptyState") {
       return {
         EmptyState: ({ title, hint, hintRole }) =>
@@ -44,13 +58,7 @@ new Function("require", "exports", outputText)(
     }
     if (id === "./ui/LoadingState") {
       return {
-        LoadingState: ({ label, hint }) =>
-          createElement(
-            "div",
-            { role: "status" },
-            createElement("div", null, label),
-            hint ? createElement("div", null, hint) : null,
-          ),
+        LoadingState: ({ label }) => createElement("div", { role: "status" }, label),
       };
     }
     return baseRequire(id);
@@ -73,9 +81,14 @@ const {
   previewPath,
   rowSubtitle,
   FileSearch,
+  FilePreviewBody,
+  filterKindOf,
+  kindIdOf,
+  previewKindOf,
   PATH_WIDTH,
   PREVIEW_WIDTH,
 } = components;
+const { kindKeyOf, onScreenVideoPaths, recentFileFilter } = fileSearchLogicMock;
 
 /** Synthetic rows only. No path below is read, listed or opened. */
 function row(name, path, isDir = false, subtitle = "", extra = {}) {
@@ -133,7 +146,7 @@ test("an empty result keeps the notice about the query away from any row", () =>
   assert.ok(html.includes("没有匹配的文件"), html);
   assert.ok(!html.includes("<li"), "no row element");
   const searching = render({ rows: [], loading: true }).html;
-  assert.ok(searching.includes("循迹寻档…"), searching);
+  assert.ok(searching.includes("正在搜索文件…"), searching);
 });
 
 test("two files with the same name both show a path that tells them apart", () => {
@@ -332,7 +345,7 @@ test("selection is clamped to the list", () => {
     rows: [row("a.txt", "/demo/a.txt"), row("b.txt", "/demo/b.txt")],
     selected: 7,
   });
-  const selected = [...html.matchAll(/<li class="([^"]*)" data-index="(\d)"/g)].map(
+  const selected = [...html.matchAll(/<li[^>]*class="([^"]*)" data-index="(\d)"/g)].map(
     (match) => `${match[2]}:${match[1]}`,
   );
   assert.deepEqual(selected, ["0:row", "1:row selected"]);
@@ -361,10 +374,10 @@ test("an error replaces the list and the loading state dims it", () => {
   assert.ok(html.includes("搜索失败"));
   assert.ok(!html.includes("a.txt"));
   const loading = render({ loading: true, rows: [row("a.txt", "/demo/a.txt")] }).html;
-  assert.ok(loading.includes('class="results stale"'), loading);
+  assert.match(loading, /class="results stale(?:\s|")/, loading);
   assert.ok(loading.includes("a.txt"));
   const idle = render({ rows: [row("a.txt", "/demo/a.txt")] }).html;
-  assert.ok(idle.includes('class="results"'), idle);
+  assert.match(idle, /class="results(?:\s|")/, idle);
 });
 
 test("a subtitle from the backend is used when the name is unique", () => {
@@ -376,6 +389,34 @@ test("a subtitle from the backend is used when the name is unique", () => {
     rowSubtitle(row("a.txt", `${longParent}/a.txt`, false, ""), true, 20),
     previewPath(longParent, 20),
   );
+});
+
+test("recent file filters use the same extension classes as the visible rows", () => {
+  assert.equal(recentFileFilter("all"), undefined);
+  assert.deepEqual(recentFileFilter("dir"), { kind: "directories" });
+
+  const images = recentFileFilter("image");
+  assert.equal(images.kind, "extensions");
+  for (const name of ["photo.PNG", "capture.jpeg", "animated.gif", "canvas.webp", "scan.TIFF"]) {
+    assert.equal(kindKeyOf(row(name, `/demo/${name}`)), "image");
+    const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+    assert.ok(images.extensions.includes(extension), `${extension} must reach the backend`);
+  }
+  assert.ok(!images.extensions.includes("txt"));
+  assert.ok(!images.extensions.includes("pdf"));
+  assert.equal(kindKeyOf(row("folder.png", "/demo/folder.png", true)), "dir");
+  assert.equal(kindKeyOf(row(".png", "/demo/.png")), "file");
+
+  for (const kind of ["code", "text", "document", "image", "video", "audio", "archive"]) {
+    assert.equal(recentFileFilter(kind).kind, "extensions");
+    assert.ok(recentFileFilter(kind).extensions.length > 0);
+  }
+  const other = recentFileFilter("file");
+  assert.equal(other.kind, "other");
+  assert.ok(other.excluded.includes("png"));
+  assert.ok(other.excluded.includes("rs"));
+  assert.ok(!other.excluded.includes("ttf"));
+  assert.equal(kindKeyOf(row("font.ttf", "/demo/font.ttf")), "file");
 });
 
 test("a repeated path is dropped once and the name may fall back to the path", () => {
@@ -431,4 +472,328 @@ test("10k synthetic rows stay inside the 20 ms front-end budget", () => {
     `\nfile search front end, 10k rows: median ${median.toFixed(2)} ms, p95 ${p95.toFixed(2)} ms\n`,
   );
   assert.ok(p95 <= 20, `p95 too slow: ${p95.toFixed(2)} ms (budget 20 ms)`);
+});
+
+test("every file kind filter keeps a distinct icon", () => {
+  const { FileKindIcon } = loadTsx("./components/icons/FileKindIcon.tsx");
+  const kinds = ["all", "dir", "code", "text", "document", "image", "video", "audio", "archive", "file"];
+  const glyphs = new Set();
+  for (const kind of kinds) {
+    const svg = renderToStaticMarkup(createElement(FileKindIcon, { kind }));
+    assert.ok(svg.includes("<svg"), kind);
+    assert.ok(!glyphs.has(svg), kind);
+    glyphs.add(svg);
+  }
+  const app = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
+  const block = app.slice(
+    app.indexOf("const fileFilterOptions"),
+    app.indexOf("const {", app.indexOf("const fileFilterOptions")),
+  );
+  for (const kind of kinds) assert.ok(block.includes(`["${kind}"`), kind);
+  assert.ok(block.includes("iconNode: <FileKindIcon kind={value} />"));
+});
+
+test("row icons reuse the same kind glyph as the filter menu", () => {
+  const { FileKindIcon } = fileKindIconMod;
+  const cases = [
+    ["notes.md", "text"],
+    ["main.rs", "code"],
+    ["shot.png", "image"],
+    ["clip.mp4", "video"],
+    ["report.pdf", "document"],
+    ["src", "dir"],
+    ["brand.ttf", "font"],
+    ["installer.exe", "executable"],
+    ["disc.dmg", "diskImage"],
+    ["LICENSE", "file"],
+  ];
+  for (const [name, kind] of cases) {
+    assert.equal(kindIdOf(row(name, `/demo/${name}`, name === "src")), kind);
+  }
+  const rows = cases.map(([name]) => row(name, `/demo/${name}`, name === "src"));
+  const { html } = render({ rows, selected: 0 });
+  for (const [, kind] of cases) {
+    const svg = renderToStaticMarkup(createElement(FileKindIcon, { kind }));
+    assert.ok(html.includes(svg), `the ${kind} row must draw the shared glyph`);
+  }
+  assert.equal(filterKindOf("font"), "file");
+  assert.equal(filterKindOf("diskImage"), "file");
+  assert.equal(filterKindOf("executable"), "file");
+  assert.equal(filterKindOf("text"), "text");
+});
+
+test("preview kind follows the row type and the supported extensions", () => {
+  assert.equal(previewKindOf(null), "none");
+  assert.equal(previewKindOf(row("src", "/demo/src", true)), "directory");
+  for (const name of ["notes.md", "main.rs", "data.json", "README.txt"]) {
+    assert.equal(previewKindOf(row(name, `/demo/${name}`)), "text", name);
+  }
+  for (const name of ["shot.png", "photo.JPG", "icon.svg", "clip.webp"]) {
+    assert.equal(previewKindOf(row(name, `/demo/${name}`)), "image", name);
+  }
+  assert.equal(previewKindOf(row("photo.tiff", "/demo/photo.tiff")), "unsupported");
+  for (const name of ["clip.mp4", "movie.MOV", "stream.webm"]) {
+    assert.equal(previewKindOf(row(name, `/demo/${name}`)), "video", name);
+  }
+  assert.equal(previewKindOf(row("song.mp3", "/demo/song.mp3")), "audio");
+  assert.equal(previewKindOf(row("report.pdf", "/demo/report.pdf")), "pdf");
+  for (const name of ["report.docx", "sheet.xlsx", "deck.pptx", "book.epub"]) {
+    assert.equal(previewKindOf(row(name, `/demo/${name}`)), "document", name);
+  }
+  assert.equal(previewKindOf(row("legacy.doc", "/demo/legacy.doc")), "unsupported");
+  assert.equal(previewKindOf(row("bundle.zip", "/demo/bundle.zip")), "unsupported");
+});
+
+test("text and document previews show their content and truncation notice", () => {
+  const textHtml = renderToStaticMarkup(
+    createElement(FilePreviewBody, {
+      row: row("main.rs", "/demo/main.rs"),
+      previewKind: "text",
+      data: { kind: "text", content: "fn main() {}\nlet a = 1;", truncated: false },
+    }),
+  );
+  assert.ok(textHtml.includes("fn main() {}"));
+  assert.ok(textHtml.includes("font-mono"));
+  assert.ok(!textHtml.includes("暂不支持预览此文件"));
+
+  const emptyHtml = renderToStaticMarkup(
+    createElement(FilePreviewBody, {
+      row: row("empty.txt", "/demo/empty.txt"),
+      previewKind: "text",
+      data: { kind: "text", content: "   \n", truncated: false },
+    }),
+  );
+  assert.ok(emptyHtml.includes("文件内容为空"));
+
+  const truncatedText = renderToStaticMarkup(
+    createElement(FilePreviewBody, {
+      row: row("big.log", "/demo/big.log"),
+      previewKind: "text",
+      data: { kind: "text", content: "x", truncated: true },
+    }),
+  );
+  assert.ok(truncatedText.includes("仅显示前 128 KB 内容"));
+
+  const docHtml = renderToStaticMarkup(
+    createElement(FilePreviewBody, {
+      row: row("report.docx", "/demo/report.docx"),
+      previewKind: "document",
+      data: { kind: "document", content: "Quarterly report", truncated: true },
+    }),
+  );
+  assert.ok(docHtml.includes("Quarterly report"));
+  assert.ok(docHtml.includes("仅显示文档的前部分文字"));
+  assert.ok(!docHtml.includes("font-mono"));
+});
+
+test("image, video and PDF previews render their native elements", () => {
+  const imageHtml = renderToStaticMarkup(
+    createElement(FilePreviewBody, {
+      row: row("shot.png", "/demo/shot.png"),
+      previewKind: "image",
+      data: { kind: "image", url: "data:image/png;base64,AAAA" },
+    }),
+  );
+  assert.ok(imageHtml.includes("<img"));
+  assert.ok(imageHtml.includes('src="data:image/png;base64,AAAA"'));
+
+  const videoUrl = "flickdash-media://localhost/%2Fdemo%2Fclip.mp4";
+  const posterUrl = "data:image/jpeg;base64,POSTER";
+  const videoHtml = renderToStaticMarkup(
+    createElement(FilePreviewBody, {
+      row: row("clip.mp4", "/demo/clip.mp4"),
+      previewKind: "video",
+      data: null,
+      mediaUrl: videoUrl,
+      videoPosterUrl: posterUrl,
+    }),
+  );
+  assert.ok(videoHtml.includes("<video"));
+  assert.ok(videoHtml.includes("controls"));
+  assert.ok(videoHtml.includes('preload="auto"'));
+  assert.ok(videoHtml.includes(`src="${videoUrl}"`));
+  assert.ok(videoHtml.includes(`poster="${posterUrl}"`));
+
+  const noPosterVideoHtml = renderToStaticMarkup(
+    createElement(FilePreviewBody, {
+      row: row("clip.mp4", "/demo/clip.mp4"),
+      previewKind: "video",
+      data: null,
+      mediaUrl: videoUrl,
+      videoPosterUrl: null,
+    }),
+  );
+  assert.ok(!noPosterVideoHtml.includes("poster="));
+
+  const audioHtml = renderToStaticMarkup(
+    createElement(FilePreviewBody, {
+      row: row("song.mp3", "/demo/song.mp3"),
+      previewKind: "audio",
+      data: null,
+      mediaUrl: videoUrl,
+    }),
+  );
+  assert.ok(audioHtml.includes("<audio"));
+
+  const pdfUrl = "flickdash-media://localhost/%2Fdemo%2Freport.pdf";
+  const pdfHtml = renderToStaticMarkup(
+    createElement(FilePreviewBody, {
+      row: row("report.pdf", "/demo/report.pdf"),
+      previewKind: "pdf",
+      data: null,
+      mediaUrl: pdfUrl,
+    }),
+  );
+  assert.ok(pdfHtml.includes("<iframe"));
+  assert.ok(pdfHtml.includes(`src="${pdfUrl}"`));
+});
+
+test("unsupported or failed previews explain the fallback instead of staying blank", () => {
+  const unsupported = renderToStaticMarkup(
+    createElement(FilePreviewBody, {
+      row: row("bundle.zip", "/demo/bundle.zip"),
+      previewKind: "unsupported",
+      data: null,
+    }),
+  );
+  assert.ok(unsupported.includes("暂不支持预览此文件"));
+
+  const failed = renderToStaticMarkup(
+    createElement(FilePreviewBody, {
+      row: row("clip.mp4", "/demo/clip.mp4"),
+      previewKind: "video",
+      data: null,
+      mediaUrl: "flickdash-media://localhost/x",
+      mediaFailed: true,
+    }),
+  );
+  assert.ok(failed.includes("暂不支持预览此文件"));
+  assert.ok(!failed.includes("<video"));
+});
+
+test("video previews prime the cover frame in WebKit without seeking a played video", () => {
+  assert.equal(videoPreviewMock.VIDEO_PRELOAD, "auto");
+  const metadataOnly = { currentTime: 0, readyState: 1 };
+  videoPreviewMock.primeVideoCover({ currentTarget: metadataOnly });
+  assert.equal(metadataOnly.currentTime, 0.01);
+
+  const decoded = { currentTime: 0, readyState: 2 };
+  videoPreviewMock.primeVideoCover({ currentTarget: decoded });
+  assert.equal(decoded.currentTime, 0);
+
+  const alreadyPlayed = { currentTime: 3.5, readyState: 1 };
+  videoPreviewMock.primeVideoCover({ currentTarget: alreadyPlayed });
+  assert.equal(alreadyPlayed.currentTime, 3.5);
+
+  const previewWindowSource = readFileSync(
+    new URL("../PreviewWindowApp.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(previewWindowSource.includes("preload={VIDEO_PRELOAD}"));
+  assert.ok(previewWindowSource.includes("onLoadedMetadata={primeVideoCover}"));
+  assert.ok(previewWindowSource.includes("fileVideoPoster"));
+  assert.ok(previewWindowSource.includes("poster={posterUrl ?? undefined}"));
+  const videoTag = previewWindowSource.match(/<video[\s\S]*?\/>/)?.[0] ?? "";
+  assert.ok(videoTag.includes('className="h-full w-full object-contain"'));
+  assert.ok(!videoTag.includes("max-h-full max-w-full"));
+});
+
+test("every preview state keeps the same fixed stage height so the sidebar never jumps", () => {
+  const videoUrl = "flickdash-media://localhost/%2Fdemo%2Fclip.mp4";
+  const cases = [
+    { row: row("src", "/demo/src", true), previewKind: "directory", data: null },
+    { row: row("bundle.zip", "/demo/bundle.zip"), previewKind: "unsupported", data: null },
+    { row: row("shot.png", "/demo/shot.png"), previewKind: "image", data: null },
+    {
+      row: row("shot.png", "/demo/shot.png"),
+      previewKind: "image",
+      data: { kind: "image", url: "data:image/png;base64,AAAA" },
+    },
+    {
+      row: row("shot.png", "/demo/shot.png"),
+      previewKind: "image",
+      data: { kind: "unavailable" },
+    },
+    { row: row("main.rs", "/demo/main.rs"), previewKind: "text", data: null },
+    {
+      row: row("main.rs", "/demo/main.rs"),
+      previewKind: "text",
+      data: { kind: "text", content: "fn main() {}", truncated: true },
+    },
+    {
+      row: row("report.docx", "/demo/report.docx"),
+      previewKind: "document",
+      data: { kind: "document", content: "Quarterly report", truncated: false },
+    },
+    { row: row("clip.mp4", "/demo/clip.mp4"), previewKind: "video", data: null, mediaUrl: videoUrl },
+    { row: row("song.mp3", "/demo/song.mp3"), previewKind: "audio", data: null, mediaUrl: videoUrl },
+    { row: row("report.pdf", "/demo/report.pdf"), previewKind: "pdf", data: null, mediaUrl: videoUrl },
+  ];
+  for (const props of cases) {
+    const html = renderToStaticMarkup(createElement(FilePreviewBody, props));
+    assert.ok(html.includes("h-[180px]"), `${props.previewKind} keeps the fixed stage`);
+    assert.ok(!html.includes("h-[108px]"), `${props.previewKind} has no shorter placeholder`);
+    assert.ok(!html.includes("max-h-[180px]"), `${props.previewKind} stage cannot grow`);
+  }
+
+  const videoHtml = renderToStaticMarkup(
+    createElement(FilePreviewBody, cases.find((props) => props.previewKind === "video")),
+  );
+  const videoTag = videoHtml.match(/<video[^>]*>/)?.[0] ?? "";
+  assert.ok(videoTag.includes("h-full w-full object-contain"));
+  assert.ok(!videoTag.includes("max-h-"));
+
+  const imageHtml = renderToStaticMarkup(
+    createElement(FilePreviewBody, cases[3]),
+  );
+  const imageTag = imageHtml.match(/<img[^>]*>/)?.[0] ?? "";
+  assert.ok(imageTag.includes("h-full w-full object-contain"));
+});
+
+test("only on-screen videos become cover warm-up candidates", () => {
+  const layoutRows = [
+    { kind: "header" },
+    { kind: "file", row: row("first.mp4", "/demo/first.mp4") },
+    { kind: "file", row: row("notes.txt", "/demo/notes.txt") },
+    { kind: "file", row: row("second.mkv", "/demo/second.mkv") },
+    { kind: "file", row: row("third.mov", "/demo/third.mov") },
+    { kind: "file", row: row("fourth.webm", "/demo/fourth.webm") },
+  ];
+  const items = [
+    { index: 0, start: 0, end: 22 },
+    { index: 1, start: 22, end: 70 },
+    { index: 2, start: 70, end: 108 },
+    { index: 3, start: 108, end: 156 },
+    { index: 4, start: 156, end: 204 },
+    { index: 5, start: 204, end: 252 },
+  ];
+  // Viewport shows rows 1..4: header, text and the row past the bottom are skipped.
+  assert.deepEqual(onScreenVideoPaths(layoutRows, items, 0, 204, 4), [
+    "/demo/first.mp4",
+    "/demo/second.mkv",
+    "/demo/third.mov",
+  ]);
+  // The limit caps how many covers one settle may generate.
+  assert.deepEqual(onScreenVideoPaths(layoutRows, items, 0, 204, 1), ["/demo/first.mp4"]);
+  // Scrolled down: only the rows now on screen qualify.
+  assert.deepEqual(onScreenVideoPaths(layoutRows, items, 108, 96, 4), [
+    "/demo/second.mkv",
+    "/demo/third.mov",
+  ]);
+  // Overscan rows above the viewport are never warmed.
+  assert.deepEqual(onScreenVideoPaths(layoutRows, items, 156, 48, 4), ["/demo/third.mov"]);
+  // No measured viewport yet, or a zero limit, warms nothing.
+  assert.deepEqual(onScreenVideoPaths(layoutRows, items, 0, 0, 4), []);
+  assert.deepEqual(onScreenVideoPaths(layoutRows, items, 0, 204, 0), []);
+});
+
+test("the file list pre-warms covers for the videos on screen", () => {
+  assert.equal(videoPreviewMock.VIDEO_POSTER_WARM_DELAY_MS, 250);
+  assert.equal(videoPreviewMock.VIDEO_POSTER_WARM_LIMIT, 4);
+  assert.ok(source.includes("onScreenVideoPaths("));
+  assert.ok(source.includes("VIDEO_POSTER_WARM_DELAY_MS"));
+  assert.ok(source.includes("VIDEO_POSTER_WARM_LIMIT"));
+  // Warm-up yields to the cover the user is actually waiting for.
+  assert.ok(source.includes("posterPendingRef"));
+  assert.ok(source.includes("warmRequestedRef"));
 });

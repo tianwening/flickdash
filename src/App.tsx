@@ -1,24 +1,4 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ArrowLeftRight,
-  Clock,
-  Flag,
-  Gamepad2,
-  Hexagon,
-  LayoutGrid,
-  Lightbulb,
-  PawPrint,
-  Pin,
-  Plane,
-  Shapes,
-  Sigma,
-  Smile,
-  Sparkles,
-  Terminal,
-  Type,
-  Users,
-  Utensils,
-} from "lucide-react";
 
 import {
   aliasList,
@@ -36,10 +16,16 @@ import {
   previewOpen,
   snippetExpand,
   uninstallRun,
+  windowOpenAccessibilitySettings,
   type CommandDetails,
 } from "./ipc";
-import { buildActionsForContext, type ActionContext } from "./actions/registry";
-import { ActionPanel, type ActionItem } from "./components/ActionPanel";
+import {
+  buildActionsForContext,
+  canPreviewFile,
+  DIRECT_URL_COPY_ACTION,
+  type ActionContext,
+} from "./actions/registry";
+import { ActionPanel, matchesActionHotkey, type ActionItem } from "./components/ActionPanel";
 import type { ClipboardTypeFilter } from "./lib/clipboardLogic";
 import type { FileKindFilter } from "./lib/fileSearchLogic";
 import type { NoteFilter } from "./lib/notes";
@@ -52,28 +38,41 @@ import {
   type EmojiFilterId,
 } from "./lib/emojiLogic";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { EmojiPickerView, EMOJI_GLYPH_FONT_CLASS } from "./components/EmojiPickerView";
 import type { QuicklinkFormMode } from "./components/QuicklinkFormDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FilterDropdown, type FilterOption } from "./components/FilterDropdown";
+import { processGroupOf, type ProcessGroup, type ProcessSort } from "./lib/processSort";
 import { Footer } from "./components/Footer";
 import { isOnboardingCompleted } from "./components/settings/importHistory";
 import type { StoreEmbeddedState } from "./components/ExtensionStoreView";
 import { looksLikeMathExpression } from "./lib/calculatorDisplay";
-import { isFallbackResult } from "./lib/fallbackCommands";
+import { directUrlForResult, isFallbackResult } from "./lib/fallbackCommands";
 import { providerLabel } from "./lib/packagesLabels";
 import { STORE_CATEGORY_OPTIONS, type StoreCategoryValue } from "./lib/storeCategories";
 import { isSubview } from "./launcher/subviews";
+import {
+  DESKTOP_SEARCH_VIEWS,
+  isDesktopSearchMode,
+  windowScopeOptions as windowScopeOptionsOf,
+} from "./launcher/desktopSearch";
 import { ResultList } from "./components/ResultList";
 import { EmptyState } from "./components/ui/EmptyState";
+import { InlineError } from "./components/ui/InlineError";
+import { Button } from "./components/ui/button";
 import { LoadingState } from "./components/ui/LoadingState";
 import { SearchBar } from "./components/SearchBar";
 import { ToastStack } from "./components/ToastStack";
 import type { MessageKey } from "./locales";
+import { homeView } from "./launcher/home";
 import { useLauncher } from "./hooks/useLauncher";
 import { useI18n } from "./i18n/i18n";
 import {
   isActionShortcut,
   isFilterShortcut,
+  FILTERABLE_VIEWS,
+  isModEnterShortcut,
+  isCopyPathShortcut,
   isPreviewShortcut,
   nextOverlayState,
   platformModifier,
@@ -93,10 +92,9 @@ const BrowserTabsView = lazy(() =>
 const ClipboardHistory = lazy(() =>
   import("./components/ClipboardHistory").then((mod) => ({ default: mod.ClipboardHistory })),
 );
-const EmojiPickerView = lazy(() =>
-  import("./components/EmojiPickerView").then((mod) => ({ default: mod.EmojiPickerView })),
-);
-import { BuiltinIcon, builtinIconName } from "./components/icons/BuiltinIcons";
+import { ClipboardTypeIcon } from "./components/icons/ClipboardTypeIcon";
+import { FileKindIcon } from "./components/icons/FileKindIcon";
+import { FilterGlyph, type FilterGlyphName } from "./components/icons/FilterGlyphs";
 const AppleShortcutsView = lazy(() =>
   import("./components/AppleShortcutsView").then((mod) => ({ default: mod.AppleShortcutsView })),
 );
@@ -108,6 +106,12 @@ const ExtensionStoreView = lazy(() =>
 );
 const FileSearch = lazy(() =>
   import("./components/FileSearch").then((mod) => ({ default: mod.FileSearch })),
+);
+const DesktopSearchView = lazy(() =>
+  import("./components/DesktopSearchView").then((mod) => ({ default: mod.DesktopSearchView })),
+);
+const WorkspaceSaveDialog = lazy(() =>
+  import("./components/WorkspaceSaveDialog").then((mod) => ({ default: mod.WorkspaceSaveDialog })),
 );
 const KillProcessView = lazy(() =>
   import("./components/KillProcessView").then((mod) => ({ default: mod.KillProcessView })),
@@ -151,6 +155,33 @@ const CLIP_FILTER_KEYS: Readonly<Record<ClipboardTypeFilter, MessageKey>> = {
   file: "clipboard.filter.file",
   image: "clipboard.filter.image",
 };
+const EMOJI_FILTER_GLYPHS: Readonly<Record<EmojiFilterId, FilterGlyphName>> = {
+  all: "all",
+  frequent: "clock",
+  pinned: "pin",
+  smileys: "smile",
+  people: "people",
+  animals: "animals",
+  food: "food",
+  travel: "travel",
+  activities: "activities",
+  objects: "objects",
+  symbols: "symbols",
+  flags: "flags",
+  arrows: "arrows",
+  technical: "terminal",
+  math: "sigma",
+  punctuation: "punctuation",
+  geometric: "hexagon",
+  greek: "greek",
+};
+const STORE_CATEGORY_GLYPHS: Readonly<Record<StoreCategoryValue, FilterGlyphName>> = {
+  "": "all",
+  Utilities: "sliders",
+  Productivity: "checklist",
+  "Developer Tools": "code",
+  Communication: "chat",
+};
 /**
  * The panel.
  *
@@ -178,6 +209,7 @@ export default function App() {
   });
   const [overlay, setOverlay] = useState<OverlayState>("none");
   const overlaySwitchRef = useRef(false);
+  const previousOverlay = useRef<OverlayState>("none");
   const rootActionsOpen = overlay === "actions";
   const rootMenuOpen = overlay === "menu";
   const filterOpen = overlay === "filter";
@@ -185,6 +217,10 @@ export default function App() {
     overlaySwitchRef.current = false;
     setOverlay("none");
   }, []);
+  useEffect(() => {
+    const subscription = onEvent("launcher://hidden", closeOverlay);
+    return () => { void subscription.then(unlisten => unlisten()).catch(() => undefined); };
+  }, [closeOverlay]);
   const toggleOverlay = useCallback(
     (intent:
       | { type: "toggle-actions"; available?: boolean }
@@ -214,6 +250,7 @@ export default function App() {
     target: string;
   } | null>(null);
   const [quicklinkSaving, setQuicklinkSaving] = useState(false);
+  const [workspaceSaveOpen, setWorkspaceSaveOpen] = useState(false);
   const [quicklinkError, setQuicklinkError] = useState("");
   const [aliasesById, setAliasesById] = useState<Record<string, string[]>>({});
   const lastPanelHeightRef = useRef<number>(460);
@@ -247,7 +284,11 @@ export default function App() {
   );
   const { registerStoreBridge, openSettings } = launcher;
   const hasBlockingDialog =
-    localConfirm !== null || launcher.confirmRequest !== null || quicklinkDialog !== null;
+    localConfirm !== null ||
+    launcher.confirmRequest !== null ||
+    launcher.pendingConfirm !== null ||
+    quicklinkDialog !== null ||
+    workspaceSaveOpen;
   useEffect(() => {
     if (hasBlockingDialog && overlay !== "none") {
       closeOverlay();
@@ -273,23 +314,31 @@ export default function App() {
         (value) => ({
           value,
           label: t(CLIP_FILTER_KEYS[value]),
+          iconNode: <ClipboardTypeIcon type={value} />,
         }),
       ),
     [t],
   );
   const fileFilterOptions = useMemo<FilterOption<FileKindFilter>[]>(
-    () => [
-      { value: "all", label: t("files.filter.all") },
-      { value: "dir", label: t("files.kind.dir") },
-      { value: "code", label: t("files.kind.code") },
-      { value: "text", label: t("files.kind.text") },
-      { value: "document", label: t("files.kind.document") },
-      { value: "image", label: t("files.kind.image") },
-      { value: "video", label: t("files.kind.video") },
-      { value: "audio", label: t("files.kind.audio") },
-      { value: "archive", label: t("files.kind.archive") },
-      { value: "file", label: t("files.kind.file") },
-    ],
+    () =>
+      (
+        [
+          ["all", "files.filter.all"],
+          ["dir", "files.kind.dir"],
+          ["code", "files.kind.code"],
+          ["text", "files.kind.text"],
+          ["document", "files.kind.document"],
+          ["image", "files.kind.image"],
+          ["video", "files.kind.video"],
+          ["audio", "files.kind.audio"],
+          ["archive", "files.kind.archive"],
+          ["file", "files.kind.file"],
+        ] as const
+      ).map(([value, labelKey]) => ({
+        value,
+        label: t(labelKey),
+        iconNode: <FileKindIcon kind={value} />,
+      })),
     [t],
   );
   const {
@@ -317,9 +366,27 @@ export default function App() {
     onKeyDown: launcherOnKeyDown,
     notify: launcherNotify,
   } = launcher;
+  const desktop = launcher.desktopSearch;
+  const desktopEntry = desktop.rows[selected] ?? null;
+
+  useEffect(() => {
+    const previous = previousOverlay.current;
+    previousOverlay.current = overlay;
+    if (previous !== "none" && overlay === "none" && !hasBlockingDialog &&
+        (mode === "root" || isSubview(mode))) {
+      const frame = requestAnimationFrame(() => {
+        // Switching between overlays can leave their saved focus target unmounted.
+        if (mode === "root" || document.activeElement === document.body) {
+          inputRef.current?.focus();
+        }
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [hasBlockingDialog, inputRef, mode, overlay]);
 
   // Keep the selected row visible when the keyboard walks past the fold.
   useEffect(() => {
+    if (mode === "root" || isDesktopSearchMode(mode)) return;
     const list = listRef.current;
     if (!list) return;
     if (selected === 0) {
@@ -348,12 +415,22 @@ export default function App() {
 
   const platformLabel = platform === "windows" ? "windows" : "macos";
   const packageFilterOptions: FilterOption[] = useMemo(() => {
-    const options: FilterOption[] = [{ value: "all", label: t("packages.filter.all") }];
+    const options: FilterOption[] = [
+      { value: "all", label: t("packages.filter.all"), iconNode: <FilterGlyph name="all" /> },
+    ];
     for (const provider of launcher.packageProviders) {
       if (!provider.installed) continue;
-      options.push({ value: provider.id, label: providerLabel(provider.id) });
+      options.push({
+        value: provider.id,
+        label: providerLabel(provider.id),
+        iconNode: <FilterGlyph name="package" />,
+      });
     }
-    options.push({ value: "duplicate", label: t("packages.filter.duplicate") });
+    options.push({
+      value: "duplicate",
+      label: t("packages.filter.duplicate"),
+      iconNode: <FilterGlyph name="duplicate" />,
+    });
     return options;
   }, [launcher.packageProviders, t]);
   const emojiFilterOptions = useMemo<FilterOption<EmojiFilterId>[]>(
@@ -361,46 +438,7 @@ export default function App() {
       EMOJI_FILTER_OPTIONS.map((option) => ({
         value: option.value,
         label: t(option.labelKey),
-        iconNode: (() => {
-          switch (option.value) {
-            case "all":
-              return <LayoutGrid size={13} />;
-            case "frequent":
-              return <Clock size={13} />;
-            case "pinned":
-              return <Pin size={13} />;
-            case "smileys":
-              return <Smile size={13} />;
-            case "people":
-              return <Users size={13} />;
-            case "animals":
-              return <PawPrint size={13} />;
-            case "food":
-              return <Utensils size={13} />;
-            case "travel":
-              return <Plane size={13} />;
-            case "activities":
-              return <Gamepad2 size={13} />;
-            case "objects":
-              return <Lightbulb size={13} />;
-            case "symbols":
-              return <Shapes size={13} />;
-            case "flags":
-              return <Flag size={13} />;
-            case "arrows":
-              return <ArrowLeftRight size={13} />;
-            case "technical":
-              return <Terminal size={13} />;
-            case "math":
-              return <Sigma size={13} />;
-            case "punctuation":
-              return <Type size={13} />;
-            case "geometric":
-              return <Hexagon size={13} />;
-            case "greek":
-              return <Sparkles size={13} />;
-          }
-        })(),
+        iconNode: <FilterGlyph name={EMOJI_FILTER_GLYPHS[option.value]} />,
       })),
     [t],
   );
@@ -409,51 +447,91 @@ export default function App() {
       STORE_CATEGORY_OPTIONS.map((option) => ({
         value: option.value,
         label: t(option.labelKey),
+        iconNode: <FilterGlyph name={STORE_CATEGORY_GLYPHS[option.value]} />,
       })),
     [t],
   );
   const noteFilterOptions = useMemo<FilterOption<NoteFilter>[]>(
     () => [
-      { value: "all", label: t("notes.filter.all") },
-      { value: "pinned", label: t("notes.filter.pinned") },
-      { value: "daily", label: t("notes.filter.daily") },
-      { value: "regular", label: t("notes.filter.regular") },
+      { value: "all", label: t("notes.filter.all"), iconNode: <FilterGlyph name="all" /> },
+      { value: "pinned", label: t("notes.filter.pinned"), iconNode: <FilterGlyph name="pin" /> },
+      { value: "daily", label: t("notes.filter.daily"), iconNode: <FilterGlyph name="calendar" /> },
+      { value: "regular", label: t("notes.filter.regular"), iconNode: <FilterGlyph name="note" /> },
     ],
     [t],
   );
   const layoutFilterOptions = useMemo<FilterOption<LayoutGroupFilter>[]>(
     () => [
-      { value: "all", label: t("window.filter.all") },
-      { value: "half", label: t("window.filter.half") },
-      { value: "quarter", label: t("window.filter.quarter") },
-      { value: "third", label: t("window.filter.third") },
-      { value: "general", label: t("window.filter.general") },
-      { value: "screen", label: t("window.filter.screen") },
+      { value: "all", label: t("window.filter.all"), iconNode: <FilterGlyph name="all" /> },
+      { value: "half", label: t("window.filter.half"), iconNode: <FilterGlyph name="windowHalf" /> },
+      {
+        value: "quarter",
+        label: t("window.filter.quarter"),
+        iconNode: <FilterGlyph name="windowQuarter" />,
+      },
+      { value: "third", label: t("window.filter.third"), iconNode: <FilterGlyph name="windowThird" /> },
+      {
+        value: "general",
+        label: t("window.filter.general"),
+        iconNode: <FilterGlyph name="windowGeneral" />,
+      },
+      {
+        value: "screen",
+        label: t("window.filter.screen"),
+        iconNode: <FilterGlyph name="windowScreen" />,
+      },
     ],
     [t],
   );
   const bookmarkFilterOptions = useMemo<FilterOption<string>[]>(
     () => [
-      { value: "all", label: t("bookmarks.filter.all") },
+      { value: "all", label: t("bookmarks.filter.all"), iconNode: <FilterGlyph name="all" /> },
       ...launcher.bookmarkBrowserOptions.map((browser) => ({
         value: browser,
         label: browser,
+        iconNode: <FilterGlyph name="globe" />,
       })),
     ],
     [launcher.bookmarkBrowserOptions, t],
   );
+  const windowScopeFilterOptions = useMemo<FilterOption<string>[]>(() => {
+    if (mode !== "search-windows") return [];
+    return windowScopeOptionsOf(desktop.allRows).map((option) => ({
+      value: option.value,
+      label:
+        option.kind === "all"
+          ? t("desktop.windows.filterAll")
+          : option.kind === "app"
+            ? t("desktop.windows.filterApp", { name: option.appName ?? "" })
+            : option.screenPrimary
+              ? t("desktop.windows.filterScreenPrimary")
+              : t("desktop.windows.filterScreen", { index: option.screenIndex ?? 1 }),
+      iconNode: (
+        <FilterGlyph
+          name={
+            option.kind === "app"
+              ? "appWindow"
+              : option.kind === "screen"
+                ? "monitor"
+                : "all"
+          }
+        />
+      ),
+    }));
+  }, [desktop.allRows, mode, t]);
+  const processSortOptions = useMemo<FilterOption<ProcessSort>[]>(
+    () => [
+      { value: "cpu", label: t("process.sort.cpu"), iconNode: <FilterGlyph name="cpu" /> },
+      { value: "memory", label: t("process.sort.memory"), iconNode: <FilterGlyph name="memory" /> },
+    ],
+    [t],
+  );
   const settingsHint = platformLabel === "macos" ? "⌘," : "Ctrl+,";
   const subview = isSubview(mode);
   const hasViewFilter =
-    mode === "clipboard" ||
-    mode === "files" ||
-    mode === "notes" ||
-    mode === "window-layout" ||
-    (mode === "bookmarks" && launcher.bookmarkBrowserOptions.length > 0) ||
-    mode === "packages" ||
-    mode === "emoji" ||
-    mode === "apple-shortcuts" ||
-    mode === "store";
+    mode !== "settings" && FILTERABLE_VIEWS.has(mode) &&
+    (mode !== "bookmarks" || launcher.bookmarkBrowserOptions.length > 0) &&
+    (mode !== "search-windows" || windowScopeFilterOptions.length > 1);
   const isSplitSubview =
     mode === "clipboard" ||
     mode === "files" ||
@@ -464,13 +542,21 @@ export default function App() {
     mode === "apple-shortcuts" ? (launcher.appleShortcutEntries[selected] ?? null) : null;
   const appleShortcutFilterOptions = useMemo<FilterOption<string>[]>(() => {
     const opts: FilterOption<string>[] = [
-      { value: "all", label: t("appleShortcuts.filterAll") },
+      {
+        value: "all",
+        label: t("appleShortcuts.filterAll"),
+        iconNode: <FilterGlyph name="all" />,
+      },
     ];
     for (const folder of launcher.appleShortcutFolderOptions) {
-      opts.push({ value: folder, label: folder });
+      opts.push({ value: folder, label: folder, iconNode: <FilterGlyph name="folder" /> });
     }
     if (launcher.appleShortcutFolderOptions.length > 0) {
-      opts.push({ value: "__unfiled__", label: t("appleShortcuts.filterUnfiled") });
+      opts.push({
+        value: "__unfiled__",
+        label: t("appleShortcuts.filterUnfiled"),
+        iconNode: <FilterGlyph name="tray" />,
+      });
     }
     return opts;
   }, [launcher.appleShortcutFolderOptions, t]);
@@ -482,11 +568,11 @@ export default function App() {
   const footerLeftContent = activeEmoji ? (
     <>
       <span
-        className={
-          activeEmoji.isSymbol
-            ? "shrink-0 font-sans text-[14px] leading-none text-foreground"
-            : "shrink-0 text-[15px] leading-none"
-        }
+        className={[
+          "shrink-0 leading-none",
+          EMOJI_GLYPH_FONT_CLASS,
+          activeEmoji.isSymbol ? "text-[14px] text-foreground" : "text-[15px]",
+        ].join(" ")}
         aria-hidden="true"
       >
         {activeEmojiRendered}
@@ -505,6 +591,11 @@ export default function App() {
         </span>
       ) : null}
     </>
+  ) : desktop.mode === "screenshots" && (desktop.indexing || desktop.ocrAvailable === false) ? (
+    <span className="min-w-0 truncate" role="status">
+      {t(desktop.indexing ? "desktop.screenshots.indexing" : platformLabel === "windows"
+        ? "desktop.screenshots.ocrUnavailableWindows" : "desktop.screenshots.ocrUnavailable")}
+    </span>
   ) : null;
   // The keys of the panel are handled on the window, not on the panel
   // element. A key press only bubbles through the element that holds the
@@ -579,11 +670,18 @@ export default function App() {
       setStorePanelState({ title: undefined, primaryLabel: undefined, actions: [] });
     }
     closeOverlay();
+    setWorkspaceSaveOpen(false);
   }, [closeOverlay, mode]);
+
+  useEffect(() => {
+    const subscription = onEvent("launcher://hidden", () => setWorkspaceSaveOpen(false));
+    return () => { void subscription.then((unlisten) => unlisten()).catch(() => undefined); };
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (hasBlockingDialog || mode === "plugin" || mode === "settings") return;
+      if (overlay !== "none" && overlay !== "menu") return;
       if (hasViewFilter && isFilterShortcut(event)) {
         event.preventDefault();
         event.stopPropagation();
@@ -598,7 +696,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [hasBlockingDialog, hasViewFilter, mode, toggleOverlay]);
+  }, [hasBlockingDialog, hasViewFilter, mode, overlay, toggleOverlay]);
 
   // The panel can be moved by its background, the way a launcher window
   // should behave. Interactive elements keep their own clicks.
@@ -613,7 +711,20 @@ export default function App() {
     void panelStartDrag().catch(() => undefined);
   }, []);
 
-  const selectedRootResult = mode === "root" ? results[selected] ?? null : null;
+  const selectedRootResult = mode === "root" && !stale && !searching ? results[selected] ?? null : null;
+  const directUrl = directUrlForResult(selectedRootResult);
+  const lockedTarget = useRef<string | null | undefined>(undefined);
+  const targetId = desktopEntry?.id ?? directUrl ?? selectedRootResult?.id ?? null;
+  useEffect(() => {
+    if ((mode !== "root" && !isDesktopSearchMode(mode)) || !rootActionsOpen) {
+      lockedTarget.current = undefined;
+    } else if (lockedTarget.current === undefined) {
+      lockedTarget.current = targetId;
+    } else if (lockedTarget.current !== targetId) {
+      closeOverlay();
+    }
+  }, [closeOverlay, mode, rootActionsOpen, targetId]);
+
   const activeQuickLink =
     launcher.quickLinkTarget ??
     (mode === "root" && isParameterizedQuickLink(selectedRootResult)
@@ -646,6 +757,8 @@ export default function App() {
       return storePanelState.primaryLabel;
     }
     if (mode === "root" && selectedRootResult) {
+      if (directUrl) return t("fallback.openUrl.title");
+      if (!launcher.quickLinkTarget && isParameterizedQuickLink(selectedRootResult)) return t("home.filter.fillArgument");
       const targetTitle = translateText(selectedRootResult.title);
       if (selectedRootResult.kind === "plugin") {
         return t("footer.runTarget", { name: targetTitle });
@@ -655,12 +768,24 @@ export default function App() {
           ? t("footer.pasteToApp", { name: targetApp })
           : t("footer.previewExpand");
       }
+      // Only a running app that the backend could bring to the front says
+      // "switch"; the wording stays "open" whenever the state is unknown.
+      if (
+        selectedRootResult.kind === "app" &&
+        activeCommandDetails?.id === selectedRootResult.id &&
+        activeCommandDetails.isRunning
+      ) {
+        return t("footer.switchToTarget", { name: targetTitle });
+      }
       return t("footer.openTarget", { name: targetTitle });
     }
     return undefined;
   }, [
+    activeCommandDetails,
+    directUrl,
     isCalculatorSelected,
     launcher.emojiPrimaryAction,
+    launcher.quickLinkTarget,
     launcher.hasFocusedInput,
     launcher.previousAppName,
     mode,
@@ -668,13 +793,6 @@ export default function App() {
     storePanelState.primaryLabel,
     t,
   ]);
-  const accessoryCount = useMemo<number | null>(() => {
-    if (mode === "root") {
-      const hasRealResults = results.some((item) => !isFallbackResult(item));
-      return hasRealResults ? results.length : null;
-    }
-    return null;
-  }, [mode, results]);
   useEffect(() => {
     const desired = showOnboarding || mode === "settings" ? 480 : 460;
     if (Math.abs(desired - lastPanelHeightRef.current) < 2) return;
@@ -682,11 +800,13 @@ export default function App() {
     void panelSetHeight(desired).catch(() => undefined);
   }, [showOnboarding, mode]);
   const selectedFile = mode === "files" ? launcher.fileEntries[selected] ?? null : null;
-  const activePreviewFile = useMemo<{ name: string; path: string } | null>(() => {
+  const activePreviewFile = useMemo<{ name: string; path: string; isDir?: boolean } | null>(() => {
+    if (desktopEntry?.kind === "file") return { name: desktopEntry.title, path: desktopEntry.path };
     if (mode === "files" && selectedFile) {
       return {
         name: selectedFile.name,
         path: selectedFile.path,
+        isDir: selectedFile.isDir,
       };
     }
     if (mode === "root" && selectedRootResult?.kind === "file") {
@@ -698,15 +818,26 @@ export default function App() {
       };
     }
     return null;
-  }, [mode, selectedFile, selectedRootResult]);
+  }, [desktopEntry, mode, selectedFile, selectedRootResult]);
 
   useEffect(() => {
     const onPreviewKeyDown = (event: KeyboardEvent) => {
       if (hasBlockingDialog || overlay !== "none" || mode === "settings" || mode === "plugin") {
         return;
       }
-      if (!isPreviewShortcut(event)) return;
       if (!activePreviewFile) return;
+      if ((mode === "root" || isDesktopSearchMode(mode)) && (isModEnterShortcut(event) || isCopyPathShortcut(event))) {
+        event.preventDefault();
+        event.stopPropagation();
+        const action = isModEnterShortcut(event) ? fileReveal(activePreviewFile.path)
+          : clipWrite(activePreviewFile.path).then(() => launcher.notify(t("files.action.pathCopied"), "success"));
+        void action.catch(error => launcher.notify(errorMessage(error), "error"));
+        return;
+      }
+      if (!isPreviewShortcut(event)) return;
+      // Directories and files without a previewer have no preview action, and
+      // the shortcut does not answer for them either.
+      if (!activePreviewFile || !canPreviewFile(activePreviewFile)) return;
       event.preventDefault();
       event.stopPropagation();
       closeOverlay();
@@ -716,23 +847,28 @@ export default function App() {
     };
     window.addEventListener("keydown", onPreviewKeyDown, true);
     return () => window.removeEventListener("keydown", onPreviewKeyDown, true);
-  }, [activePreviewFile, closeOverlay, hasBlockingDialog, launcher, mode, overlay]);
+  }, [activePreviewFile, closeOverlay, hasBlockingDialog, launcher, mode, overlay, t]);
   const selectedSnippet = mode === "snippets" ? launcher.snippetEntries[selected] ?? null : null;
   const selectedNote = mode === "notes" ? launcher.noteVisible[selected] ?? null : null;
   const selectedLayoutPreset =
     mode === "window-layout" ? launcher.layoutVisiblePresets[selected] ?? null : null;
   const selectedBookmark = mode === "bookmarks" ? launcher.bookmarkEntries[selected] ?? null : null;
   const selectedBrowserTab = mode === "browser" ? launcher.browserTabEntries[selected] ?? null : null;
-  const selectedProcess =
-    mode === "processes" || mode === "monitor"
-      ? launcher.processEntries[selected] ?? null
+  const selectedProcess: ProcessGroup | null =
+    mode === "processes" ? launcher.processGroups[selected] ?? null : null;
+  const selectedMonitorProcess: ProcessGroup | null =
+    mode === "monitor"
+      ? (() => {
+          const row = launcher.processEntries[selected];
+          return row ? processGroupOf(row) : null;
+        })()
       : null;
   const selectedUninstall =
     mode === "uninstall" ? launcher.uninstallEntries[selected] ?? null : null;
   const selectedPackage =
     mode === "packages" ? launcher.packageEntries[selected] ?? null : null;
   const activeRootId =
-    rootActionsOpen && mode === "root" && selectedRootResult && selectedRootResult.kind !== "calculator"
+    rootActionsOpen && mode === "root" && selectedRootResult && !["calculator", "file", "snippet"].includes(selectedRootResult.kind) && !isFallbackResult(selectedRootResult)
       ? selectedRootResult.id
       : null;
 
@@ -769,9 +905,36 @@ export default function App() {
     [launcherNotify],
   );
 
+  // One confirmation dialog for the panel: a destructive action asks through
+  // this, the dialog answers once and only then does the work run.
+  const requestLocalConfirm = useCallback(
+    (options: {
+      title: string;
+      message: string;
+      destructive?: boolean;
+      onConfirm: () => void;
+    }) => {
+      setLocalConfirm({
+        request: {
+          sessionId: "local",
+          callId: Date.now(),
+          title: options.title,
+          message: options.message,
+          primaryTitle: options.title,
+          primaryStyle: options.destructive ? "destructive" : "default",
+          dismissTitle: t("common.cancel"),
+        },
+        onConfirm: options.onConfirm,
+      });
+    },
+    [t],
+  );
+
   const actionContext: ActionContext =
-    mode === "files" && selectedFile
-      ? { type: "files", file: selectedFile, index: selected }
+    desktop.mode
+      ? { type: "desktop-search", mode: desktop.mode, entry: desktopEntry, screens: desktop.screens }
+      : mode === "files"
+      ? { type: "files", file: selectedFile, index: selected, query }
       : mode === "snippets" && selectedSnippet
         ? { type: "snippets", snippet: selectedSnippet, index: selected }
         : mode === "notes"
@@ -784,8 +947,10 @@ export default function App() {
             }
         : mode === "uninstall" && selectedUninstall
           ? { type: "uninstall", entry: selectedUninstall }
-          : (mode === "processes" || mode === "monitor") && selectedProcess
+          : mode === "processes" && selectedProcess
             ? { type: "processes", process: selectedProcess }
+            : mode === "monitor" && selectedMonitorProcess
+              ? { type: "monitor", process: selectedMonitorProcess }
             : mode === "bookmarks" && selectedBookmark
               ? { type: "bookmarks", bookmark: selectedBookmark }
             : mode === "browser" && selectedBrowserTab
@@ -815,6 +980,13 @@ export default function App() {
                           : null,
                       packageRows: launcher.allPackageRows,
                       favoriteIds: launcher.favoriteIds,
+                      quickLink: {
+                        active: launcher.quickLinkTarget?.id === selectedRootResult.id,
+                        value:
+                          launcher.quickLinkTarget?.id === selectedRootResult.id
+                            ? launcher.quickLinkArg
+                            : "",
+                      },
                     }
                   : { type: "none" };
 
@@ -883,6 +1055,13 @@ export default function App() {
         setQuicklinkError("");
         setQuicklinkDialog({ mode: "duplicate", title, target });
       },
+      saveQuicklink: (target) => {
+        setQuicklinkError("");
+        setQuicklinkDialog({ mode: "create", title: "", target });
+      },
+      openQuickLink: () => {
+        void launcher.submitQuickLink();
+      },
       deleteLink: (id, name) => {
         void linkRemove(id)
           .then(() => {
@@ -934,78 +1113,43 @@ export default function App() {
       setQuery: (nextQuery) => launcher.setQueryValue(nextQuery),
       toggleFavorite: launcher.toggleFavorite,
       reorderFavorites: launcher.reorderFavorites,
-      confirm: ({ title, message, destructive, onConfirm }) => {
-        setLocalConfirm({
-          request: {
-            sessionId: "local",
-            callId: Date.now(),
-            title,
-            message,
-            primaryTitle: title,
-            primaryStyle: destructive ? "destructive" : "default",
-            dismissTitle: t("common.cancel"),
-          },
-          onConfirm,
-        });
+      continueFiles: launcher.continueFiles,
+      openFileSearch: launcher.openFileSearch,
+      desktopSearch: {
+        open: launcher.openDesktopSearch,
+        run: (id, operation, screenId) => { void desktop.run(id, operation, screenId); },
+        save: () => setWorkspaceSaveOpen(true),
+        accessibility: () => {
+          void windowOpenAccessibilitySettings().catch((error) => launcher.notify(errorMessage(error), "error"));
+        },
       },
+      confirm: requestLocalConfirm,
+      openProcesses: launcher.openProcesses,
     });
   } catch {
     sortedPanelActions = [];
   }
-  if (footerPrimaryLabel && sortedPanelActions.length > 0 && mode === "root") {
-    sortedPanelActions = [
-      { ...sortedPanelActions[0], title: footerPrimaryLabel },
-      ...sortedPanelActions.slice(1),
-    ];
-  }
-
-  const searchViewMeta = useMemo(() => {
-    function builtinView(key: MessageKey) {
-      return { title: t(key), icon: <BuiltinIcon name={builtinIconName(key)} size={20} /> };
-    }
-    switch (mode) {
-      case "clipboard":
-        return builtinView("builtin.clipboard-history.title");
-      case "files":
-        return builtinView("builtin.file-search.title");
-      case "snippets":
-        return builtinView("builtin.snippets.title");
-      case "notes":
-        return builtinView("builtin.search-notes.title");
-      case "window-layout":
-        return builtinView("builtin.window-layout.title");
-      case "bookmarks":
-        return builtinView("builtin.bookmarks.title");
-      case "browser":
-        return builtinView("builtin.browser.title");
-      case "emoji":
-        return builtinView("builtin.emoji.title");
-      case "apple-shortcuts":
-        return builtinView("builtin.apple-shortcuts.title");
-      case "powertoys":
-        return builtinView("builtin.powertoys.title");
-      case "processes":
-        return builtinView("builtin.kill-process.title");
-      case "monitor":
-        return builtinView("builtin.system-monitor.title");
-      case "uninstall":
-        return builtinView("builtin.uninstall-app.title");
-      case "packages":
-        return builtinView("builtin.packages.title");
-      case "store":
-        return builtinView("builtin.store.title");
-      case "plugin": {
-        if (!launcher.tree) return null;
-        const navTitle = launcher.tree.children[0]?.props?.navigationTitle;
-        return {
-          title: typeof navTitle === "string" && navTitle.trim() ? navTitle : null,
-          icon: <BuiltinIcon name="plugins" size={20} />,
-        };
-      }
-      default:
-        return null;
-    }
-  }, [launcher.tree, mode, t]);
+  const homeContext = {
+    t, title: footerPrimaryLabel, target: selectedRootResult,
+    actions: sortedPanelActions, run: launcher.runPrimary,
+  };
+  const homePrimary = homeView.primary(homeContext);
+  if (mode === "root") sortedPanelActions = homeView.actions(homeContext);
+  const desktopPrimary = desktop.mode ? sortedPanelActions.find((action) => action.section === "primary") : undefined;
+  const directUrlCopy = directUrl
+    ? sortedPanelActions.find((action) => action.id === DIRECT_URL_COPY_ACTION)
+    : undefined;
+  useEffect(() => {
+    if (!directUrlCopy || directUrlCopy.disabled || hasBlockingDialog || overlay !== "none") return;
+    const onCopy = (event: KeyboardEvent) => {
+      if (!matchesActionHotkey(event, directUrlCopy.hotkey)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      directUrlCopy.onSelect();
+    };
+    window.addEventListener("keydown", onCopy, true);
+    return () => window.removeEventListener("keydown", onCopy, true);
+  }, [directUrlCopy, hasBlockingDialog, overlay]);
 
   const menuActions = useMemo<ActionItem[]>(() => {
     const mod = platformModifier(platformLabel);
@@ -1051,11 +1195,13 @@ export default function App() {
   }, [launcher, platformLabel, t]);
 
   const noopSelect = useCallback(() => {}, []);
+  const { runResult, runPrimary, quickLinkTarget } = launcher;
   const handleRunResult = useCallback(
-    (result: Parameters<typeof launcher.runResult>[0]) => {
-      void launcher.runResult(result);
+    (result: Parameters<typeof runResult>[0]) => {
+      if (quickLinkTarget?.id === result.id) void runPrimary();
+      else void runResult(result);
     },
-    [launcher],
+    [quickLinkTarget, runPrimary, runResult],
   );
   const handleCopyCalcInsight = useCallback(
     (value: string) => copyTextValue(value, t("action.resultCopied")),
@@ -1103,6 +1249,10 @@ export default function App() {
       ) : (
         <>
           <SearchBar
+            activeResult={selectedRootResult && overlay === "none" ? selected : undefined}
+            activeList={desktopEntry && overlay === "none" && !hasBlockingDialog ? {
+              id: "desktop-search-results", optionId: `desktop-search-row-${selected}`,
+            } : undefined}
             value={query}
             placeholder={placeholder}
             inputRef={inputRef}
@@ -1112,8 +1262,6 @@ export default function App() {
                 ? t("app.backCrumb")
                 : null
             }
-            viewTitle={searchViewMeta?.title ?? null}
-            leadingIcon={searchViewMeta?.icon ?? null}
             accessory={
               mode === "clipboard" ? (
                 <FilterDropdown
@@ -1129,6 +1277,23 @@ export default function App() {
                   onClose={closeOverlay}
                   onChange={(next) => {
                     launcher.setClipTypeFilter(next);
+                    launcher.setSelected(0);
+                  }}
+                />
+              ) : mode === "search-windows" && windowScopeFilterOptions.length > 1 ? (
+                <FilterDropdown
+                  open={filterOpen}
+                  value={launcher.windowScope}
+                  options={windowScopeFilterOptions}
+                  disabled={launcher.subviewBusy}
+                  ariaLabel={t("desktop.windows.filterAria")}
+                  platform={platformLabel}
+                  skipRestoreFocus={overlaySwitchRef.current}
+                  onSwitchToActions={() => switchOverlay("actions")}
+                  onToggle={() => toggleOverlay({ type: "toggle-filter", available: true })}
+                  onClose={closeOverlay}
+                  onChange={(next) => {
+                    launcher.setWindowScope(next);
                     launcher.setSelected(0);
                   }}
                 />
@@ -1253,6 +1418,26 @@ export default function App() {
                     launcher.setSelected(0);
                   }}
                 />
+              ) : mode === "processes" ? (
+                <FilterDropdown
+                  open={filterOpen}
+                  value={launcher.processSort}
+                  options={processSortOptions}
+                  disabled={launcher.subviewBusy}
+                  ariaLabel={t("process.sort.aria")}
+                  searchable
+                  searchPlaceholder={t("process.sort.searchPlaceholder")}
+                  heading={t("process.sort.heading")}
+                  platform={platformLabel}
+                  skipRestoreFocus={overlaySwitchRef.current}
+                  onSwitchToActions={() => switchOverlay("actions")}
+                  onToggle={() => toggleOverlay({ type: "toggle-filter", available: true })}
+                  onClose={closeOverlay}
+                  onChange={(next) => {
+                    launcher.setProcessSort(next);
+                    launcher.setSelected(0);
+                  }}
+                />
               ) : mode === "store" ? (
                 <FilterDropdown
                   open={filterOpen}
@@ -1269,10 +1454,6 @@ export default function App() {
                     launcher.setSelected(0);
                   }}
                 />
-              ) : accessoryCount !== null ? (
-                <span className="inline-flex h-[22px] shrink-0 items-center px-1.5 text-[11.5px] font-medium tabular-nums text-muted-foreground">
-                  {t("search.resultCount", { count: accessoryCount })}
-                </span>
               ) : null
             }
             quickLinkParam={
@@ -1318,7 +1499,22 @@ export default function App() {
             >
             <ErrorBoundary scope="view" resetKey={mode}>
             <Suspense fallback={<LoadingState />}>
-            {mode === "clipboard" ? (
+            {desktop.mode ? (
+              <DesktopSearchView
+                key={desktop.mode}
+                mode={desktop.mode}
+                query={query}
+                rows={desktop.rows}
+                selected={selected}
+                navigation={launcher.navigation}
+                viewport={listRef}
+                loading={desktop.loading}
+                composing={desktop.composing}
+                error={desktop.error}
+                onSelect={desktop.select}
+                onRun={(id) => { void desktop.run(id); }}
+              />
+            ) : mode === "clipboard" ? (
               <ClipboardHistory
                 clips={launcher.clipEntries}
                 query={query}
@@ -1342,6 +1538,7 @@ export default function App() {
                 rows={launcher.fileEntries}
                 query={query}
                 selected={selected}
+                navigation={launcher.navigation}
                 indexed={launcher.subviewIndexed}
                 authorizedRoots={launcher.fileAuthorizedRoots}
                 loading={launcher.subviewBusy}
@@ -1390,6 +1587,9 @@ export default function App() {
               <BookmarksView
                 items={launcher.bookmarkEntries}
                 selectedIndex={selected}
+                viewport={listRef}
+                navigation={launcher.navigation}
+                resetKey={`${query}:${launcher.bookmarkBrowserFilter}`}
                 loading={launcher.subviewBusy}
                 error={launcher.subviewError}
                 onSelect={launcher.setSelected}
@@ -1403,6 +1603,9 @@ export default function App() {
               <BrowserTabsView
                 items={launcher.browserTabEntries}
                 selectedIndex={selected}
+                viewport={listRef}
+                navigation={launcher.navigation}
+                resetKey={query}
                 loading={launcher.subviewBusy}
                 error={launcher.subviewError}
                 onSelect={launcher.setSelected}
@@ -1414,8 +1617,12 @@ export default function App() {
                 sections={launcher.emojiSections}
                 selectedIndex={selected}
                 skinTone={launcher.emojiSkinTone}
+                viewport={listRef}
+                navigation={launcher.navigation}
+                resetKey={`${query}:${launcher.emojiFilter}`}
                 pinnedChars={launcher.emojiPinned}
                 loading={launcher.emojiLoading}
+                error={launcher.subviewError}
                 onSelect={launcher.setSelected}
                 onActivate={launcher.activateEmojiAt}
               />
@@ -1443,13 +1650,13 @@ export default function App() {
               />
             ) : mode === "processes" ? (
               <KillProcessView
-                entries={launcher.processEntries}
+                entries={launcher.processGroups}
                 metrics={launcher.metrics}
                 selectedIndex={selected}
                 loading={launcher.subviewBusy}
                 error={launcher.subviewError}
                 onSelect={launcher.setSelected}
-                onKill={launcher.killProcessAt}
+                onRequestKill={launcher.requestKillProcess}
               />
             ) : mode === "uninstall" ? (
               <UninstallView
@@ -1458,7 +1665,7 @@ export default function App() {
                 loading={launcher.subviewBusy}
                 error={launcher.subviewError}
                 onSelect={launcher.setSelected}
-                onUninstall={launcher.uninstallAppAt}
+                onRequestUninstall={launcher.requestUninstallApp}
               />
             ) : mode === "monitor" ? (
               <SystemMonitorView
@@ -1468,7 +1675,7 @@ export default function App() {
                 loading={launcher.subviewBusy}
                 error={launcher.metricsError}
                 onSelect={launcher.setSelected}
-                onKill={launcher.killProcessAt}
+                onActivate={(entry) => launcher.openProcesses(entry.pid)}
               />
             ) : mode === "packages" ? (
               <PackagesView
@@ -1495,17 +1702,34 @@ export default function App() {
                 onSelect={launcher.setSelected}
                 onBack={() => void launcher.navigateBack()}
                 onOpenSettings={handleOpenStoreSettings}
+                onRequestConfirm={requestLocalConfirm}
+                onManageInstalled={(extensionId) => launcher.openSettings("extensions", extensionId)}
                 onCopyText={copyTextValue}
                 onEmbeddedStateChange={handleStoreEmbeddedState}
                 notify={launcher.notify}
               />
             ) : mode === "root" ? (
-              results.length === 0 ? (
+              launcher.searchError ? (
+                <InlineError
+                  className="mx-1 mt-2"
+                  message={launcher.searchError}
+                  action={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => {
+                        launcher.retrySearch();
+                        launcher.focusInput();
+                      }}
+                    >
+                      {t("common.retry")}
+                    </Button>
+                  }
+                />
+              ) : results.length === 0 ? (
                 searching || stale ? (
-                  <EmptyState
-                    artwork="generic"
-                    title={t("app.empty.searching")}
-                  />
+                  <LoadingState label={t("app.empty.searching")} />
                 ) : query && looksLikeMathExpression(query) ? (
                   <EmptyState
                     artwork="calculator"
@@ -1527,12 +1751,16 @@ export default function App() {
                 )
               ) : (
                 <ResultList
+                  viewport={listRef}
+                  frozen={overlay !== "none" || hasBlockingDialog || stale || searching}
+                  resetKey={launcher.resultsQuery}
+                  navigation={launcher.navigation}
                   results={results}
                   selected={selected}
                   icons={icons}
                   stale={stale}
-                  query={query}
-                  isEmptyQuery={query.trim().length === 0}
+                  query={launcher.resultsQuery}
+                  isEmptyQuery={launcher.resultsQuery.trim().length === 0}
                   aliasesById={aliasesById}
                   onSelect={launcher.quickLinkTarget ? noopSelect : launcher.setSelected}
                   onRun={handleRunResult}
@@ -1567,7 +1795,8 @@ export default function App() {
               mode={mode}
               settingsHint={settingsHint}
               status={status}
-              primaryLabelOverride={footerPrimaryLabel}
+              primaryLabelOverride={mode === "root" ? homePrimary?.title : desktop.mode ? desktopPrimary?.title : footerPrimaryLabel}
+              hidePrimary={desktop.mode !== null && !desktopPrimary}
               leftContent={footerLeftContent}
               modifier={platformModifier(platformLabel)}
               menuOpen={rootMenuOpen}
@@ -1578,9 +1807,7 @@ export default function App() {
                     }
                   : undefined
               }
-              onRunPrimary={() => {
-                void launcher.runPrimary();
-              }}
+              onRunPrimary={mode === "root" ? homePrimary?.onSelect : desktop.mode ? desktopPrimary?.onSelect : launcher.runPrimary}
               onOpenActions={
                 mode !== "plugin"
                   ? () => {
@@ -1593,6 +1820,24 @@ export default function App() {
         </>
       )}
 
+      <ErrorBoundary scope="view" resetKey={Number(workspaceSaveOpen)} fallback={null}>
+        {workspaceSaveOpen ? (
+          <Suspense fallback={null}>
+            <WorkspaceSaveDialog
+              onClose={() => {
+                setWorkspaceSaveOpen(false);
+                launcher.focusInput();
+              }}
+              onSaved={(workspace) => {
+                setWorkspaceSaveOpen(false);
+                desktop.refresh();
+                launcher.notify(t("desktop.workspaces.saved", { name: workspace.name }), "success");
+                launcher.focusInput();
+              }}
+            />
+          </Suspense>
+        ) : null}
+      </ErrorBoundary>
       <ErrorBoundary scope="view" resetKey={mode} fallback={null}>
         {quicklinkDialog !== null ? (
           <Suspense fallback={null}>
@@ -1639,7 +1884,7 @@ export default function App() {
       </ErrorBoundary>
       <ErrorBoundary scope="view" resetKey={mode} fallback={null}>
         <ConfirmDialog
-          request={localConfirm?.request ?? confirmRequest}
+          request={localConfirm?.request ?? launcher.pendingConfirm?.request ?? confirmRequest}
           onReply={(confirmed) => {
             if (localConfirm) {
               const current = localConfirm;
@@ -1647,11 +1892,17 @@ export default function App() {
               if (confirmed) current.onConfirm();
               return;
             }
+            if (launcher.pendingConfirm) {
+              launcher.replyPendingConfirm(confirmed);
+              return;
+            }
             replyConfirm(confirmed);
           }}
         />
       </ErrorBoundary>
-      <ToastStack toasts={toasts} />
+      <ErrorBoundary scope="view" resetKey={mode} fallback={null}>
+        <ToastStack toasts={toasts} />
+      </ErrorBoundary>
       <ErrorBoundary scope="view" resetKey={`${mode}:menu:${String(rootMenuOpen)}`} fallback={null}>
         <ActionPanel
           open={mode === "root" && rootMenuOpen}
@@ -1671,7 +1922,9 @@ export default function App() {
             rootActionsOpen
           }
           title={
-            mode === "clipboard"
+            desktop.mode
+              ? desktopEntry?.title ?? t(DESKTOP_SEARCH_VIEWS[desktop.mode].title)
+              : mode === "clipboard"
               ? clipboardActionStateRef.current.title
               : mode === "files"
               ? selectedFile?.name
@@ -1698,7 +1951,7 @@ export default function App() {
                         : mode === "store"
                           ? storePanelState.title ?? t("store.aria")
               : selectedRootResult
-                ? translateText(selectedRootResult.title)
+                ? directUrl ?? translateText(selectedRootResult.title)
                 : undefined
           }
           actions={

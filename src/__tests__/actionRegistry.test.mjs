@@ -192,14 +192,34 @@ test("root link context includes edit, copy name/link, delete, and settings", ()
     actions.map((item) => item.id),
     [
       "open",
-      "link-copy-name",
-      "link-copy-url",
       "link-edit",
+      "link-copy-url",
+      "link-copy-name",
       "link-duplicate",
+      "link-open-settings",
       "settings",
       "link-delete",
     ],
   );
+});
+
+test("temporary URLs open, copy, and prefill the same full address", () => {
+  const { withFallbackResults } = loadTsx("./lib/fallbackCommands.ts");
+  const url = "https://example.test/path?q=One%20Two#share";
+  const [result] = withFallbackResults([], url);
+  const { deps, calls } = makeDeps({ toggleFavorite: () => assert.fail("temporary favorite") });
+  deps.saveQuicklink = (target) => calls.push(["saveQuicklink", target]);
+  const actions = buildActionsForContext({ type: "root", result, details: null, packageRows: [] }, deps);
+
+  assert.deepEqual(actions.map((item) => item.id), [
+    "direct-url-open", "direct-url-copy", "direct-url-save", "settings",
+  ]);
+  for (const action of actions.slice(0, 3)) action.onSelect();
+  assert.deepEqual(calls, [
+    ["runResult", result],
+    ["copyText", url, "action.linkCopied"],
+    ["saveQuicklink", url],
+  ]);
 });
 
 test("root calculator, snippet, builtin, and packages contexts return tailored actions", () => {
@@ -215,7 +235,6 @@ test("root calculator, snippet, builtin, and packages contexts return tailored a
   ).map((item) => item.id);
   assert.deepEqual(calcIds, [
     "open",
-    "calc-copy-result",
     "calc-copy-expression",
     "calc-copy-equation",
     "settings",
@@ -431,4 +450,24 @@ test("emoji action context exposes paste, copy, pin, unicode, html entity, and s
     ["copyText", "&#x1F44B;&#x1F3FD;", "emoji.htmlEntityCopied"],
     ["openSettings", "emoji"],
   ]);
+});
+
+test("home file actions use the full path even for duplicate names and keep both continuations distinct", () => {
+  const { deps, calls } = makeDeps();
+  deps.continueFiles = () => calls.push(["all"]);
+  deps.openFileSearch = path => calls.push(["search", path]);
+  deps.previewFile = file => calls.push(["preview", file.path]);
+  const path = "/fixture/B/same.txt";
+  const result = { id: "file:" + path, title: "same.txt", kind: "file", positions: [] };
+  const actions = buildActionsForContext({ type: "root", result }, deps);
+  assert.equal(actions[0].id, "file-open");
+  for (const id of ["file-open", "file-quick-look", "file-reveal", "file-copy-path", "file-all", "file-search"]) {
+    actions.find(action => action.id === id).onSelect();
+  }
+  assert.deepEqual(calls, [
+    ["runResult", result], ["preview", path], ["revealPath", path],
+    ["copyText", path, "files.action.pathCopied"], ["all"], ["search", path],
+  ]);
+  assert(!buildActionsForContext({ type: "root", result }, { ...deps, continueFiles: undefined })
+    .some(action => action.id === "file-all"));
 });

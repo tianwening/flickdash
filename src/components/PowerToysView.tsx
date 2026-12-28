@@ -9,6 +9,7 @@ import {
 } from "../lib/integrationsLogic";
 import { BuiltinIcon } from "./icons/BuiltinIcons";
 import { SegmentedControl, SettingsButton, SettingsSwitch } from "./settings/Controls";
+import { LoadingState } from "./ui/LoadingState";
 
 interface PowerToysViewProps {
   status: PowerToysStatus | null;
@@ -38,11 +39,7 @@ export function PowerToysView({
   const { t } = useI18n();
 
   if (!status || loading) {
-    return (
-      <div className="flex flex-1 items-center justify-center px-6 py-12 text-[13px] text-muted-foreground">
-        {t("powertoys.loading")}
-      </div>
-    );
+    return <LoadingState label={t("powertoys.loading")} />;
   }
 
   if (!status.supported) {

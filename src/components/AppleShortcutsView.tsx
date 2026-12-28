@@ -3,6 +3,7 @@ import { useI18n } from "../i18n/i18n";
 import type { AppleShortcutEntry } from "../lib/integrationsLogic";
 import { BuiltinIcon } from "./icons/BuiltinIcons";
 import { EmptyState } from "./ui/EmptyState";
+import { LoadingState } from "./ui/LoadingState";
 
 interface AppleShortcutsViewProps {
   items: readonly AppleShortcutEntry[];
@@ -29,11 +30,7 @@ export function AppleShortcutsView({
   }, [selected, items.length]);
 
   if (loading && items.length === 0) {
-    return (
-      <div className="flex flex-1 items-center justify-center px-6 py-12 text-[13px] text-muted-foreground">
-        {t("appleShortcuts.loading")}
-      </div>
-    );
+    return <LoadingState label={t("appleShortcuts.loading")} />;
   }
 
   if (error) {

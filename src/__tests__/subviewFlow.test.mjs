@@ -38,13 +38,17 @@ function loadComponent(path, names, i18nMock) {
   new Function("require", "exports", outputText)(
     (id) => {
       if (id === "../i18n/i18n") return i18nMock;
+      if (id === "../hooks/useVirtualRows") return useVirtualRowsMod;
       if (id === "../lib/dateGroup") return dateGroupMock;
       if (id === "../lib/clipboardLogic") return clipboardLogicMock;
       if (id === "../lib/fileSearchLogic") return fileSearchLogicMock;
+      if (id === "../lib/videoPreview") return videoPreviewMock;
       if (id === "../interaction/contract") return contractMock;
       if (id === "../ipc") return {};
       if (id === "./ActionPanel") return { ActionPanel: () => null };
       if (id === "./FilterDropdown") return { FilterDropdown: () => null };
+      if (id === "./icons/ClipboardTypeIcon") return clipboardTypeIconMod;
+      if (id === "./icons/FileKindIcon") return fileKindIconMod;
       if (id === "./ui/EmptyState") {
         return {
           EmptyState: ({ title, hint, hintRole }) =>
@@ -56,6 +60,7 @@ function loadComponent(path, names, i18nMock) {
             ),
         };
       }
+      if (id === "./ui/InlineError") return { InlineError: () => null };
       if (id === "./ui/LoadingState") return { LoadingState: () => null };
       return baseRequire(id);
     },
@@ -67,6 +72,10 @@ function loadComponent(path, names, i18nMock) {
 const i18nMock = await import("../i18n/i18n.ts");
 const dateGroupMock = await import("../lib/dateGroup.ts");
 const contractMock = await import("../interaction/contract.ts");
+const useVirtualRowsMod = loadTsx("./hooks/useVirtualRows.ts");
+const videoPreviewMock = loadTsx("./lib/videoPreview.ts");
+const clipboardTypeIconMod = loadTsx("./components/icons/ClipboardTypeIcon.tsx");
+const fileKindIconMod = loadTsx("./components/icons/FileKindIcon.tsx");
 await i18nMock.loadLocale("zh-CN");
 const clipboardLogicMock = loadTsx("./lib/clipboardLogic.ts", { "../i18n/i18n": i18nMock });
 const fileSearchLogicMock = loadTsx("./lib/fileSearchLogic.ts", { "../i18n/i18n": i18nMock });

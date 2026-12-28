@@ -192,11 +192,50 @@ export type FileKindFilter =
   | "archive"
   | "file";
 
+/** The concrete kind of one row, including kinds the filter menu folds into `file`. */
+export type FileKindId =
+  | "dir"
+  | "code"
+  | "text"
+  | "document"
+  | "image"
+  | "video"
+  | "audio"
+  | "archive"
+  | "diskImage"
+  | "font"
+  | "executable"
+  | "file";
+
+export type RecentFileFilter =
+  | { kind: "directories" }
+  | { kind: "extensions"; extensions: string[] }
+  | { kind: "other"; excluded: string[] };
+
+export function recentFileFilter(kind: FileKindFilter): RecentFileFilter | undefined {
+  if (kind === "all") return undefined;
+  if (kind === "dir") return { kind: "directories" };
+  const extensions = Object.keys(KIND_BY_EXTENSION);
+  if (kind === "file") {
+    return {
+      kind: "other",
+      excluded: extensions.filter((extension) => filterKindForExtension(extension) !== "file"),
+    };
+  }
+  return {
+    kind: "extensions",
+    extensions: extensions.filter((extension) => filterKindForExtension(extension) === kind),
+  };
+}
+
 export function kindKeyOf(row: FileRow): Exclude<FileKindFilter, "all"> {
   if (!row) return "file";
   if (row.isDir) return "dir";
-  const key = KIND_BY_EXTENSION[extensionOf(nameOf(row))];
-  switch (key) {
+  return filterKindForExtension(extensionOf(nameOf(row)));
+}
+
+function filterKindForExtension(extension: string): Exclude<FileKindFilter, "all" | "dir"> {
+  switch (KIND_BY_EXTENSION[extension]) {
     case "files.kind.code":
       return "code";
     case "files.kind.text":
@@ -214,6 +253,155 @@ export function kindKeyOf(row: FileRow): Exclude<FileKindFilter, "all"> {
     default:
       return "file";
   }
+}
+
+function kindIdForMessageKey(key: MessageKey | undefined): FileKindId {
+  switch (key) {
+    case "files.kind.code":
+      return "code";
+    case "files.kind.text":
+      return "text";
+    case "files.kind.document":
+      return "document";
+    case "files.kind.image":
+      return "image";
+    case "files.kind.video":
+      return "video";
+    case "files.kind.audio":
+      return "audio";
+    case "files.kind.archive":
+      return "archive";
+    case "files.kind.diskImage":
+      return "diskImage";
+    case "files.kind.font":
+      return "font";
+    case "files.kind.executable":
+      return "executable";
+    default:
+      return "file";
+  }
+}
+
+export function kindIdOf(row: FileRow | null): FileKindId {
+  if (!row) return "file";
+  if (row.isDir) return "dir";
+  return kindIdForMessageKey(KIND_BY_EXTENSION[extensionOf(nameOf(row))]);
+}
+
+/** Maps a concrete kind onto the categories offered by the filter menu. */
+export function filterKindOf(kind: FileKindId): Exclude<FileKindFilter, "all"> {
+  if (kind === "font" || kind === "diskImage" || kind === "executable") return "file";
+  return kind;
+}
+
+export type FilePreviewKind =
+  | "none"
+  | "directory"
+  | "unsupported"
+  | "image"
+  | "text"
+  | "document"
+  | "pdf"
+  | "video"
+  | "audio";
+
+export const PREVIEW_IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "svg",
+  "bmp",
+  "ico",
+]);
+
+export const PREVIEW_VIDEO_EXTENSIONS: ReadonlySet<string> = new Set([
+  "mp4",
+  "mov",
+  "mkv",
+  "avi",
+  "webm",
+  "m4v",
+  "wmv",
+  "flv",
+]);
+
+export const PREVIEW_AUDIO_EXTENSIONS: ReadonlySet<string> = new Set([
+  "mp3",
+  "wav",
+  "flac",
+  "aac",
+  "m4a",
+  "ogg",
+  "opus",
+  "aiff",
+  "wma",
+]);
+
+export const PREVIEW_DOCUMENT_EXTENSIONS: ReadonlySet<string> = new Set([
+  "docx",
+  "xlsx",
+  "pptx",
+  "epub",
+]);
+
+export function previewKindOf(row: FileRow | null): FilePreviewKind {
+  if (!row) return "none";
+  if (row.isDir) return "directory";
+  const kind = kindIdOf(row);
+  const extension = extensionOf(nameOf(row));
+  switch (kind) {
+    case "image":
+      return PREVIEW_IMAGE_EXTENSIONS.has(extension) ? "image" : "unsupported";
+    case "video":
+      return PREVIEW_VIDEO_EXTENSIONS.has(extension) ? "video" : "unsupported";
+    case "audio":
+      return PREVIEW_AUDIO_EXTENSIONS.has(extension) ? "audio" : "unsupported";
+    case "text":
+    case "code":
+      return "text";
+    case "document":
+      if (extension === "pdf") return "pdf";
+      return PREVIEW_DOCUMENT_EXTENSIONS.has(extension) ? "document" : "unsupported";
+    default:
+      return "unsupported";
+  }
+}
+
+/** One virtualized row window as reported by the list virtualizer. */
+export interface VirtualWindowItem {
+  index: number;
+  start: number;
+  end: number;
+}
+
+/**
+ * Paths of the video rows actually inside the viewport, in display order.
+ * Header rows, off-screen buffers and non-video files are skipped so cover
+ * pre-generation only touches files the user can already see.
+ */
+export function onScreenVideoPaths(
+  rows: readonly ({ kind: "header" } | { kind: "file"; row: FileRow })[],
+  items: readonly VirtualWindowItem[],
+  scrollTop: number,
+  viewportHeight: number,
+  limit: number,
+): string[] {
+  if (limit <= 0 || viewportHeight <= 0) return [];
+  const bottom = scrollTop + viewportHeight;
+  const ordered = [...items].sort((a, b) => a.start - b.start);
+  const paths: string[] = [];
+  for (const item of ordered) {
+    if (item.end <= scrollTop) continue;
+    if (item.start >= bottom) break;
+    const entry = rows[item.index];
+    if (!entry || entry.kind !== "file") continue;
+    if (previewKindOf(entry.row) !== "video") continue;
+    paths.push(entry.row.path);
+    if (paths.length >= limit) break;
+  }
+  return paths;
 }
 
 export function kindLabel(row: FileRow): string {

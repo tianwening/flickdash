@@ -187,6 +187,11 @@ unsafe fn window_info(window: HWND) -> WindowInfo {
     }
 }
 
+/// Image path of a running process, used to resolve its application icon.
+pub(crate) fn process_image_path(process_id: u32) -> Option<String> {
+    unsafe { process_name(process_id) }
+}
+
 /// Image path of a process, as reported by the kernel.
 unsafe fn process_name(process_id: u32) -> Option<String> {
     if process_id == 0 {
@@ -200,7 +205,7 @@ unsafe fn process_name(process_id: u32) -> Option<String> {
     name
 }
 
-unsafe fn query_image_name(handle: HANDLE) -> Option<String> {
+pub(super) unsafe fn query_image_name(handle: HANDLE) -> Option<String> {
     let mut buffer = [0u16; IMAGE_NAME_BUFFER];
     let mut length = buffer.len() as u32;
     let written = QueryFullProcessImageNameW(

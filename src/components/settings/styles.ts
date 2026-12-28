@@ -40,8 +40,7 @@ export const SET_PATH =
   "[font-family:ui-monospace,'SF_Mono',monospace]";
 
 /** Search highlight inside a label. */
-export const SET_MARK =
-  "rounded-[2px] px-px [background:color-mix(in_srgb,var(--c-accent)_30%,transparent)]";
+export const SET_MARK = "bg-transparent text-primary";
 
 /** Actions that only show up while the row is hovered or focused. */
 export const SET_HIDE_ON_HOVER =
@@ -81,50 +80,10 @@ export const SET_ICON_SIZES: Record<string, string> = {
 
 /** Theme preview thumbnails. */
 export const SET_THUMB_PIC =
-  "relative h-[56px] w-[86px] overflow-hidden rounded-[8px] " +
+  "relative block h-[56px] w-[86px] overflow-hidden rounded-[10px] " +
   "[box-shadow:0_0_0_0.5px_var(--c-border)] transition-shadow duration-150";
 
 export const SET_THUMB_PIC_SELECTED = "[box-shadow:0_0_0_2px_var(--c-accent)]";
-
-export const SET_THUMB_MINI =
-  "absolute inset-[10px_12px] flex flex-col gap-[3px] rounded-[5px] p-[5px]";
-
-export const SET_THUMB_BAR = "block h-1 rounded-[2px]";
-export const SET_THUMB_BAR_FIRST = "mb-0.5 h-1.5";
-
-export interface ThumbVariant {
-  pic: string;
-  mini: string;
-  bar: string;
-}
-
-export const SET_THUMB_VARIANTS: Record<string, ThumbVariant> = {
-  dark: {
-    pic: "[background:linear-gradient(135deg,#2b2d45,#1b3940)]",
-    mini: "[background:#232326]",
-    bar: "[background:#4a4a50]",
-  },
-  light: {
-    pic: "[background:linear-gradient(135deg,#cfd3f5,#c5e7ee)]",
-    mini: "[background:#fafafa]",
-    bar: "[background:#d6d6dc]",
-  },
-  auto: {
-    pic: "[background:linear-gradient(135deg,#cfd3f5_50%,#2b2d45_50%)]",
-    mini: "[background:linear-gradient(#fafafa_50%,#232326_50%)]",
-    bar: "[background:#8a8a90]",
-  },
-  glass: {
-    pic: "[background:linear-gradient(135deg,#7a5cf0,#2fb4c8)]",
-    mini: "[background:rgba(30,30,34,0.55)] [backdrop-filter:blur(4px)]",
-    bar: "[background:rgba(255,255,255,0.35)]",
-  },
-  solid: {
-    pic: "[background:linear-gradient(135deg,#7a5cf0,#2fb4c8)]",
-    mini: "[background:#232326]",
-    bar: "[background:#4a4a50]",
-  },
-};
 
 /** Search field shared by the settings filter boxes. */
 const SET_SEARCH_BASE =

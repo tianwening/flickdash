@@ -116,127 +116,23 @@ fn record_history(state: &AppState, kind: &str, command_id: &str, query: &str) {
 }
 
 #[tauri::command]
-pub fn search(state: State<'_, AppState>, query: String) -> Result<Vec<SearchResult>, String> {
-    let apps_enabled = state
-        .store
-        .lock()
-        .ok()
-        .and_then(|store| store.get_setting(crate::state::APPS_ENABLED_SETTING).ok().flatten())
-        .map(|value| value != "false")
-        .unwrap_or(true);
-    let usage = state
-        .usage
-        .read()
-        .map_err(|_| "usage is poisoned".to_string())?;
-    let sensitivity = state
-        .sensitivity
-        .read()
-        .map_err(|_| "sensitivity is poisoned".to_string())?
-        .to_owned();
-    let index = state
-        .index
-        .read()
-        .map_err(|_| "index is poisoned".to_string())?;
-    let favorite_ids = state
-        .store
-        .lock()
-        .ok()
-        .and_then(|store| store.favorites().ok())
-        .unwrap_or_default();
-    let favorite_set: std::collections::HashSet<&str> =
-        favorite_ids.iter().map(String::as_str).collect();
-    let is_empty_query = query.trim().is_empty();
-    let now = now_seconds();
-    let results = index.search(&query, sensitivity, &usage, now, 50);
-    let mut items = Vec::with_capacity(results.len() + favorite_ids.len());
-    let mut seen = std::collections::HashSet::new();
-    let mut suggested_items = Vec::new();
-    let mut other_items = Vec::new();
-
-    if is_empty_query {
-        for fav_id in &favorite_ids {
-            if let Some(cmd) = index.find(fav_id) {
-                if !apps_enabled && cmd.kind == CommandKind::App {
-                    continue;
-                }
-                let use_count = usage.get(&cmd.id).map(|entry| entry.0).unwrap_or(0);
-                seen.insert(cmd.id.clone());
-                items.push(SearchResult {
-                    id: cmd.id.clone(),
-                    kind: kind_name(cmd.kind).to_string(),
-                    title: cmd.title.clone(),
-                    subtitle: cmd.subtitle.clone(),
-                    positions: Vec::new(),
-                    favorite: true,
-                    use_count,
-                    suggested: false,
-                });
-            }
-        }
-    }
-
-    for item in results {
-        if !apps_enabled && item.command.kind == CommandKind::App {
-            continue;
-        }
-        if is_empty_query && seen.contains(&item.command.id) {
-            continue;
-        }
-        let favorite = favorite_set.contains(item.command.id.as_str());
-        let (use_count, last_used) = usage.get(&item.command.id).copied().unwrap_or((0, 0));
-        let suggested = is_empty_query
-            && !favorite
-            && suggested_items.len() < flickdash_core::rank::SUGGESTION_LIMIT
-            && flickdash_core::rank::is_suggestion_eligible(
-                &item.command.id,
-                use_count,
-                last_used,
-                now,
-            );
-        let entry = SearchResult {
-            id: item.command.id,
-            kind: kind_name(item.command.kind).to_string(),
-            title: item.command.title,
-            subtitle: item.command.subtitle,
-            positions: item.positions,
-            favorite,
-            use_count,
-            suggested,
-        };
-        if is_empty_query {
-            if suggested {
-                suggested_items.push(entry);
-            } else {
-                other_items.push(entry);
-            }
-        } else {
-            items.push(entry);
-        }
-    }
-
-    if is_empty_query {
-        items.extend(suggested_items);
-        items.extend(other_items);
-    }
-
-    if flickdash_core::calculator::looks_like_expression(&query) {
-        if let Some(result) = flickdash_core::calculator::evaluate_text(&query) {
-            items.insert(
-                0,
-                SearchResult {
-                    id: format!("calculator:{query}"),
-                    kind: "calculator".to_string(),
-                    title: format!("= {result}"),
-                    subtitle: Some(query.trim().to_string()),
-                    positions: Vec::new(),
-                    favorite: false,
-                    use_count: 0,
-                    suggested: false,
-                },
-            );
-        }
-    }
-    Ok(items)
+pub async fn search(
+    state: State<'_, AppState>,
+    query: String,
+    kind: Option<CommandKind>,
+) -> Result<Vec<flickdash_core::index::HomeRow>, String> {
+    let (exclude_apps, favorites) = {
+        let store = state.store.lock().map_err(|_| "error.search.unavailable")?;
+        let disabled = store.get_setting(crate::state::APPS_ENABLED_SETTING)
+            .map_err(|_| "error.search.unavailable")?.as_deref() == Some("false");
+        (disabled, store.favorites().map_err(|_| "error.search.unavailable")?)
+    };
+    let sensitivity = *state.sensitivity.read().map_err(|_| "error.search.unavailable")?;
+    let usage = state.usage.read().map_err(|_| "error.search.unavailable")?;
+    let index = state.index.read().map_err(|_| "error.search.unavailable")?;
+    Ok(index.home(&query, sensitivity, &usage, now_seconds(), flickdash_core::index::HomeScope {
+        kind, exclude_apps, favorites: &favorites,
+    }))
 }
 
 #[tauri::command]
@@ -492,15 +388,16 @@ pub fn activate(
         let index = state
             .index
             .read()
-            .map_err(|_| "index is poisoned".to_string())?;
+            .map_err(|_| "error.command.unavailable".to_string())?;
         index
             .find(&command_id)
             .cloned()
-            .ok_or_else(|| format!("unknown command: {command_id}"))?
+            .ok_or_else(|| "error.command.not_found".to_string())?
     };
     match command.payload {
         CommandPayload::App { path, .. } => {
-            flickdash_platform::launch_application(&path).map_err(|error| error.to_string())?;
+            flickdash_platform::launch_application(&path)
+                .map_err(|_| "error.app.launch_failed".to_string())?;
             record_use(&state, &command.id)?;
             record_history(&state, "app", &command.id, query.as_deref().unwrap_or(""));
             crate::hide_window(&app, false, true);
@@ -679,8 +576,8 @@ pub fn activate(
                 })
             }
             // Browser tabs never enter search history or logs.
-            "browser" => {
-                let _ = app.emit("launcher://browser", ());
+            "browser" | "file-contents" | "screenshots" | "search-windows" | "workspaces" => {
+                let _ = app.emit(format!("launcher://{action}").as_str(), ());
                 Ok(Activation {
                     kind: "builtin".into(),
                     session_id: None,
@@ -797,7 +694,7 @@ pub fn activate(
                 flickdash_core::window_layout::LayoutCommand::parse(action).ok_or_else(|| {
                     format!("{}: {action}", crate::window_bridge::ERR_UNKNOWN_COMMAND)
                 })?;
-                let screens = collect_screens(&app);
+                let screens = crate::workspaces::native_screens(&app)?;
                 let target_pid = state.previous_pid.lock().ok().and_then(|guard| *guard);
                 let insets = window_gap_insets(&state);
                 let previous_rect = if action == "window.restore" {
@@ -864,13 +761,10 @@ pub fn activate(
             action if action.starts_with("system.") => {
                 let system_action = flickdash_platform::system::SystemAction::parse(action)
                     .ok_or_else(|| format!("error.system.unknown_command: {action}"))?;
-                flickdash_platform::system::execute(system_action).map_err(|error| match error {
-                    flickdash_platform::PlatformError::Unsupported(detail) => {
-                        format!("error.system.unsupported: {detail}")
-                    }
-                    other => format!("error.system.action_failed: {other}"),
-                })?;
-                record_use(&state, &command.id)?;
+                flickdash_platform::system::execute(system_action)
+                    .map_err(|error| system_action.failure_code(&error).to_string())?;
+                // At this point the system action has already happened.
+                let _ = record_use(&state, &command.id);
                 record_history(
                     &state,
                     "builtin",
@@ -899,7 +793,11 @@ pub fn process_list() -> Result<Vec<ProcessRow>, String> {
                     pid: row.pid,
                     name: row.name,
                     cpu_percent: row.cpu_percent,
+                    cpu_value: row.cpu_value,
                     memory: row.memory,
+                    memory_kb: row.memory_kb,
+                    start_time: row.start_time,
+                    icon_path: row.icon_path,
                 })
                 .collect()
         })
@@ -912,13 +810,73 @@ pub fn process_list() -> Result<Vec<ProcessRow>, String> {
 }
 
 #[tauri::command]
-pub fn process_kill(pid: u32, force: bool) -> Result<(), String> {
-    flickdash_platform::processes::kill_process(pid, force).map_err(|error| match error {
+pub fn process_kill(pid: u32, force: bool, start_time: Option<u64>) -> Result<(), String> {
+    flickdash_platform::processes::kill_process_checked(pid, force, start_time).map_err(|error| match error {
         flickdash_platform::PlatformError::Unsupported(detail) => {
             format!("error.process.unsupported: {detail}")
         }
+        flickdash_platform::PlatformError::ApplicationNotRunning(_) => {
+            "error.process.target_unavailable".to_string()
+        }
         other => format!("error.process.kill_failed: {other}"),
     })
+}
+
+/// Returns a data URL for the icon of the application behind a process.
+///
+/// Processes share icons by application bundle, so requests are keyed by
+/// their path and reuse the bounded icon cache and extraction limiter.
+/// Extraction runs on the blocking pool; the window thread stays free.
+#[tauri::command]
+pub async fn process_icon(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Option<String>, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.len() > 1024 {
+        return Ok(None);
+    }
+    let key = format!("process:{trimmed}");
+    let icon_path = trimmed.to_string();
+    let mut retried = false;
+    loop {
+        if let Some(cached) = state.icon_cache.get(&key) {
+            return Ok(cached);
+        }
+        let generation = state.icon_cache.generation();
+        if let Some(waiter) = state.icon_cache.subscribe(&key) {
+            let icon = tauri::async_runtime::spawn_blocking(move || waiter.recv().unwrap_or(None))
+                .await
+                .unwrap_or(None);
+            if icon.is_some() || state.icon_cache.generation() == generation {
+                return Ok(icon);
+            }
+            if retried {
+                return Ok(state.icon_cache.get(&key).unwrap_or(None));
+            }
+            retried = true;
+            continue;
+        }
+        let limiter = state.icon_limiter.clone();
+        let extraction_path = icon_path.clone();
+        let bytes = tauri::async_runtime::spawn_blocking(move || {
+            let _slot = limiter.acquire();
+            flickdash_platform::application_icon(&extraction_path)
+        })
+        .await
+        .ok()
+        .flatten();
+        let icon = bytes.map(|bytes| {
+            const PREFIX: &str = "data:image/png;base64,";
+            use base64::Engine;
+            format!(
+                "{PREFIX}{}",
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            )
+        });
+        state.icon_cache.store_at(&key, generation, icon.clone());
+        return Ok(icon);
+    }
 }
 
 /// A snapshot of the machine: CPU, memory and disk usage.
@@ -967,7 +925,11 @@ pub struct ProcessRow {
     pub pid: u32,
     pub name: String,
     pub cpu_percent: String,
+    pub cpu_value: f64,
     pub memory: String,
+    pub memory_kb: u64,
+    pub start_time: Option<u64>,
+    pub icon_path: Option<String>,
 }
 
 /// The applications that can be uninstalled.
@@ -1226,16 +1188,12 @@ pub fn window_layout_apply(
             )?;
             peek_window_rect(&state, win.id)
         });
-    let resolved_screens = if screens.is_empty() {
-        collect_screens(&app)
-    } else {
-        screens
-    };
     let insets = insets.unwrap_or_else(|| window_gap_insets(&state));
     let result = if dry_run == Some(false) {
         let target_pid = state.previous_pid.lock().ok().and_then(|guard| *guard);
+        let native_screens = crate::workspaces::native_screens(&app)?;
         let (window_id, original, op_result) = crate::window_bridge::apply_active_layout_command_for_target(
-            &resolved_screens,
+            &native_screens,
             &command_id,
             target_pid,
             std::process::id(),
@@ -1250,6 +1208,11 @@ pub fn window_layout_apply(
         crate::hide_window(&app, true, true);
         op_result
     } else {
+        let resolved_screens = if screens.is_empty() {
+            collect_screens(&app)
+        } else {
+            screens
+        };
         crate::window_bridge::plan_layout_command(
             flickdash_platform::window_ops::window_ops_enabled(dry_run),
             &resolved_screens,
@@ -1338,7 +1301,11 @@ pub fn panel_start_drag(app: AppHandle) {
         if let Ok(pointer) = window.ns_window() {
             let end_handle = app_handle.clone();
             flickdash_platform::drag_guides_begin(pointer, move || {
-                let _ = end_handle.run_on_main_thread(flickdash_platform::drag_guides_end);
+                let persist_handle = end_handle.clone();
+                let _ = end_handle.run_on_main_thread(move || {
+                    flickdash_platform::drag_guides_end();
+                    crate::persist_panel_positions(&persist_handle);
+                });
             });
         }
         let _ = window.start_dragging();

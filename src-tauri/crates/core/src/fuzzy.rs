@@ -28,6 +28,9 @@ pub fn is_separator(value: char) -> bool {
 }
 
 fn fold(value: char) -> char {
+    if value.is_ascii() {
+        return value.to_ascii_lowercase();
+    }
     let lowered = value.to_lowercase().next().unwrap_or(value);
     match lowered {
         '\u{3000}' => ' ',
@@ -102,25 +105,25 @@ fn score_prepared(query_chars: &[char], text: &str) -> Option<MatchScore> {
         return None;
     }
 
-    let original: Vec<char> = text.chars().take(MAX_TEXT).collect();
-    let folded: Vec<char> = original.iter().map(|value| fold(*value)).collect();
-    let compact: Vec<char> = folded
-        .iter()
-        .copied()
-        .filter(|value| !is_separator(*value))
-        .collect();
-    let exact = compact == query_chars;
-
-    let mut matched = 0usize;
-    for value in &compact {
-        if matched < query_chars.len() && *value == query_chars[matched] {
-            matched += 1;
+    // Reject misses before allocating the scoring table or collecting characters.
+    // Prepared queries contain no separators, so a single pass suffices.
+    let mut matched = 0;
+    let mut length = 0;
+    for value in text.chars().take(MAX_TEXT).map(fold) {
+        if !is_separator(value) {
+            length += 1;
+            if query_chars.get(matched) == Some(&value) {
+                matched += 1;
+            }
         }
     }
+    let exact = length == query_chars.len();
     if matched < query_chars.len() {
         return None;
     }
 
+    let original: Vec<char> = text.chars().take(MAX_TEXT).collect();
+    let folded: Vec<char> = original.iter().map(|value| fold(*value)).collect();
     let rows = query_chars.len();
     let columns = folded.len();
     let mut table = vec![NEG; rows * columns];

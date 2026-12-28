@@ -134,21 +134,9 @@ export const EMOJI_FILTER_OPTIONS: readonly {
   })),
 ];
 
-const UNSUPPORTED_UNICODE_DRAFT_EMOJIS = new Set([
-  "\u{1FAEB}", // Cracking Face (Unicode 18.0 draft)
-  "\u{1FAF9}", // Leftwards Thumb Sign (Unicode 18.0 draft)
-  "\u{1FAFA}", // Rightwards Thumb Sign (Unicode 18.0 draft)
-  "\u{1FAEA}", // Distorted Face (Unicode 17.0)
-  "\u{1FAEF}", // Fight Cloud (Unicode 17.0)
-  "\u{1FAC8}", // Hairy Creature (Unicode 17.0)
-  "\u{1F9D1}\u200D\u{1FA70}", // Ballet Dancer (Unicode 17.0)
-]);
-
 /** Hydrates compact tuple data from `emojiCatalog.ts` into indexed `EmojiEntry` objects. */
 export function hydrateEmojiCatalog(raw: readonly RawEmojiTuple[]): EmojiEntry[] {
-  return raw
-    .filter((tuple) => !UNSUPPORTED_UNICODE_DRAFT_EMOJIS.has(tuple[0]))
-    .map((tuple) => {
+  return raw.map((tuple) => {
     const [char, name, zhName, category, keywordsStr, flags = 0] = tuple;
     const keywords = keywordsStr ? keywordsStr.split(" ").filter(Boolean) : [];
     const codeHex = formatCodePoints(char).toLowerCase();

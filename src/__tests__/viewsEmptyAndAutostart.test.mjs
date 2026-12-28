@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { loadTsx } from "./tsxHarness.mjs";
+import { DARK_THEME_PRESETS, LIGHT_THEME_PRESETS } from "../settings/themes.ts";
 
 const noop = () => {};
 const i18nMock = await import("../i18n/i18n.ts");
@@ -87,6 +88,52 @@ test("GeneralPage renders autostart switch in disabled, enabled, and error state
   });
   assert.match(errHtml, /role="alert"/);
   assert.ok(errHtml.includes(errorText));
+});
+
+test("GeneralPage renders palette presets as dropdowns and theme thumbnails reflect the selection", () => {
+  const defaultHtml = renderGeneralPage();
+  assert.ok(!defaultHtml.includes(`aria-label="${t("settings.theme.lightPreset")}"`));
+  assert.ok(!defaultHtml.includes(`aria-label="${t("settings.theme.darkPreset")}"`));
+
+  const html = renderGeneralPage({
+    theme: "dark",
+    lightThemePreset: "sand",
+    darkThemePreset: "forest",
+    material: "glass",
+    changeLightThemePreset: noop,
+    changeDarkThemePreset: noop,
+  });
+
+  const selectFor = (label) => {
+    const match = html.match(
+      new RegExp(`<select[^>]*aria-label="${label}"[^>]*>([\\s\\S]*?)</select>`),
+    );
+    assert.ok(match, `missing dropdown for ${label}`);
+    return match[0];
+  };
+  const optionValues = (select) =>
+    [...select.matchAll(/<option value="([^"]+)"/g)].map((match) => match[1]);
+
+  const lightSelect = selectFor(t("settings.theme.lightPreset"));
+  assert.deepEqual(optionValues(lightSelect), [...LIGHT_THEME_PRESETS]);
+  assert.match(lightSelect, /<option value="sand" selected="">/);
+
+  const darkSelect = selectFor(t("settings.theme.darkPreset"));
+  assert.deepEqual(optionValues(darkSelect), [...DARK_THEME_PRESETS]);
+  assert.match(darkSelect, /<option value="forest" selected="">/);
+
+  const pressed = (label) => {
+    const labelAt = html.indexOf(`<span>${label}</span>`);
+    assert.notEqual(labelAt, -1, `missing option ${label}`);
+    const buttonAt = html.lastIndexOf('<button type="button"', labelAt);
+    const tag = html.slice(buttonAt, html.indexOf(">", buttonAt) + 1);
+    return /aria-pressed="true"/.test(tag);
+  };
+  assert.equal(pressed(t("settings.theme.auto")), false);
+  assert.equal(pressed(t("settings.theme.light")), false);
+  assert.equal(pressed(t("settings.theme.dark")), true);
+  assert.equal(pressed(t("settings.material.glass")), true);
+  assert.equal(pressed(t("settings.material.solid")), false);
 });
 
 test("BookmarksView renders empty state using tsxHarness", () => {

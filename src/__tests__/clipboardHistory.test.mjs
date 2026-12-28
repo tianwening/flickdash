@@ -11,6 +11,7 @@ const source = readFileSync(
   "utf8",
 );
 const i18nMock = await import("../i18n/i18n.ts");
+const { toClip } = loadTsx("./ipc.ts", { "./i18n/i18n": i18nMock });
 await i18nMock.loadLocale("zh-CN");
 const components = loadTsx("./components/ClipboardHistory.tsx", { "../i18n/i18n": i18nMock });
 const {
@@ -203,12 +204,13 @@ test("rows carry data-index, the pinned badge and the action buttons", () => {
   });
   assert.deepEqual(plan.map((action) => action.id), [
     "restore",
+    "copy-text",
     "toggle-pin",
     "remove",
     "clear-unpinned",
     "clear-all",
   ]);
-  assert.equal(plan[1].title, "置顶", "the unpinned row offers to pin");
+  assert.equal(plan.find((action) => action.id === "toggle-pin").title, "置顶", "the unpinned row offers to pin");
   assert.ok(plan.some((action) => action.title === "移除"));
   assert.ok(plan.some((action) => action.title === "恢复"));
   assert.ok(plan.some((action) => action.title === "清空未置顶"));
@@ -219,7 +221,7 @@ test("rows carry data-index, the pinned badge and the action buttons", () => {
     running: false,
     hasClearAll: false,
   });
-  assert.equal(pinnedPlan[1].title, "取消置顶");
+  assert.equal(pinnedPlan.find((action) => action.id === "toggle-pin").title, "取消置顶");
   assert.ok(!pinnedPlan.some((action) => action.id === "clear-all"));
   assert.ok(html.includes('aria-selected="true"'));
   assert.ok(html.includes("置顶条目"));
@@ -264,9 +266,23 @@ test("an image placeholder row reports its size instead of empty text", () => {
   assert.ok(!html.includes("undefined"));
   const bare = render({ clips: [{ id: "clip:plain", text: "", pinned: false }], query: "" });
   assert.ok(bare.includes("（无文本内容）"));
-  // A placeholder is only matched by its own id, never by arbitrary text.
   assert.equal(filterClips([image], "").length, 1);
-  assert.equal(filterClips([image], "图片").length, 0, "the label is not searchable content");
+  assert.deepEqual(filterClips([image], "图片", "image"), [image]);
+  assert.deepEqual(filterClips([image], "图片", "text"), []);
+});
+
+test("image dimensions appear in the first render before the preview is available", () => {
+  const image = toClip({
+    id: "clip:image", kind: "image", text: null, byte_size: 2048,
+    pinned: false, created_at: 1, last_used: 1,
+    image_dimensions: { width: 1632, height: 1802 },
+  });
+  const html = render({ clips: [image] });
+  assert.match(html, /class="row-title">图片 \(1632×1802\)<\/span>/);
+  assert.match(html, />1632 × 1802</);
+  assert.doesNotMatch(html, /图片占位|重新复制原图/);
+  assert.deepEqual(filterClips([clip("ordinary text"), image], "1632 x 1802", "image"), [image]);
+  assert.deepEqual(filterClips([image], "1632×1000"), []);
 });
 
 test("a busy list is marked stale and its buttons are disabled", () => {
@@ -371,4 +387,9 @@ test("ClipboardHistory keeps all hooks unconditional across memoryOnly transitio
     body.lastIndexOf("useRef("),
   );
   assert.ok(firstReturn > lastHook, "every hook in ClipboardHistory must run before any early return");
+});
+
+test("clipboard preview keeps a fixed info height so adjacent panes do not jump", () => {
+  assert.ok(source.includes("flex h-[46%] min-h-0 shrink-0 flex-col pt-1.5"));
+  assert.ok(!source.includes("max-h-[46%]"));
 });

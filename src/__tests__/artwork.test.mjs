@@ -84,6 +84,7 @@ test("root search uses a single adaptive 28px mark and subviews replace it with 
   assert.match(home, /dark:\[stop-color:/);
   const subview = renderSearch("Back");
   assert.match(subview, /<button [^>]*aria-label="Back"/);
+  assert.equal(subview.match(/<svg\b/g)?.length, 1);
   assert.doesNotMatch(subview, /id="brand-/);
 });
 

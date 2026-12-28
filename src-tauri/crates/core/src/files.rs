@@ -5,8 +5,8 @@
 //! reported — so the rules (depth, hidden files, ignored names, cycle guard,
 //! entry bound) can be tested without scanning a real user directory.
 
-use std::collections::BTreeMap;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,7 @@ pub const DEFAULT_MAX_ENTRIES: usize = 100_000;
 /// Name of the per-directory ignore file (analogous to `.gitignore` / `.rayignore`).
 pub const IGNORE_FILE_NAME: &str = ".flickignore";
 const MAX_IGNORE_FILE_BYTES: u64 = 64 * 1024;
+const MAX_DOCUMENT_RECHECK_BYTES: u64 = 1024 * 1024;
 
 /// Directory bundle suffixes whose internal files are opaque implementation
 /// details. The bundle itself is indexed, but we do not recurse inside it.
@@ -356,7 +357,8 @@ pub fn normalize(path: PathBuf) -> PathBuf {
     }
     // A bare drive letter means "the current directory on C:", not its root,
     // so the separator has to stay: `C:\` and `C:` are different places.
-    if trimmed.len() == 2 && trimmed.ends_with(':') && text != trimmed {
+    let drive = trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed);
+    if drive.len() == 2 && drive.ends_with(':') && text != trimmed {
         return PathBuf::from(text);
     }
     PathBuf::from(trimmed)
@@ -705,6 +707,143 @@ pub fn scan_authorized_dirs(
         }
     }
     FileIndex::with_truncated(entries, truncated)
+}
+
+/// Turns OS content-index hits into openable file rows. Native index results
+/// can outlive permission changes, file removal, and folder ignore edits.
+pub fn authorized_document_hits(
+    roots: &AuthorizedRoots,
+    rules: &IgnoreRules,
+    paths: impl IntoIterator<Item = PathBuf>,
+    cancelled: impl Fn() -> bool,
+) -> Vec<FileEntry> {
+    let mut seen = HashSet::new();
+    let mut scopes: Vec<_> = roots.roots().iter().map(|root| (root, HashMap::new())).collect();
+    let mut result = Vec::new();
+    for candidate in paths {
+        if cancelled() {
+            return Vec::new();
+        }
+        if !candidate.is_absolute() {
+            continue;
+        }
+        let Ok(path) = roots.validate(&candidate) else {
+            continue;
+        };
+        if !seen.insert(path.clone()) || path.to_str().is_none() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if is_hidden(name) {
+            continue;
+        }
+        let Some(parent) = path.parent() else {
+            continue;
+        };
+        let depth = scopes.iter_mut().find_map(|(root, cache)| {
+            let relative = path.strip_prefix(root.as_path()).ok()?;
+            let depth = relative.components().count();
+            let rules = content_directory_rules(root, parent, rules, cache)?;
+            (!rules.is_ignored(name, false)).then_some(depth)
+        });
+        let Some(depth) = depth else { continue };
+        let Ok(metadata) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|time| i64::try_from(time.as_secs()).ok());
+        result.push(FileEntry {
+            name: name.to_owned(),
+            path,
+            is_dir: false,
+            size: Some(metadata.len()),
+            modified,
+            depth,
+        });
+    }
+    result.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.path.cmp(&b.path)));
+    result
+}
+
+/// Rechecks small plain-text index hits against their current UTF-8 body.
+/// Formats that require an importer, or files we cannot read in full, still
+/// rely on the system index.
+pub fn document_hit_matches_current_text(entry: &FileEntry, lowercase_query: &str) -> bool {
+    let extension = entry.path.extension().and_then(|value| value.to_str());
+    let plain_text = extension.is_some_and(|value| {
+        [
+            "txt", "md", "markdown", "rst", "log", "csv", "tsv", "rs", "js", "jsx", "ts", "tsx",
+            "py", "swift", "go", "c", "h", "cpp", "java", "sh", "ps1", "json", "toml", "yaml",
+            "yml",
+        ]
+        .contains(&value.to_ascii_lowercase().as_str())
+    });
+    if !plain_text
+        || !entry
+            .size
+            .is_some_and(|size| size <= MAX_DOCUMENT_RECHECK_BYTES)
+    {
+        return true;
+    }
+
+    let Ok(file) = std::fs::File::open(&entry.path) else {
+        return true;
+    };
+    let mut body = String::new();
+    if file
+        .take(MAX_DOCUMENT_RECHECK_BYTES + 1)
+        .read_to_string(&mut body)
+        .is_err()
+        || body.len() as u64 > MAX_DOCUMENT_RECHECK_BYTES
+        || body.contains('\0')
+    {
+        return true;
+    }
+
+    let body = body.to_lowercase();
+    if lowercase_query.contains(' ') {
+        let normalized = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        normalized.contains(lowercase_query)
+    } else {
+        body.contains(lowercase_query)
+    }
+}
+
+fn content_directory_rules<'a>(
+    root: &Path,
+    dir: &Path,
+    base: &IgnoreRules,
+    cache: &'a mut HashMap<PathBuf, Option<IgnoreRules>>,
+) -> Option<&'a IgnoreRules> {
+    if !cache.contains_key(dir) {
+        let relative = dir.strip_prefix(root).ok()?;
+        let depth = i32::try_from(relative.components().count()).unwrap_or(i32::MAX);
+        let inherited = if dir == root {
+            Some(base)
+        } else {
+            let name = dir.file_name()?.to_str()?;
+            content_directory_rules(root, dir.parent()?, base, cache).filter(|rules| {
+                !is_hidden(name) && !is_opaque_bundle_dir(name) && !rules.is_ignored(name, true)
+            })
+        };
+        let effective = inherited.map(|inherited| {
+            let priority = 1_000i32.saturating_add(depth.saturating_mul(1_000));
+            match load_flickignore(dir, priority) {
+                Some(extra) if !extra.is_empty() => inherited.merged_with(&extra),
+                _ => inherited.clone(),
+            }
+        });
+        cache.insert(dir.to_path_buf(), effective);
+    }
+    cache.get(dir).and_then(Option::as_ref)
 }
 
 /// A whitelist of authorized directories.
@@ -1177,7 +1316,16 @@ impl FileIndex {
 
     /// The most recent entries first, for the empty query.
     pub fn recent(&self, limit: usize) -> Vec<&FileEntry> {
-        let mut entries: Vec<&FileEntry> = self.entries.iter().collect();
+        self.recent_matching(limit, |_| true)
+    }
+
+    pub fn recent_matching(
+        &self,
+        limit: usize,
+        matches: impl Fn(&FileEntry) -> bool,
+    ) -> Vec<&FileEntry> {
+        let mut entries: Vec<&FileEntry> =
+            self.entries.iter().filter(|entry| matches(entry)).collect();
         entries.sort_by(|left, right| {
             right
                 .modified
@@ -1228,7 +1376,9 @@ impl FileIndex {
         }
         // Fast path: intersect trigram postings for queries of length >= 3.
         let query_chars: Vec<char> = trimmed.to_lowercase().chars().collect();
-        if query_chars.len() >= 3 {
+        // The full home file scope must include non-contiguous fuzzy matches,
+        // even on large indexes where a bounded preview can use trigrams.
+        if limit < self.entries.len() && query_chars.len() >= 3 {
             if let Some(candidates) = self.trigram_candidates(&query_chars) {
                 let mut hits: Vec<Hit> = Vec::with_capacity(candidates.len().min(limit * 4));
                 for doc_id in candidates {
@@ -1560,6 +1710,10 @@ mod tests {
         assert_eq!(normalize(PathBuf::from("/a/b/")), PathBuf::from("/a/b"));
         assert_eq!(normalize(PathBuf::from("/")), PathBuf::from("/"));
         assert_eq!(normalize(PathBuf::from("C:\\")), PathBuf::from("C:\\"));
+        assert_eq!(
+            normalize(PathBuf::from(r"\\?\C:\")),
+            PathBuf::from(r"\\?\C:\")
+        );
     }
 
     #[test]
@@ -2058,6 +2212,41 @@ mod security_tests {
         assert!(!names.contains(&"escape_link.txt"));
         assert!(!names.contains(&"secret.txt"));
 
+        let source = root_dir.join("docs/source.rs");
+        std::fs::write(&source, "fn sample() {}").unwrap();
+        let documents = authorized_document_hits(
+            &roots,
+            &rules,
+            [
+                root_dir.join("docs/plan.txt"),
+                source,
+                root_dir.join("notes.md"),
+                root_dir.join("notes.md"),
+                root_dir.join("docs"),
+                root_dir.join("node_modules/pkg/index.js"),
+                root_dir.join("escape_link.txt"),
+                root_dir.join("removed.txt"),
+                outside.path().join("secret.txt"),
+            ],
+            || false,
+        );
+        let document_names: std::collections::BTreeSet<_> =
+            documents.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(document_names, ["notes.md", "plan.txt", "source.rs"].into());
+        assert_eq!(documents.len(), document_names.len());
+        let current_matches = || {
+            documents
+                .iter()
+                .filter(|entry| document_hit_matches_current_text(entry, "hello"))
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(current_matches(), ["notes.md"]);
+        std::fs::write(root_dir.join("notes.md"), "Hello again").unwrap();
+        assert_eq!(current_matches(), ["notes.md"]);
+        std::fs::write(root_dir.join("notes.md"), "Replaced since indexing").unwrap();
+        assert!(current_matches().is_empty());
+
         let empty_roots = AuthorizedRoots::new();
         let empty = scan_authorized_dirs(&empty_roots, &rules, &options);
         assert!(empty.is_empty());
@@ -2086,6 +2275,22 @@ mod security_tests {
         assert!(!names.contains(&"c.txt"), "children of skipdir/ must be ignored: {names:?}");
         assert!(names.contains(&"b.txt"));
         assert!(!index.is_truncated());
+
+        let documents = authorized_document_hits(
+            &roots,
+            &rules,
+            [
+                root_dir.join("a.bak"),
+                root_dir.join("keep.bak"),
+                root_dir.join("sub/b.txt"),
+                root_dir.join("skipdir/c.txt"),
+                root_dir.join(".flickignore"),
+            ],
+            || false,
+        );
+        let document_names: std::collections::BTreeSet<_> =
+            documents.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(document_names, ["b.txt", "keep.bak"].into());
 
         let capped = scan_authorized_dirs(
             &roots,

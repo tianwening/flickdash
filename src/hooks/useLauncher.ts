@@ -42,9 +42,17 @@ import {
 import {
   fallbackSubviewForId,
   isFallbackResult,
-  OPEN_URL_FALLBACK_ID,
+  directUrlForResult,
   withFallbackResults,
 } from "../lib/fallbackCommands";
+import {
+  findLiveProcessGroup,
+  groupProcesses,
+  processMatchesQuery,
+  sortProcessGroups,
+  type ProcessGroup,
+  type ProcessSort,
+} from "../lib/processSort";
 import {
   activate,
   bookmarkOpen,
@@ -144,6 +152,14 @@ import {
 } from "../launcher/keyboard";
 import { isTextEntryElement, shouldKeepAlive } from "../launcher/keepAlive";
 import { applyQuickLinkPlaceholder, isParameterizedQuickLink } from "../lib/quicklink";
+import { fileResults, reorderVisible } from "../launcher/home";
+import {
+  DESKTOP_SEARCH_VIEWS,
+  isDesktopSearchMode,
+  WINDOW_SCOPE_ALL,
+  type DesktopSearchMode,
+} from "../launcher/desktopSearch";
+import { useDesktopSearch } from "./useDesktopSearch";
 import { caretOffset, exactSnippetTrigger, mergeSnippetResults } from "../lib/snippetSearch";
 import {
   cancelProbe,
@@ -210,6 +226,7 @@ import {
   fileRows,
   isDirectPathQuery,
   kindKeyOf as fileKindKeyOf,
+  recentFileFilter,
   type FileKindFilter,
   type FileRow,
 } from "../lib/fileSearchLogic";
@@ -236,6 +253,7 @@ import {
   createToastQueue,
   dismissToast,
   pushToast as queueToast,
+  toastDuration,
   type ToastStyle,
 } from "../launcher/toasts";
 import type {
@@ -330,7 +348,16 @@ export interface LauncherController {
   query: string;
   results: SearchResult[];
   resultsQuery: string;
+  navigation: number;
+  continueFiles?: () => void;
+  openFileSearch: (path: string) => void;
+  desktopSearch: ReturnType<typeof useDesktopSearch>;
+  openDesktopSearch: (mode: DesktopSearchMode) => void;
+  windowScope: string;
+  setWindowScope: (value: string) => void;
   searching: boolean;
+  searchError: string | undefined;
+  retrySearch: () => void;
   stale: boolean;
   selected: number;
   rowCount: number;
@@ -347,6 +374,9 @@ export interface LauncherController {
   previousAppName: string | null;
   confirmRequest: ConfirmRequest | null;
   replyConfirm: (confirmed: boolean) => void;
+  /** A confirmation asked for by the panel itself (not a plugin). */
+  pendingConfirm: { request: ConfirmRequest; onConfirm: () => void } | null;
+  replyPendingConfirm: (confirmed: boolean) => void;
   history: HistoryView[];
   historyEnabled: boolean;
   theme: Theme;
@@ -430,7 +460,14 @@ export interface LauncherController {
   setPowerToysLightSwitchMode: (mode: PowerToysLightSwitchMode) => void;
   togglePowerToysModule: (moduleId: string, enabled: boolean) => void;
   processEntries: ProcessRow[];
-  killProcessAt: (entry: ProcessRow, force: boolean) => void;
+  processGroups: ProcessGroup[];
+  processSort: ProcessSort;
+  setProcessSort: (value: ProcessSort) => void;
+  killProcessAt: (entry: ProcessGroup, force: boolean) => void;
+  /** Asks first, then re-checks the process identity before ending it. */
+  requestKillProcess: (entry: ProcessGroup, force: boolean) => void;
+  /** Opens the process manager, selecting the group that holds `pid`. */
+  openProcesses: (pid?: number) => void;
   /** What the machine uses right now. It is only read while a page asks for it. */
   metrics: SystemMetrics | null;
   /** The reason the last reading failed, if it failed. */
@@ -438,6 +475,8 @@ export interface LauncherController {
   /** The applications that can be uninstalled. */
   uninstallEntries: UninstallRow[];
   uninstallAppAt: (entry: UninstallRow) => void;
+  /** Asks first, then re-checks the row before uninstalling. */
+  requestUninstallApp: (entry: UninstallRow) => void;
   /** The packages of the machine, and the managers that own them. */
   packageEntries: PackageRow[];
   /** Unfiltered cached package snapshot for cross-view actions (e.g. root app upgrade). */
@@ -485,6 +524,8 @@ export interface LauncherController {
   quickLinkArg: string;
   quickLinkInputRef: RefObject<HTMLInputElement | null>;
   setQuickLinkArg: (value: string) => void;
+  /** Opens the quick link whose parameter input is active. */
+  submitQuickLink: () => Promise<void>;
   activateQuickLink: (target: SearchResult) => void;
   cancelQuickLink: () => void;
   setQueryValue: (value: string) => void;
@@ -506,13 +547,13 @@ export interface LauncherController {
   onKeyDown: (event: PanelKeyEvent) => void;
   onCompositionStart: () => void;
   onCompositionEnd: () => void;
-  requestIcon: (result: SearchResult) => void;
+  requestIcon: (results: SearchResult[]) => void;
   notify: (message: string, style?: ToastStyle) => void;
   pushToast: (payload: ToastPayload) => void;
   refreshHistory: () => Promise<void>;
   /** Which page of the settings is asked for. */
   settingsSection: SettingsSection;
-  openSettings: (section?: SettingsSection) => void;
+  openSettings: (section?: SettingsSection, extensionId?: string) => void;
   closeSettings: () => void;
   changeTheme: (theme: Theme) => void;
   changeHistoryEnabled: (enabled: boolean) => void;
@@ -523,8 +564,14 @@ export interface LauncherController {
 
 export function useLauncher(): LauncherController {
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [resultsQuery, setResultsQuery] = useState("");
+  const [desktopVisit, setDesktopVisit] = useState(0);
+  const [navigation, setNavigation] = useState(0);
+  const [homeCursor, setHomeCursor] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useState<{
+    query: string; version: number; sequence: number; filesExpanded?: boolean;
+    commands: SearchResult[]; files: SearchResult[]; error?: string;
+  } | null>(null);
+  const [historyVersion, setHistoryVersion] = useState(0);
   const [storeRowCount, setStoreRowCount] = useState(0);
   const storePrimaryRef = useRef<(() => void) | null>(null);
   const registerStoreBridge = useCallback(
@@ -534,18 +581,6 @@ export function useLauncher(): LauncherController {
     },
     [],
   );
-  // The rows the backend sent, without the snippets that answer the query.
-  // The rows on screen are the merge of the two, so the order of the
-  // applications and the commands is the one the backend chose.
-  const rawResultsRef = useRef<SearchResult[]>([]);
-  const resultsQueryRef = useRef("");
-  const pendingRootFilesRef = useRef<{
-    sequence: number;
-    generation: number;
-    query: string;
-    items: SearchResult[];
-    directPath: boolean;
-  } | null>(null);
   // The snippets the panel knows about. They are loaded when the root view
   // is entered, so a keyword typed into the main search field can answer
   // with a snippet.
@@ -558,7 +593,7 @@ export function useLauncher(): LauncherController {
   const [searching, setSearching] = useState(false);
   const [indexVersion, setIndexVersion] = useState(0);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
-  const [selected, setSelected] = useState(0);
+  const [subviewSelected, setSubviewSelected] = useState(0);
   const [quickLinkTarget, setQuickLinkTarget] = useState<SearchResult | null>(null);
   const [quickLinkArg, setQuickLinkArg] = useState("");
   const [mode, setMode] = useState<LauncherMode>("root");
@@ -572,6 +607,17 @@ export function useLauncher(): LauncherController {
   const [previousAppName, setPreviousAppName] = useState<string | null>(null);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const confirmRef = useRef<ConfirmRequest | null>(null);
+  // Confirmations asked for by the panel itself (ending a process, removing
+  // an application). They are answered before anything is executed.
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    request: ConfirmRequest;
+    onConfirm: () => void;
+  } | null>(null);
+  const pendingConfirmRef = useRef<{
+    request: ConfirmRequest;
+    onConfirm: () => void;
+  } | null>(null);
+  const pendingConfirmTicket = useRef(0);
   const [history, setHistory] = useState<HistoryView[]>([]);
   const [historyEnabled, setHistoryEnabled] = useState(true);
   const [escapeBehavior, setEscapeBehavior] = useState<EscapeBehavior>(DEFAULT_ESCAPE_BEHAVIOR);
@@ -619,6 +665,8 @@ export function useLauncher(): LauncherController {
   const [bookmarkBrowserFilter, setBookmarkBrowserFilter] = useState<string>("all");
   const [browserTabEntries, setBrowserTabEntries] = useState<BrowserTabMatch[]>([]);
   const [processes, setProcesses] = useState<ProcessRow[]>([]);
+  const [processFocusPid, setProcessFocusPid] = useState<number | null>(null);
+  const [processSort, setProcessSort] = useState<ProcessSort>("cpu");
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [uninstallable, setUninstallable] = useState<UninstallRow[]>([]);
   const [packageRows, setPackageRows] = useState<PackageRow[]>([]);
@@ -761,8 +809,14 @@ export function useLauncher(): LauncherController {
   // is on screen the moment an answer lands, not what was rendered last. One
   // writer keeps the ref and the state together.
   const applyMode = useCallback((next: LauncherMode) => {
+    if (next !== "root") {
+      setHomeCursor(null);
+      setSnapshot(null);
+      inlineSnippet.current = null;
+    }
     modeRef.current = next;
     setMode(next);
+    if (isDesktopSearchMode(next)) setDesktopVisit((value) => value + 1);
     if (next !== "root" && quickLinkTargetRef.current) {
       clearQuickLink();
     }
@@ -810,7 +864,7 @@ export function useLauncher(): LauncherController {
           toastTimers.current.delete(id);
           toastQueue.forget(id);
           writeToasts(dismissToast(toastList.current, id));
-        }, toastQueue.timeoutMs),
+        }, toastDuration(payload.style, toastQueue.timeoutMs)),
       );
     },
     [dropToastTimer, toastQueue, writeToasts],
@@ -821,6 +875,20 @@ export function useLauncher(): LauncherController {
       pushToast({ style, title: message, message: "" });
     },
     [pushToast],
+  );
+
+  const desktopMode = isDesktopSearchMode(mode) ? mode : null;
+  // The window list can be narrowed to one application or one display. The
+  // scope only lives while the window page is open.
+  const [windowScope, setWindowScope] = useState(WINDOW_SCOPE_ALL);
+  const desktopSearch = useDesktopSearch(
+    desktopMode,
+    query,
+    desktopVisit,
+    composing,
+    isVisible,
+    notify,
+    windowScope,
   );
 
   // The timers outlive the component otherwise: a message that is still
@@ -838,6 +906,48 @@ export function useLauncher(): LauncherController {
     setConfirmRequest(null);
     if (!current) return;
     void pluginConfirmReply(current.sessionId, current.callId, confirmed).catch(() => undefined);
+  }, []);
+
+  /**
+   * Shows a confirmation for an action of the panel itself.
+   *
+   * Only one confirmation can be up at a time — a second request while the
+   * first is unanswered is dropped instead of stacking a dialog the user has
+   * not seen. Returns whether the confirmation was shown.
+   */
+  const requestConfirm = useCallback(
+    (options: {
+      title: string;
+      message: string;
+      primaryLabel?: string;
+      onConfirm: () => void;
+    }): boolean => {
+      if (pendingConfirmRef.current || confirmRef.current) return false;
+      const entry = {
+        request: {
+          sessionId: "panel",
+          callId: ++pendingConfirmTicket.current,
+          title: options.title,
+          message: options.message,
+          primaryTitle: options.primaryLabel ?? options.title,
+          primaryStyle: "destructive",
+          dismissTitle: t("common.cancel"),
+        },
+        onConfirm: options.onConfirm,
+      };
+      pendingConfirmRef.current = entry;
+      setPendingConfirm(entry);
+      return true;
+    },
+    [],
+  );
+
+  const replyPendingConfirm = useCallback((confirmed: boolean) => {
+    const current = pendingConfirmRef.current;
+    pendingConfirmRef.current = null;
+    setPendingConfirm(null);
+    if (!current || !confirmed) return;
+    current.onConfirm();
   }, []);
 
   const backToRoot = useCallback(() => {
@@ -860,7 +970,7 @@ export function useLauncher(): LauncherController {
     setTree(null);
     setTreeGeneration((value) => value + 1);
     setQuery("");
-    setSelected(0);
+    setSubviewSelected(0);
     clearQuickLink();
     // A subview that was on screen goes away with everything it held: the
     // clipboard content must not survive a hide into the next show, and an
@@ -876,9 +986,9 @@ export function useLauncher(): LauncherController {
   }, [applyMode, clearQuickLink, pluginSearch, retireSession]);
 
   const openSettings = useCallback(
-    (section: SettingsSection = "general") => {
+    (section: SettingsSection = "general", extensionId?: string) => {
       setSettingsSection(section);
-      void settingsOpen(section).catch(() => {
+      void settingsOpen(section, extensionId).catch(() => {
         applyMode("settings");
       });
     },
@@ -997,6 +1107,7 @@ export function useLauncher(): LauncherController {
   // index. The epoch of the front end follows it: the icons that are on
   // screen are dropped, the queued requests die, and the rows ask again, so
   // an application that changed its icon is never shown with the old one.
+  const cachedIcons = useRef(new Map<string, string>());
   const iconsReady = useRef(false);
   const pendingIcons = useRef<{ id: string; at: number }[]>([]);
   // Bumped whenever the epoch changes. `requestIcon` is part of the identity
@@ -1023,59 +1134,57 @@ export function useLauncher(): LauncherController {
   const invalidateIcons = useCallback(() => {
     dropPendingIcons();
     iconEpoch.bump();
+    cachedIcons.current.clear();
     setIcons((current) => (Object.keys(current).length === 0 ? current : {}));
     setIconVersion((value) => value + 1);
   }, [dropPendingIcons, iconEpoch]);
 
-  const loadIcon = useCallback(
-    (id: string, at: number) => {
-      void commandIcon(id)
-        .then((icon) => {
-          // An answer of an older epoch never lands, and neither does one
-          // that came back empty: the backend woke the waiter with no value
-          // because its cache was invalidated in between.
-          const accepted = iconEpoch.accept(id, at, icon);
-          // An empty answer keeps the mark: an application without an icon
-          // must not be asked for on every repaint. The mark is dropped by
-          // the next invalidation, which is exactly when a second answer may
-          // say something new.
-          if (!accepted) return;
-          setIcons((current) => (current[id] ? current : { ...current, [id]: accepted }));
-        })
-        .catch(() => {
-          // Allow a later attempt if this one failed outright.
-          iconEpoch.release(id, at);
-        });
-    },
-    [iconEpoch],
-  );
+  const iconFrame = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (iconFrame.current !== null) cancelAnimationFrame(iconFrame.current);
+    iconFrame.current = null;
+  }, []);
+  const inFlight = useRef(0);
+  const flushIcons = useCallback(function pump() {
+    while (iconsReady.current && inFlight.current < 4 && pendingIcons.current.length) {
+      const request = pendingIcons.current.shift();
+      if (!request) break;
+      const { id, at } = request;
+      inFlight.current++;
+      void commandIcon(id).then(icon => {
+        if (at !== iconEpoch.epoch()) return;
+        const cache = cachedIcons.current;
+        cache.set(id, iconEpoch.accept(id, at, icon) ?? "");
+        if (cache.size > 256) {
+          const oldest = cache.keys().next().value;
+          if (oldest !== undefined) {
+            cache.delete(oldest);
+            iconEpoch.release(oldest, at);
+          }
+        }
+        if (iconFrame.current === null) {
+          iconFrame.current = requestAnimationFrame(() => {
+            iconFrame.current = null;
+            setIcons(Object.fromEntries(cache));
+          });
+        }
+      }).catch(() => iconEpoch.release(id, at)).finally(() => {
+        inFlight.current--;
+        pump();
+      });
+    }
+  }, [iconEpoch]);
 
-  const flushIcons = useCallback(() => {
-    const pending = pendingIcons.current;
-    pendingIcons.current = [];
-    for (const item of pending) loadIcon(item.id, item.at);
-  }, [loadIcon]);
-
-  const requestIcon = useCallback(
-    (result: SearchResult) => {
-      void iconVersion;
-      if (result.kind !== "app") return;
-      // `request` is the dedupe of the current epoch: an id that was already
-      // asked for is not asked a second time, but after an invalidation it
-      // is, exactly once.
-      if (!iconEpoch.request(result.id)) return;
-      const at = iconEpoch.epoch();
-      if (!iconsReady.current) {
-        pendingIcons.current.push({ id: result.id, at });
-        return;
-      }
-      loadIcon(result.id, at);
-    },
-    // `iconVersion` is not read here: it makes the identity of this callback
-    // change with the epoch, so the observer of the list runs again and asks
-    // for the icons of the rows that are still visible.
-    [iconEpoch, iconVersion, loadIcon],
-  );
+  const requestIcon = useCallback((near: SearchResult[]) => {
+    void iconVersion;
+    // Discard queued work that has already scrolled away, including negative lookups.
+    dropPendingIcons();
+    for (const result of near) {
+      if (result.kind !== "app" || !iconEpoch.request(result.id)) continue;
+      pendingIcons.current.push({ id: result.id, at: iconEpoch.epoch() });
+    }
+    flushIcons();
+  }, [dropPendingIcons, flushIcons, iconEpoch, iconVersion]);
 
   // Theme: "auto" follows the system, the choice is persisted as a setting.
   useEffect(() => {
@@ -1208,16 +1317,13 @@ export function useLauncher(): LauncherController {
         // is empty from here on, and the search of this show is the only one
         // that may fill it.
         applyResultsMeta({ sequence: searchSequence.current(), generation: 0 });
-        setResults([]);
-        setResultsQuery("");
-        setSelected(0);
-        rawResultsRef.current = [];
-        resultsQueryRef.current = "";
-        pendingRootFilesRef.current = null;
+        setSnapshot(null);
+        setHomeCursor(null);
         // The index may have finished scanning while the panel was hidden.
         setIndexVersion((value) => value + 1);
       } else {
-        // Keep the preserved results activatable under the new show generation.
+        setIndexVersion(value => value + 1);
+        // Revalidate preserved rows under the new show generation.
         applyResultsMeta({
           sequence: resultsMetaRef.current.sequence,
           generation: handled,
@@ -1349,17 +1455,16 @@ export function useLauncher(): LauncherController {
         readyProbe.current?.cancel();
         iconsReady.current = false;
         dropPendingIcons();
+        clearQuickLink();
+        searchSequence.next();
         // Clipboard content and stopped plugin sessions must never linger across
         // a hide. Safe views stay intact briefly (Raycast-style Pop to Root).
         if (modeRef.current === "clipboard" || modeRef.current === "plugin") {
           hiddenAtRef.current = 0;
           backToRoot();
           applyResultsMeta({ sequence: 0, generation: 0 });
-          setResults([]);
-          setResultsQuery("");
-          rawResultsRef.current = [];
-          resultsQueryRef.current = "";
-          pendingRootFilesRef.current = null;
+          setSnapshot(null);
+          setHomeCursor(null);
         } else {
           hiddenAtRef.current = Date.now();
           setClips([]);
@@ -1401,7 +1506,7 @@ export function useLauncher(): LauncherController {
         sessionIdRef.current = payload.sessionId;
         setSessionId(payload.sessionId);
         applyMode("plugin");
-        setSelected(0);
+        setSubviewSelected(0);
         // The rows changed, so a repeat of the previous action is allowed
         // again: the guard only stops a repeat of the same tree.
         renderCount.current += 1;
@@ -1476,6 +1581,7 @@ export function useLauncher(): LauncherController {
     applyMode,
     applyResultsMeta,
     backToRoot,
+    clearQuickLink,
     dropPendingIcons,
     flushIcons,
     invalidateIcons,
@@ -1488,116 +1594,89 @@ export function useLauncher(): LauncherController {
 
   useEffect(() => {
     if (mode !== "root") return;
-    // A hidden panel does not search: the answer would be dropped anyway,
-    // and the next show bumps the index version, which runs this effect
-    // again.
-    if (!isVisible()) {
-      setSearching(false);
-      return;
-    }
-    // Every keystroke gets its own number. The answer is checked against the
-    // number that is current when it lands, so a late answer of an earlier
-    // keystroke can never replace what is on screen — not the results, not
-    // the empty list and not the error of a failed search.
+    if (!isVisible()) return;
     const sequence = searchSequence.next();
-    const requestedFor = generationRef.current;
+    const generation = generationRef.current;
     setSearching(true);
+    // Keep both sources in this request only. Files may finish first or last.
+    let files: SearchResult[] = [];
     const land = (response: SearchResponse<SearchResult>) => {
-      // A plugin view or the settings page took the screen while the search
-      // was on its way. The rows belong to the root list, so they must not
-      // disturb what is on screen now.
-      if (modeRef.current !== "root") {
-        setSearching(false);
-        return;
-      }
       const decision = landSearchResponse(response, {
-        sequence: searchSequence.current(),
-        generation: generationRef.current,
-        visible: isVisible(),
+        sequence: searchSequence.current(), generation: generationRef.current,
+        visible: isVisible() && modeRef.current === "root",
       });
       if (!decision.settle) return;
       setSearching(false);
       if (!decision.accept) {
-        // A late failure is not the failure of the query that is on screen.
-        if (decision.error !== undefined) setStatus(decision.error);
+        if (decision.error !== undefined) {
+          setSnapshot({ query, version: indexVersion, sequence, commands: [], files: [], error: decision.error });
+        }
         return;
       }
-      const items = decision.items ?? [];
-      // The rows of the backend and the snippets that answer the query are
-      // merged here, so the list on screen and the list the activation
-      // guard knows are the same list.
-      rawResultsRef.current = items;
-      resultsQueryRef.current = query;
-      const baseMerged = mergeCalcHistoryResults(
-        mergeSnippetResults(items, snippetIndexRef.current, query),
-      );
-      const pendingFiles = pendingRootFilesRef.current;
-      const mergedWithFiles =
-        pendingFiles &&
-        pendingFiles.sequence === response.sequence &&
-        pendingFiles.generation === requestedFor &&
-        pendingFiles.query === query &&
-        pendingFiles.items.length > 0
-          ? pendingFiles.directPath
-            ? [...pendingFiles.items, ...baseMerged]
-            : [...baseMerged, ...pendingFiles.items]
-          : baseMerged;
-      setResults(withFallbackResults(mergedWithFiles, query));
-      setResultsQuery(query);
-      applyResultsMeta({ sequence: response.sequence, generation: requestedFor });
-      setSelected(0);
+      setSnapshot({ query, version: indexVersion, sequence,
+        commands: decision.items ?? [], files });
+      applyResultsMeta({ sequence, generation });
       setStatus("");
     };
-    void search(query)
-      .then((items) => {
-        land({ sequence, generation: requestedFor, ok: true, items });
-      })
-      .catch((error: unknown) => {
-        land({ sequence, generation: requestedFor, ok: false, error: errorMessage(error) });
-      });
-    const directPath = isDirectPathQuery(query);
-    const trimmedQuery = query.trim();
-    if (pendingRootFilesRef.current?.query !== query) {
-      pendingRootFilesRef.current = null;
+    void search(query).then(
+      items => land({ sequence, generation, ok: true, items }),
+      error => land({ sequence, generation, ok: false, error: errorMessage(error) }),
+    );
+    if (isDirectPathQuery(query) || query.trim().length >= 2) {
+      void fileSearch(query, "preview").then(rows => {
+        if (modeRef.current !== "root" || !isVisible() || sequence !== searchSequence.current()
+          || generationRef.current !== generation || !rows.length) return;
+        files = fileResults(rows, true);
+        setSnapshot(current => current?.sequence === sequence ? { ...current, files } : current);
+      }).catch(() => undefined);
     }
-    if (directPath || trimmedQuery.length >= 2) {
-      void fileSearch(query)
-        .then((rows) => {
-          if (
-            modeRef.current !== "root" ||
-            sequence !== searchSequence.current() ||
-            generationRef.current !== requestedFor
-          ) {
-            return;
-          }
-          if (rows.length === 0) return;
-          const fileItems: SearchResult[] = rows.slice(0, 8).map((row) => ({
-            id: `file:${row.path}`,
-            kind: "file",
-            title: row.name,
-            subtitle: row.subtitle || row.path,
-            positions: [],
-          }));
-          pendingRootFilesRef.current = {
-            sequence,
-            generation: requestedFor,
-            query,
-            items: fileItems,
-            directPath,
-          };
-          if (resultsQueryRef.current !== query) return;
-          setResults((prev) => {
-            const withoutFiles = prev.filter(
-              (item) => item.kind !== "file" && !isFallbackResult(item),
-            );
-            return directPath
-              ? [...fileItems, ...withoutFiles]
-              : [...withoutFiles, ...fileItems];
-          });
-        })
-        .catch(() => {});
-    }
+    return () => { searchSequence.next(); };
   }, [applyResultsMeta, indexVersion, isVisible, mode, query, searchSequence]);
+
+  const resultsQuery = snapshot?.query ?? "";
+  const stale = mode === "root" && (!snapshot || snapshot.query !== query ||
+    snapshot.version !== indexVersion);
+  const searchError = !stale && !searching ? snapshot?.error : undefined;
+  // Expanding a preview belongs to this query only. Keep other matches and the selected ID.
+  const continueFiles = !stale && snapshot?.files.length && !snapshot.filesExpanded ? () => {
+    const { sequence } = snapshot;
+    void fileSearch(snapshot.query, "all").then(rows => {
+      if (sequence !== searchSequence.current()) return;
+      const files = fileResults(rows, false);
+      setSnapshot(current => current?.sequence === sequence
+        ? { ...current, files, filesExpanded: true } : current);
+    }).catch(error => {
+      if (sequence === searchSequence.current()) notify(errorMessage(error), "error");
+    });
+  } : undefined;
+  const results = useMemo<SearchResult[]>(() => {
+    if (!snapshot || snapshot.error !== undefined) return [];
+    const { commands, files, query: term } = snapshot;
+    const mixed = snippetIndex.length && term.trim()
+      ? mergeSnippetResults(commands, snippetIndex, term) : commands;
+    void historyVersion;
+    const base = mixed[0]?.kind === "calculator" ? mergeCalcHistoryResults(mixed) : mixed;
+    const merged = !files.length ? base : isDirectPathQuery(term)
+      ? [...files, ...base] : [...base, ...files];
+    return withFallbackResults(merged, term);
+  }, [snapshot, snippetIndex, historyVersion]);
+
+  const positions = useMemo(() => {
+    const map = new Map<string, number>();
+    results.forEach((item, index) => map.set(item.id, index));
+    return map;
+  }, [results]);
+  const selected = desktopMode ? desktopSearch.selected : mode !== "root" ? subviewSelected : homeCursor === null
+    ? (results.length ? 0 : -1) : positions.get(homeCursor) ?? -1;
+  const selectHome = useCallback((index: number) => {
+    if (!stale && results[index]) setHomeCursor(results[index].id);
+  }, [results, stale]);
+  useEffect(() => { setHomeCursor(null); }, [query]);
+  useEffect(() => {
+    const first = results[0];
+    if (!stale && first && !isFallbackResult(first)) setHomeCursor(current => current ?? first.id);
+    if (!stale && quickLinkTarget && !positions.has(quickLinkTarget.id)) clearQuickLink();
+  }, [clearQuickLink, positions, quickLinkTarget, results, stale]);
 
   // The snippets are loaded when the root view is entered, so a keyword that
   // is typed into the main search field can answer with a snippet. The list
@@ -1658,21 +1737,6 @@ export function useLauncher(): LauncherController {
     [notify],
   );
 
-  // The rows on screen are the rows of the backend and the snippets that
-  // answer the query. When the snippets arrive after the search has settled,
-  // the list is built again.
-  useEffect(() => {
-    if (mode !== "root") return;
-    setResults(
-      withFallbackResults(
-        mergeCalcHistoryResults(
-          mergeSnippetResults(rawResultsRef.current, snippetIndex, resultsQueryRef.current),
-        ),
-        resultsQueryRef.current,
-      ),
-    );
-  }, [mode, snippetIndex]);
-
   // A snippet whose keyword is typed into the search field expands right
   // there: the field takes the text of the snippet, so it can be edited and
   // copied. The expansion is done by the backend, so the placeholders are
@@ -1722,26 +1786,29 @@ export function useLauncher(): LauncherController {
       .catch((error: unknown) => {
         if (cancelled) return;
         inlineSnippet.current = null;
-        setStatus(errorMessage(error));
+        notify(errorMessage(error), "error");
       });
     return () => {
       cancelled = true;
     };
-  }, [composing, mode, query, quickLinkTarget, snippetIndex]);
+  }, [composing, mode, notify, query, quickLinkTarget, snippetIndex]);
 
   // The file page searches on every keystroke. Only the newest request may
   // land: a late answer of an earlier keystroke would replace what the user
   // already reads, and an Enter right after it would run a row of a query
   // that is no longer in the field.
+  const recentFileKind = query.trim() === "" ? fileKindFilter : "all";
   useEffect(() => {
     if (mode !== "files") return;
     if (!isVisible()) return;
     const requestId = ++subviewSearchId.current;
+    const visit = subviewRequest.current;
     setSubviewBusy(true);
     const land = (rows: FileRow[] | null, error: string | null) => {
       // A page that is gone, or a request that has been overtaken by a newer
       // keystroke, drops the answer.
-      if (modeRef.current !== "files") return;
+      if (modeRef.current !== "files" || subviewRequest.current !== visit ||
+          subviewSearchId.current !== requestId) return;
       if (!acceptRows(landedSearchId.current, requestId)) {
         return;
       }
@@ -1753,14 +1820,14 @@ export function useLauncher(): LauncherController {
       }
       setSubviewError(null);
       setFileEntries(rows);
-      setSelected((current) => clampClipSelection(current, rows.length));
+      setSubviewSelected((current) => clampClipSelection(current, rows.length));
     };
-    fileSearch(query)
+    fileSearch(query, undefined, recentFileFilter(recentFileKind))
       .then((rows) => {
         land(rows, null);
       })
       .catch((error: unknown) => land(null, errorMessage(error)));
-  }, [isVisible, mode, query]);
+  }, [isVisible, mode, query, recentFileKind]);
 
   const screen = tree ? activeScreen(tree) : null;
   const root = rootComponent(screen);
@@ -1812,19 +1879,38 @@ export function useLauncher(): LauncherController {
 
   const layoutPreviewEnabled = (tools?.layouts?.length ?? 0) > 0;
   const [emojiCatalog, setEmojiCatalog] = useState<EmojiEntry[] | null>(null);
+  const inEmoji = mode === "emoji";
   useEffect(() => {
-    if (mode !== "emoji" || emojiCatalog !== null) return;
+    if (emojiCatalog !== null) return;
     let cancelled = false;
-    void import("../lib/emojis").then((mod) => {
-      if (!cancelled) {
-        setEmojiCatalog(mod.EMOJI_CATALOG);
-      }
-    });
+    const load = () => {
+      void import("../lib/emojis").then(
+        ({ EMOJI_CATALOG }) => {
+          if (!cancelled) setEmojiCatalog(EMOJI_CATALOG);
+        },
+        () => {
+          if (!cancelled && inEmoji) setSubviewError(t("errorBoundary.view.title"));
+        },
+      );
+    };
+    // Keep catalog evaluation off the initial launcher render. A direct
+    // shortcut can still start loading before the idle callback runs.
+    let cancelPreload: (() => void) | undefined;
+    if (inEmoji) {
+      load();
+    } else if (typeof window.requestIdleCallback === "function") {
+      const handle = window.requestIdleCallback(load);
+      cancelPreload = () => window.cancelIdleCallback(handle);
+    } else {
+      const handle = window.setTimeout(load, 500);
+      cancelPreload = () => window.clearTimeout(handle);
+    }
     return () => {
       cancelled = true;
+      cancelPreload?.();
     };
-  }, [mode, emojiCatalog]);
-  const emojiLoading = mode === "emoji" && emojiCatalog === null;
+  }, [inEmoji, emojiCatalog]);
+  const emojiLoading = inEmoji && emojiCatalog === null && !subviewError;
   const emojiSections = useMemo(
     () =>
       mode === "emoji" && emojiCatalog
@@ -1846,7 +1932,7 @@ export function useLauncher(): LauncherController {
   );
   useEffect(() => {
     if (mode !== "emoji") return;
-    setSelected((current) =>
+    setSubviewSelected((current) =>
       emojiEntries.length === 0 ? 0 : Math.min(current, emojiEntries.length - 1),
     );
   }, [mode, emojiEntries.length]);
@@ -1854,10 +1940,14 @@ export function useLauncher(): LauncherController {
     if (mode !== "processes" && mode !== "monitor") return [];
     const needle = query.trim().toLowerCase();
     if (!needle) return processes;
-    return processes.filter(
-      (row) => row.name.toLowerCase().includes(needle) || String(row.pid).includes(needle),
-    );
+    return processes.filter((row) => processMatchesQuery(row, needle));
   }, [mode, processes, query]);
+  const processGroups = useMemo(() => {
+    if (mode !== "processes") return [];
+    // The kill page sums one application's processes into one row and follows
+    // the chosen sort; the monitor keeps the memory order the machine reports.
+    return sortProcessGroups(groupProcesses(processEntries), processSort);
+  }, [mode, processEntries, processSort]);
   const uninstallEntries = useMemo(() => {
     if (mode !== "uninstall") return [];
     const needle = query.trim().toLowerCase();
@@ -1867,6 +1957,25 @@ export function useLauncher(): LauncherController {
         row.name.toLowerCase().includes(needle) || row.location.toLowerCase().includes(needle),
     );
   }, [mode, uninstallable, query]);
+  // The lists a confirmation re-checks against when it is answered. They
+  // mirror the rows that are on screen at that moment, not the ones that
+  // were there when the dialog opened.
+  const processGroupsRef = useRef<ProcessGroup[]>([]);
+  const uninstallableRef = useRef<UninstallRow[]>([]);
+  useEffect(() => {
+    processGroupsRef.current = processGroups;
+  }, [processGroups]);
+  useEffect(() => {
+    uninstallableRef.current = uninstallable;
+  }, [uninstallable]);
+  // A requested process selection lands as soon as the list arrives.
+  useEffect(() => {
+    if (mode !== "processes" || processFocusPid === null) return;
+    if (processGroups.length === 0) return;
+    const index = processGroups.findIndex((group) => group.pids.includes(processFocusPid));
+    setProcessFocusPid(null);
+    if (index >= 0) setSubviewSelected(index);
+  }, [mode, processFocusPid, processGroups]);
   const packageEntries = useMemo(() => {
     if (mode !== "packages") return [];
     const byProvider =
@@ -1885,6 +1994,7 @@ export function useLauncher(): LauncherController {
     );
   }, [mode, packageFilter, packageRows, query]);
   const rowCount =
+    desktopMode ? desktopSearch.rows.length :
     mode === "root"
       ? results.length
       : mode === "clipboard"
@@ -1910,7 +2020,7 @@ export function useLauncher(): LauncherController {
               : mode === "powertoys"
                 ? 0
               : mode === "processes"
-                ? processEntries.length
+                ? processGroups.length
               : mode === "monitor"
                 ? processEntries.length
               : mode === "uninstall"
@@ -1920,14 +2030,31 @@ export function useLauncher(): LauncherController {
               : mode === "store"
                 ? storeRowCount
               : items.length;
-  const stale = mode === "root" && resultsQuery !== query;
+
 
   const move = useCallback(
     (delta: number) => {
       if (rowCount === 0) return;
-      setSelected((current) => nextIndex(current, delta, rowCount));
+      if (desktopMode) {
+        const index = selected < 0 ? (delta > 0 ? 0 : rowCount - 1) : nextIndex(selected, delta, rowCount);
+        const row = desktopSearch.rows[index];
+        if (row) desktopSearch.select(row.id);
+        setNavigation((value) => value + 1);
+        return;
+      }
+      if (mode === "root") {
+        if (stale || searching) return;
+        setHomeCursor(current => {
+          const index = current === null ? 0 : positions.get(current) ?? -1;
+          return results[nextIndex(index < 0 ? (delta > 0 ? -1 : 0) : index, delta, rowCount)].id;
+        });
+        setNavigation(n => n + 1);
+      } else {
+        setSubviewSelected((current) => nextIndex(current, delta, rowCount));
+        setNavigation((n) => n + 1);
+      }
     },
-    [rowCount],
+    [desktopMode, desktopSearch, mode, positions, results, rowCount, searching, selected, stale],
   );
 
   /**
@@ -1938,16 +2065,19 @@ export function useLauncher(): LauncherController {
    * the rows, because a row must never show content the action refused.
    */
   const runClip = useCallback(async (action: ClipAction) => {
+    const ticket = subviewRequest.current;
     setSubviewBusy(true);
     try {
       const rows = await clipHistory(action);
+      if (subviewRequest.current !== ticket) return;
       setClips(rows);
       setSubviewError(null);
-      setSelected((current) => clampClipSelection(current, rows.length));
+      setSubviewSelected((current) => clampClipSelection(current, rows.length));
     } catch (error: unknown) {
+      if (subviewRequest.current !== ticket) return;
       setSubviewError(errorMessage(error));
     } finally {
-      setSubviewBusy(false);
+      if (subviewRequest.current === ticket) setSubviewBusy(false);
     }
   }, []);
 
@@ -1961,7 +2091,7 @@ export function useLauncher(): LauncherController {
       landedSearchId.current = 0;
       applyMode(view);
       setQuery("");
-      setSelected(0);
+      setSubviewSelected(0);
       setSubviewError(null);
       setFileEntries([]);
       setStatus("");
@@ -1976,6 +2106,7 @@ export function useLauncher(): LauncherController {
         setEmojiFilter("all");
       }
       if (view === "clipboard") {
+        setClipTypeFilter("all");
         void runClip({ op: "list" });
       }
       if (view === "window-layout") {
@@ -1986,6 +2117,9 @@ export function useLauncher(): LauncherController {
             if (screens.length > 0) setLayoutScreens(screens);
           })
           .catch(() => undefined);
+      }
+      if (view === "search-windows") {
+        setWindowScope(WINDOW_SCOPE_ALL);
       }
       if (view === "processes") {
         const ticket = subviewRequest.current;
@@ -2111,7 +2245,7 @@ export function useLauncher(): LauncherController {
       if (view === "bookmarks") {
         const ticket = subviewRequest.current;
         setSubviewBusy(true);
-        void bookmarksSearch("", 50)
+        void bookmarksSearch("")
           .then((rows) => {
             if (subviewRequest.current !== ticket) return;
             setBookmarkEntries(rows);
@@ -2129,7 +2263,7 @@ export function useLauncher(): LauncherController {
         const ticket = subviewRequest.current;
         setSubviewBusy(true);
         setSubviewError(null);
-        void browserTabsSearch("", true, 100)
+        void browserTabsSearch("", true)
           .then((rows) => {
             if (subviewRequest.current !== ticket) return;
             setBrowserTabEntries(rows);
@@ -2198,13 +2332,22 @@ export function useLauncher(): LauncherController {
     setStoreRowCount(0);
     storePrimaryRef.current = null;
     setQuery("");
-    setSelected(0);
+    setSubviewSelected(0);
     setSubviewError(null);
     setSubviewBusy(false);
     setStatus("");
     focusInput();
     void refreshHistory();
   }, [applyMode, focusInput, refreshHistory]);
+
+  /** Opens the process manager, optionally selecting the group with `pid`. */
+  const openProcesses = useCallback(
+    (pid?: number) => {
+      openSubview("processes");
+      setProcessFocusPid(typeof pid === "number" && Number.isFinite(pid) ? pid : null);
+    },
+    [openSubview],
+  );
 
   /**
    * The clipboard actions. Each one reads the row that is on screen the moment
@@ -2355,11 +2498,11 @@ export function useLauncher(): LauncherController {
     const ticket = ++subviewRequest.current;
     const timer = window.setTimeout(() => {
       setSubviewBusy(true);
-      void bookmarksSearch(query, 50)
+      void bookmarksSearch(query)
         .then((rows) => {
           if (subviewRequest.current !== ticket) return;
           setBookmarkEntries(rows);
-          setSelected(0);
+          setSubviewSelected(0);
           setSubviewError(null);
         })
         .catch((error) => {
@@ -2378,11 +2521,11 @@ export function useLauncher(): LauncherController {
     const ticket = ++subviewRequest.current;
     const timer = window.setTimeout(() => {
       setSubviewBusy(true);
-      void browserTabsSearch(query, false, 100)
+      void browserTabsSearch(query, false)
         .then((rows) => {
           if (subviewRequest.current !== ticket) return;
           setBrowserTabEntries(rows);
-          setSelected(0);
+          setSubviewSelected(0);
           setSubviewError(null);
         })
         .catch((error) => {
@@ -2477,19 +2620,52 @@ export function useLauncher(): LauncherController {
   }, []);
 
   const killProcessAt = useCallback(
-    (entry: ProcessRow, force: boolean) => {
-      void processKill(entry.pid, force)
-        .then(() => {
+    (entry: ProcessGroup, force: boolean) => {
+      // Only the very processes the user pointed at may be signalled: the
+      // pids have to still be on screen with the same start times, so a
+      // recycled pid or a refreshed list is never hit by mistake.
+      const live = findLiveProcessGroup(processGroupsRef.current, entry);
+      if (!live) {
+        notify(t("process.error.gone"), "error");
+        return;
+      }
+      const pids = live.pids;
+      if (pids.length === 0) return;
+      const startTimes = live.startTimes ?? [];
+      void Promise.allSettled(
+        pids.map((pid, index) => processKill(pid, force, startTimes[index] ?? null)),
+      ).then((results) => {
+        const killed = pids.filter((_, index) => results[index]?.status === "fulfilled");
+        const failed = results.filter(
+          (result): result is PromiseRejectedResult => result.status === "rejected",
+        );
+        if (killed.length === 0) {
+          notify(errorMessage(failed[0]?.reason), "error");
+          return;
+        }
+        if (pids.length > 1) {
           notify(
-            t(force ? "process.killedForce" : "process.killed", {
-              name: entry.name,
-              pid: entry.pid,
+            t(force ? "process.killedGroupForce" : "process.killedGroup", {
+              name: live.name,
+              count: killed.length,
             }),
             "success",
           );
-          setProcesses((prev) => prev.filter((row) => row.pid !== entry.pid));
-        })
-        .catch((error) => notify(errorMessage(error), "error"));
+        } else {
+          notify(
+            t(force ? "process.killedForce" : "process.killed", {
+              name: live.name,
+              pid: pids[0],
+            }),
+            "success",
+          );
+        }
+        const killedPids = new Set(killed);
+        setProcesses((prev) => prev.filter((row) => !killedPids.has(row.pid)));
+        if (failed.length > 0) {
+          notify(errorMessage(failed[0]?.reason), "error");
+        }
+      });
     },
     [notify],
   );
@@ -2504,6 +2680,68 @@ export function useLauncher(): LauncherController {
         .catch((error) => notify(errorMessage(error), "error"));
     },
     [notify],
+  );
+
+  /**
+   * Ends a process only after the user confirmed it and the process is still
+   * the very same one. The identity is captured when the question is asked;
+   * the answer is checked against the list that is current at that moment.
+   */
+  const requestKillProcess = useCallback(
+    (entry: ProcessGroup, force: boolean) => {
+      const identity = {
+        pids: [...entry.pids],
+        startTimes: [...(entry.startTimes ?? [])],
+      };
+      const title = force ? t("process.action.forceKill") : t("process.action.terminate");
+      const message =
+        entry.count > 1
+          ? t(
+              force
+                ? "process.action.forceKillGroupConfirm"
+                : "process.action.terminateGroupConfirm",
+              { name: entry.name, count: entry.count },
+            )
+          : t(
+              force ? "process.action.forceKillConfirm" : "process.action.terminateConfirm",
+              { name: entry.name, pid: entry.pids[0] ?? 0 },
+            );
+      requestConfirm({
+        title,
+        message,
+        primaryLabel: title,
+        onConfirm: () => {
+          const live = findLiveProcessGroup(processGroupsRef.current, identity);
+          if (!live) {
+            notify(t("process.error.gone"), "error");
+            return;
+          }
+          killProcessAt(live, force);
+        },
+      });
+    },
+    [killProcessAt, notify, requestConfirm],
+  );
+
+  /** Uninstalls an application only after confirmation and a fresh row check. */
+  const requestUninstallApp = useCallback(
+    (entry: UninstallRow) => {
+      const { id, name } = entry;
+      requestConfirm({
+        title: t("action.uninstallApp"),
+        message: t("action.uninstallAppConfirm", { name }),
+        primaryLabel: t("action.uninstallApp"),
+        onConfirm: () => {
+          const live = uninstallableRef.current.find((row) => row.id === id);
+          if (!live) {
+            notify(t("uninstall.stale"), "error");
+            return;
+          }
+          uninstallAppAt(live);
+        },
+      });
+    },
+    [notify, requestConfirm, uninstallAppAt],
   );
 
   const readPackages = useCallback(() => {
@@ -2619,6 +2857,10 @@ export function useLauncher(): LauncherController {
     const subscriptions = [
       onEvent("launcher://clipboard-history", () => openSubview("clipboard")),
       onEvent("launcher://file-search", () => openSubview("files")),
+      onEvent("launcher://file-contents", () => openSubview("file-contents")),
+      onEvent("launcher://screenshots", () => openSubview("screenshots")),
+      onEvent("launcher://search-windows", () => openSubview("search-windows")),
+      onEvent("launcher://workspaces", () => openSubview("workspaces")),
       onEvent("launcher://snippets", () => openSubview("snippets")),
       onEvent("launcher://notes", () => openSubview("notes")),
       onEvent("notes://changed", () => {
@@ -2717,6 +2959,7 @@ export function useLauncher(): LauncherController {
       // still be the one that was shown. A key that was already on its way
       // when the panel went away, or a click on a row that a late answer has
       // replaced since the pointer went down, runs nothing.
+      if (stale || searching || modeRef.current !== "root" || snapshot?.sequence !== searchSequence.current()) return;
       const resolved =
         via === "pointer"
           ? resolvePointerActivation(
@@ -2739,91 +2982,85 @@ export function useLauncher(): LauncherController {
               resultsGeneration: resultsMetaRef.current.generation,
               via: "keyboard",
             });
-      if (!resolved) return;
-      if (isFallbackResult(resolved)) {
-        if (resolved.id === OPEN_URL_FALLBACK_ID && resolved.subtitle) {
-          void bookmarkOpen(resolved.subtitle)
-            .then(() => {
-              setQuery("");
-              setSelected(0);
-              void hideWindow().catch(() => undefined);
-            })
-            .catch((error) => notify(errorMessage(error), "error"));
-          return;
-        }
-        const subview = fallbackSubviewForId(resolved.id);
-        if (subview) {
-          const savedQuery = query;
-          openSubview(subview);
-          setQuery(savedQuery);
-        }
-        return;
-      }
-      if (resolved.id.startsWith(CALC_HISTORY_ID_PREFIX)) {
-        const answer = parseCalculatorAnswer(resolved.title);
-        if (resolved.subtitle) {
-          const updated = recordCalcHistory(resolved.subtitle, answer);
-          setResults(
-            mergeCalcHistoryResults(
-              mergeSnippetResults(rawResultsRef.current, snippetIndexRef.current, resultsQueryRef.current),
-              updated,
-            ),
-          );
-        }
-        void clipWriteAndPasteIfFocused(answer)
-          .then((pasted) => {
-            if (!pasted) {
-              notify(t("action.resultCopied"), "success");
-            }
-          })
-          .catch(() => {
-            void clipWrite(answer)
-              .then(() => notify(t("action.resultCopied"), "success"))
-              .catch(() => {
-                if (!navigator.clipboard?.writeText) return;
-                void navigator.clipboard
-                  .writeText(answer)
-                  .then(() => notify(t("action.resultCopied"), "success"))
-                  .catch((error: unknown) => setStatus(errorMessage(error)));
-              });
-          });
-        return;
-      }
-      if (isParameterizedQuickLink(resolved)) {
-        activateQuickLink(resolved);
-        return;
-      }
-      if (quickLinkTargetRef.current) {
-        clearQuickLink();
-      }
-      // A snippet answers a search with its own text: the keyword is
-      // expanded and written to the clipboard. The body of the snippet is
-      // never part of the row, so nothing but the keyword travels here.
-      if (resolved.kind === "snippet") {
-        const keyword = resolved.subtitle ?? "";
-        if (keyword.trim() === "") return;
-        void snippetExpand(keyword, true)
-          .then(() => {
-            setStatus(t("launcher.snippetCopied", { name: resolved.title }));
-          })
-          .catch((error: unknown) => {
-            setStatus(errorMessage(error));
-          });
-        return;
-      }
-      if (resolved.kind === "file") {
-        const filePath = resolved.id.startsWith("file:") ? resolved.id.slice(5) : resolved.id;
-        if (filePath.trim() === "") return;
-        openSubview("files");
-        setQuery(filePath);
-        return;
-      }
-      // A second Enter while the first one runs, or an Enter right after the
-      // activation ended, would open the same command twice. A row of a newer
-      // result set is a different action and is never held back.
-      const token = `${resultsMetaRef.current.sequence}:${resultsMetaRef.current.generation}`;
+      if (!resolved || resolved.id !== result.id) return;
+      if (via === "pointer") setHomeCursor(resolved.id);
+      const generation = generationRef.current;
+      const token = `${resultsMetaRef.current.sequence}:${generation}`;
       if (!activationGuard.start(resolved.id, token)) return;
       try {
+        if (isFallbackResult(resolved)) {
+          const directUrl = directUrlForResult(resolved);
+          if (directUrl) {
+            await bookmarkOpen(directUrl)
+              .then(() => {
+                setQuery("");
+                setSubviewSelected(0);
+                void hideWindow().catch(() => undefined);
+              })
+              .catch((error) => notify(errorMessage(error), "error"));
+            return;
+          }
+          const subview = fallbackSubviewForId(resolved.id);
+          if (subview) {
+            const savedQuery = query;
+            openSubview(subview);
+            setQuery(savedQuery);
+          }
+          return;
+        }
+        if (resolved.id.startsWith(CALC_HISTORY_ID_PREFIX)) {
+          const answer = parseCalculatorAnswer(resolved.title);
+          if (resolved.subtitle) {
+            recordCalcHistory(resolved.subtitle, answer);
+            setHistoryVersion(value => value + 1);
+          }
+          await clipWriteAndPasteIfFocused(answer)
+            .then((pasted) => {
+              if (!pasted) {
+                notify(t("action.resultCopied"), "success");
+              }
+            })
+            .catch(() => {
+              void clipWrite(answer)
+                .then(() => notify(t("action.resultCopied"), "success"))
+                .catch(() => {
+                  if (!navigator.clipboard?.writeText) return;
+                  void navigator.clipboard
+                    .writeText(answer)
+                    .then(() => notify(t("action.resultCopied"), "success"))
+                    .catch((error: unknown) => notify(errorMessage(error), "error"));
+                });
+            });
+          return;
+        }
+        if (isParameterizedQuickLink(resolved)) {
+          activateQuickLink(resolved);
+          return;
+        }
+        if (quickLinkTargetRef.current) {
+          clearQuickLink();
+        }
+        // A snippet answers a search with its own text: the keyword is
+        // expanded and written to the clipboard. The body of the snippet is
+        // never part of the row, so nothing but the keyword travels here.
+        if (resolved.kind === "snippet") {
+          const keyword = resolved.subtitle ?? "";
+          if (keyword.trim() === "") return;
+          await snippetExpand(keyword, true)
+            .then(() => {
+              setStatus(t("launcher.snippetCopied", { name: resolved.title }));
+            })
+            .catch((error: unknown) => {
+              notify(errorMessage(error), "error");
+            });
+          return;
+        }
+        if (resolved.kind === "file") {
+          const filePath = resolved.id.startsWith("file:") ? resolved.id.slice(5) : resolved.id;
+          if (filePath.trim() === "") return;
+          await fileOpen(filePath);
+          return;
+        }
         if (resolved.kind === "calculator" && resolved.subtitle) {
           recordCalcHistory(resolved.subtitle, parseCalculatorAnswer(resolved.title));
         }
@@ -2837,16 +3074,18 @@ export function useLauncher(): LauncherController {
           setSessionId(activation.sessionId);
           applyMode("plugin");
           setQuery("");
-          setSelected(0);
+          setSubviewSelected(0);
         } else if (activation.kind === "calculator" && !activation.hidden) {
           notify(t("action.resultCopied"), "success");
         } else if (!activation.hidden) {
           setQuery("");
-          setSelected(0);
+          setSubviewSelected(0);
           void refreshHistory();
         }
       } catch (error: unknown) {
-        setStatus(errorMessage(error));
+        if (isVisible() && generationRef.current === generation && modeRef.current === "root") {
+          notify(errorMessage(error), "error");
+        }
       } finally {
         activationGuard.finish();
       }
@@ -2864,24 +3103,55 @@ export function useLauncher(): LauncherController {
       refreshHistory,
       results,
       resultsQuery,
+      snapshot,
+      searchSequence,
+      stale,
       searching,
       selected,
     ],
   );
 
+  /**
+   * Opens the quick link whose parameter input is filled in. This is the one
+   * place that turns the template and the typed value into a URL: Enter, the
+   * footer and the panel's first item all end up here, so they open exactly
+   * what the "copy URL" action copies.
+   */
+  const submitQuickLink = useCallback(async () => {
+    const target = quickLinkTarget;
+    if (!target || !target.subtitle) return;
+    if (!isVisible() || stale || searching || results[selected]?.id !== target.id) return;
+    if (!activationGuard.start(target.id, resultsMetaRef.current.sequence)) return;
+    const targetUrl = applyQuickLinkPlaceholder(target.subtitle, quickLinkArg);
+    try {
+      await bookmarkOpen(targetUrl);
+      clearQuickLink();
+      setQuery("");
+      setSubviewSelected(0);
+      void refreshHistory();
+    } catch (error: unknown) {
+      notify(errorMessage(error), "error");
+    } finally {
+      activationGuard.finish();
+    }
+  }, [
+    activationGuard,
+    clearQuickLink,
+    isVisible,
+    notify,
+    quickLinkArg,
+    quickLinkTarget,
+    refreshHistory,
+    results,
+    searching,
+    selected,
+    stale,
+  ]);
+
   const runPrimary = useCallback(async () => {
     if (mode === "root") {
       if (quickLinkTarget && quickLinkTarget.subtitle) {
-        const targetUrl = applyQuickLinkPlaceholder(quickLinkTarget.subtitle, quickLinkArg);
-        try {
-          await bookmarkOpen(targetUrl);
-          clearQuickLink();
-          setQuery("");
-          setSelected(0);
-          void refreshHistory();
-        } catch (error: unknown) {
-          notify(errorMessage(error), "error");
-        }
+        await submitQuickLink();
         return;
       }
       // A snippet that was expanded into the search field owns the key: the
@@ -2894,7 +3164,7 @@ export function useLauncher(): LauncherController {
             setStatus(t("launcher.snippetCopied", { name: armed.name }));
           })
           .catch((error: unknown) => {
-            setStatus(errorMessage(error));
+            notify(errorMessage(error), "error");
           });
         return;
       }
@@ -2905,6 +3175,12 @@ export function useLauncher(): LauncherController {
       const result = results[selected];
       if (!result) return;
       await runResult(result, "keyboard");
+      return;
+    }
+
+    if (desktopMode) {
+      const entry = desktopSearch.rows[selected];
+      if (entry) await desktopSearch.run(entry.id);
       return;
     }
 
@@ -2988,9 +3264,9 @@ export function useLauncher(): LauncherController {
     }
 
     if (mode === "processes") {
-      const entry = processEntries[selectedRef.current];
+      const entry = processGroups[selectedRef.current];
       if (entry) {
-        killProcessAt(entry, false);
+        requestKillProcess(entry, false);
       }
       return;
     }
@@ -2998,7 +3274,9 @@ export function useLauncher(): LauncherController {
     if (mode === "monitor") {
       const entry = processEntries[selectedRef.current];
       if (entry) {
-        killProcessAt(entry, false);
+        // The monitor only looks: its primary action opens the process
+        // details in the process manager, it never ends a process.
+        openProcesses(entry.pid);
       }
       return;
     }
@@ -3006,7 +3284,7 @@ export function useLauncher(): LauncherController {
     if (mode === "uninstall") {
       const entry = uninstallEntries[selectedRef.current];
       if (entry) {
-        uninstallAppAt(entry);
+        requestUninstallApp(entry);
       }
       return;
     }
@@ -3037,7 +3315,7 @@ export function useLauncher(): LauncherController {
     try {
       await pluginDispatch(sessionId, handler, []);
     } catch (error: unknown) {
-      setStatus(errorMessage(error));
+      if (isVisible() && sessionIdRef.current === sessionId) notify(errorMessage(error), "error");
     } finally {
       activationGuard.finish();
     }
@@ -3047,12 +3325,12 @@ export function useLauncher(): LauncherController {
     applyLayoutCommand,
     bookmarkVisibleEntries,
     browserTabEntries,
-    clearQuickLink,
+    desktopMode,
+    desktopSearch,
     emojiEntries,
     expandSnippetAt,
     isVisible,
     items,
-    killProcessAt,
     layoutPreviewEnabled,
     layoutVisiblePresets,
     mode,
@@ -3062,16 +3340,18 @@ export function useLauncher(): LauncherController {
     packageEntries,
     appleShortcutEntries,
     processEntries,
+    processGroups,
     query,
-    quickLinkArg,
     quickLinkTarget,
-    refreshHistory,
     restoreClipAt,
     results,
     runResult,
     selected,
     sessionId,
-    uninstallAppAt,
+    submitQuickLink,
+    openProcesses,
+    requestKillProcess,
+    requestUninstallApp,
     uninstallEntries,
     upgradePackageAt,
   ]);
@@ -3096,7 +3376,8 @@ export function useLauncher(): LauncherController {
     }
     if (resolution === "clear-query") {
       setQuery("");
-      setSelected(0);
+      if (desktopMode) setDesktopVisit((value) => value + 1);
+      setSubviewSelected(0);
       focusInput();
       return;
     }
@@ -3122,6 +3403,7 @@ export function useLauncher(): LauncherController {
     backToRoot,
     cancelQuickLink,
     closeSubview,
+    desktopMode,
     escapeBehavior,
     focusInput,
     mode,
@@ -3275,7 +3557,8 @@ export function useLauncher(): LauncherController {
           !event.shiftKey
         ) {
           event.preventDefault();
-          setSelected((current) => moveEmojiGridSelection(emojiSections, current, "left"));
+          setSubviewSelected((current) => moveEmojiGridSelection(emojiSections, current, "left"));
+          setNavigation((n) => n + 1);
           return;
         }
         if (
@@ -3287,7 +3570,8 @@ export function useLauncher(): LauncherController {
           !event.shiftKey
         ) {
           event.preventDefault();
-          setSelected((current) => moveEmojiGridSelection(emojiSections, current, "right"));
+          setSubviewSelected((current) => moveEmojiGridSelection(emojiSections, current, "right"));
+          setNavigation((n) => n + 1);
           return;
         }
         const shortcut = subviewKeyAction(mode, event);
@@ -3302,7 +3586,7 @@ export function useLauncher(): LauncherController {
           return;
         }
       }
-      if (mode === "root" && event.key === "Tab" && !composing && !isComposingEvent(event)) {
+      if (mode === "root" && !stale && !searching && event.key === "Tab" && !composing && !isComposingEvent(event)) {
         if (quickLinkTarget) {
           event.preventDefault();
           if (event.shiftKey) {
@@ -3318,6 +3602,24 @@ export function useLauncher(): LauncherController {
             return;
           }
         }
+      }
+      if ((mode === "root" || desktopMode) && !quickLinkTarget && !composing && !isComposingEvent(event)
+        && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
+        && (desktopMode || (!stale && !searching)) && rowCount > 0
+        && (event.key === "PageDown" || event.key === "PageUp" ||
+            (!query && (event.key === "Home" || event.key === "End")))) {
+        event.preventDefault();
+        const page = Math.max(1, Math.floor(((listRef.current?.clientHeight ?? 400) - 56) / 39));
+        const index = event.key === "Home" ? 0 : event.key === "End" ? rowCount - 1
+          : Math.min(rowCount - 1, Math.max(0, selected + (event.key === "PageDown" ? page : -page)));
+        if (desktopMode) {
+          const row = desktopSearch.rows[index];
+          if (row) desktopSearch.select(row.id);
+        } else {
+          selectHome(index);
+        }
+        setNavigation(n => n + 1);
+        return;
       }
       const action = keyAction(
         {
@@ -3342,7 +3644,8 @@ export function useLauncher(): LauncherController {
         }
         event.preventDefault();
         if (mode === "emoji") {
-          setSelected((current) => moveEmojiGridSelection(emojiSections, current, "down"));
+          setSubviewSelected((current) => moveEmojiGridSelection(emojiSections, current, "down"));
+          setNavigation((n) => n + 1);
           return;
         }
         move(1);
@@ -3356,7 +3659,8 @@ export function useLauncher(): LauncherController {
         }
         event.preventDefault();
         if (mode === "emoji") {
-          setSelected((current) => moveEmojiGridSelection(emojiSections, current, "up"));
+          setSubviewSelected((current) => moveEmojiGridSelection(emojiSections, current, "up"));
+          setNavigation((n) => n + 1);
           return;
         }
         move(-1);
@@ -3374,6 +3678,8 @@ export function useLauncher(): LauncherController {
       cancelQuickLink,
       closeSubview,
       composing,
+      desktopMode,
+      desktopSearch,
       emojiSections,
       escape,
       mode,
@@ -3382,7 +3688,8 @@ export function useLauncher(): LauncherController {
       notify,
       openSettings,
       pinSelectedClip,
-      query.length,
+      query, rowCount, searching, selectHome, stale,
+
       quickLinkArg.length,
       quickLinkTarget,
       removeSelectedClip,
@@ -3417,7 +3724,8 @@ export function useLauncher(): LauncherController {
         clearQuickLink();
       }
       setQuery(value);
-      setSelected(0);
+      if (desktopMode) setDesktopVisit((version) => version + 1);
+      setSubviewSelected(0);
       if (mode === "plugin" && sessionId) {
         const handler = searchHandler(root);
         if (!handler) return;
@@ -3426,7 +3734,7 @@ export function useLauncher(): LauncherController {
         dispatchPluginSearch(sessionId, handler, send);
       }
     },
-    [clearQuickLink, dispatchPluginSearch, mode, pluginSearch, root, sessionId],
+    [clearQuickLink, desktopMode, dispatchPluginSearch, mode, pluginSearch, root, sessionId],
   );
 
   const openPackagesView = useCallback(
@@ -3471,6 +3779,7 @@ export function useLauncher(): LauncherController {
   );
 
   const placeholder =
+    desktopMode ? t(DESKTOP_SEARCH_VIEWS[desktopMode].placeholder) :
     mode === "plugin" && root
       ? textProp(root, "searchBarPlaceholder") || t("launcher.placeholder.plugin")
       : mode === "clipboard"
@@ -3502,33 +3811,42 @@ export function useLauncher(): LauncherController {
               : t("launcher.placeholder.root");
 
   const removeCalcHistoryEntry = useCallback((expression: string) => {
-    const updated = removeCalcHistory(expression);
-    setResults(
-      mergeCalcHistoryResults(
-        mergeSnippetResults(rawResultsRef.current, snippetIndexRef.current, resultsQueryRef.current),
-        updated,
-      ),
-    );
-    setSelected(0);
+    removeCalcHistory(expression);
+    setHistoryVersion(value => value + 1);
+    setHomeCursor(null);
   }, []);
 
   const clearCalcHistoryEntries = useCallback(() => {
-    const updated = clearCalcHistory();
-    setResults(
-      mergeCalcHistoryResults(
-        mergeSnippetResults(rawResultsRef.current, snippetIndexRef.current, resultsQueryRef.current),
-        updated,
-      ),
-    );
-    setSelected(0);
+    clearCalcHistory();
+    setHistoryVersion(value => value + 1);
+    setHomeCursor(null);
   }, []);
+
+  const visibleFavorites = useMemo(() => !resultsQuery.trim()
+    ? results.filter(item => item.favorite).map(item => item.id) : [], [results, resultsQuery]);
+  const reorderHome = useCallback((ids: string[]) => {
+    const next = reorderVisible(favoriteIds, ids);
+    if (next !== favoriteIds && !stale) reorderFavorites(next);
+  }, [favoriteIds, reorderFavorites, stale]);
 
   return {
     mode,
+    desktopSearch,
+    openDesktopSearch: openSubview,
+    windowScope,
+    setWindowScope,
+    navigation,
+    continueFiles,
+    openFileSearch: (path) => {
+      openSubview("files");
+      setQuery(path);
+    },
     query,
     results,
     resultsQuery,
     searching,
+    searchError,
+    retrySearch: () => setIndexVersion((version) => version + 1),
     stale,
     selected,
     rowCount,
@@ -3543,6 +3861,8 @@ export function useLauncher(): LauncherController {
     previousAppName,
     confirmRequest,
     replyConfirm,
+    pendingConfirm,
+    replyPendingConfirm,
     history,
     historyEnabled,
     theme,
@@ -3709,16 +4029,22 @@ export function useLauncher(): LauncherController {
         .finally(() => setPowerToysBusyId(null));
     },
     processEntries,
+    processGroups,
+    processSort,
+    setProcessSort,
     killProcessAt,
+    requestKillProcess,
+    openProcesses,
     metrics,
     metricsError,
     uninstallEntries,
     uninstallAppAt,
+    requestUninstallApp,
     packageEntries,
     allPackageRows: packageRows,
-    favoriteIds,
+    favoriteIds: visibleFavorites,
     toggleFavorite,
-    reorderFavorites,
+    reorderFavorites: reorderHome,
     packageProviders: packageManagers,
     packageCleanupBytes: packageCleanup,
     packageTasks,
@@ -3762,10 +4088,11 @@ export function useLauncher(): LauncherController {
     quickLinkArg,
     quickLinkInputRef,
     setQuickLinkArg,
+    submitQuickLink,
     activateQuickLink,
     cancelQuickLink,
     setQueryValue,
-    setSelected,
+    setSelected: mode === "root" ? selectHome : setSubviewSelected,
     move,
     runResult,
     runPrimary,

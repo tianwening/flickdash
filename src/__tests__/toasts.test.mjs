@@ -7,6 +7,7 @@ import {
   createToastQueue,
   dismissToast,
   pushToast,
+  toastDuration,
 } from "../launcher/toasts.ts";
 
 const message = (title, style = "info") => ({ style, title, message: "" });
@@ -98,4 +99,9 @@ test("the defaults are the ones the panel uses", () => {
   assert.equal(queue.timeoutMs, TOAST_TIMEOUT);
   assert.ok(TOAST_LIMIT >= 1 && TOAST_LIMIT <= 5);
   assert.ok(TOAST_TIMEOUT >= 1000);
+});
+
+test("errors stay visible longer than routine notifications", () => {
+  assert.equal(toastDuration("success"), TOAST_TIMEOUT);
+  assert.equal(toastDuration("error"), TOAST_TIMEOUT * 2);
 });

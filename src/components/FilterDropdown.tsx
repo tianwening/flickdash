@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, List, Search } from "lucide-react";
+import { Check, ChevronDown, ListFilter, Search } from "lucide-react";
 import { t } from "../i18n/i18n";
 import {
   isActionShortcut,
   isFilterShortcut,
   isShortcutComposing,
+  platformModifier,
 } from "../interaction/contract";
 
 export interface FilterOption<T extends string = string> {
   value: T;
   label: string;
-  icon?: string;
-  iconNode?: ReactNode;
+  /** Leading monochrome glyph for this option. Every filter option carries one. */
+  iconNode: ReactNode;
 }
 
 export interface FilterDropdownProps<T extends string = string> {
@@ -23,6 +24,8 @@ export interface FilterDropdownProps<T extends string = string> {
   platform?: string;
   searchable?: boolean;
   searchPlaceholder?: string;
+  /** Optional group heading rendered above the option list. */
+  heading?: string;
   skipRestoreFocus?: boolean;
   onSwitchToActions?: () => void;
   onToggle: () => void;
@@ -40,6 +43,7 @@ export function FilterDropdown<T extends string = string>(props: FilterDropdownP
     platform,
     searchable = false,
     searchPlaceholder,
+    heading,
     skipRestoreFocus = false,
     onSwitchToActions,
     onToggle,
@@ -67,7 +71,7 @@ export function FilterDropdown<T extends string = string>(props: FilterDropdownP
   }, [options, query, searchable]);
 
   const currentOption = options.find((option) => option.value === value) ?? options[0];
-  const shortcutLabel = platform === "windows" ? "Ctrl P" : "⌘P";
+  const shortcutLabel = `${platformModifier(platform ?? "")}P`;
   const label = ariaLabel ?? t("filterDropdown.aria");
 
   useEffect(() => {
@@ -141,7 +145,7 @@ export function FilterDropdown<T extends string = string>(props: FilterDropdownP
         setActiveIndex((current) => (current - 1 + filteredOptions.length) % filteredOptions.length);
         return;
       }
-      if (event.key === "Enter") {
+      if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
         event.preventDefault();
         event.stopPropagation();
         if (event.repeat || filteredOptions.length === 0) return;
@@ -161,29 +165,44 @@ export function FilterDropdown<T extends string = string>(props: FilterDropdownP
   }, [open, filteredOptions, activeIndex, onChange, onClose, onSwitchToActions]);
 
   return (
-    <div className="relative inline-flex items-center" ref={containerRef}>
+    <div className="relative inline-flex min-w-0 shrink-0 items-center" ref={containerRef} data-no-drag>
       <button
         type="button"
-        className={
+        className={[
+          "inline-flex h-8 max-w-[190px] items-center gap-2 rounded-[10px] px-2.5 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50",
           open
-            ? "inline-flex items-center gap-1.5 rounded-chip bg-foreground/[0.08] px-2 py-1 text-[12px] text-foreground transition-colors disabled:opacity-50 dark:bg-white/[0.12]"
-            : "inline-flex items-center gap-1.5 rounded-chip px-2 py-1 text-[12px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.09]"
-        }
+            ? "bg-foreground/[0.10] text-foreground dark:bg-white/[0.13]"
+            : "bg-foreground/[0.05] text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground dark:bg-white/[0.07] dark:hover:bg-white/[0.11]",
+        ].join(" ")}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={label}
+        aria-keyshortcuts={platform === "windows" ? "Control+P" : "Meta+P"}
         title={`${label} (${shortcutLabel})`}
         disabled={disabled}
+        onMouseDown={event => event.preventDefault()}
         onClick={onToggle}
       >
-        <List size={14} className="shrink-0 opacity-80" aria-hidden="true" />
+        <span
+          className="inline-flex size-4 shrink-0 items-center justify-center opacity-80"
+          aria-hidden="true"
+        >
+          {currentOption?.iconNode ?? <ListFilter size={14} />}
+        </span>
         <span className="truncate">{currentOption?.label ?? ""}</span>
-        <ChevronDown size={13} className="shrink-0 opacity-80" aria-hidden="true" />
+        <ChevronDown size={13} className={`shrink-0 opacity-70 ${open ? "rotate-180" : ""}`} aria-hidden="true" />
       </button>
       {open ? (
-        <div className="absolute right-0 top-full z-40 mt-1.5 w-[204px] overflow-hidden rounded-[12px] border border-black/[0.06] bg-background/92 shadow-[0_12px_32px_-8px_rgba(0,0,0,0.18),0_2px_6px_-1px_rgba(0,0,0,0.08)] backdrop-blur-xl dark:border-white/[0.10] dark:bg-background/88">
+        <div aria-hidden="true" className="fixed inset-0 z-30" onMouseDown={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }} />
+      ) : null}
+      {open ? (
+        <div className="absolute right-0 top-full z-40 mt-2 w-[220px] overflow-hidden rounded-[14px] border border-border/75 bg-background/88 shadow-xl backdrop-blur-xl backdrop-saturate-125 dark:bg-elevated/85">
           {searchable ? (
-            <div className="flex items-center gap-1.5 border-b border-border/60 px-2.5 py-2">
+            <div className="flex h-10 items-center gap-2 border-b border-border/60 px-3">
               <Search size={13} className="shrink-0 text-faint-foreground" aria-hidden="true" />
               <input
                 ref={searchRef}
@@ -194,12 +213,17 @@ export function FilterDropdown<T extends string = string>(props: FilterDropdownP
                   setQuery(event.target.value);
                   setActiveIndex(0);
                 }}
-                className="w-full bg-transparent text-[12px] text-foreground placeholder:text-faint-foreground focus:outline-none"
+                className="w-full bg-transparent text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
             </div>
           ) : null}
+          {heading ? (
+            <div className="px-3 pb-0.5 pt-2 text-[11px] font-medium text-faint-foreground">
+              {heading}
+            </div>
+          ) : null}
           <ul
-            className="max-h-[300px] overflow-y-auto p-1.5"
+            className="max-h-[300px] overflow-y-auto py-1.5 pl-1.5 pr-3.5"
             role="listbox"
             aria-label={label}
           >
@@ -213,24 +237,25 @@ export function FilterDropdown<T extends string = string>(props: FilterDropdownP
                     role="option"
                     aria-selected={selected}
                     className={[
-                      "flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12px] transition-colors",
+                      "flex min-h-8 w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[13px] transition-colors",
                       active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-elevated",
                       selected ? "font-medium text-foreground" : "",
                     ]
                       .filter(Boolean)
                       .join(" ")}
-                    onMouseEnter={() => setActiveIndex(index)}
+                    onMouseMove={() => setActiveIndex(index)}
                     onClick={() => {
                       onChange(option.value);
                       onClose();
                     }}
                   >
                     <span className="flex min-w-0 items-center gap-2">
-                      {option.iconNode ? (
-                        <span className="inline-flex shrink-0 items-center opacity-80" aria-hidden="true">
-                          {option.iconNode}
-                        </span>
-                      ) : null}
+                      <span
+                        className="inline-flex size-4 shrink-0 items-center justify-center opacity-80"
+                        aria-hidden="true"
+                      >
+                        {option.iconNode}
+                      </span>
                       <span className="truncate">{option.label}</span>
                     </span>
                     {selected ? (

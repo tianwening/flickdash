@@ -13,6 +13,7 @@ import {
 } from "../lib/windowLayout";
 import { Button } from "./ui/button";
 import { EmptyState } from "./ui/EmptyState";
+import { InlineError } from "./ui/InlineError";
 
 export { layoutPresets, type DisplayScreen, type LayoutCommandId, type LayoutPreset, type LayoutRect };
 
@@ -851,16 +852,12 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
         </p>
       ) : null}
       {!activeCheck.valid && activeCheck.reason ? (
-        <p className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
-          {t("window.preview.invalidReason", { reason: activeCheck.reason })}
-        </p>
+        <InlineError message={t("window.preview.invalidReason", { reason: activeCheck.reason })} />
       ) : null}
       {activeCheck.conflicts.length > 0 ? (
-        <p className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
-          {t("window.preview.conflictWith", {
+        <InlineError message={t("window.preview.conflictWith", {
             conflicts: activeCheck.conflicts.map((conflict) => conflict.withTitle).join("、"),
-          })}
-        </p>
+          })} />
       ) : null}
     </section>
   );

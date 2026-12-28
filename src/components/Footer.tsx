@@ -6,6 +6,7 @@ interface FooterProps {
   settingsHint: string;
   status: string;
   primaryLabelOverride?: string;
+  hidePrimary?: boolean;
   /** Optional bottom-left status or active-item metadata rendered inside the floating footer. */
   leftContent?: ReactNode;
   /** The modifier of the platform, so the subview hints read like its keys. */
@@ -20,7 +21,7 @@ const footerClass =
   "pointer-events-none absolute inset-x-0 bottom-0 z-20 flex h-[56px] items-end gap-2 px-3 pb-3 text-[13px] text-muted-foreground";
 const kbdClass =
   "inline-flex h-[20px] min-w-[20px] items-center justify-center rounded-[5px] bg-foreground/[0.05] px-1 font-sans text-[11px] font-semibold leading-none text-muted-foreground dark:bg-white/[0.08]";
-const statusClass = "ml-auto max-w-[45%] truncate text-destructive";
+const statusClass = "min-w-0 max-w-[45%] truncate self-center px-1";
 const glassSurfaceClass =
   "border border-white/60 bg-[color-mix(in_srgb,var(--c-elevated)_68%,transparent)] shadow-[0_4px_14px_rgba(var(--c-shadow),0.08),inset_0_1px_0_rgba(255,255,255,0.82)] backdrop-blur-2xl backdrop-saturate-150 dark:border-white/12 dark:bg-[color-mix(in_srgb,var(--c-elevated)_56%,transparent)] dark:shadow-[0_6px_18px_rgba(0,0,0,0.36),inset_0_1px_0_rgba(255,255,255,0.16)]";
 const menuButtonClass =
@@ -84,6 +85,7 @@ export function Footer({
   mode,
   status,
   primaryLabelOverride,
+  hidePrimary,
   leftContent,
   modifier = "⌘",
   menuOpen = false,
@@ -137,17 +139,19 @@ export function Footer({
       ) : leftContent ? (
         <div className={leftPillClass}>{leftContent}</div>
       ) : null}
-      {status ? <span className={statusClass}>{status}</span> : null}
+      {status ? <span className={statusClass} role="status">{status}</span> : null}
       <span className={pillClass}>
-        <button
-          type="button"
-          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[13px] transition-colors hover:bg-accent/70 hover:text-foreground disabled:opacity-45 ${isRoot ? "font-medium text-foreground" : "text-muted-foreground"}`}
-          onClick={onRunPrimary}
-          disabled={!onRunPrimary}
-        >
-          <span className="max-w-[180px] truncate">{primaryLabel}</span>{" "}
-          <kbd className={kbdClass}><ReturnGlyph /></kbd>
-        </button>
+        {hidePrimary ? null : (
+          <button
+            type="button"
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[13px] transition-colors hover:bg-accent/70 hover:text-foreground disabled:opacity-45 ${isRoot ? "font-medium text-foreground" : "text-muted-foreground"}`}
+            onClick={onRunPrimary}
+            disabled={!onRunPrimary}
+          >
+            <span className="max-w-[180px] truncate">{primaryLabel}</span>{" "}
+            <kbd className={kbdClass}><ReturnGlyph /></kbd>
+          </button>
+        )}
         <ActionsButton
           modifier={modifier}
           label={t("actionPanel.aria")}

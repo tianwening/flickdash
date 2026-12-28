@@ -100,7 +100,7 @@ pub fn bookmarks_search(
 ) -> Result<Vec<BookmarkMatch>, String> {
     let sources = enabled_sources(&app);
     let items = load_from_sources_checked(&sources)?;
-    Ok(search(&items, &query, limit.unwrap_or(50).min(200)))
+    Ok(search(&items, &query, limit.unwrap_or(items.len())))
 }
 
 /// The browsers the user enabled, or every discovered browser when nothing

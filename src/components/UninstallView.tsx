@@ -10,7 +10,8 @@ interface UninstallViewProps {
   loading: boolean;
   error: string | null;
   onSelect: (index: number) => void;
-  onUninstall: (entry: UninstallRow) => void;
+  /** Enter or a click on a row: opens the confirmation, never removes at once. */
+  onRequestUninstall: (entry: UninstallRow) => void;
 }
 
 /** The applications that can be uninstalled. */
@@ -20,7 +21,7 @@ export function UninstallView({
   loading,
   error,
   onSelect,
-  onUninstall,
+  onRequestUninstall,
 }: UninstallViewProps) {
   const { t } = useI18n();
 
@@ -58,7 +59,7 @@ export function UninstallView({
               aria-selected={isSelected}
               data-index={index}
               onMouseEnter={() => onSelect(index)}
-              onClick={() => onUninstall(entry)}
+              onClick={() => onRequestUninstall(entry)}
               className={isSelected ? "row selected" : "row"}
             >
               <span className="row-icon text-muted-foreground" aria-hidden="true">

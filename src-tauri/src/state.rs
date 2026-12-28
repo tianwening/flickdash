@@ -32,6 +32,7 @@ pub const PACKAGES_PROVIDER_SETTING: &str = "packages.provider";
 pub const MATERIAL_SETTING: &str = "appearance.material";
 pub const THEME_SETTING: &str = "appearance";
 pub const WINDOW_GAP_SETTING: &str = "window.gap";
+pub const PANEL_POSITIONS_SETTING: &str = "window.panel_positions";
 pub const MAX_WINDOW_RESTORE_HISTORY: usize = 5;
 
 /// The bundle identifier of the running application. It is read from the
@@ -127,6 +128,20 @@ pub fn builtin_commands() -> Vec<Command> {
                 "迁移".to_string(),
                 "从 Raycast 导出文件导入片段、链接与别名".to_string(),
             ],
+        ),
+        Command::builtin(
+            "file-contents",
+            "builtin.file-contents.title",
+            Some("builtin.file-contents.description".to_string()),
+            vec!["content search", "file text", "文件正文", "文档内容"]
+                .into_iter().map(str::to_string).collect(),
+        ),
+        Command::builtin(
+            "screenshots",
+            "builtin.screenshots.title",
+            Some("builtin.screenshots.description".to_string()),
+            vec!["screenshot", "ocr", "截图", "图中文字"]
+                .into_iter().map(str::to_string).collect(),
         ),
         Command::builtin(
             "snippets",
@@ -229,6 +244,20 @@ pub fn builtin_commands() -> Vec<Command> {
                 "浏览器书签".to_string(),
                 "零扩展搜索本地浏览器书签".to_string(),
             ],
+        ),
+        Command::builtin(
+            "search-windows",
+            "builtin.search-windows.title",
+            Some("builtin.search-windows.description".to_string()),
+            vec!["find windows", "switch window", "搜索窗口", "切换窗口"]
+                .into_iter().map(str::to_string).collect(),
+        ),
+        Command::builtin(
+            "workspaces",
+            "builtin.workspaces.title",
+            Some("builtin.workspaces.description".to_string()),
+            vec!["workspace", "restore layout", "工作区", "保存当前布局"]
+                .into_iter().map(str::to_string).collect(),
         ),
         Command::builtin(
             "browser",

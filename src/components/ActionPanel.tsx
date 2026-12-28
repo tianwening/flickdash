@@ -46,10 +46,57 @@ export function matchesActionHotkey(
   const wantAlt = Boolean(hotkey.alt);
   if (!wantMod && !wantAlt) return false;
   const hasMod = Boolean(event.metaKey || event.ctrlKey);
-  if (hasMod !== wantMod) return false;
+  if ((event.metaKey && event.ctrlKey) || hasMod !== wantMod) return false;
   if (Boolean(event.shiftKey) !== wantShift) return false;
   if (Boolean(event.altKey) !== wantAlt) return false;
   return event.key.toLowerCase() === hotkey.key.toLowerCase();
+}
+
+export function defaultActionIndex(actions: readonly ActionItem[]): number {
+  return actions.findIndex(action => !action.disabled && !action.destructive
+    && action.section !== "destructive" && action.section !== "danger");
+}
+
+/** The actions whose title or keywords contain the typed text. */
+export function filterActions(actions: readonly ActionItem[], query: string): ActionItem[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...actions];
+  return actions.filter((action) => {
+    if (action.title.toLowerCase().includes(needle)) return true;
+    return Boolean(
+      action.keywords?.some((keyword) => keyword.toLowerCase().includes(needle)),
+    );
+  });
+}
+
+/**
+ * The action whose hotkey matches. Only the actions that are on screen
+ * count: a hotkey of an action hidden by the search (or disabled right now)
+ * does nothing.
+ */
+export function hotkeyAction(
+  actions: readonly ActionItem[],
+  event: Parameters<typeof matchesActionHotkey>[0],
+): ActionItem | undefined {
+  return actions.find(
+    (action) => !action.disabled && matchesActionHotkey(event, action.hotkey),
+  );
+}
+
+/**
+ * The index of the highlighted action.
+ *
+ * `chosenId` is what the user selected; `null` means they have not chosen
+ * yet and the default item is highlighted. When the chosen action vanishes
+ * (late details, a provider that withdrew it) the result is `-1`: nothing
+ * else is picked in its place.
+ */
+export function resolveHighlight(
+  actions: readonly ActionItem[],
+  chosenId: string | null,
+): number {
+  if (chosenId === null) return defaultActionIndex(actions);
+  return actions.findIndex((action) => action.id === chosenId);
 }
 
 export interface ActionPanelProps {
@@ -76,7 +123,7 @@ export function ActionPanel(props: ActionPanelProps) {
   } = props;
   const label = ariaLabel ?? t("actionPanel.aria");
   const [query, setQuery] = useState("");
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -86,14 +133,7 @@ export function ActionPanel(props: ActionPanelProps) {
   skipRestoreRef.current = skipRestoreFocus;
 
   const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return actions;
-    return actions.filter((action) => {
-      if (action.title.toLowerCase().includes(needle)) return true;
-      return Boolean(
-        action.keywords?.some((keyword) => keyword.toLowerCase().includes(needle)),
-      );
-    });
+    return filterActions(actions, query);
   }, [actions, query]);
 
   useEffect(() => {
@@ -101,7 +141,7 @@ export function ActionPanel(props: ActionPanelProps) {
       wasOpenRef.current = true;
       previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setQuery("");
-      setSelectedIndex(0);
+      setSelectedId(null);
       const timer = window.setTimeout(() => {
         inputRef.current?.focus();
       }, 0);
@@ -109,6 +149,8 @@ export function ActionPanel(props: ActionPanelProps) {
     }
     if (wasOpenRef.current) {
       wasOpenRef.current = false;
+      setQuery("");
+      setSelectedId(null);
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
       if (!skipRestoreRef.current) {
@@ -119,12 +161,13 @@ export function ActionPanel(props: ActionPanelProps) {
     }
   }, [open]);
 
+  // Dynamic providers may insert actions or withdraw the highlighted one.
+  // Never transfer an explicit choice to another action at the same offset.
+  const selectedIndex = resolveHighlight(filtered, selectedId);
+  const highlightedId = filtered[selectedIndex]?.id;
   useEffect(() => {
-    setSelectedIndex((current) => {
-      if (filtered.length === 0) return 0;
-      return Math.min(current, filtered.length - 1);
-    });
-  }, [filtered.length]);
+    if (open && selectedId === null && highlightedId) setSelectedId(highlightedId);
+  }, [highlightedId, open, selectedId]);
 
   useEffect(() => {
     if (!open) return;
@@ -182,26 +225,24 @@ export function ActionPanel(props: ActionPanelProps) {
         event.preventDefault();
         event.stopPropagation();
         if (filtered.length === 0) return;
-        setSelectedIndex((current) => (current + 1) % filtered.length);
+        setSelectedId(filtered[(selectedIndex + 1) % filtered.length].id);
         return;
       }
       if (event.key === "ArrowUp") {
         event.preventDefault();
         event.stopPropagation();
         if (filtered.length === 0) return;
-        setSelectedIndex((current) => (current - 1 + filtered.length) % filtered.length);
+        setSelectedId(filtered[((selectedIndex < 0 ? 0 : selectedIndex) - 1 + filtered.length) % filtered.length].id);
         return;
       }
-      if (event.key === "Enter") {
+      if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
         event.preventDefault();
         event.stopPropagation();
         if (event.repeat) return;
         runAction(filtered[selectedIndex]);
         return;
       }
-      const hotkeyMatch = actions.find(
-        (action) => !action.disabled && matchesActionHotkey(event, action.hotkey),
-      );
+      const hotkeyMatch = hotkeyAction(filtered, event);
       if (hotkeyMatch) {
         event.preventDefault();
         event.stopPropagation();
@@ -257,7 +298,7 @@ export function ActionPanel(props: ActionPanelProps) {
                     ]
                       .filter(Boolean)
                       .join(" ")}
-                    onMouseEnter={() => setSelectedIndex(index)}
+                    onMouseMove={() => setSelectedId(action.id)}
                     onClick={() => runAction(action)}
                   >
                     <ActionIcon name={action.icon} />
@@ -294,7 +335,7 @@ export function ActionPanel(props: ActionPanelProps) {
             className="w-full bg-transparent text-[13px] text-foreground placeholder:text-faint-foreground focus:outline-none"
             value={query}
             placeholder={t("actionPanel.searchPlaceholder")}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => { setQuery(event.target.value); setSelectedId(null); }}
           />
         </div>
       </div>

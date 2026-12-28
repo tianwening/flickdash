@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test \"src/__tests__/**/*.test.mjs\"",
+    "test": "node --test --test-concurrency=1 \"src/__tests__/**/*.test.mjs\"",
     "lint": "eslint src --max-warnings=0",
+    "check:actions": "node --test src/__tests__/contextActions.test.mjs",
     "check:ipc": "node scripts/check-ipc.mjs",
     "check:contrast": "node scripts/contrast-check.mjs",
     "check:i18n": "node scripts/check-i18n.mjs",
@@ -27,6 +28,7 @@
     "@radix-ui/react-slot": "^1.5.4",
     "@radix-ui/react-switch": "^1.4.6",
     "@tailwindcss/vite": "^4.3.5",
+    "@tanstack/react-virtual": "3.15.4",
     "@tauri-apps/api": "^2.13.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

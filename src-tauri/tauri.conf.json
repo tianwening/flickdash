@@ -29,7 +29,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' flickdash-media: http://flickdash-media.localhost; frame-src 'self' flickdash-media: http://flickdash-media.localhost; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {

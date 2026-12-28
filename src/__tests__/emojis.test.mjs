@@ -22,7 +22,7 @@ const i18nMock = await import("../i18n/i18n.ts");
 const emojiLogicMod = await import("../lib/emojiLogic.ts");
 await i18nMock.loadLocale("zh-CN");
 
-const { EmojiPickerView } = loadTsx("./components/EmojiPickerView.tsx", {
+const { EmojiPickerView, EMOJI_GLYPH_FONT_CLASS } = loadTsx("./components/EmojiPickerView.tsx", {
   "../i18n/i18n": i18nMock,
   "../lib/emojiLogic": emojiLogicMod,
 });
@@ -45,6 +45,17 @@ test("matches Chinese and English keywords and emoji names", () => {
   assert.ok(filterEmojis("coffee").some((entry) => entry.char === "☕"));
   assert.ok(filterEmojis("command").some((entry) => entry.char === "⌘"));
   assert.ok(filterEmojis("u+2318").some((entry) => entry.char === "⌘"));
+});
+
+test("the shipped picker excludes newer glyphs missing from system emoji fonts", () => {
+  for (const code of ["1FACC", "1FADD", "1F6D9", "1FA8B", "1FA8C", "1FA8D"]) {
+    assert.deepEqual(filterEmojis(`u+${code}`), []);
+  }
+  const food = flattenEmojiSections(buildEmojiSections(EMOJI_CATALOG, "", "food", [], []));
+  assert.ok(food.some((entry) => entry.char === "🫐"));
+  assert.ok(food.some((entry) => entry.char === "🥒"));
+  const stalePin = String.fromCodePoint(0x1fadd);
+  assert.deepEqual(buildEmojiSections(EMOJI_CATALOG, "", "pinned", [stalePin], []), []);
 });
 
 test("returns empty list when nothing matches", () => {
@@ -137,6 +148,30 @@ test("EmojiPickerView renders grouped sections with skin tone and no internal sc
   assert.doesNotMatch(html, /overflow-y-auto/);
   assert.doesNotMatch(html, /border-t/);
   assert.doesNotMatch(html, /Waving Hand/);
+});
+
+test("emoji glyph spans keep a font stack without generic families", () => {
+  // WebKit on macOS stalls for hundreds of ms per new ZWJ / flag / recent-Unicode
+  // cluster when the glyph's font list ends in a family that cannot cover it
+  // (`sans-serif`, `"PingFang SC"`, …) and falls back to the system-wide
+  // fallback font scan. `"Apple Color Emoji"` and `system-ui` cover clusters
+  // directly, so the glyph span must never list a generic family.
+  assert.match(EMOJI_GLYPH_FONT_CLASS, /Apple_Color_Emoji/);
+  assert.match(EMOJI_GLYPH_FONT_CLASS, /system-ui/);
+  assert.doesNotMatch(EMOJI_GLYPH_FONT_CLASS, /sans-serif|PingFang|YaHei/);
+  assert.doesNotMatch(EMOJI_GLYPH_FONT_CLASS, /Segoe_UI[^_]/);
+  const sections = buildEmojiSections(EMOJI_CATALOG, "", "all", [], []).slice(0, 1);
+  const html = renderToStaticMarkup(
+    createElement(EmojiPickerView, {
+      sections,
+      selectedIndex: 0,
+      skinTone: "default",
+      onSelect: () => {},
+      onActivate: () => {},
+    }),
+  );
+  assert.match(html, /font-family:(&#x27;|')Apple_Color_Emoji/);
+  assert.doesNotMatch(html, /<span class="[^"]*font-sans[^"]*">/);
 });
 
 test("Footer renders subview leftContent at the bottom-left alongside the action pill", () => {

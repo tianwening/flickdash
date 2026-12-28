@@ -699,11 +699,12 @@ pub async fn browser_tabs_search(
 ) -> Result<Vec<BrowserTabMatchDto>, String> {
     use tauri::Manager;
     let bridge = Arc::clone(&app.state::<crate::state::AppState>().browser_bridge);
-    let max_items = limit.unwrap_or(100).clamp(1, 500);
+    let max_items = limit.map(|value| value.max(1));
     let should_refresh = refresh.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let entries = bridge.tabs(should_refresh)?;
-        Ok(search_tabs(entries, &query, max_items))
+        let cap = max_items.unwrap_or(entries.len());
+        Ok(search_tabs(entries, &query, cap))
     })
     .await
     .map_err(|_| "error.browser.search_failed".to_string())?

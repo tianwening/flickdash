@@ -1,28 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { FileText, Folder, X } from "lucide-react";
+import { X } from "lucide-react";
 
 import {
   fileOpen,
+  fileMediaUrl,
+  filePreviewDocument,
   filePreviewImage,
   filePreviewText,
   fileReveal,
+  fileVideoPoster,
   onEvent,
   previewClose,
   type FileTextPreview,
 } from "./ipc";
 import { useI18n } from "./i18n/i18n";
-
-const IMAGE_EXTENSIONS = new Set([
-  "png",
-  "jpg",
-  "jpeg",
-  "gif",
-  "webp",
-  "svg",
-  "bmp",
-  "ico",
-]);
+import { FileKindIcon } from "./components/icons/FileKindIcon";
+import { LoadingState } from "./components/ui/LoadingState";
+import { kindIdOf, previewKindOf, type FileRow } from "./lib/fileSearchLogic";
+import { primeVideoCover, VIDEO_PRELOAD } from "./lib/videoPreview";
 
 interface PreviewTarget {
   path: string;
@@ -32,7 +28,8 @@ interface PreviewTarget {
 type PreviewPayload =
   | { status: "loading"; path: string }
   | { status: "image"; path: string; url: string }
-  | { status: "text"; path: string; data: FileTextPreview }
+  | { status: "text"; path: string; data: FileTextPreview; document: boolean }
+  | { status: "media"; path: string; url: string; kind: "pdf" | "video" | "audio" }
   | { status: "empty"; path: string };
 
 function readInitialPath(): string {
@@ -45,11 +42,15 @@ function nameOfPath(path: string): string {
   return separator >= 0 ? path.slice(separator + 1) : path;
 }
 
-function isImagePath(path: string): boolean {
-  const label = nameOfPath(path);
-  const dot = label.lastIndexOf(".");
-  if (dot <= 0 || dot === label.length - 1) return false;
-  return IMAGE_EXTENSIONS.has(label.slice(dot + 1).toLowerCase());
+function rowOfPath(path: string): FileRow {
+  return {
+    name: nameOfPath(path),
+    path,
+    isDir: path.endsWith("/") || path.endsWith("\\"),
+    subtitle: "",
+    size: null,
+    modified: null,
+  };
 }
 
 export default function PreviewWindowApp() {
@@ -62,6 +63,7 @@ export default function PreviewWindowApp() {
     status: "loading",
     path: readInitialPath(),
   }));
+  const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | HTMLPreElement | null>(null);
 
   useEffect(() => {
@@ -91,15 +93,34 @@ export default function PreviewWindowApp() {
     }
     let cancelled = false;
     setPayload({ status: "loading", path });
-    const load = isImagePath(path)
-      ? filePreviewImage(path).then((url) =>
-          url ? { status: "image" as const, path, url } : { status: "empty" as const, path },
-        )
-      : filePreviewText(path).then((data) =>
-          data
-            ? { status: "text" as const, path, data }
-            : { status: "empty" as const, path },
-        );
+    const kind = previewKindOf(rowOfPath(path));
+    let load: Promise<PreviewPayload>;
+    if (kind === "image") {
+      load = filePreviewImage(path).then((url) =>
+        url ? { status: "image" as const, path, url } : { status: "empty" as const, path },
+      );
+    } else if (kind === "text") {
+      load = filePreviewText(path).then((data) =>
+        data
+          ? { status: "text" as const, path, data, document: false }
+          : { status: "empty" as const, path },
+      );
+    } else if (kind === "document") {
+      load = filePreviewDocument(path).then((data) =>
+        data
+          ? { status: "text" as const, path, data, document: true }
+          : { status: "empty" as const, path },
+      );
+    } else if (kind === "pdf" || kind === "video" || kind === "audio") {
+      load = Promise.resolve({
+        status: "media" as const,
+        path,
+        url: fileMediaUrl(path),
+        kind,
+      });
+    } else {
+      load = Promise.resolve({ status: "empty" as const, path });
+    }
     void load
       .then((next) => {
         if (!cancelled) setPayload(next);
@@ -117,6 +138,28 @@ export default function PreviewWindowApp() {
       scrollRef.current.scrollTop = 0;
     }
   }, [target.path]);
+
+  useEffect(() => {
+    setPosterUrl(null);
+    if (
+      payload.status !== "media" ||
+      payload.kind !== "video" ||
+      payload.path !== target.path
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void fileVideoPoster(payload.path)
+      .then((url) => {
+        if (!cancelled) setPosterUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setPosterUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [payload, target.path]);
 
   const close = useCallback(() => {
     // The Rust side closes the window by label. Asking the window API for
@@ -182,17 +225,17 @@ export default function PreviewWindowApp() {
 
   const activePayload: PreviewPayload =
     payload.path === target.path ? payload : { status: "loading", path: target.path };
-  const isDirectory = target.path.endsWith("/") || target.path.endsWith("\\");
+  const targetKind = kindIdOf(rowOfPath(target.path));
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          {isDirectory ? (
-            <Folder className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          ) : (
-            <FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          )}
+          <FileKindIcon
+            kind={targetKind}
+            size={16}
+            className="shrink-0 text-muted-foreground"
+          />
           <div className="min-w-0">
             <div className="truncate text-sm font-medium">{target.name}</div>
             <div className="truncate text-[11px] text-muted-foreground">{target.path}</div>
@@ -230,9 +273,7 @@ export default function PreviewWindowApp() {
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {activePayload.status === "loading" ? (
-          <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">
-            {t("files.preview.loading")}
-          </div>
+          <LoadingState label={t("files.preview.loading")} />
         ) : activePayload.status === "image" ? (
           <div
             ref={(node) => {
@@ -251,7 +292,11 @@ export default function PreviewWindowApp() {
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {activePayload.data.truncated ? (
               <div className="shrink-0 border-b border-border/60 px-4 py-1.5 text-[11px] text-muted-foreground">
-                {t("files.preview.truncated")}
+                {t(
+                  activePayload.document
+                    ? "files.preview.documentTruncated"
+                    : "files.preview.truncated",
+                )}
               </div>
             ) : null}
             <pre
@@ -259,11 +304,39 @@ export default function PreviewWindowApp() {
                 scrollRef.current = node;
               }}
               tabIndex={-1}
-              className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words outline-none"
+              className={`min-h-0 flex-1 overflow-auto p-4 leading-relaxed whitespace-pre-wrap break-words outline-none ${
+                activePayload.document
+                  ? "font-sans text-[13px]"
+                  : "font-mono text-xs"
+              }`}
             >
               {activePayload.data.content}
             </pre>
           </div>
+        ) : activePayload.status === "media" ? (
+          activePayload.kind === "pdf" ? (
+            <iframe
+              src={activePayload.url}
+              title={target.name}
+              className="min-h-0 w-full flex-1 border-0 bg-white"
+            />
+          ) : activePayload.kind === "video" ? (
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black/85 p-2">
+              <video
+                src={activePayload.url}
+                poster={posterUrl ?? undefined}
+                controls
+                playsInline
+                preload={VIDEO_PRELOAD}
+                onLoadedMetadata={primeVideoCover}
+                className="h-full w-full object-contain"
+              />
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+              <audio src={activePayload.url} controls preload="metadata" className="w-full max-w-lg" />
+            </div>
+          )
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-10 text-center">
             <div className="text-sm font-medium">{t("files.preview.unavailable")}</div>

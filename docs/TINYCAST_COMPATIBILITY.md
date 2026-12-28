@@ -121,7 +121,7 @@ Tinycast 用 JavaScriptCore，需要自行模拟 Node.js 能力。Flickdash 用�
 
 1. **模态确认**：`confirmAlert` 已在第三批接入宿主双向异步确认弹窗（`ConfirmBroker` + `ConfirmDialog.tsx`），实机 GUI 交互待验。
 2. **系统选区与浏览器标签**：已在第十五批接上宿主链路。`getSelectedText` 与 `getSelectedFinderItems` 的 macOS 实现依赖辅助功能权限，Windows 端仍报 `error.selection.unsupported`；`getFrontmostBrowserTab` 需要浏览器扩展真实加载并连上 Native Messaging，链路已通但实机未验。
-3. **窗口管理**：`WindowManagement` 的窗口枚举、当前窗口与 `setWindowBounds` 已接通。macOS 的窗口列表来自 CoreGraphics（窗口标题在没有录屏权限时为空），macOS 的移动窗口仍是只算不动的演练结果，跨屏与虚拟桌面（`getDesktops`）两端都未做。
+3. **窗口管理**：`WindowManagement` 的窗口枚举、当前窗口与 `setWindowBounds` 已接通，macOS 经辅助功能 `AXUIElement` 真实移动窗口、Windows 经 `SetWindowPos` 执行（受 `FLICKDASH_ENABLE_WINDOW_OPS` 门控）；窗口搜索页另有「移动到显示器」动作（`window_move`，保留相对位置并换算跨屏 DPI）。macOS 的窗口列表来自 CoreGraphics（窗口标题在没有录屏权限时为空），跨屏与虚拟桌面（`getDesktops`）两端仍待实机验证。
 4. **OAuth 与凭证**：宿主托管的 PKCE 状态机、令牌存取与撤销已接通（第四批 R1），但系统凭证库适配仍是内存后端，真实 Keychain 与真实授权服务器往返待做。
 5. **真实剪贴板与真实文件**：隐私策略引擎、授权目录白名单与增量合并已接入宿主与设置页（第四批 R3），真实系统剪贴板与真实目录索引仍属于 M2。
 6. **外部资源加载**：图片、附件、远程字体一律不加载，安全优先，功能受限。

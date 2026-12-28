@@ -35,7 +35,7 @@ test("the uninstall page lists the applications with their version and place", (
       loading: false,
       error: null,
       onSelect: noop,
-      onUninstall: noop,
+      onRequestUninstall: noop,
     }),
   );
   assert.match(html, /First App/);
@@ -52,7 +52,7 @@ test("the uninstall page says when there is nothing to uninstall", () => {
       loading: false,
       error: null,
       onSelect: noop,
-      onUninstall: noop,
+      onRequestUninstall: noop,
     }),
   );
   assert.match(html, /No application to uninstall/);
@@ -66,7 +66,7 @@ test("the uninstall page reports a reading that failed", () => {
       loading: false,
       error: "the applications could not be read",
       onSelect: noop,
-      onUninstall: noop,
+      onRequestUninstall: noop,
     }),
   );
   assert.match(html, /the applications could not be read/);

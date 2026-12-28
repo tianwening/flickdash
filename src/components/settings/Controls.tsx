@@ -14,12 +14,8 @@ import {
   SET_LABEL_TITLE,
   SET_ROW,
   SET_ROW_INDENT,
-  SET_THUMB_BAR,
-  SET_THUMB_BAR_FIRST,
-  SET_THUMB_MINI,
   SET_THUMB_PIC,
   SET_THUMB_PIC_SELECTED,
-  SET_THUMB_VARIANTS,
 } from "./styles";
 
 export type IconColorClass =
@@ -124,6 +120,8 @@ interface SettingsSelectProps<T extends string | number> {
   onChange: (value: string) => void;
   ariaLabel?: string;
   disabled?: boolean;
+  /** Optional leading visual (for example a colour swatch) shown inside the control. */
+  leading?: ReactNode;
 }
 
 export function SettingsSelect<T extends string | number>({
@@ -132,11 +130,22 @@ export function SettingsSelect<T extends string | number>({
   onChange,
   ariaLabel,
   disabled = false,
+  leading,
 }: SettingsSelectProps<T>) {
   return (
     <span className="relative inline-flex items-center">
+      {leading ? (
+        <span
+          className="pointer-events-none absolute left-2 inline-flex items-center"
+          aria-hidden="true"
+        >
+          {leading}
+        </span>
+      ) : null}
       <select
-        className={`h-[26px] cursor-pointer appearance-none rounded-[6px] border-0 bg-transparent px-2.5 pr-6 text-[13px] text-foreground outline-none hover:bg-sunken focus-visible:bg-sunken ${SET_FOCUS_RING}`}
+        className={`h-[26px] cursor-pointer appearance-none rounded-[6px] border-0 bg-transparent ${
+          leading ? "pl-7" : "pl-2.5"
+        } pr-6 text-[13px] text-foreground outline-none hover:bg-sunken focus-visible:bg-sunken ${SET_FOCUS_RING}`}
         aria-label={ariaLabel}
         value={value}
         disabled={disabled}
@@ -457,15 +466,14 @@ export function SettingsRemovableRow({
 export function ThumbOption({
   selected,
   label,
-  picClass,
   onClick,
+  children,
 }: {
   selected: boolean;
   label: string;
-  picClass: "auto" | "light" | "dark" | "glass" | "solid";
   onClick: () => void;
+  children: ReactNode;
 }) {
-  const variant = SET_THUMB_VARIANTS[picClass] ?? SET_THUMB_VARIANTS.auto;
   return (
     <button
       type="button"
@@ -478,20 +486,10 @@ export function ThumbOption({
       onClick={onClick}
     >
       <span
-        className={[
-          SET_THUMB_PIC,
-          variant.pic,
-          selected ? SET_THUMB_PIC_SELECTED : "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
+        className={[SET_THUMB_PIC, selected ? SET_THUMB_PIC_SELECTED : ""].filter(Boolean).join(" ")}
+        aria-hidden="true"
       >
-        <span className={[SET_THUMB_MINI, variant.mini].join(" ")}>
-          <i className={[SET_THUMB_BAR, SET_THUMB_BAR_FIRST, variant.bar].join(" ")} />
-          <i className={[SET_THUMB_BAR, variant.bar].join(" ")} />
-          <i className={[SET_THUMB_BAR, variant.bar].join(" ")} />
-          <i className={[SET_THUMB_BAR, variant.bar].join(" ")} style={{ width: "70%" }} />
-        </span>
+        {children}
       </span>
       <span>{label}</span>
     </button>

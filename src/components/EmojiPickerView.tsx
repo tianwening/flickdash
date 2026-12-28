@@ -1,115 +1,99 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import {
   EMOJI_SECTION_LABEL_KEYS,
+  EMOJI_GRID_COLUMNS,
   applySkinTone,
   displayEmojiName,
   type EmojiEntry,
   type EmojiSection,
   type EmojiSkinTone,
 } from "../lib/emojiLogic";
+import { useVirtualRows, type VirtualRow } from "../hooks/useVirtualRows";
 import { useI18n } from "../i18n/i18n";
 import { EmptyState } from "./ui/EmptyState";
 import { LoadingState } from "./ui/LoadingState";
 
-const COLS = 8;
-const CELL_H = 44;
-const ROW_GAP = 4;
-const ROW_STRIDE = CELL_H + ROW_GAP;
+const CELL_H = 76;
+const ROW_GAP = 8;
 const HEADER_H = 24;
 const SECTION_GAP = 10;
 const DEFAULT_VIEWPORT_H = 460;
-const OVERSCAN_PX = 240;
 const FOOTER_INSET_PX = 56;
+const NO_PINNED_CHARS: readonly string[] = [];
+/**
+ * Keep emoji glyphs off WebKit's slow system-wide fallback. When the cell's
+ * font stack ends in a family without emoji coverage (`sans-serif`,
+ * `"PingFang SC"`, …), first layout of every new ZWJ / flag / recent-Unicode
+ * cluster calls `systemFallbackFontForCharacterCluster` and stalls for
+ * hundreds of milliseconds per cluster while scrolling. `"Apple Color Emoji"`
+ * and `system-ui` cover clusters directly, so never add a generic family here.
+ */
+export const EMOJI_GLYPH_FONT_CLASS =
+  "[font-family:'Apple_Color_Emoji','Segoe_UI_Emoji',system-ui]";
 
-type VirtualItem =
-  | {
+type EmojiVirtualRow = VirtualRow &
+  (
+    | {
       kind: "header";
-      key: string;
-      top: number;
-      height: number;
       labelKey: (typeof EMOJI_SECTION_LABEL_KEYS)[EmojiSection["id"]];
       count: number;
     }
-  | {
+    | {
       kind: "row";
-      key: string;
-      top: number;
-      height: number;
       sectionId: EmojiSection["id"];
       startIndex: number;
       entries: readonly EmojiEntry[];
-    };
+    }
+  );
 
 interface VirtualLayout {
-  items: VirtualItem[];
-  totalHeight: number;
-  rowTops: Float32Array;
+  items: EmojiVirtualRow[];
+  rowByFlatIndex: Int32Array;
 }
 
 function buildVirtualLayout(sections: readonly EmojiSection[]): VirtualLayout {
-  const items: VirtualItem[] = [];
+  const items: EmojiVirtualRow[] = [];
   let flatCount = 0;
   for (const section of sections) {
     flatCount += section.entries.length;
   }
-  const rowTops = new Float32Array(flatCount);
-  let y = 6;
+  const rowByFlatIndex = new Int32Array(flatCount);
   let flatIndex = 0;
 
   for (let s = 0; s < sections.length; s++) {
     const section = sections[s];
-    if (s > 0) y += SECTION_GAP;
+    const hasGap = s > 0;
     items.push({
       kind: "header",
       key: `h:${section.id}`,
-      top: y,
-      height: HEADER_H,
+      estimate: HEADER_H + (hasGap ? SECTION_GAP : 0),
       labelKey: EMOJI_SECTION_LABEL_KEYS[section.id],
       count: section.entries.length,
     });
-    y += HEADER_H;
 
-    for (let i = 0; i < section.entries.length; i += COLS) {
-      const slice = section.entries.slice(i, i + COLS);
+    for (let i = 0; i < section.entries.length; i += EMOJI_GRID_COLUMNS) {
+      const slice = section.entries.slice(i, i + EMOJI_GRID_COLUMNS);
       const start = flatIndex;
+      const rowIndex = items.length;
+      const isLastInSection = i + EMOJI_GRID_COLUMNS >= section.entries.length;
       for (let c = 0; c < slice.length; c++) {
-        rowTops[flatIndex++] = y;
+        rowByFlatIndex[flatIndex++] = rowIndex;
       }
       items.push({
         kind: "row",
         key: `r:${section.id}:${i}`,
-        top: y,
-        height: CELL_H,
+        estimate: CELL_H + (isLastInSection ? 0 : ROW_GAP),
         sectionId: section.id,
         startIndex: start,
         entries: slice,
       });
-      y += ROW_STRIDE;
     }
   }
 
-  return { items, totalHeight: y + 6, rowTops };
-}
-
-function findFirstVisibleIndex(items: readonly VirtualItem[], targetY: number): number {
-  let low = 0;
-  let high = items.length - 1;
-  let result = 0;
-  while (low <= high) {
-    const mid = (low + high) >> 1;
-    const item = items[mid];
-    if (item.top + item.height >= targetY) {
-      result = mid;
-      high = mid - 1;
-    } else {
-      low = mid + 1;
-    }
-  }
-  return result;
+  return { items, rowByFlatIndex };
 }
 
 interface EmojiRowProps {
-  top: number;
   sectionId: EmojiSection["id"];
   startIndex: number;
   entries: readonly EmojiEntry[];
@@ -122,7 +106,6 @@ interface EmojiRowProps {
 }
 
 const EmojiRow = memo(function EmojiRow({
-  top,
   sectionId,
   startIndex,
   entries,
@@ -135,8 +118,8 @@ const EmojiRow = memo(function EmojiRow({
 }: EmojiRowProps) {
   return (
     <div
-      style={{ top, height: CELL_H }}
-      className="absolute right-0 left-0 grid grid-cols-8 gap-1"
+      style={{ height: CELL_H }}
+      className="grid w-full grid-cols-8 gap-2"
     >
       {entries.map((entry, offset) => {
         const flatIndex = startIndex + offset;
@@ -156,12 +139,15 @@ const EmojiRow = memo(function EmojiRow({
             onMouseEnter={() => onSelect(flatIndex)}
             onClick={() => onActivate(entry)}
             className={[
-              "relative flex h-11 items-center justify-center rounded-[10px] leading-none transition-colors",
-              entry.isSymbol ? "font-sans text-[19px] text-foreground" : "text-[24px]",
-              isSelected ? "bg-accent" : "hover:bg-elevated/70",
+              "relative flex h-full min-w-0 items-center justify-center rounded-[14px] leading-none",
+              entry.isSymbol ? "text-[28px] text-foreground" : "text-[36px]",
+              isSelected
+                ? "bg-accent"
+                : "bg-foreground/[0.04] hover:bg-elevated/70 dark:bg-white/[0.06]",
             ].join(" ")}
           >
-            <span>{rendered}</span>
+            {/* `button { font-family: inherit }` is unlayered, so the stack must sit on the span. */}
+            <span className={EMOJI_GLYPH_FONT_CLASS}>{rendered}</span>
             {showPinDot ? (
               <span
                 className="pointer-events-none absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-primary/75"
@@ -179,8 +165,12 @@ interface EmojiPickerViewProps {
   sections: EmojiSection[];
   selectedIndex: number;
   skinTone: EmojiSkinTone;
+  viewport?: RefObject<HTMLElement | null>;
+  navigation?: number;
+  resetKey?: string;
   pinnedChars?: readonly string[];
   loading?: boolean;
+  error?: string | null;
   onSelect: (index: number) => void;
   onActivate: (entry: EmojiEntry) => void;
 }
@@ -189,93 +179,55 @@ export function EmojiPickerView({
   sections,
   selectedIndex,
   skinTone,
-  pinnedChars = [],
+  viewport,
+  navigation = 0,
+  resetKey = "",
+  pinnedChars = NO_PINNED_CHARS,
   loading = false,
+  error,
   onSelect,
   onActivate,
 }: EmojiPickerViewProps) {
   const { locale, t } = useI18n();
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const pointerSelectedRef = useRef(false);
-  const didResetScrollRef = useRef(false);
-  const [viewport, setViewport] = useState({ scrollTop: 0, height: DEFAULT_VIEWPORT_H });
+  const fallbackRef = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (viewport) return;
+    fallbackRef.current = rootRef.current?.closest<HTMLElement>(".body") ?? null;
+  }, [viewport]);
 
   const pinnedSet = useMemo(() => new Set(pinnedChars), [pinnedChars]);
   const layout = useMemo(() => buildVirtualLayout(sections), [sections]);
+  const activeRow =
+    selectedIndex >= 0 && selectedIndex < layout.rowByFlatIndex.length
+      ? layout.rowByFlatIndex[selectedIndex]
+      : -1;
+  const retain = useMemo(() => (activeRow >= 0 ? [activeRow] : []), [activeRow]);
+  const { visible, height, start } = useVirtualRows({
+    rows: layout.items,
+    viewport: viewport ?? fallbackRef,
+    retain,
+    active: selectedIndex === 0 ? 0 : activeRow,
+    navigation,
+    resetKey,
+    locale,
+    // Keep roughly the same pixel buffer with the taller rows.
+    overscan: 6,
+    footer: FOOTER_INSET_PX,
+    gap: 0,
+    start: 6,
+    initialHeight: DEFAULT_VIEWPORT_H,
+  });
 
-  const handleHoverSelect = useCallback(
-    (index: number) => {
-      pointerSelectedRef.current = true;
-      onSelect(index);
-    },
-    [onSelect],
-  );
-
-  useEffect(() => {
-    if (didResetScrollRef.current) return;
-    const scrollEl = rootRef.current?.closest<HTMLElement>(".body");
-    if (!scrollEl) return;
-    didResetScrollRef.current = true;
-    scrollEl.scrollTop = 0;
-  }, [layout.items.length]);
-
-  useEffect(() => {
-    const scrollEl = rootRef.current?.closest<HTMLElement>(".body");
-    if (!scrollEl) return;
-
-    let rafId = 0;
-    const sync = () => {
-      rafId = 0;
-      setViewport((prev) => {
-        const nextTop = scrollEl.scrollTop;
-        const nextHeight = scrollEl.clientHeight || DEFAULT_VIEWPORT_H;
-        if (prev.scrollTop === nextTop && prev.height === nextHeight) {
-          return prev;
-        }
-        return { scrollTop: nextTop, height: nextHeight };
-      });
-    };
-
-    const onScroll = () => {
-      if (rafId === 0) {
-        rafId = window.requestAnimationFrame(sync);
-      }
-    };
-
-    sync();
-    scrollEl.addEventListener("scroll", onScroll, { passive: true });
-    const resizeObserver =
-      typeof ResizeObserver === "function" ? new ResizeObserver(onScroll) : null;
-    resizeObserver?.observe(scrollEl);
-
-    return () => {
-      scrollEl.removeEventListener("scroll", onScroll);
-      resizeObserver?.disconnect();
-      if (rafId !== 0) window.cancelAnimationFrame(rafId);
-    };
-  }, [layout.items.length]);
-
-  useEffect(() => {
-    if (pointerSelectedRef.current) {
-      pointerSelectedRef.current = false;
-      return;
-    }
-    if (selectedIndex < 0 || selectedIndex >= layout.rowTops.length) return;
-    const scrollEl = rootRef.current?.closest<HTMLElement>(".body");
-    if (!scrollEl) return;
-    const rowTop = layout.rowTops[selectedIndex];
-    const rowBottom = rowTop + CELL_H;
-    const viewTop = scrollEl.scrollTop;
-    const viewBottom = viewTop + (scrollEl.clientHeight || DEFAULT_VIEWPORT_H) - FOOTER_INSET_PX;
-    if (rowTop < viewTop + 6) {
-      scrollEl.scrollTop = Math.max(0, rowTop - 6);
-    } else if (rowBottom > viewBottom) {
-      scrollEl.scrollTop = Math.max(0, rowBottom - (scrollEl.clientHeight || DEFAULT_VIEWPORT_H) + FOOTER_INSET_PX);
-    }
-  }, [selectedIndex, layout.rowTops]);
-
-  if (loading && sections.length === 0) {
+  if (loading) {
     return <LoadingState />;
+  }
+
+  if (error) {
+    return (
+      <EmptyState artwork="emoji" title={error} />
+    );
   }
 
   if (sections.length === 0) {
@@ -288,31 +240,24 @@ export function EmojiPickerView({
     );
   }
 
-  const minY = Math.max(0, viewport.scrollTop - OVERSCAN_PX);
-  const maxY = viewport.scrollTop + viewport.height + OVERSCAN_PX;
-  const startIdx = findFirstVisibleIndex(layout.items, minY);
-  const visible: VirtualItem[] = [];
-  for (let i = startIdx; i < layout.items.length; i++) {
-    const item = layout.items[i];
-    if (item.top > maxY) break;
-    visible.push(item);
-  }
-
   return (
     <div
       ref={rootRef}
       role="listbox"
       aria-label={t("builtin.emoji.title")}
-      style={{ height: layout.totalHeight }}
-      className="relative w-full"
+      style={{ height: height + 12 }}
+      className="relative w-full shrink-0 [contain:layout_style] [overflow-anchor:none]"
     >
-      {visible.map((item) => {
+      {visible.map((virtualItem) => {
+        const item = layout.items[virtualItem.index];
+        const y = virtualItem.start - start + 6;
         if (item.kind === "header") {
           return (
             <div
               key={item.key}
-              style={{ top: item.top, height: item.height }}
-              className="absolute right-0 left-0 flex items-center justify-between px-1.5 text-[11px] font-medium text-muted-foreground"
+              data-virtual-index={virtualItem.index}
+              style={{ transform: `translate3d(0, ${y}px, 0)`, height: item.estimate }}
+              className="absolute top-0 right-0 left-0 flex items-end justify-between px-1.5 pb-1 text-[11px] font-medium text-muted-foreground"
             >
               <span>{t(item.labelKey)}</span>
               <span className="tabular-nums text-faint-foreground">{item.count}</span>
@@ -323,20 +268,27 @@ export function EmojiPickerView({
           selectedIndex >= item.startIndex && selectedIndex < item.startIndex + item.entries.length
             ? selectedIndex - item.startIndex
             : -1;
+        // The virtualizer already bounds mounted rows. WebKit can defer
+        // content-visibility:auto rows until after async scrolling exposes them.
         return (
-          <EmojiRow
+          <div
             key={item.key}
-            top={item.top}
-            sectionId={item.sectionId}
-            startIndex={item.startIndex}
-            entries={item.entries}
-            selectedCol={selectedCol}
-            skinTone={skinTone}
-            pinnedSet={pinnedSet}
-            locale={locale}
-            onSelect={handleHoverSelect}
-            onActivate={onActivate}
-          />
+            data-virtual-index={virtualItem.index}
+            style={{ transform: `translate3d(0, ${y}px, 0)`, height: item.estimate }}
+            className="absolute top-0 right-0 left-0"
+          >
+            <EmojiRow
+              sectionId={item.sectionId}
+              startIndex={item.startIndex}
+              entries={item.entries}
+              selectedCol={selectedCol}
+              skinTone={skinTone}
+              pinnedSet={pinnedSet}
+              locale={locale}
+              onSelect={onSelect}
+              onActivate={onActivate}
+            />
+          </div>
         );
       })}
     </div>

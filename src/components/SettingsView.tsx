@@ -147,7 +147,9 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { FilterDropdown, type FilterOption } from "./FilterDropdown";
 import { GeneralPage } from "./settings/GeneralPage";
 import { LoadingState } from "./ui/LoadingState";
+import { InlineError } from "./ui/InlineError";
 import { Artwork, type ArtName } from "./icons/Artwork";
+import { FilterGlyph } from "./icons/FilterGlyphs";
 import {
   SET_DRAG_TOP,
   SET_DRAG_TOP_WINDOWS,
@@ -1527,17 +1529,37 @@ export default function SettingsView({
   const activeFilterOptions = useMemo<FilterOption<string>[] | null>(() => {
     if (section === "shortcuts") {
       return [
-        { value: "all", label: t("settings.filter.all") },
-        { value: "alias", label: t("settings.filter.withAlias") },
-        { value: "hotkey", label: t("settings.filter.withHotkey") },
-        { value: "conflict", label: t("settings.filter.conflict") },
+        { value: "all", label: t("settings.filter.all"), iconNode: <FilterGlyph name="all" /> },
+        {
+          value: "alias",
+          label: t("settings.filter.withAlias"),
+          iconNode: <FilterGlyph name="tag" />,
+        },
+        {
+          value: "hotkey",
+          label: t("settings.filter.withHotkey"),
+          iconNode: <FilterGlyph name="keyboard" />,
+        },
+        {
+          value: "conflict",
+          label: t("settings.filter.conflict"),
+          iconNode: <FilterGlyph name="warning" />,
+        },
       ];
     }
     if (section === "apps") {
       return [
-        { value: "all", label: t("settings.filter.all") },
-        { value: "recent", label: t("settings.filter.recent") },
-        { value: "no-alias", label: t("settings.filter.noAlias") },
+        { value: "all", label: t("settings.filter.all"), iconNode: <FilterGlyph name="all" /> },
+        {
+          value: "recent",
+          label: t("settings.filter.recent"),
+          iconNode: <FilterGlyph name="clock" />,
+        },
+        {
+          value: "no-alias",
+          label: t("settings.filter.noAlias"),
+          iconNode: <FilterGlyph name="tagOff" />,
+        },
       ];
     }
     return null;
@@ -2295,15 +2317,7 @@ export default function SettingsView({
               </div>
             ) : null}
 
-            {error ? (
-              <div
-                className="mt-2 px-1 text-[11.5px] leading-[1.5] text-destructive"
-                role="alert"
-                style={{ marginBottom: 12 }}
-              >
-                {error}
-              </div>
-            ) : null}
+            {error ? <InlineError className="mt-2 mb-3" message={error} /> : null}
 
             <ErrorBoundary scope="settings" resetKey={`${section}:${activePlugin?.id ?? ""}`}>
               <Suspense fallback={<LoadingState />}>
@@ -2650,7 +2664,25 @@ export default function SettingsView({
           ) : null}
 
           {section === "store" ? (
-            <ExtensionStoreView onChanged={() => void refresh()} notify={notify} />
+            <ExtensionStoreView
+              onChanged={() => void refresh()}
+              notify={notify}
+              onManageInstalled={(id) => navigateTo("extension", id)}
+              onRequestConfirm={(options) =>
+                setPendingConfirm({
+                  request: {
+                    sessionId: "settings",
+                    callId: 4,
+                    title: options.title,
+                    message: options.message,
+                    primaryTitle: options.title,
+                    primaryStyle: options.destructive ? "destructive" : "default",
+                    dismissTitle: t("common.cancel"),
+                  },
+                  onConfirm: options.onConfirm,
+                })
+              }
+            />
           ) : null}
 
           {section === "import" ? (

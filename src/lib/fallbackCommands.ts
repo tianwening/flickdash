@@ -43,6 +43,10 @@ export function isFallbackResult(result: { id: string }): boolean {
   return result.id.startsWith(FALLBACK_ID_PREFIX);
 }
 
+export function directUrlForResult(result: SearchResult | null): string | null {
+  return result?.id === OPEN_URL_FALLBACK_ID ? result.subtitle || null : null;
+}
+
 export function fallbackSubviewForId(id: string): Subview | null {
   return FALLBACK_SUBVIEWS[id] ?? null;
 }

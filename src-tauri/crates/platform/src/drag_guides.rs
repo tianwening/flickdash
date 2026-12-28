@@ -399,6 +399,7 @@ mod imp {
         if !was_visible {
             return;
         }
+        crate::macos::remember_panel_position(pointer);
         let center = NSPoint::new(
             panel_frame.origin.x + panel_frame.size.width / 2.0,
             panel_frame.origin.y + panel_frame.size.height / 2.0,

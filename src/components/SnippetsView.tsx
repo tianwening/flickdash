@@ -12,6 +12,7 @@ import {
 import type { Snippet } from "../types";
 import { Button } from "./ui/button";
 import { EmptyState } from "./ui/EmptyState";
+import { InlineError } from "./ui/InlineError";
 import { LoadingState } from "./ui/LoadingState";
 
 export { PREVIEW_MAX_CHARS, clampSelection, filterSnippets, previewOf, snippetRows, type SnippetRow };
@@ -299,9 +300,7 @@ export function SnippetsView(props: SnippetsViewProps) {
       ) : null}
 
       {error ? (
-        <p className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive" role="alert">
-          {error}
-        </p>
+        <InlineError message={error} />
       ) : null}
 
       {rows.length === 0 ? (
@@ -377,7 +376,7 @@ export function SnippetsView(props: SnippetsViewProps) {
                     </span>
                   ) : null}
                 </div>
-                <pre className="m-0 max-h-[180px] overflow-y-auto whitespace-pre-wrap break-words rounded-[8px] border border-border bg-sunken py-3 pl-3 pr-3.5 font-mono text-[12px] leading-relaxed text-foreground">
+                <pre className="m-0 h-[180px] overflow-y-auto whitespace-pre-wrap break-words rounded-[8px] border border-border bg-sunken py-3 pl-3 pr-3.5 font-mono text-[12px] leading-relaxed text-foreground">
                   {activePreview.beforeCursor}
                   {activePreview.cursor !== null ? (
                     <span className="snippet-cursor" aria-label={t("snippets.cursorAria")}>

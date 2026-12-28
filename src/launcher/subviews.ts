@@ -20,9 +20,13 @@
 export const SUBVIEWS = [
   "clipboard",
   "files",
+  "file-contents",
+  "screenshots",
   "snippets",
   "notes",
   "window-layout",
+  "search-windows",
+  "workspaces",
   "bookmarks",
   "browser",
   "emoji",

@@ -11,6 +11,7 @@ import type { SearchResult } from "../types";
 interface ResultRowProps {
   result: SearchResult;
   index: number;
+  total?: number;
   selected: boolean;
   icon?: string;
   aliases?: string[];
@@ -55,7 +56,7 @@ export function kindLabel(kind: string): string {
  */
 export const ResultRow = memo(function ResultRow({
   result,
-  index,
+  index, total,
   selected,
   icon,
   aliases,
@@ -91,6 +92,9 @@ export const ResultRow = memo(function ResultRow({
       role="option"
       aria-selected={selected}
       data-index={index}
+      id={total ? `home-row-${index}` : undefined}
+      aria-posinset={total ? index + 1 : undefined}
+      aria-setsize={total}
       draggable={draggableFavorite}
       onMouseMove={(event) => onPointerMove(index, event.clientX, event.clientY)}
       onClick={() => onRun(result)}
@@ -113,7 +117,7 @@ export const ResultRow = memo(function ResultRow({
     >
       <ResultIcon result={result} icon={icon} />
       <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
-        <span className="truncate text-[13.5px] font-medium tracking-[-0.005em] text-foreground [&_mark]:rounded-sm [&_mark]:bg-primary/15 [&_mark]:px-0.5 [&_mark]:text-primary">
+        <span className="truncate text-[13.5px] font-medium tracking-[-0.005em] text-foreground [&_mark]:bg-transparent [&_mark]:text-primary">
           <Highlighted text={title} positions={positions} />
         </span>
         {aliases && aliases.length > 0 ? (

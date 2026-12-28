@@ -12,3 +12,5 @@ plugins/
 .env
 .env.*
 .zed/
+.tmp-ui-preview/
+.codex-attachments/

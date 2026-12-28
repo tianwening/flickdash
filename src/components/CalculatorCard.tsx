@@ -14,6 +14,7 @@ import type { SearchResult } from "../types";
 interface CalculatorCardProps {
   result: SearchResult;
   index: number;
+  total?: number;
   selected: boolean;
   onPointerMove: (index: number, clientX: number, clientY: number) => void;
   onRun: (result: SearchResult) => void;
@@ -22,7 +23,7 @@ interface CalculatorCardProps {
 
 export function CalculatorCard({
   result,
-  index,
+  index, total,
   selected,
   onPointerMove,
   onRun,
@@ -65,6 +66,9 @@ export function CalculatorCard({
       role="option"
       aria-selected={selected}
       data-index={index}
+      id={total ? `home-row-${index}` : undefined}
+      aria-posinset={total ? index + 1 : undefined}
+      aria-setsize={total}
       onMouseMove={(event) => onPointerMove(index, event.clientX, event.clientY)}
       onClick={() => onRun(result)}
       className={

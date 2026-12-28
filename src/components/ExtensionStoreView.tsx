@@ -10,9 +10,12 @@ import {
 import { errorMessage, useI18n } from "../i18n/i18n";
 import type { ToastStyle } from "../launcher/toasts";
 import { STORE_CATEGORY_OPTIONS, type StoreCategoryValue } from "../lib/storeCategories";
+import { sortActionsBySection } from "../interaction/contract";
 import type { ActionItem } from "./ActionPanel";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { Artwork } from "./icons/Artwork";
 import { EmptyState } from "./ui/EmptyState";
+import { InlineError } from "./ui/InlineError";
 import { LoadingState } from "./ui/LoadingState";
 import {
   storeFetchRegistry,
@@ -32,6 +35,104 @@ export interface StoreEmbeddedState {
   runPrimary: (() => void) | null;
 }
 
+export function storeActionPlan({
+  busy, embedded, handlePrimaryAction, handleRetry, onCopyText, onOpenSettings,
+  primaryActionLabel, registryUrl, requestUninstall, selectedItem, t,
+}: Pick<Props, "onCopyText" | "onOpenSettings"> & {
+  busy: boolean;
+  embedded: boolean;
+  handlePrimaryAction: (entry: StoreExtensionView) => void;
+  handleRetry: () => void;
+  primaryActionLabel: (status: StoreExtensionView["status"]) => string;
+  registryUrl: string;
+  /** Shows the confirmation; nothing is removed before it is answered. */
+  requestUninstall?: (entry: StoreExtensionView) => void;
+  selectedItem: StoreExtensionView | null | undefined;
+  t: ReturnType<typeof useI18n>["t"];
+}): ActionItem[] {
+  if (!embedded) return [];
+  const list: ActionItem[] = [];
+  if (selectedItem) {
+    const isInstalled = selectedItem.status === "installed";
+    list.push({
+      id: isInstalled ? "store.manage" : "store.primary",
+      title: isInstalled ? t("store.action.manage") : primaryActionLabel(selectedItem.status),
+      icon: isInstalled ? "settings" : selectedItem.status === "update_available" ? "upgrade" : "install",
+      section: "primary",
+      shortcut: ["↵"],
+      destructive: false,
+      disabled: busy,
+      onSelect: () => handlePrimaryAction(selectedItem),
+    });
+    if (onCopyText) {
+      list.push({
+        id: "store.copyId",
+        title: t("store.action.copyId"),
+        icon: "copy",
+        section: "copy",
+        onSelect: () => onCopyText(selectedItem.extension.id, t("store.toast.copiedId")),
+      });
+      list.push({
+        id: "store.copyUrl",
+        title: t("store.action.copyUrl"),
+        icon: "link",
+        section: "copy",
+        onSelect: () =>
+          onCopyText(selectedItem.extension.archiveUrl, t("store.toast.copiedUrl")),
+      });
+    }
+    if (isInstalled) {
+      // Removing an extension sits in the last group only: it is never the
+      // default item, carries no shortcut and always asks first.
+      list.push({
+        id: "store.uninstall",
+        title: t("plugins.uninstall"),
+        icon: "remove",
+        section: "destructive",
+        destructive: true,
+        disabled: busy || !requestUninstall,
+        onSelect: () => requestUninstall?.(selectedItem),
+      });
+    }
+  }
+  list.push({
+    id: "store.refresh",
+    title: t("store.fetchRemote"),
+    icon: "refresh",
+    section: "page",
+    disabled: busy || !registryUrl,
+    onSelect: handleRetry,
+  });
+  if (onOpenSettings) {
+    list.push({
+      id: "store.settings",
+      title: t("store.openSettings"),
+      icon: "settings",
+      section: "app",
+      onSelect: onOpenSettings,
+    });
+  }
+  return sortActionsBySection(list);
+}
+
+/**
+ * The extension that may still be removed right now.
+ *
+ * The confirmation may be answered seconds after it was shown, and the list
+ * behind it may have changed in between: the extension has to be in the
+ * current rows, still installed and still the same id. Anything else means
+ * nothing is removed.
+ */
+export function storeUninstallTarget(
+  items: readonly StoreExtensionView[],
+  extensionId: string,
+): StoreExtensionView | null {
+  if (!extensionId) return null;
+  return items.find(
+    (entry) => entry.extension.id === extensionId && entry.status === "installed",
+  ) ?? null;
+}
+
 interface Props {
   /** Optional preloaded registry JSON for offline/test use. */
   initialRegistryJson?: string;
@@ -49,6 +150,15 @@ interface Props {
   onBack?: () => void;
   onChanged?: () => void;
   onOpenSettings?: () => void;
+  /** Takes the shared confirmation dialog (the panel provides one). */
+  onRequestConfirm?: (options: {
+    title: string;
+    message: string;
+    destructive?: boolean;
+    onConfirm: () => void;
+  }) => void;
+  /** Opens the management page of an installed extension. */
+  onManageInstalled?: (extensionId: string) => void;
   onCopyText?: (text: string, message: string) => void;
   onEmbeddedStateChange?: (state: StoreEmbeddedState) => void;
   notify?: (message: string, style?: ToastStyle) => void;
@@ -67,6 +177,8 @@ export function ExtensionStoreView({
   onBack,
   onChanged,
   onOpenSettings,
+  onRequestConfirm,
+  onManageInstalled,
   onCopyText,
   onEmbeddedStateChange,
   notify,
@@ -105,6 +217,16 @@ export function ExtensionStoreView({
   const [error, setError] = useState<string | null>(initialError);
   const [busy, setBusy] = useState(false);
   const autoFetched = useRef(false);
+  // The confirmation is answered later than it is asked, so it reads the
+  // list of that moment from a ref instead of a closure over old rows.
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const uninstallInFlight = useRef<Set<string>>(new Set());
+  const [localConfirm, setLocalConfirm] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  } | null>(null);
 
   useEffect(() => {
     void storeGetConfig()
@@ -184,8 +306,22 @@ export function ExtensionStoreView({
     );
   }, [items.length]);
 
-  const handleUninstall = useCallback(
+  /**
+   * Removes an extension that was confirmed by the user.
+   *
+   * Runs at most once per id while a removal is on its way (holding Enter or
+   * clicking twice must not send a second request), and checks the current
+   * rows first: if the extension vanished or is no longer installed, nothing
+   * is called.
+   */
+  const runUninstall = useCallback(
     async (id: string) => {
+      if (uninstallInFlight.current.has(id)) return;
+      if (!storeUninstallTarget(itemsRef.current, id)) {
+        notify?.(t("store.toast.uninstallStale"), "error");
+        return;
+      }
+      uninstallInFlight.current.add(id);
       setBusy(true);
       setError(null);
       try {
@@ -196,10 +332,37 @@ export function ExtensionStoreView({
       } catch (err) {
         setError(errorMessage(err));
       } finally {
+        uninstallInFlight.current.delete(id);
         setBusy(false);
       }
     },
     [notify, onChanged, refresh, t],
+  );
+
+  const requestUninstall = useCallback(
+    (entry: StoreExtensionView) => {
+      if (busy) return;
+      const id = entry.extension.id;
+      const name = entry.extension.name;
+      const options = {
+        title: t("store.uninstallConfirmTitle"),
+        message: t("store.uninstallConfirm", { name }),
+        destructive: true,
+        onConfirm: () => {
+          void runUninstall(id);
+        },
+      };
+      if (onRequestConfirm) {
+        onRequestConfirm(options);
+      } else {
+        setLocalConfirm({
+          title: options.title,
+          message: options.message,
+          onConfirm: options.onConfirm,
+        });
+      }
+    },
+    [busy, onRequestConfirm, runUninstall, t],
   );
 
   const handleInstall = useCallback(
@@ -234,12 +397,14 @@ export function ExtensionStoreView({
     (entry: StoreExtensionView) => {
       if (busy) return;
       if (entry.status === "installed") {
-        void handleUninstall(entry.extension.id);
+        // Installed extensions lead to their management page, never to a
+        // removal: uninstalling is an explicit, confirmed choice.
+        onManageInstalled?.(entry.extension.id);
       } else {
         void handleInstall(entry);
       }
     },
-    [busy, handleInstall, handleUninstall],
+    [busy, handleInstall, onManageInstalled],
   );
 
   const primaryActionLabel = useCallback(
@@ -257,56 +422,10 @@ export function ExtensionStoreView({
   }, [busy, fetchRemote, registryUrl]);
 
   const embeddedActions = useMemo<ActionItem[]>(() => {
-    if (!embedded) return [];
-    const list: ActionItem[] = [];
-    if (selectedItem) {
-      const isInstalled = selectedItem.status === "installed";
-      list.push({
-        id: "store.primary",
-        title: primaryActionLabel(selectedItem.status),
-        icon: isInstalled ? "remove" : "install",
-        section: "primary",
-        shortcut: ["↵"],
-        destructive: isInstalled,
-        disabled: busy,
-        onSelect: () => handlePrimaryAction(selectedItem),
-      });
-      if (onCopyText) {
-        list.push({
-          id: "store.copyId",
-          title: t("store.action.copyId"),
-          icon: "copy",
-          section: "copy",
-          onSelect: () => onCopyText(selectedItem.extension.id, t("store.toast.copiedId")),
-        });
-        list.push({
-          id: "store.copyUrl",
-          title: t("store.action.copyUrl"),
-          icon: "link",
-          section: "copy",
-          onSelect: () =>
-            onCopyText(selectedItem.extension.archiveUrl, t("store.toast.copiedUrl")),
-        });
-      }
-    }
-    list.push({
-      id: "store.refresh",
-      title: t("store.fetchRemote"),
-      icon: "refresh",
-      section: "page",
-      disabled: busy || !registryUrl,
-      onSelect: handleRetry,
+    return storeActionPlan({
+      busy, embedded, handlePrimaryAction, handleRetry, onCopyText, onOpenSettings,
+      primaryActionLabel, registryUrl, requestUninstall, selectedItem, t,
     });
-    if (onOpenSettings) {
-      list.push({
-        id: "store.settings",
-        title: t("store.openSettings"),
-        icon: "settings",
-        section: "app",
-        onSelect: onOpenSettings,
-      });
-    }
-    return list;
   }, [
     busy,
     embedded,
@@ -316,6 +435,7 @@ export function ExtensionStoreView({
     onOpenSettings,
     primaryActionLabel,
     registryUrl,
+    requestUninstall,
     selectedItem,
     t,
   ]);
@@ -329,7 +449,9 @@ export function ExtensionStoreView({
           ? handleRetry
           : null;
     const primaryLabel = selectedItem
-      ? primaryActionLabel(selectedItem.status)
+      ? selectedItem.status === "installed"
+        ? t("store.action.manage")
+        : primaryActionLabel(selectedItem.status)
       : error
         ? t("store.retry")
         : undefined;
@@ -396,29 +518,48 @@ export function ExtensionStoreView({
     return "rounded-full bg-foreground/[0.07] px-2 py-0.5 text-[11px] text-muted-foreground dark:bg-white/[0.10]";
   };
 
+  const errorBanner = error ? (
+    <InlineError
+      className={embedded ? "mb-2" : undefined}
+      message={error}
+      action={
+        <button
+          type="button"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] bg-destructive/15 px-2 py-1 text-[11.5px] font-medium text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-50"
+          onClick={handleRetry}
+          disabled={busy || !registryUrl}
+        >
+          <RefreshCw size={12} aria-hidden="true" />
+          {t("store.retry")}
+        </button>
+      }
+    />
+  ) : null;
+
+  const fallbackConfirm = localConfirm ? (
+    <ConfirmDialog
+      request={{
+        sessionId: "store",
+        callId: 1,
+        title: localConfirm.title,
+        message: localConfirm.message,
+        primaryTitle: t("plugins.uninstall"),
+        primaryStyle: "destructive",
+        dismissTitle: t("common.cancel"),
+      }}
+      onReply={(confirmed) => {
+        const current = localConfirm;
+        setLocalConfirm(null);
+        if (confirmed && current) current.onConfirm();
+      }}
+    />
+  ) : null;
+
   if (embedded) {
     return (
+      <>
       <section className="flex flex-1 flex-col" aria-label={t("store.aria")}>
-        {error && visibleItems.length > 0 ? (
-          <div
-            className="mb-2 flex items-center justify-between gap-2 rounded-[9px] bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
-            role="alert"
-          >
-            <span className="flex min-w-0 items-center gap-1.5 truncate">
-              <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
-              <span className="truncate">{error}</span>
-            </span>
-            <button
-              type="button"
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] bg-destructive/15 px-2 py-1 text-[11.5px] font-medium text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-50"
-              onClick={handleRetry}
-              disabled={busy || !registryUrl}
-            >
-              <RefreshCw size={12} aria-hidden="true" />
-              {t("store.retry")}
-            </button>
-          </div>
-        ) : null}
+        {visibleItems.length > 0 ? errorBanner : null}
 
         <div
           className="flex flex-1 flex-col gap-px"
@@ -528,10 +669,13 @@ export function ExtensionStoreView({
           )}
         </div>
       </section>
+      {fallbackConfirm}
+      </>
     );
   }
 
   return (
+    <>
     <section
       className="flex flex-col gap-3"
       aria-label={t("store.aria")}
@@ -620,26 +764,7 @@ export function ExtensionStoreView({
         />
       </div>
 
-      {error ? (
-        <div
-          className="flex items-center justify-between gap-2 rounded-[9px] bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
-          role="alert"
-        >
-          <span className="flex min-w-0 items-center gap-1.5">
-            <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
-            <span className="truncate">{error}</span>
-          </span>
-          <button
-            type="button"
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] bg-destructive/15 px-2 py-1 text-[11.5px] font-medium text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-50"
-            onClick={handleRetry}
-            disabled={busy || !registryUrl}
-          >
-            <RefreshCw size={12} aria-hidden="true" />
-            {t("store.retry")}
-          </button>
-        </div>
-      ) : null}
+      {errorBanner}
 
       <div
         className="flex flex-col gap-px rounded-[10px] border border-border/80 bg-elevated p-1.5"
@@ -710,7 +835,9 @@ export function ExtensionStoreView({
                         handlePrimaryAction(entry);
                       }}
                     >
-                      {primaryActionLabel(status)}
+                      {status === "installed"
+                        ? t("store.action.manage")
+                        : primaryActionLabel(status)}
                     </button>
                   </div>
                 </div>
@@ -730,5 +857,7 @@ export function ExtensionStoreView({
         )}
       </div>
     </section>
+    {fallbackConfirm}
+    </>
   );
 }

@@ -41,7 +41,7 @@ function makeDeps(overrides = {}) {
     editLink: (id) => calls.push(["editLink", id]),
     duplicateLink: (title) => calls.push(["duplicateLink", title]),
     deleteLink: (id) => calls.push(["deleteLink", id]),
-    killProcess: (entry, force) => calls.push(["killProcess", entry.pid, force]),
+    killProcess: (entry, force) => calls.push(["killProcess", entry.pids[0], force]),
     openBookmark: (url) => calls.push(["openBookmark", url]),
     upgradePackage: (pkg) => calls.push(["upgradePackage", pkg.id]),
     upgradeAllPackages: (provider) => calls.push(["upgradeAllPackages", provider]),
@@ -193,7 +193,20 @@ test("P0 destructive confirmation: uninstall, force-kill, and note delete requir
 
   calls.length = 0;
   const procActions = buildActionsForContext(
-    { type: "processes", process: { pid: 999, name: "demo", cpuPercent: 1, memoryBytes: 1000, cmd: "demo" } },
+    {
+      type: "processes",
+      process: {
+        id: "pid:999",
+        name: "demo",
+        iconPath: null,
+        count: 1,
+        cpuValue: 1,
+        cpuPercent: "1.0%",
+        memoryKb: 1000,
+        memory: "1000 KB",
+        pids: [999],
+      },
+    },
     deps,
   );
   const forceKill = procActions.find((a) => a.id === "process-force-kill");
@@ -228,7 +241,7 @@ test("P1 view derivation and filters: VIEW_IDS tracks SUBVIEWS and notes/bookmar
   assert.equal(contract.FILTERABLE_VIEWS.has("window-layout"), true);
   assert.equal(contract.FILTERABLE_VIEWS.has("bookmarks"), true);
   assert.equal(contract.FILTERABLE_VIEWS.has("snippets"), false);
-  assert.equal(contract.FILTERABLE_VIEWS.has("processes"), false);
+  assert.equal(contract.FILTERABLE_VIEWS.has("processes"), true);
   assert.equal(contract.FILTERABLE_VIEWS.has("uninstall"), false);
 
   const now = Date.now();

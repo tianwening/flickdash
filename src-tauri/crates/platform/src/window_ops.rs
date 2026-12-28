@@ -101,6 +101,64 @@ pub struct NativeWindowInfo {
     pub minimized: bool,
 }
 
+/// A window with a process-instance identity for exact switching and layout restore.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopWindow {
+    pub window: NativeWindowInfo,
+    pub app_key: String,
+    pub app_name: String,
+    pub process_start: u64,
+}
+
+impl DesktopWindow {
+    pub fn live_id(&self) -> String {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut identity = DefaultHasher::new();
+        self.app_key.hash(&mut identity);
+        self.window.title.hash(&mut identity);
+        format!(
+            "{:x}:{:x}:{:x}:{:x}",
+            self.window.pid,
+            self.window.id,
+            self.process_start,
+            identity.finish()
+        )
+    }
+
+    fn same_target(&self, other: &Self) -> bool {
+        self.window.pid == other.window.pid
+            && self.window.id == other.window.id
+            && self.process_start == other.process_start
+            && self.app_key == other.app_key
+            && self.window.title == other.window.title
+    }
+}
+
+/// Lists independently actionable windows belonging to other applications.
+pub fn list_desktop_windows() -> Result<Vec<DesktopWindow>, WindowOpError> {
+    native::list_desktop_windows()
+}
+
+/// Brings the exact selected window to the foreground, or fails if it changed.
+pub fn activate_desktop_window(window: &DesktopWindow) -> Result<(), WindowOpError> {
+    native::activate_desktop_window(window)
+}
+
+/// Minimizes the exact selected window without activating the owning app.
+pub fn minimize_desktop_window(window: &DesktopWindow) -> Result<(), WindowOpError> {
+    native::minimize_desktop_window(window)
+}
+
+/// Moves the exact selected window without activating the window or its app.
+pub fn set_desktop_window_bounds(
+    window: &DesktopWindow,
+    target: &WindowRect,
+    display: &DisplayGeometry,
+) -> Result<(), WindowOpError> {
+    let clamped = clamp_to_display(target, display)?;
+    native::set_desktop_window_bounds(window, &clamped, &display.bounds)
+}
+
 /// Rejects non-finite, non-positive, or unreasonably large scale factors.
 pub fn validate_scale(scale: f64) -> Result<f64, WindowOpError> {
     if !geom::is_valid_scale(scale) {
@@ -296,9 +354,13 @@ pub fn set_window_bounds(
 
 #[cfg(target_os = "macos")]
 mod native {
+    use std::collections::HashMap;
     use std::ffi::{c_void, CString};
 
-    use super::{NativeWindowInfo, WindowOpError, WindowOpResult, WindowRect};
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+
+    use super::{DesktopWindow, NativeWindowInfo, WindowOpError, WindowOpResult, WindowRect};
 
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
@@ -315,6 +377,7 @@ mod native {
             value: CfTypeRef,
         ) -> i32;
         fn AXUIElementSetMessagingTimeout(element: CfTypeRef, timeout: f32) -> i32;
+        fn AXUIElementPerformAction(element: CfTypeRef, action: CfStringRef) -> i32;
         fn AXValueCreate(the_type: i32, value_ptr: *const c_void) -> CfTypeRef;
         fn AXValueGetValue(value: CfTypeRef, the_type: i32, value_ptr: *mut c_void) -> bool;
     }
@@ -414,6 +477,10 @@ mod native {
     /// Reads a string value of a CoreFoundation dictionary.
     fn dictionary_string(dictionary: CfTypeRef, key: &Key) -> Option<String> {
         let value = unsafe { CFDictionaryGetValue(dictionary, key.0) } as CfTypeRef;
+        cf_string(value)
+    }
+
+    fn cf_string(value: CfTypeRef) -> Option<String> {
         if value.is_null() {
             return None;
         }
@@ -609,6 +676,264 @@ mod native {
         Ok(active.or_else(|| windows.first().map(|(_, window)| window.clone())))
     }
 
+    fn process_start(pid: i32) -> Option<u64> {
+        let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+        let bytes = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        if bytes != size {
+            return None;
+        }
+        let info = unsafe { info.assume_init() };
+        info.pbi_start_tvsec
+            .checked_mul(1_000_000)?
+            .checked_add(info.pbi_start_tvusec)
+    }
+
+    struct RunningApp {
+        key: String,
+        name: String,
+        start: u64,
+    }
+
+    fn running_app(pid: u32, owner_name: &str) -> Option<RunningApp> {
+        let pid = i32::try_from(pid).ok()?;
+        let start = process_start(pid)?;
+        let application = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+        let key = application
+            .bundleIdentifier()
+            .map(|bundle| bundle.to_string())
+            .or_else(|| {
+                application
+                    .executableURL()?
+                    .path()
+                    .map(|path| path.to_string())
+            })?;
+        let name = application
+            .localizedName()
+            .map(|name| name.to_string())
+            .unwrap_or_else(|| owner_name.to_owned());
+        Some(RunningApp { key, name, start })
+    }
+
+    struct AxWindow {
+        element: CfRef,
+        title: String,
+        rect: WindowRect,
+    }
+
+    fn attribute(element: CfTypeRef, key: &Key) -> Option<CfRef> {
+        let mut value: CfTypeRef = std::ptr::null_mut();
+        let status = unsafe { AXUIElementCopyAttributeValue(element, key.0, &mut value) };
+        (status == 0 && !value.is_null()).then_some(CfRef(value))
+    }
+
+    fn ax_windows(pid: u32) -> Option<Vec<AxWindow>> {
+        let app = CfRef(unsafe { AXUIElementCreateApplication(i32::try_from(pid).ok()?) });
+        if app.0.is_null() {
+            return None;
+        }
+        unsafe { AXUIElementSetMessagingTimeout(app.0, 0.15) };
+        let windows = attribute(app.0, &Key::new("AXWindows")?)?;
+        let title_key = Key::new("AXTitle")?;
+        let size_key = Key::new("AXSize")?;
+        let position_key = Key::new("AXPosition")?;
+        let count = unsafe { CFArrayGetCount(windows.0) };
+        let mut result = Vec::new();
+        for index in 0..count {
+            let element = unsafe { CFArrayGetValueAtIndex(windows.0, index) } as CfTypeRef;
+            if element.is_null() {
+                continue;
+            }
+            let Some(position) = attribute(element, &position_key) else {
+                continue;
+            };
+            let mut point = CgPoint { x: 0.0, y: 0.0 };
+            let has_position = unsafe {
+                AXValueGetValue(
+                    position.0,
+                    K_AX_VALUE_CG_POINT_TYPE,
+                    (&mut point as *mut CgPoint).cast(),
+                )
+            };
+            let Some(size) = read_ax_size(element, &size_key).filter(|_| has_position) else {
+                continue;
+            };
+            let title = attribute(element, &title_key)
+                .and_then(|value| cf_string(value.0))
+                .unwrap_or_default();
+            unsafe { CFRetain(element) };
+            result.push(AxWindow {
+                element: CfRef(element),
+                title,
+                rect: WindowRect::new(
+                    point.x.round() as i32,
+                    point.y.round() as i32,
+                    size.width.round() as u32,
+                    size.height.round() as u32,
+                ),
+            });
+        }
+        Some(result)
+    }
+
+    fn nearby_frame(a: WindowRect, b: WindowRect) -> bool {
+        a.x.abs_diff(b.x) <= 2
+            && a.y.abs_diff(b.y) <= 2
+            && a.width.abs_diff(b.width) <= 2
+            && a.height.abs_diff(b.height) <= 2
+    }
+
+    /// Match using public APIs only. If multiple windows have indistinguishable
+    /// geometry and either side cannot disambiguate by title, skip them.
+    fn exact_ax_window<'a>(
+        window: &NativeWindowInfo,
+        cg: &[(String, NativeWindowInfo)],
+        ax: &'a [AxWindow],
+    ) -> Option<&'a AxWindow> {
+        let unique = |match_title: bool| {
+            let mut candidates = ax.iter().filter(|candidate| {
+                nearby_frame(candidate.rect, window.bounds)
+                    && (!match_title || candidate.title == window.title)
+            });
+            let candidate = candidates.next()?;
+            if candidates.next().is_some() {
+                return None;
+            }
+            let duplicate_cg = cg.iter().any(|(_, other)| {
+                other.id != window.id
+                    && other.pid == window.pid
+                    && nearby_frame(other.bounds, candidate.rect)
+                    && (!match_title || other.title.is_empty() || other.title == candidate.title)
+            });
+            (!duplicate_cg).then_some(candidate)
+        };
+        if window.title.is_empty() {
+            unique(false)
+        } else {
+            unique(true).or_else(|| unique(false))
+        }
+    }
+
+    fn desktop_window(
+        mut window: NativeWindowInfo,
+        app: &RunningApp,
+        title: &str,
+    ) -> DesktopWindow {
+        window.title = title.to_owned();
+        DesktopWindow {
+            window,
+            app_key: app.key.clone(),
+            app_name: app.name.clone(),
+            process_start: app.start,
+        }
+    }
+
+
+    pub fn list_desktop_windows() -> Result<Vec<DesktopWindow>, WindowOpError> {
+        ensure_accessibility_trusted()?;
+        Ok(autoreleasepool(|_| {
+            let cg = collect_windows();
+            let mut apps = HashMap::new();
+            cg.iter()
+                .filter(|(_, window)| window.pid != 0 && window.pid != std::process::id())
+                .filter_map(|(owner, window)| {
+                    let (app, ax) = apps
+                        .entry(window.pid)
+                        .or_insert_with(|| {
+                            Some((running_app(window.pid, owner)?, ax_windows(window.pid)?))
+                        })
+                        .as_ref()?;
+                    let exact = exact_ax_window(window, &cg, ax)?;
+                    Some(desktop_window(window.clone(), app, &exact.title))
+                })
+                .collect()
+        }))
+    }
+
+    fn with_exact_window<T>(
+        target: &DesktopWindow,
+        operation: impl FnOnce(CfTypeRef, i32) -> Result<T, WindowOpError>,
+    ) -> Result<T, WindowOpError> {
+        ensure_accessibility_trusted()?;
+        autoreleasepool(|_| {
+            let cg = collect_windows();
+            let (owner, window) = cg
+                .iter()
+                .find(|(_, window)| {
+                    window.id == target.window.id && window.pid == target.window.pid
+                })
+                .ok_or(WindowOpError::Unsupported)?;
+            let app = running_app(window.pid, owner).ok_or(WindowOpError::Unsupported)?;
+            let ax = ax_windows(window.pid).ok_or(WindowOpError::Unsupported)?;
+            let exact = exact_ax_window(window, &cg, &ax).ok_or(WindowOpError::Unsupported)?;
+            let current = desktop_window(window.clone(), &app, &exact.title);
+            if !current.same_target(target) || process_start(window.pid as i32) != Some(app.start) {
+                return Err(WindowOpError::Unsupported);
+            }
+            operation(exact.element.0, window.pid as i32)
+        })
+    }
+
+    pub fn activate_desktop_window(target: &DesktopWindow) -> Result<(), WindowOpError> {
+        with_exact_window(target, |element, pid| {
+            // A minimized window stays in the Dock; it has to come back first.
+            if target.window.minimized {
+                if let Some(minimized) = Key::new("AXMinimized") {
+                    unsafe {
+                        AXUIElementSetAttributeValue(element, minimized.0, kCFBooleanFalse)
+                    };
+                }
+            }
+            let raise = Key::new("AXRaise").ok_or(WindowOpError::Unsupported)?;
+            if unsafe { AXUIElementPerformAction(element, raise.0) } != 0 {
+                return Err(WindowOpError::Unsupported);
+            }
+            let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+                .ok_or(WindowOpError::Unsupported)?;
+            if !app.isActive() && !app.activateWithOptions(NSApplicationActivationOptions::empty())
+            {
+                return Err(WindowOpError::Unsupported);
+            }
+            // Activating the process can bring its previous key window forward.
+            if unsafe { AXUIElementPerformAction(element, raise.0) } != 0 {
+                return Err(WindowOpError::Unsupported);
+            }
+            Ok(())
+        })
+    }
+
+    pub fn minimize_desktop_window(target: &DesktopWindow) -> Result<(), WindowOpError> {
+        with_exact_window(target, |element, _pid| {
+            let minimized = Key::new("AXMinimized").ok_or(WindowOpError::Unsupported)?;
+            if unsafe { AXUIElementSetAttributeValue(element, minimized.0, kCFBooleanTrue) } != 0 {
+                return Err(WindowOpError::Unsupported);
+            }
+            Ok(())
+        })
+    }
+
+    pub fn set_desktop_window_bounds(
+        target: &DesktopWindow,
+        clamped: &WindowRect,
+        display_bounds: &WindowRect,
+    ) -> Result<(), WindowOpError> {
+        with_exact_window(target, |element, pid| {
+            let app = CfRef(unsafe { AXUIElementCreateApplication(pid) });
+            let _enhanced = (!app.0.is_null())
+                .then(|| EnhancedUiGuard::disable_if_enabled(app.0))
+                .flatten();
+            ax_set_bounds(element, clamped, display_bounds)
+        })
+    }
+
     fn copy_ax_window_for_pid(pid: i32) -> Option<CfRef> {
         let app = CfRef(unsafe { AXUIElementCreateApplication(pid) });
         if app.0.is_null() {
@@ -617,7 +942,8 @@ mod native {
         unsafe { AXUIElementSetMessagingTimeout(app.0, 0.5) };
         if let Some(focused_key) = Key::new("AXFocusedWindow") {
             let mut focused: CfTypeRef = std::ptr::null_mut();
-            let status = unsafe { AXUIElementCopyAttributeValue(app.0, focused_key.0, &mut focused) };
+            let status =
+                unsafe { AXUIElementCopyAttributeValue(app.0, focused_key.0, &mut focused) };
             if status == 0 && !focused.is_null() {
                 return Some(CfRef(focused));
             }
@@ -686,10 +1012,16 @@ mod native {
             height: f64::from(target.height),
         };
         let size_val = CfRef(unsafe {
-            AXValueCreate(K_AX_VALUE_CG_SIZE_TYPE, &size as *const CgSize as *const c_void)
+            AXValueCreate(
+                K_AX_VALUE_CG_SIZE_TYPE,
+                &size as *const CgSize as *const c_void,
+            )
         });
         let pos_val = CfRef(unsafe {
-            AXValueCreate(K_AX_VALUE_CG_POINT_TYPE, &point as *const CgPoint as *const c_void)
+            AXValueCreate(
+                K_AX_VALUE_CG_POINT_TYPE,
+                &point as *const CgPoint as *const c_void,
+            )
         });
         if size_val.0.is_null() || pos_val.0.is_null() {
             return Err(WindowOpError::Unsupported);
@@ -820,15 +1152,65 @@ mod native {
             target: *clamped,
         })
     }
+
+    #[cfg(test)]
+    mod search_tests {
+        use super::*;
+
+        #[test]
+        fn ax_window_matching_never_guesses_between_overlapping_windows() {
+            let rect = WindowRect::new(20, 20, 800, 600);
+            let native = |id, title: &str| NativeWindowInfo {
+                id,
+                pid: 7,
+                bounds: rect,
+                title: title.to_owned(),
+                minimized: false,
+            };
+            let ax = |title: &str| AxWindow {
+                element: CfRef(std::ptr::null_mut()),
+                title: title.to_owned(),
+                rect,
+            };
+            let target = native(1, "Project");
+            let accessibility = [ax("Project"), ax("Other")];
+            let graphics = [
+                ("Editor".into(), target.clone()),
+                ("Editor".into(), native(2, "Other")),
+            ];
+            assert_eq!(
+                exact_ax_window(&target, &graphics, &accessibility)
+                    .map(|window| window.title.as_str()),
+                Some("Project"),
+            );
+            let graphics_without_titles = [
+                ("Editor".into(), native(1, "")),
+                ("Editor".into(), native(2, "")),
+            ];
+            assert!(exact_ax_window(
+                &graphics_without_titles[0].1,
+                &graphics_without_titles,
+                &accessibility
+            )
+            .is_none());
+        }
+    }
 }
 
 #[cfg(target_os = "windows")]
 mod native {
-    use super::{NativeWindowInfo, WindowOpError, WindowOpResult, WindowRect};
-    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use std::collections::HashMap;
+
+    use super::{DesktopWindow, NativeWindowInfo, WindowOpError, WindowOpResult, WindowRect};
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, RECT};
+    use windows::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-        IsWindowVisible, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+        EnumWindows, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect,
+        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
+        SetWindowPos, ShowWindow, GWL_EXSTYLE, GW_OWNER, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE,
+        WS_EX_TOOLWINDOW, SW_MINIMIZE,
     };
 
     /// A window the enumeration callback found.
@@ -845,25 +1227,28 @@ mod native {
     /// through the parameter the call carries.
     unsafe extern "system" fn enum_callback(handle: HWND, lparam: LPARAM) -> windows::core::BOOL {
         if !bool::from(IsWindowVisible(handle)) {
-            return windows::core::BOOL(0);
+            return windows::core::BOOL(1);
         }
         let collected = &mut *(lparam.0 as *mut Vec<Found>);
-        let mut title = [0u16; 512];
-        let length = GetWindowTextW(handle, &mut title);
-        let title = if length > 0 {
-            String::from_utf16_lossy(&title[..length as usize])
-        } else {
-            String::new()
-        };
         let mut pid = 0u32;
         GetWindowThreadProcessId(handle, Some(&mut pid));
         collected.push(Found {
             id: handle.0 as u64,
             pid,
-            title,
+            title: window_title(handle),
             bounds: window_rect(handle),
         });
         windows::core::BOOL(1)
+    }
+
+    fn window_title(handle: HWND) -> String {
+        let mut title = [0u16; 512];
+        let length = unsafe { GetWindowTextW(handle, &mut title) };
+        if length > 0 {
+            String::from_utf16_lossy(&title[..length as usize])
+        } else {
+            String::new()
+        }
     }
 
     /// Collects the visible top-level windows of the current session.
@@ -926,6 +1311,135 @@ mod native {
         }))
     }
 
+    fn handle_of(id: u64) -> HWND {
+        HWND(id as usize as *mut core::ffi::c_void)
+    }
+
+    fn desktop_eligible(window: HWND) -> bool {
+        unsafe {
+            IsWindowVisible(window).as_bool()
+                && GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW.0 as isize == 0
+                && GetWindow(window, GW_OWNER).is_err()
+        }
+    }
+
+    struct RunningApp {
+        key: String,
+        name: String,
+        start: u64,
+    }
+
+    fn running_app(pid: u32) -> Option<RunningApp> {
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut times = [FILETIME::default(); 4];
+            let time = times.as_mut_ptr();
+            let read = GetProcessTimes(handle, time, time.add(1), time.add(2), time.add(3));
+            let image = crate::windows::query_image_name(handle);
+            let _ = CloseHandle(handle);
+            read.ok()?;
+            let image = image?;
+            let name = crate::focus::process_display_name(&image)?;
+            let name = crate::focus::friendly_process_name(&name).unwrap_or(name);
+            let start =
+                u64::from(times[0].dwHighDateTime) << 32 | u64::from(times[0].dwLowDateTime);
+            Some(RunningApp {
+                key: image.to_lowercase(),
+                name,
+                start,
+            })
+        }
+    }
+
+    fn desktop_window(window: Found, app: &RunningApp) -> DesktopWindow {
+        DesktopWindow {
+            window: NativeWindowInfo {
+                id: window.id,
+                pid: window.pid,
+                title: window.title,
+                bounds: window.bounds,
+                minimized: unsafe { IsIconic(handle_of(window.id)).as_bool() },
+            },
+            app_key: app.key.clone(),
+            app_name: app.name.clone(),
+            process_start: app.start,
+        }
+    }
+
+    pub fn list_desktop_windows() -> Result<Vec<DesktopWindow>, WindowOpError> {
+        let mut apps = HashMap::new();
+        Ok(collect_windows()
+            .into_iter()
+            .filter(|window| {
+                window.pid != 0
+                    && window.pid != std::process::id()
+                    && !window.title.is_empty()
+                    && desktop_eligible(handle_of(window.id))
+            })
+            .filter_map(|window| {
+                let app = apps
+                    .entry(window.pid)
+                    .or_insert_with(|| running_app(window.pid))
+                    .as_ref()?;
+                Some(desktop_window(window, app))
+            })
+            .collect())
+    }
+
+    fn exact_handle(target: &DesktopWindow) -> Result<HWND, WindowOpError> {
+        let id = target.window.id;
+        let handle = handle_of(id);
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(handle, Some(&mut pid)) };
+        if pid != target.window.pid || !desktop_eligible(handle) {
+            return Err(WindowOpError::Unsupported);
+        }
+        let app = running_app(pid).ok_or(WindowOpError::Unsupported)?;
+        let current = desktop_window(
+            Found {
+                id,
+                pid,
+                title: window_title(handle),
+                bounds: window_rect(handle),
+            },
+            &app,
+        );
+        current
+            .same_target(target)
+            .then_some(handle)
+            .ok_or(WindowOpError::Unsupported)
+    }
+
+    pub fn activate_desktop_window(target: &DesktopWindow) -> Result<(), WindowOpError> {
+        let handle = exact_handle(target)?;
+        unsafe {
+            if IsIconic(handle).as_bool() {
+                let _ = ShowWindow(handle, SW_RESTORE);
+            }
+            if !SetForegroundWindow(handle).as_bool() && GetForegroundWindow() != handle {
+                return Err(WindowOpError::Unsupported);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn minimize_desktop_window(target: &DesktopWindow) -> Result<(), WindowOpError> {
+        let handle = exact_handle(target)?;
+        unsafe {
+            let _ = ShowWindow(handle, SW_MINIMIZE);
+        }
+        Ok(())
+    }
+
+    pub fn set_desktop_window_bounds(
+        target: &DesktopWindow,
+        clamped: &WindowRect,
+        display_bounds: &WindowRect,
+    ) -> Result<(), WindowOpError> {
+        exact_handle(target)?;
+        set_window_bounds(target.window.id, clamped, display_bounds).map(|_| ())
+    }
+
     pub fn set_window_bounds(
         window_id: u64,
         clamped: &WindowRect,
@@ -961,7 +1475,27 @@ mod native {
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod native {
-    use super::{NativeWindowInfo, WindowOpError, WindowOpResult, WindowRect};
+    use super::{DesktopWindow, NativeWindowInfo, WindowOpError, WindowOpResult, WindowRect};
+
+    pub fn list_desktop_windows() -> Result<Vec<DesktopWindow>, WindowOpError> {
+        Err(WindowOpError::Unsupported)
+    }
+
+    pub fn activate_desktop_window(_window: &DesktopWindow) -> Result<(), WindowOpError> {
+        Err(WindowOpError::Unsupported)
+    }
+
+    pub fn minimize_desktop_window(_window: &DesktopWindow) -> Result<(), WindowOpError> {
+        Err(WindowOpError::Unsupported)
+    }
+
+    pub fn set_desktop_window_bounds(
+        _window: &DesktopWindow,
+        _clamped: &WindowRect,
+        _display_bounds: &WindowRect,
+    ) -> Result<(), WindowOpError> {
+        Err(WindowOpError::Unsupported)
+    }
 
     pub fn list_windows() -> Result<Vec<NativeWindowInfo>, WindowOpError> {
         Err(WindowOpError::Unsupported)

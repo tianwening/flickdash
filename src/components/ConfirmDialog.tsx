@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { AlertTriangle } from "lucide-react";
 
 import { useI18n } from "../i18n/i18n";
@@ -12,22 +12,55 @@ interface ConfirmDialogProps {
 
 export function ConfirmDialog({ request, onReply }: ConfirmDialogProps) {
   const { t } = useI18n();
+  const dismissRef = useRef<HTMLButtonElement | null>(null);
+  // One request is answered at most once, however fast the keys or the
+  // clicks arrive: a double Enter or a second click must not run `onConfirm`
+  // twice.
+  const answeredRef = useRef<ConfirmRequest | null>(null);
+  const answer = useCallback(
+    (confirmed: boolean) => {
+      if (!request || answeredRef.current === request) return;
+      answeredRef.current = request;
+      onReply(confirmed);
+    },
+    [onReply, request],
+  );
+
+  // The safe choice takes the focus: a stray Enter cancels instead of
+  // confirming a destructive action. The user has to move to the primary
+  // button explicitly.
+  useEffect(() => {
+    if (!request) return;
+    const timer = window.setTimeout(() => dismissRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [request]);
+
   useEffect(() => {
     if (!request) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        onReply(false);
-      } else if (event.key === "Enter") {
-        event.preventDefault();
+        if (event.repeat) return;
+        answer(false);
+        return;
+      }
+      if (event.key === "Enter" && !event.repeat) {
+        // Buttons handle Enter themselves when they hold the focus. Anywhere
+        // else Enter must not reach the panel underneath or confirm by
+        // accident.
         event.stopPropagation();
-        onReply(true);
+        const active = typeof document === "undefined" ? null : document.activeElement;
+        const onDialogButton =
+          active instanceof HTMLElement &&
+          active.tagName === "BUTTON" &&
+          active.closest('[role="dialog"]') !== null;
+        if (!onDialogButton) event.preventDefault();
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [request, onReply]);
+  }, [answer, request]);
 
   if (!request) return null;
   const destructive = request.primaryStyle.toLowerCase() === "destructive";
@@ -62,10 +95,11 @@ export function ConfirmDialog({ request, onReply }: ConfirmDialogProps) {
         </div>
         <div className="mt-5 flex items-center justify-end gap-2">
           <Button
+            ref={dismissRef}
             type="button"
             variant="secondary"
             size="sm"
-            onClick={() => onReply(false)}
+            onClick={() => answer(false)}
           >
             {request.dismissTitle || t("common.cancel")}
           </Button>
@@ -73,7 +107,7 @@ export function ConfirmDialog({ request, onReply }: ConfirmDialogProps) {
             type="button"
             variant={destructive ? "destructive" : "default"}
             size="sm"
-            onClick={() => onReply(true)}
+            onClick={() => answer(true)}
           >
             {request.primaryTitle || t("common.confirm")}
           </Button>

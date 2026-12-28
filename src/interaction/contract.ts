@@ -11,10 +11,12 @@ export const FILTERABLE_VIEWS: ReadonlySet<ViewId> = new Set<ViewId>([
   "files",
   "notes",
   "window-layout",
+  "search-windows",
   "bookmarks",
   "emoji",
   "apple-shortcuts",
   "packages",
+  "processes",
   "store",
   "settings",
 ]);
@@ -42,12 +44,12 @@ export const ACTION_SECTION_ORDER: Record<ActionSection, number> = {
   danger: 6,
 };
 
-export interface ViewContract<Ctx> {
+export interface ViewContract<Ctx, Scope extends string = string> {
   id: ViewId;
   title: (ctx: Ctx) => string;
   primary: (ctx: Ctx) => ActionItem | null;
   actions: (ctx: Ctx) => ActionItem[];
-  filters?: (ctx: Ctx) => FilterOption[];
+  filters?: (ctx: Ctx) => FilterOption<Scope>[];
 }
 
 export interface FooterHints {
@@ -89,7 +91,7 @@ function matchesExactMod(
   const wantShift = Boolean(options?.shift);
   const wantAlt = Boolean(options?.alt);
   const hasMod = Boolean(event.metaKey || event.ctrlKey);
-  if (!hasMod) return false;
+  if (!hasMod || (event.metaKey && event.ctrlKey)) return false;
   return Boolean(event.shiftKey) === wantShift && Boolean(event.altKey) === wantAlt;
 }
 
