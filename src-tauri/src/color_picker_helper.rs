@@ -136,6 +136,7 @@ fn run_session(overlay: &Overlay, session: &Session, config: &StartConfig) -> bo
     let mut latest_scene = None;
     let mut visual_visible = false;
     let mut copied_at: Option<Instant> = None;
+    let mut hud_dirty = true;
     let deadline = Instant::now() + SESSION_LIMIT;
 
     loop {
@@ -144,6 +145,7 @@ fn run_session(overlay: &Overlay, session: &Session, config: &StartConfig) -> bo
                 Ok(HostMessage::Ack { ok: true }) => {
                     state.clipboard_written();
                     copied_at = Some(Instant::now());
+                    hud_dirty = true;
                 }
                 Ok(HostMessage::Ack { ok: false }) => {
                     emit_event(&HelperEvent::Error {
@@ -166,7 +168,11 @@ fn run_session(overlay: &Overlay, session: &Session, config: &StartConfig) -> bo
             if matches!(gesture, PickerGesture::Confirm) && latest_grid.is_none() {
                 continue;
             }
-            match state.apply(gesture) {
+            let outcome = state.apply(gesture);
+            if !matches!(outcome, PickerOutcome::None) {
+                hud_dirty = true;
+            }
+            match outcome {
                 PickerOutcome::None => {}
                 PickerOutcome::FormatChanged(format) => {
                     emit_event(&HelperEvent::Format {
@@ -210,25 +216,6 @@ fn run_session(overlay: &Overlay, session: &Session, config: &StartConfig) -> bo
             }
         }
 
-        if let Some(copied_at) = copied_at {
-            if let Some(grid) = latest_grid.as_ref() {
-                if let Some(scene) = crate::color_picker_hud::build(&state, grid, &config.strings) {
-                    if latest_scene.as_ref() != Some(&scene) {
-                        overlay.update(scene.clone());
-                        latest_scene = Some(scene);
-                        visual_visible = true;
-                    }
-                }
-            }
-            if copied_at.elapsed() >= CONFIRM_SHOW {
-                overlay.hide();
-                session.stop();
-                return true;
-            }
-            std::thread::sleep(POLL_INTERVAL);
-            continue;
-        }
-
         if state.copy_state() == CopyState::Selecting {
             match session.pointer() {
                 None => {
@@ -257,20 +244,28 @@ fn run_session(overlay: &Overlay, session: &Session, config: &StartConfig) -> bo
                             sample.hotspot_y,
                         ) {
                             if let Some(center) = grid.center() {
-                                state.update_reading(PickerReading {
+                                if state.update_reading(PickerReading {
                                     color: center,
                                     coordinate: PixelPoint {
                                         x: sample.point.x,
                                         y: sample.point.y,
                                     },
-                                });
-                                latest_grid = Some(grid);
+                                }) {
+                                    hud_dirty = true;
+                                }
+                                if latest_grid.as_ref() != Some(&grid) {
+                                    latest_grid = Some(grid);
+                                    hud_dirty = true;
+                                }
                             }
                         }
                     }
                     Some(_) => {}
                 },
             }
+        }
+
+        if hud_dirty {
             if let Some(grid) = latest_grid.as_ref() {
                 if let Some(scene) = crate::color_picker_hud::build(&state, grid, &config.strings) {
                     if latest_scene.as_ref() != Some(&scene) {
@@ -280,6 +275,17 @@ fn run_session(overlay: &Overlay, session: &Session, config: &StartConfig) -> bo
                     }
                 }
             }
+            hud_dirty = false;
+        }
+
+        if let Some(copied_at) = copied_at {
+            if copied_at.elapsed() >= CONFIRM_SHOW {
+                overlay.hide();
+                session.stop();
+                return true;
+            }
+            std::thread::sleep(POLL_INTERVAL);
+            continue;
         }
 
         if Instant::now() >= deadline {
