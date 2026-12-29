@@ -1,7 +1,9 @@
-use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Mutex};
+
+use serde::Serialize;
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const PREVIEW_LABEL: &str = "preview";
 pub const PREVIEW_DEFAULT_WIDTH: f64 = 960.0;
@@ -9,6 +11,7 @@ pub const PREVIEW_DEFAULT_HEIGHT: f64 = 720.0;
 pub const PREVIEW_MIN_WIDTH: f64 = 480.0;
 pub const PREVIEW_MIN_HEIGHT: f64 = 360.0;
 
+static OPEN_LOCK: Mutex<()> = Mutex::new(());
 static RETURN_TO_LAUNCHER: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Serialize)]
@@ -49,19 +52,14 @@ fn initial_preview_url(path: &str) -> String {
 /// responder swallows every key. The web view only becomes the first
 /// responder once its page is loaded, so the focus is taken again after the
 /// load and the window is asked for it explicitly.
-fn focus_preview(app: &AppHandle, window: &tauri::WebviewWindow) {
-    let win = window.clone();
-    let _ = app.run_on_main_thread(move || {
-        let _ = win.show();
-        let _ = win.unminimize();
-        let _ = win.set_always_on_top(true);
-        #[cfg(target_os = "macos")]
-        if let Err(err) = flickdash_platform::activate_self() {
-            eprintln!("flickdash: preview activate_self failed: {err}");
-        }
-        let _ = win.set_focus();
-        let _ = win.as_ref().set_focus();
-    });
+fn focus_preview(window: &WebviewWindow) {
+    let _ = window.unminimize();
+    #[cfg(target_os = "macos")]
+    if let Err(err) = flickdash_platform::activate_self() {
+        eprintln!("flickdash: preview activate_self failed: {err}");
+    }
+    let _ = window.set_focus();
+    let _ = window.as_ref().set_focus();
 }
 
 fn restore_launcher_if_needed(app: &AppHandle) {
@@ -77,39 +75,15 @@ fn restore_launcher_if_needed(app: &AppHandle) {
     });
 }
 
-/// Opens or focuses the standalone preview window for the given file.
-pub fn open(app: &AppHandle, path: String, name: String) -> Result<(), String> {
-    if path.trim().is_empty() {
-        return Err("error.target.not_absolute".into());
+/// Opens the authorized preview from a worker so WebView2 can start.
+pub fn open(app: &AppHandle, path: String, name: String, epoch: u64) -> Result<(), String> {
+    let _creation = OPEN_LOCK.lock().map_err(|_| "error.preview.open_failed")?;
+    let tools = app.state::<crate::tools::Tools>();
+    if epoch != tools.authorization_version() {
+        return Err("error.files.access_changed".into());
     }
-
-    let (visible, _) = crate::main_window_visibility_and_focus(app);
-    let was_shown = app
-        .state::<crate::state::AppState>()
-        .shown_at
-        .lock()
-        .ok()
-        .and_then(|guard| *guard)
-        .is_some();
-    if visible || was_shown {
-        RETURN_TO_LAUNCHER.store(true, Ordering::SeqCst);
-    }
-
-    // Dismiss the launcher panel without restoring focus to the previous app:
-    // the preview window is about to take the keyboard, and a panel that stays
-    // key would swallow every key the preview window needs (Escape included).
-    crate::hide_window(app, false, true);
-
     if let Some(window) = app.get_webview_window(PREVIEW_LABEL) {
-        focus_preview(app, &window);
-        let _ = window.emit(
-            "preview://open",
-            PreviewOpenPayload {
-                path: path.clone(),
-                name: name.clone(),
-            },
-        );
-        return Ok(());
+        return present(app, window, Some(PreviewOpenPayload { path, name }), epoch);
     }
 
     let url = initial_preview_url(&path);
@@ -123,12 +97,16 @@ pub fn open(app: &AppHandle, path: String, name: String) -> Result<(), String> {
         .always_on_top(true)
         .focused(true)
         .center()
-        .visible(true)
+        .visible(false)
         .shadow(true)
         .transparent(cfg!(any(target_os = "macos", target_os = "windows")))
         .on_page_load(move |webview, payload| {
             if payload.event() == PageLoadEvent::Finished {
-                focus_preview(&app_for_load, &webview);
+                let _ = app_for_load.run_on_main_thread(move || {
+                    if webview.is_visible().unwrap_or(false) {
+                        focus_preview(&webview);
+                    }
+                });
             }
         });
 
@@ -139,10 +117,7 @@ pub fn open(app: &AppHandle, path: String, name: String) -> Result<(), String> {
 
     let window = builder
         .build()
-        .map_err(|error| {
-            restore_launcher_if_needed(app);
-            format!("error.preview.open_failed: {error}")
-        })?;
+        .map_err(|error| format!("error.preview.open_failed: {error}"))?;
 
     let _ = window.set_always_on_top(true);
     #[cfg(target_os = "macos")]
@@ -152,8 +127,46 @@ pub fn open(app: &AppHandle, path: String, name: String) -> Result<(), String> {
     let color = crate::material::panel_background(app);
     let _ = crate::material::apply_to_window(&window, requested, color);
 
-    focus_preview(app, &window);
-    Ok(())
+    present(app, window, None, epoch)
+}
+
+fn present(
+    app: &AppHandle,
+    window: WebviewWindow,
+    navigation: Option<PreviewOpenPayload>,
+    epoch: u64,
+) -> Result<(), String> {
+    let (sender, receiver) = mpsc::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        // Authorization can change while native WebView creation is pending.
+        if epoch != handle.state::<crate::tools::Tools>().authorization_version() {
+            if navigation.is_none() {
+                let _ = window.close();
+            }
+            let _ = sender.send(Err("error.files.access_changed".into()));
+            return;
+        }
+        let (visible, _) = crate::main_window_visibility_and_focus(&handle);
+        let state = handle.state::<crate::state::AppState>();
+        let was_shown = state.shown_at.lock().is_ok_and(|shown| shown.is_some());
+        if visible || was_shown {
+            RETURN_TO_LAUNCHER.store(true, Ordering::SeqCst);
+        }
+        if !crate::place_window_on_builtin_if_requested(&window) {
+            let _ = sender.send(Err("error.preview.open_failed".into()));
+            return;
+        }
+        crate::hide_window(&handle, false, true);
+        let _ = window.show();
+        focus_preview(&window);
+        if let Some(navigation) = navigation {
+            let _ = window.emit("preview://open", navigation);
+        }
+        let _ = sender.send(Ok(()));
+    })
+    .map_err(|_| "error.preview.open_failed")?;
+    receiver.recv().map_err(|_| "error.preview.open_failed")?
 }
 
 /// Closes the standalone preview window if it is currently open.

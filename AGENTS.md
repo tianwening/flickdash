@@ -94,6 +94,8 @@
 
 ## 迭代与推送
 
+- **提交前必写续接 TODO**：每次执行 `git commit` 之前，先在 `docs/STATUS.md` 顶部的「下一步 TODO（新窗口可直接续接）」区块中更新当前基线、已通过范围、待办顺序、待确认决策和关键环境约束，确保新开会话无需回翻历史就能直接继续推进。
+
 ## 前端与 React 强约定
 
 - **变更必过门禁**：每次修改前端代码后必须跑通 `npm run check:all && npm run build`；`npm run lint` 使用 `eslint src --max-warnings=0` 零容忍，禁止随意用 `eslint-disable` 绕过核心校验。

@@ -373,7 +373,7 @@ test("ClipboardHistory keeps all hooks unconditional across memoryOnly transitio
   const source = readFileSync(
     new URL("../components/ClipboardHistory.tsx", import.meta.url),
     "utf8",
-  );
+  ).replace(/\r\n/g, "\n");
   const start = source.indexOf("export function ClipboardHistory(");
   const end = source.indexOf("\nfunction typeIcon(", start);
   assert.ok(start !== -1 && end > start);

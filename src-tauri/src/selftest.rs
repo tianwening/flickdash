@@ -19,6 +19,13 @@ use crate::preferences;
 use crate::state::{self, now_seconds, AppState};
 
 const WAIT: Duration = Duration::from_secs(10);
+pub(crate) const FIXTURE_APP_ID: &str = "dev.flickdash.selftest.editor";
+pub(crate) const FIXTURE_APP_NAME: &str = "SelftestEditor";
+
+pub(crate) fn isolated_data_requested() -> bool {
+    std::env::var_os("FLICKDASH_SELFTEST").is_some()
+        && std::env::var_os("FLICKDASH_DATA_DIR").is_some_and(|path| !path.is_empty())
+}
 
 pub fn run(app: AppHandle) {
     std::thread::spawn(move || {
@@ -168,11 +175,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
     let mut report = Vec::new();
     let mut seen: Vec<RuntimeMessage> = Vec::new();
 
-    if !state.simulated_clipboard
-        || std::env::var_os("FLICKDASH_DATA_DIR")
-            .unwrap_or_default()
-            .is_empty()
-    {
+    if !state.simulated_clipboard || !isolated_data_requested() {
         return Err("isolated data and memory clipboard required".into());
     }
     #[cfg(target_os = "macos")]
@@ -445,6 +448,11 @@ fn execute(app: &AppHandle) -> Result<String, String> {
     // through the same path a plugin uses: the runtime asks, the host
     // answers. The answer the plugin computed is reported in the title of
     // the HUD it shows at the end.
+    *state.frontmost_override.lock().map_err(|err| err.to_string())? =
+        Some(flickdash_platform::FrontmostApp {
+            id: FIXTURE_APP_ID.into(),
+            name: FIXTURE_APP_NAME.into(),
+        });
     let (query_entry, query_mode) = plugin_entry(app, "plugin:hello-world/hostquery")?;
     if query_mode != PluginMode::NoView {
         return Err("hostquery command should be a no-view command".into());
@@ -515,8 +523,11 @@ fn execute(app: &AppHandle) -> Result<String, String> {
     if !summary.contains("cleared=true") {
         return Err(format!("the OAuth token was not cleared: {summary}"));
     }
-    if !summary.contains("apps=") {
-        return Err(format!("the application list was not answered: {summary}"));
+    let mut fields = summary.split_ascii_whitespace();
+    if fields.next() != Some("apps=1")
+        || fields.next().and_then(|field| field.strip_prefix("front=")) != Some(FIXTURE_APP_NAME)
+    {
+        return Err("the host did not return the synthetic application data".into());
     }
     if !summary.contains("other=started") {
         return Err(format!("the command of the other extension was not started: {summary}"));
@@ -527,7 +538,7 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         |message| matches!(message, RuntimeMessage::Finished { session_id } if session_id==&third),
         "host query completion",
     )?;
-    report.push(format!("host capabilities verified: {summary}"));
+    report.push("host capabilities verified using synthetic application data".into());
 
     // The command of the other extension really ran: its own answer shows up
     // in the same runtime.

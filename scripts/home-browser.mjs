@@ -320,7 +320,8 @@ async function checkEmoji(page, mod) {
   await options.first().waitFor();
   assert.equal(await filter.locator("kbd").count(), 0);
   assert.equal(await filter.getAttribute("aria-keyshortcuts"), `${mod}+P`);
-  assert.equal(await filter.locator(".lucide-layout-grid").count(), 1);
+  const allGlyph = await filter.locator('svg[aria-hidden="true"][viewBox="0 0 16 16"]').innerHTML();
+  assert.ok(allGlyph.length > 0);
   const initialOptions = await options.count();
   assert.ok(initialOptions > 0);
   const geometry = await grid.evaluate((el) => {
@@ -376,7 +377,8 @@ async function checkEmoji(page, mod) {
     document.querySelector('.mode-emoji .body [aria-selected="true"]')?.dataset.index === "0",
   );
   const target = await active.textContent();
-  assert.equal(await filter.locator(".lucide-paw-print").count(), 1);
+  const animalGlyph = await filter.locator('svg[aria-hidden="true"][viewBox="0 0 16 16"]').innerHTML();
+  assert.ok(animalGlyph.length > 0 && animalGlyph !== allGlyph);
   assert.equal(await active.getAttribute("data-index"), "0");
   const paste = /^(Paste|粘贴)(\s|$)/;
   for (const run of [
@@ -656,7 +658,7 @@ async function checkLinkAndFilter(page, mod) {
   const options = page.locator('ul[role="listbox"]:not(.body ul)').getByRole("option");
   await options.first().waitFor();
   const glyphs = await options.evaluateAll((rows) => rows.map((row) =>
-    row.querySelector('svg[aria-hidden="true"]')?.getAttribute("class")
+    row.querySelector('svg[aria-hidden="true"]')?.innerHTML
   ));
   assert.equal(glyphs.length, 7);
   assert.ok(glyphs.every(Boolean));

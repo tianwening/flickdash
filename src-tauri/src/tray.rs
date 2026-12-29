@@ -443,7 +443,7 @@ mod native {
                     });
                 }
                 CMD_SETTINGS => {
-                    let _ = crate::settings_window::open(app, None, None);
+                    crate::settings_window::request_open(app, None, None);
                 }
                 CMD_QUIT => {
                     use std::sync::atomic::Ordering;

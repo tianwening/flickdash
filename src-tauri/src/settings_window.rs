@@ -1,5 +1,7 @@
+use std::sync::Mutex;
+
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const SETTINGS_LABEL: &str = "settings";
 pub const SETTINGS_DEFAULT_WIDTH: f64 = 780.0;
@@ -42,50 +44,52 @@ fn initial_settings_url(section: Option<&str>, extension_id: Option<&str>) -> St
     url
 }
 
-/// Opens or focuses the standalone Settings window and navigates to the
-/// requested section or extension detail page.
+const OPEN_FAILED: &str = "error.settings.open_failed";
+
+// Only background callers acquire this lock. The main thread remains free
+// to run WebView2 callbacks while one request creates the matching label.
+static OPEN_LOCK: Mutex<()> = Mutex::new(());
+
+pub fn request_open(app: &AppHandle, section: Option<String>, extension_id: Option<String>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if open(&app, section, extension_id).is_err() {
+            let _ = app.emit("launcher://notice", crate::Notice {
+                code: OPEN_FAILED.into(),
+                detail: String::new(),
+            });
+        }
+    });
+}
+
+/// Must be called on a worker: WebView2 dispatches startup work to the UI thread.
 pub fn open(
     app: &AppHandle,
     section: Option<String>,
     extension_id: Option<String>,
 ) -> Result<(), String> {
-    // Dismiss the launcher panel without restoring focus to the previous app,
-    // because the Settings window is about to take focus.
-    crate::hide_window(app, false, true);
-
+    let _creation = OPEN_LOCK.lock().map_err(|_| OPEN_FAILED)?;
     if let Some(window) = app.get_webview_window(SETTINGS_LABEL) {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        #[cfg(target_os = "macos")]
-        let _ = flickdash_platform::activate_self();
-        if section.is_some() || extension_id.is_some() {
-            let payload = SettingsNavigatePayload {
-                section,
-                extension_id,
-            };
-            let _ = window.emit("settings://navigate", payload);
-        }
-        return Ok(());
+        let navigation = (section.is_some() || extension_id.is_some())
+            .then_some(SettingsNavigatePayload { section, extension_id });
+        return present(app, window, navigation);
     }
 
     let url = initial_settings_url(section.as_deref(), extension_id.as_deref());
-    let mut builder = WebviewWindowBuilder::new(app, SETTINGS_LABEL, WebviewUrl::App(url.into()))
+    let builder = WebviewWindowBuilder::new(app, SETTINGS_LABEL, WebviewUrl::App(url.into()))
         .title("Flickdash")
         .inner_size(SETTINGS_DEFAULT_WIDTH, SETTINGS_DEFAULT_HEIGHT)
         .min_inner_size(SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT)
         .resizable(true)
         .decorations(true)
         .center()
-        .visible(true)
+        .visible(false)
         .transparent(cfg!(any(target_os = "macos", target_os = "windows")));
 
     #[cfg(target_os = "macos")]
-    {
-        builder = builder
-            .title_bar_style(tauri::TitleBarStyle::Overlay)
-            .hidden_title(true);
-    }
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
 
     let window = builder
         .build()
@@ -95,11 +99,32 @@ pub fn open(
     let color = crate::material::panel_background(app);
     let _ = crate::material::apply_to_window(&window, requested, color);
 
-    let _ = window.show();
-    let _ = window.set_focus();
-    #[cfg(target_os = "macos")]
-    let _ = flickdash_platform::activate_self();
-    Ok(())
+    present(app, window, None)
+}
+
+fn present(
+    app: &AppHandle,
+    window: WebviewWindow,
+    navigation: Option<SettingsNavigatePayload>,
+) -> Result<(), String> {
+    let app = app.clone();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if !crate::place_window_on_builtin_if_requested(&window) {
+            return;
+        }
+        // Keep the launcher available if creating the new window failed.
+        crate::hide_window(&handle, false, true);
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        #[cfg(target_os = "macos")]
+        let _ = flickdash_platform::activate_self();
+        if let Some(navigation) = navigation {
+            let _ = window.emit("settings://navigate", navigation);
+        }
+    })
+    .map_err(|error| format!("{OPEN_FAILED}: {error}"))
 }
 
 /// Closes the standalone Settings window if it is currently open.

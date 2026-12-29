@@ -679,7 +679,7 @@ fn activate_inner(
                     &command.id,
                     query.as_deref().unwrap_or(""),
                 );
-                let _ = crate::settings_window::open(&app, None, None);
+                crate::settings_window::request_open(&app, None, None);
                 Ok(Activation {
                     kind: "builtin".into(),
                     session_id: None,
@@ -789,7 +789,7 @@ fn activate_inner(
                     &command.id,
                     query.as_deref().unwrap_or(""),
                 );
-                crate::note_window::open(&app, None)?;
+                crate::note_window::request_open(&app, None);
                 Ok(Activation {
                     kind: "builtin".into(),
                     session_id: None,
@@ -807,7 +807,7 @@ fn activate_inner(
                 );
                 let note = create_note_record(&state, None, None)?;
                 let _ = app.emit("notes://changed", ());
-                crate::note_window::open(&app, Some(note.id))?;
+                crate::note_window::request_open(&app, Some(note.id));
                 Ok(Activation {
                     kind: "builtin".into(),
                     session_id: None,
@@ -825,7 +825,7 @@ fn activate_inner(
                 );
                 let note = create_daily_note_record(&state, None)?;
                 let _ = app.emit("notes://changed", ());
-                crate::note_window::open(&app, Some(note.id))?;
+                crate::note_window::request_open(&app, Some(note.id));
                 Ok(Activation {
                     kind: "builtin".into(),
                     session_id: None,
@@ -853,7 +853,7 @@ fn activate_inner(
                     &command.id,
                     query.as_deref().unwrap_or(""),
                 );
-                let _ = crate::settings_window::open(&app, Some("import".to_string()), None);
+                crate::settings_window::request_open(&app, Some("import".to_string()), None);
                 Ok(Activation {
                     kind: "builtin".into(),
                     session_id: None,
@@ -1451,12 +1451,16 @@ pub fn settings_set(
 }
 
 #[tauri::command]
-pub fn settings_open(
+pub async fn settings_open(
     app: AppHandle,
     section: Option<String>,
     extension_id: Option<String>,
 ) -> Result<(), String> {
-    crate::settings_window::open(&app, section, extension_id)
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::settings_window::open(&app, section, extension_id)
+    })
+    .await
+    .map_err(|_| "error.settings.open_failed")?
 }
 
 #[tauri::command]
@@ -1470,37 +1474,20 @@ pub async fn preview_open(
     path: String,
     name: Option<String>,
 ) -> Result<(), String> {
-    let handle = app.clone();
-    let (path, epoch) = tauri::async_runtime::spawn_blocking(move || {
-        let tools = handle.state::<crate::tools::Tools>();
+    tauri::async_runtime::spawn_blocking(move || {
+        let tools = app.state::<crate::tools::Tools>();
         let epoch = tools.authorization_version();
-        crate::tools::ensure_authorized_file(&tools, &path)
-            .map(|path| (path.to_string_lossy().into_owned(), epoch))
+        let path = crate::tools::ensure_authorized_file(&tools, &path)?;
+        let label = name.unwrap_or_else(|| {
+            path.file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+        });
+        crate::preview_window::open(&app, path.to_string_lossy().into_owned(), label, epoch)
     })
     .await
-    .map_err(|_| "error.files.access_changed")??;
-    let label = name.unwrap_or_else(|| {
-        std::path::Path::new(&path)
-            .file_name()
-            .map(|value| value.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.clone())
-    });
-    let (sender, mut receiver) = tauri::async_runtime::channel(1);
-    let handle = app.clone();
-    app.run_on_main_thread(move || {
-        let result = if epoch
-            == handle
-                .state::<crate::tools::Tools>()
-                .authorization_version()
-        {
-            crate::preview_window::open(&handle, path, label)
-        } else {
-            Err("error.files.access_changed".into())
-        };
-        let _ = sender.try_send(result);
-    })
-    .map_err(|_| "error.files.access_changed")?;
-    receiver.recv().await.ok_or("error.files.access_changed")?
+    .map_err(|_| "error.preview.open_failed")?
 }
 
 #[tauri::command]

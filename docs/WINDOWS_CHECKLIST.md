@@ -43,26 +43,38 @@
 - [ ] 启用插件并跑通 1–2 个双端常用插件主流程（列表、表单、动作、HUD/Toast）。
 - [ ] 退出插件或主程序后无残留 Node.js 子进程。
 
-## 7. 插件运行时隔离（AppContainer + Job Object，2026-12-28 新增）
+## 7. 插件运行时隔离（AppContainer + Job Object）
+
+以下 2026-12-28 记录保留上一轮证据。当前统一基线的复测和待验项见 [STATUS.md](STATUS.md#2026-12-29--双端真机验收第一阶段)。
 
 - [x] （macOS 交叉编译）`cargo clippy -p flickdash-platform --target x86_64-pc-windows-msvc --all-targets --offline -- -D warnings` 通过；下列运行项仍须 Windows 实机。
-- [ ] `cargo test -p flickdash-platform --target x86_64-pc-windows-msvc` 中 `windows_job_containment_tracks_and_terminates_the_child` 通过（macOS 上无法运行）。
-- [ ] 启用插件后任务管理器确认 Node 子进程无控制台窗口（`CREATE_NO_WINDOW`），功能正常、无卡顿。
-- [ ] 关闭插件 / 强制结束宿主进程后，`tasklist` 无残留 Node 子进程（`KILL_ON_JOB_CLOSE`）。
-- [ ] 插件代码尝试派生进程（`child_process` 或 Node <20 的等价路径）时被拒绝且主程序不崩溃。
-- [ ] 在 Windows Terminal / VS Code 终端等嵌套 Job 环境启动 Flickdash 时，插件仍能启动；失败时界面显示 `error.plugin.sandbox_unavailable` 而不是静默放行。
-- [ ] 设置 `FLICKDASH_PLUGIN_SANDBOX=off` 后 Job 不挂接（诊断开关）。
-- [ ] AppContainer 内可加载真实 Node 与 hello-world 插件，输出正常；Node <20 也能在 AppContainer + Job 内启动（无 Node 权限模型时仍受 OS 容器限制）。
-- [ ] AppContainer 内无 `internetClient` / `privateNetworkClientServer` 能力：访问外网、局域网与 localhost 端口均被拒绝。
-- [ ] AppContainer 内不能读取宿主主目录或任意用户文件，只能读取插件目录、插件数据目录、运行时与 Node 安装目录；不能修改这些目录或用户数据（写入必须回宿主）。
-- [ ] `Program Files` 安装的 Node 与版本管理器（用户目录）安装的 Node 都能启动；检查 ACL 记录，确认辅助授权失败只会拒绝读取而不会放宽权限。
-- [ ] `FLICKDASH_PLUGIN_SANDBOX=off` 仅跳过 AppContainer/Job 作诊断，Node 20+ 权限参数仍附加。
-- [ ] 在 AppContainer + Job 真机验收完成前，确认商店 / 第三方插件入口仍保持仅受信状态。
+- [x] **已通过（Windows 实机，2026-12-28）** `cargo test -p flickdash-platform --offline -- --test-threads=1` 236 项全部通过，其中 `windows_job_containment_tracks_and_terminates_the_child` 实际运行通过；`windows_sandbox::probe` 新增 10 项真机探针全部通过（真实 `spawn_in_container` 启动真实 Node，见下）。
+- [x] **已通过** Node 子进程无控制台窗口：`the_runtime_has_no_console_window` 用 `EnumWindows`/`IsWindowVisible` 断言可见顶层窗口为 0（`CREATE_NO_WINDOW`）。
+- [x] **已通过** 关闭插件 / 强制结束宿主后无残留 `node.exe`：`the_job_closes_with_the_runtime` 用 ToolHelp 快照断言进程数在结束前后一致；隐藏自检退出后 `Get-Process node` 仍只有验收前已有的两个进程。
+- [x] **已通过** 子进程派生被拒绝：`the_container_cannot_start_a_child_process`（容器 + Job 下 `child_process.spawn` 无法产生新 `node.exe`，进程计数不增）；`the_node_permission_model_denies_child_processes`（Node 26 `--permission` 直接返回 `ERR_ACCESS_DENIED`）。**结论：容器 + Job 路径下 `spawn` 会阻塞事件循环而不是立刻报错，生产路径由 Node 权限模型快速拒绝；两条证据都记录在探针里。**
+- [x] **已通过（探针模拟）** 嵌套 Job：`the_container_starts_inside_a_nested_job` 先把测试进程加入一个外层 Job，再启动 AppContainer + Job，探针正常完成。**待验**：在真实 Windows Terminal / VS Code 终端里手工启动 Flickdash 再跑一遍（界面应正常或显示 `error.plugin.sandbox_unavailable`）。
+- [x] **已通过** `FLICKDASH_PLUGIN_SANDBOX=off`：`the_diagnostic_switch_skips_the_container` 证明容器跳过（可读宿主用户文件）；`the_windows_runtime_keeps_the_permission_model_in_every_mode` 证明开关打开/关闭时 `--permission` 与 `--preserve-symlinks-main` 都保留。自检在 `off` 下同样退出码 0，测后已移除该环境变量。
+- [x] **已通过** AppContainer 内可加载真实 Node 与 hello-world / other-world 插件：隐藏自检（隔离 `FLICKDASH_DATA_DIR`/`FLICKDASH_PLUGIN_DIR`/`HOME`/`USERPROFILE`，内存剪贴板，`FLICKDASH_NODE` 指向 `C:\Program Files\nodejs\node.exe`）退出码 0，输出 `SELFTEST OK`，覆盖视图渲染、动作、剪贴板、Toast、no-view、存储、跨扩展启动限制、运行中卸载与重扫。**待验**：Node < 20 的旧版本（本机只有 Node 26.15.1）。
+- [x] **已通过** 无 `internetClient` / `privateNetworkClientServer`：探针对 `1.1.1.1:443`、`192.0.2.1:80`（RFC 5737 保留段）与真实监听的 `127.0.0.1:<port>` 全部连接失败（返回值 0）。
+- [x] **已通过** 只能读取授权目录：探针 `read_plugin`/`read_runtime`/`read_node`/`list_plugin` 为 1，`read_user`（临时用户目录文件）为 0；`write_plugin`/`write_data`/`write_user` 全为 0（写入必须回宿主，自检里的 plugin storage 即走宿主）。**已记录偏差**：`C:\Windows\win.ini` 在 AppContainer 这层是可读的（Windows 默认给 `ALL APPLICATION PACKAGES` 系统目录只读权限），由第二层 Node `--permission` 拒绝（`the_node_permission_model_limits_the_runtime_to_the_granted_roots`：`read_win_ini=0`、`read_user=0`、`read_node=0`、`read_plugin=1`、`write_plugin=0`）。
+- [x] **已通过** 两套 Node 安装路径：`every_installed_node_runs_in_the_container` 逐一启动 `C:\Program Files\nodejs\node.exe` 与 fnm 用户目录下的 `node.exe`（mklink/硬链接的真实路径）并都输出 `ready`；容器 ACL 授权失败只被忽略（`grant_access` 返回 `Err` 不终止、不放宽），已确认没有给祖先目录/盘根/用户主目录加任何 ACE（试验后已用 `icacls /remove` 清掉残留，只保留 Node 安装目录的读取权限）。
+- [x] **已通过** `FLICKDASH_PLUGIN_SANDBOX=off` 仅跳过 AppContainer/Job，Node 20+ 权限参数仍附加（同上单元测试 + 探针）。
+- [x] **已通过** 商店 / 第三方入口仍仅受信：本轮未安装任何第三方插件，`FLICKDASH_SELFTEST_INSTALL` 只用仓库内 `plugins/hello-world`、`plugins/other-world` 合成夹具。
+
+**已实现的关键修正（Windows 真机暴露）**
+
+- AppContainer 环境块必须包含 `LOCALAPPDATA`（缺失时 `CreateProcessW` 返回 `0x800700CB` `ERROR_ENVVAR_NOT_FOUND`）。生产使用隔离目录 `<data_dir>\runtime-local-app-data`；Windows 会把低盒令牌的 `LOCALAPPDATA` 重写为 `<隔离目录>\Packages\flickdash.pluginruntime\AC` 并在其下生成 `TEMP`/`TMP`，不泄漏真实用户配置路径（探针逐项断言环境只有这 5 个变量且都在隔离目录内）。
+- Node 会把主模块解析成真实路径，AppContainer 无法 `lstat` 授权目录以上的祖先（盘根返回 `EPERM`）。Windows 的 Node 参数因此追加 `--preserve-symlinks-main`（`sandbox.rs`），不通过给祖先目录加 ACE 绕过（给 `AppData\Local` 加可继承 ACE 触发过分钟级 NTFS 继承遍历，已回退并清理）。
+- `std::fs::canonicalize` 在 Windows 返回 `\\?\` 前缀，与 Node 权限模型允许列表的拼写不一致会导致 `ERR_ACCESS_DENIED`。`sandbox.rs` 的 `canonical()` 在 Windows 去掉了该前缀。
+- AppContainer profile 创建会并发竞争（`CreateAppContainerProfile` 返回 `0x8000FFFF`）。`ensure_container_profile` 先 `DeriveAppContainerSidFromAppContainerName`，失败再创建或按已存在处理。
 
 ## 8. 商店签名与更新回滚（2026-12-28 新增）
 
-- [ ] release 构建（编译期 `FLICKDASH_REGISTRY_PUBLIC_KEY`）拉取已签名索引成功；未签名索引返回 `error.store.signature_required`；篡改签名返回 `error.store.signature_invalid`。
-- [ ] `FLICKDASH_ALLOW_UNSIGNED_REGISTRY=1` 仅作本地验收豁免，能读取未签名索引。
-- [ ] 真实归档从签名索引下载 → 校验 sha256 → 安装成功；安装后能看到权限清单。
-- [ ] 更新失败（断网 / 截断归档 / 摘要不符）后旧版本仍可运行，权限与已撤销状态保持。
-- [ ] 卸载清理插件目录与凭证，无残留。
+- [x] **已通过（单元级，Windows 实机 cargo test）**：未签名索引在要求签名时返回 `error.store.signature_required`（`store_cmd::tests::unsigned_registry_is_rejected_only_when_signature_is_required`）；篡改/错误签名返回 `error.store.signature_invalid`（`store_registry` 的 Ed25519 验签用例）；生产公钥为 32 字节 Ed25519 密钥（`production_registry_public_key_is_a_32_byte_ed25519_key`）；`FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 的豁免策略由 `signature_policy_requires_a_key_in_release_and_allows_explicit_opt_out` 覆盖；非 https 地址在建连前就被拒绝（`fetch_registry_rejects_non_https_urls_before_connecting`）。
+- [ ] **待验** release 构建（编译期 `FLICKDASH_REGISTRY_PUBLIC_KEY`）实际拉取已发布签名索引。
+- [ ] **待验** `FLICKDASH_ALLOW_UNSIGNED_REGISTRY=1` 的本地豁免实际读取未签名索引。
+- [ ] **待验** 真实归档从签名索引下载 → 校验 sha256 → 安装成功；安装后能看到权限清单（本轮不安装任何未知第三方插件，也没有可用的已发布 `hello-flickdash` 归档）。
+- [ ] **待验** 更新失败（断网 / 截断归档 / 摘要不符）后旧版本仍可运行，权限与已撤销状态保持。
+- [ ] **待验** 卸载清理插件目录与凭证，无残留。
+
+**当前准入**：继续执行已验签商店条目和包指纹的受信门禁。端到端下载、安装、更新回滚与卸载仍需实测。签名索引及原生样包的发布记录见 [扩展平台路线](EXTENSIONS.md)。

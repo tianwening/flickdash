@@ -5,6 +5,7 @@ import { loadLocale } from "../i18n/i18n.ts";
 await loadLocale("zh-CN");
 
 import {
+  defaultHotkey,
   formatShortcut,
   hotkeyDraftState,
   isKnownKey,
@@ -53,6 +54,11 @@ test("link targets are restricted to web links", () => {
   assert.equal(validateLinkTarget("javascript:alert(1)").ok, false);
   assert.equal(validateLinkTarget("https://").ok, false);
   assert.equal(validateLinkTarget("https://exa mple.com").ok, false);
+});
+
+test("launcher defaults avoid the Windows input-language shortcut", () => {
+  assert.equal(defaultHotkey("macos"), "cmd+space");
+  assert.equal(defaultHotkey("windows"), "ctrl+space");
 });
 
 test("hotkey input needs a modifier and a key", () => {

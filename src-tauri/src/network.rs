@@ -300,7 +300,45 @@ impl<R: Read> Read for CancelReader<R> {
 }
 
 /// One HTTPS request performed by the host, never by the Node runtime.
+///
+/// On Windows a worker lets the host observe cancellation promptly.
+/// Shutting the socket down interrupts a
+/// blocked read on Unix, but not on Windows, where only the request
+/// timeout would end the wait. The worker therefore finishes on its own
+/// and its answer is dropped once the caller has returned.
+#[cfg(windows)]
 pub fn fetch(args: &[Value], cancel: &Cancellation) -> Result<Value, String> {
+    if cancel.is_cancelled() {
+        return Err(CANCELLED.to_string());
+    }
+    let request = args.to_vec();
+    let token = cancel.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .spawn(move || {
+            let _ = sender.send(perform_fetch(&request, &token));
+        })
+        .map_err(|_| request_error(cancel).to_string())?;
+    while !cancel.is_cancelled() {
+        match receiver.recv_timeout(Duration::from_millis(50)) {
+            Ok(result) if !cancel.is_cancelled() => return result,
+            Ok(_) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(request_error(cancel).to_string());
+            }
+        }
+    }
+    Err(CANCELLED.to_string())
+}
+
+#[cfg(not(windows))]
+pub fn fetch(args: &[Value], cancel: &Cancellation) -> Result<Value, String> {
+    perform_fetch(args, cancel)
+}
+
+/// Performs the request itself. See [`fetch`] for the cancellation contract.
+fn perform_fetch(args: &[Value], cancel: &Cancellation) -> Result<Value, String> {
     if cancel.is_cancelled() {
         return Err(CANCELLED.to_string());
     }

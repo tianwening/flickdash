@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "preview",
+  "description": "Local event subscriptions for the reusable file preview window",
+  "windows": ["preview"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

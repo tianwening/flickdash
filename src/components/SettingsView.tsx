@@ -67,6 +67,7 @@ import {
   SENSITIVITY_SETTING,
   THEME_SETTING,
   WINDOW_GAP_SETTING,
+  defaultHotkey,
   formatShortcut,
   parseEmojiList,
   parseEmojiPrimaryAction,
@@ -98,6 +99,7 @@ import {
 import {
   isTextEntryTarget,
   nextContentRowId,
+  settingsSearchKey,
   type SettingsFocusZone,
 } from "../settings/contentNavigation";
 import { isEditorOpen, subscribeEditorFocus } from "../settings/editorFocus";
@@ -579,8 +581,6 @@ const TOOLBAR_TITLE_SECTIONS = new Set<CanonicalSection>([
   "about",
 ]);
 
-const DEFAULT_HOTKEY = "cmd+space";
-
 export default function SettingsView({
   platform,
   section: requestedSection = "general",
@@ -771,7 +771,7 @@ export default function SettingsView({
         settingsSet(EMOJI_SKIN_TONE_SETTING, DEFAULT_EMOJI_SKIN_TONE),
         settingsSet(EMOJI_PRIMARY_ACTION_SETTING, DEFAULT_EMOJI_PRIMARY_ACTION),
         settingsSet(HISTORY_SETTING, "true"),
-        hotkeySet(DEFAULT_HOTKEY),
+        hotkeySet(defaultHotkey(platform)),
       ]);
       onThemeChange("auto");
       setLightThemePreset("default");
@@ -784,12 +784,12 @@ export default function SettingsView({
       setEmojiPrimaryAction(DEFAULT_EMOJI_PRIMARY_ACTION);
       setHistoryEnabled(true);
       onHistoryChange(true);
-      setAppliedHotkey(DEFAULT_HOTKEY);
+      setAppliedHotkey(defaultHotkey(platform));
       notify(t("settings.advanced.resetDone"), "success");
     } catch (failure) {
       notify(errorMessage(failure), "error");
     }
-  }, [notify, onHistoryChange, onMaterialChange, onThemeChange, t]);
+  }, [notify, onHistoryChange, onMaterialChange, onThemeChange, platform, t]);
 
   const requestResetSettings = useCallback(() => {
     setPendingConfirm({
@@ -1051,7 +1051,7 @@ export default function SettingsView({
 
   const restoreDefaultHotkey = useCallback(async () => {
     try {
-      const applied = await hotkeySet(DEFAULT_HOTKEY);
+      const applied = await hotkeySet(defaultHotkey(platform));
       setAppliedHotkey(applied);
       setError("");
       notify(
@@ -2004,7 +2004,8 @@ export default function SettingsView({
               }, 110);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Escape" && navQuery) {
+              const action = settingsSearchKey(event, navQuery.length > 0);
+              if (action === "clear") {
                 event.preventDefault();
                 event.stopPropagation();
                 if (navSearchTimer.current !== null) {
@@ -2015,7 +2016,7 @@ export default function SettingsView({
                 navSearchRef.current?.blur();
                 return;
               }
-              if (event.key === "Enter") {
+              if (action === "select") {
                 event.preventDefault();
                 if (navSearchTimer.current !== null) {
                   window.clearTimeout(navSearchTimer.current);
@@ -2629,7 +2630,7 @@ export default function SettingsView({
             <AboutPage
               platform={platform}
               diagnosticsInfo={diagnosticsInfo}
-              defaultHotkey={DEFAULT_HOTKEY}
+              defaultHotkey={defaultHotkey(platform)}
                   onRevealDataDir={() => void handleRevealDir("data")}
                   onCheckUpdates={() => notify(t("settings.about.upToDate"), "info")}
             />

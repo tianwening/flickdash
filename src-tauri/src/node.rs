@@ -77,19 +77,18 @@ fn executable_name() -> &'static str {
 }
 
 fn is_executable(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path)
-            .map(|meta| meta.permissions().mode() & 0o111 != 0)
-            .unwrap_or(false)
+        path.is_file()
+            && std::fs::metadata(path)
+                .map(|meta| meta.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false)
     }
+    // Windows has no executable bit: any file that exists can be launched.
     #[cfg(not(unix))]
     {
-        true
+        path.is_file()
     }
 }
 
@@ -341,10 +340,27 @@ mod tests {
         }
 
         fn set_modified(&self, path: &Path, seconds: u64) {
-            let handle = std::fs::OpenOptions::new()
-                .read(true)
-                .open(path)
-                .expect("open for mtime");
+            let mut options = std::fs::OpenOptions::new();
+            #[cfg(windows)]
+            {
+                // A directory can only be opened with the backup semantics
+                // flag, and changing its timestamp needs the attribute
+                // access right rather than a data handle.
+                use std::os::windows::fs::OpenOptionsExt;
+                const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+                const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+                if path.is_dir() {
+                    options.access_mode(FILE_WRITE_ATTRIBUTES);
+                    options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+                } else {
+                    options.write(true);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                options.read(true);
+            }
+            let handle = options.open(path).expect("open for mtime");
             handle
                 .set_modified(
                     std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds),
@@ -365,6 +381,12 @@ mod tests {
 
     #[test]
     fn well_known_candidates_are_absolute() {
+        if cfg!(target_os = "windows") {
+            for candidate in WINDOWS_WELL_KNOWN {
+                assert!(Path::new(candidate).is_absolute());
+            }
+            return;
+        }
         for candidate in WELL_KNOWN {
             assert!(candidate.starts_with('/'));
             assert!(Path::new(candidate).is_absolute());
@@ -408,9 +430,16 @@ mod tests {
     fn path_hit_wins_over_version_manager() {
         let mut scratch = Scratch::new();
         let home = scratch.path().join("home");
-        let on_path = scratch.executable(&["bin", "node"]);
-        let managed =
-            scratch.executable(&["home", ".nvm", "versions", "node", "v22.1.0", "bin", "node"]);
+        let on_path = scratch.executable(&["bin", executable_name()]);
+        let managed = scratch.executable(&[
+            "home",
+            ".nvm",
+            "versions",
+            "node",
+            "v22.1.0",
+            "bin",
+            executable_name(),
+        ]);
         assert_eq!(home.parent(), Some(scratch.path()));
 
         let found = resolve_from(
@@ -427,10 +456,24 @@ mod tests {
     #[test]
     fn version_manager_prefers_newest_install() {
         let mut scratch = Scratch::new();
-        let old =
-            scratch.executable(&["home", ".nvm", "versions", "node", "v22.1.0", "bin", "node"]);
-        let new =
-            scratch.executable(&["home", ".nvm", "versions", "node", "v18.0.0", "bin", "node"]);
+        let old = scratch.executable(&[
+            "home",
+            ".nvm",
+            "versions",
+            "node",
+            "v22.1.0",
+            "bin",
+            executable_name(),
+        ]);
+        let new = scratch.executable(&[
+            "home",
+            ".nvm",
+            "versions",
+            "node",
+            "v18.0.0",
+            "bin",
+            executable_name(),
+        ]);
         let home = scratch.path().join("home");
         let older = ["home", ".nvm", "versions", "node", "v22.1.0"];
         let newer = ["home", ".nvm", "versions", "node", "v18.0.0"];
@@ -531,8 +574,8 @@ mod tests {
     #[test]
     fn override_wins_and_missing_override_falls_back() {
         let mut scratch = Scratch::new();
-        let explicit = scratch.executable(&["custom", "node"]);
-        let on_path = scratch.executable(&["bin", "node"]);
+        let explicit = scratch.executable(&["custom", executable_name()]);
+        let on_path = scratch.executable(&["bin", executable_name()]);
         let home = scratch.path().join("home");
         let paths = path_var(&[&scratch.path().join("bin")]);
 
@@ -546,7 +589,10 @@ mod tests {
             Some(explicit.clone())
         );
 
-        let missing = scratch.path().join("does-not-exist").join("node");
+        let missing = scratch
+            .path()
+            .join("does-not-exist")
+            .join(executable_name());
         assert!(!missing.exists());
         assert_eq!(
             resolve_from(
@@ -598,10 +644,17 @@ mod tests {
         let mut scratch = Scratch::new();
         let directory = scratch.dir(&["bin"]);
         assert_eq!(scan_path(&path_var(&[&directory])), None);
-        let plain = directory.join("node");
+        // On Unix the executable bit decides whether an entry is an
+        // interpreter. Windows has no such bit, so a plain file is
+        // accepted there and only a missing entry can be skipped.
+        let plain = directory.join(executable_name());
         std::fs::write(&plain, b"not executable").expect("write");
+        if cfg!(target_os = "windows") {
+            assert_eq!(scan_path(&path_var(&[&directory])), Some(plain));
+            return;
+        }
         assert_eq!(scan_path(&path_var(&[&directory])), None);
-        let interpreter = scratch.executable(&["bin", "node"]);
+        let interpreter = scratch.executable(&["bin", executable_name()]);
         assert_eq!(scan_path(&path_var(&[&directory])), Some(interpreter));
     }
 }

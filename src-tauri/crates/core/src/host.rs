@@ -99,6 +99,14 @@ pub struct RuntimeLauncher {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub read_roots: Vec<PathBuf>,
+    /// The isolated directory the runtime reports as `LOCALAPPDATA`.
+    ///
+    /// Windows builds the low-box token of an AppContainer from that
+    /// variable and refuses to start the process when it is missing, so the
+    /// runtime needs an isolated path here instead of the profile of the
+    /// user.
+    #[cfg(windows)]
+    pub local_app_data: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -1818,6 +1826,8 @@ lines.on("line", (line) => {
                 program: PathBuf::from("node"),
                 args: Vec::new(),
                 read_roots: Vec::new(),
+                #[cfg(windows)]
+                local_app_data: PathBuf::from("."),
             }),
             containment: None,
             spawner: Some(refusing_spawner),

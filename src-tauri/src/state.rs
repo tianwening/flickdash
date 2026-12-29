@@ -68,6 +68,7 @@ fn spawn_windows_runtime(launcher: &RuntimeLauncher) -> Result<Box<dyn RuntimeCh
         &launcher.program,
         &launcher.args,
         &launcher.read_roots,
+        &launcher.local_app_data,
     )?;
     Ok(Box::new(WindowsRuntimeChild(process)))
 }
@@ -82,6 +83,9 @@ pub const PACKAGES_PROVIDER_SETTING: &str = "packages.provider";
 pub const MATERIAL_SETTING: &str = "appearance.material";
 pub const THEME_SETTING: &str = "appearance";
 pub const WINDOW_GAP_SETTING: &str = "window.gap";
+/// Only the macOS panel keeps a remembered position, so the setting is
+/// written and read there alone.
+#[cfg(target_os = "macos")]
 pub const PANEL_POSITIONS_SETTING: &str = "window.panel_positions";
 pub const MAX_WINDOW_RESTORE_HISTORY: usize = 5;
 
@@ -278,8 +282,10 @@ pub fn builtin_commands() -> Vec<Command> {
             vec![
                 "window".to_string(),
                 "layout".to_string(),
+                "window management".to_string(),
                 "窗口".to_string(),
                 "布局".to_string(),
+                "窗口管理".to_string(),
                 "窗口布局模拟预览与快捷键冲突检查".to_string(),
             ],
         ),
@@ -1105,6 +1111,8 @@ impl AppState {
             program: sandbox.program,
             args: sandbox.args,
             read_roots: read_roots.clone(),
+            #[cfg(windows)]
+            local_app_data: data_dir.join("runtime-local-app-data"),
         });
         #[cfg(target_os = "windows")]
         let spawner: Option<RuntimeSpawner> = if flickdash_platform::sandbox::sandbox_enabled(
@@ -1205,19 +1213,28 @@ impl AppState {
 /// the list and it must not reach the operating system.
 pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
     let state = app.state::<AppState>();
-    let include_system_settings = state
-        .store
-        .lock()
-        .ok()
-        .and_then(|store| store.get_setting(APPS_INCLUDE_SYSTEM_SETTINGS_SETTING).ok().flatten())
-        .is_some_and(|value| value == "true");
     let mut app_commands = Vec::new();
-    let mut seen = HashSet::new();
-    for entry in flickdash_platform::scan_applications_with_options(include_system_settings) {
-        let command =
-            Command::app(entry.path, entry.bundle_id, entry.title).with_keywords(entry.keywords);
-        if seen.insert(command.id.clone()) {
-            app_commands.push(command);
+    if state.simulated_clipboard && crate::selftest::isolated_data_requested() {
+        let path = state.data_dir.join(crate::selftest::FIXTURE_APP_NAME);
+        app_commands.push(Command::app(
+            path.to_string_lossy(),
+            Some(crate::selftest::FIXTURE_APP_ID.into()),
+            crate::selftest::FIXTURE_APP_NAME,
+        ));
+    } else {
+        let include_system_settings = state
+            .store
+            .lock()
+            .ok()
+            .and_then(|store| store.get_setting(APPS_INCLUDE_SYSTEM_SETTINGS_SETTING).ok().flatten())
+            .is_some_and(|value| value == "true");
+        let mut seen = HashSet::new();
+        for entry in flickdash_platform::scan_applications_with_options(include_system_settings) {
+            let command =
+                Command::app(entry.path, entry.bundle_id, entry.title).with_keywords(entry.keywords);
+            if seen.insert(command.id.clone()) {
+                app_commands.push(command);
+            }
         }
     }
     let _operation = state.plugin_lifecycle.lock().map_err(|_| "error.plugin.unavailable")?;

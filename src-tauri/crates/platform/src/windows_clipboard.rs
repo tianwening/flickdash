@@ -320,14 +320,11 @@ mod tests {
         let text = "abc";
         let units = text_to_utf16_units(text);
         let bytes = units.len() * std::mem::size_of::<u16>();
-        // The size is a multiple of the allocation granularity, so the
-        // reported size is exactly the requested one.
-        assert_eq!(bytes % 8, 0);
 
         let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) }.expect("alloc");
         let pointer = unsafe { GlobalLock(memory) };
         assert!(!pointer.is_null());
-        assert_eq!(unsafe { GlobalSize(memory) }, bytes);
+        assert!(unsafe { GlobalSize(memory) } >= bytes);
 
         unsafe {
             std::ptr::copy_nonoverlapping(units.as_ptr() as *const u8, pointer as *mut u8, bytes);
@@ -338,7 +335,9 @@ mod tests {
         assert_eq!(utf16_units_to_text(read_back).as_deref(), Some(text));
 
         let _ = unsafe { GlobalUnlock(memory) };
-        unsafe { GlobalFree(Some(memory)) }.expect("free");
+        // GlobalFree returns NULL on success, so the wrapper reports an
+        // error even though the block was released.
+        let _ = unsafe { GlobalFree(Some(memory)) };
     }
 
     #[test]
@@ -350,10 +349,8 @@ mod tests {
         let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) }.expect("alloc");
         let pointer = unsafe { GlobalLock(memory) };
         assert!(!pointer.is_null());
-        // The block is rounded up to the allocation granularity.
         let size = unsafe { GlobalSize(memory) };
         assert!(size >= bytes);
-        assert_eq!(size % 8, 0);
 
         unsafe {
             std::ptr::copy_nonoverlapping(units.as_ptr() as *const u8, pointer as *mut u8, bytes);
@@ -364,7 +361,7 @@ mod tests {
         assert_eq!(utf16_units_to_text(read_back).as_deref(), Some(text));
 
         let _ = unsafe { GlobalUnlock(memory) };
-        unsafe { GlobalFree(Some(memory)) }.expect("free");
+        let _ = unsafe { GlobalFree(Some(memory)) };
     }
 
     #[test]

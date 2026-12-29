@@ -243,6 +243,12 @@ export interface HotkeyDraftState {
  * the draft to SQLite nor discard it: the user may be on the way to the
  * "Apply" button when the field loses focus.
  */
+// Windows reserves `Win+Space` (what `cmd+space` becomes there) for switching
+// the input language, so the default shortcut is platform specific.
+export function defaultHotkey(platform: string): string {
+  return platform === "windows" ? "ctrl+space" : "cmd+space";
+}
+
 export function hotkeyDraftState(draft: string, applied: string): HotkeyDraftState {
   const validation = validateHotkey(draft);
   const dirty = draft.trim().toLowerCase() !== applied.trim().toLowerCase();

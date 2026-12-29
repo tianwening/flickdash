@@ -1628,7 +1628,7 @@
   "window.preview.applyBtn": "Preview Layout",
   "window.preview.aria": "Window layout preview",
   "window.preview.banner": "Simulation mode (no global hotkeys registered, no real windows moved) · {count} displays",
-  "window.preview.bounds": "Display bounds: {frame} · Work area: ",
+  "window.preview.bounds": "Display bounds: {frame} · Work area: {workArea}",
   "window.preview.conflict": "Conflict",
   "window.preview.conflictWith": "Shortcut conflict: {conflicts}",
   "window.preview.detailAria": "Layout calculation details",

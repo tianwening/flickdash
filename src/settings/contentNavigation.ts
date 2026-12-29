@@ -5,6 +5,8 @@
 //! pane takes the keyboard over when a row of the page is picked, and the
 //! navigation takes it back when Escape is pressed.
 
+import { isShortcutComposing, type ShortcutLikeEvent } from "../interaction/contract.ts";
+
 /** The pane that owns the keyboard. */
 export type SettingsFocusZone = "nav" | "content";
 
@@ -39,4 +41,19 @@ export function isTextEntryTarget(target: Element | null): boolean {
     tag === "SELECT" ||
     (target as HTMLElement).isContentEditable === true
   );
+}
+
+export function settingsSearchKey(
+  event: ShortcutLikeEvent,
+  hasQuery: boolean,
+): "clear" | "select" | null {
+  if (
+    isShortcutComposing(event) || event.repeat ||
+    event.metaKey || event.ctrlKey || event.altKey || event.shiftKey
+  ) {
+    return null;
+  }
+  if (event.key === "Escape" && hasQuery) return "clear";
+  if (event.key === "Enter") return "select";
+  return null;
 }

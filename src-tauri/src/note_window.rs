@@ -1,5 +1,7 @@
+use std::sync::Mutex;
+
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const NOTE_LABEL: &str = "note";
 pub const NOTE_DEFAULT_WIDTH: f64 = 380.0;
@@ -37,19 +39,26 @@ fn initial_note_url(note_id: Option<&str>) -> String {
     url
 }
 
-/// Opens or focuses the floating Notes window and optionally selects a note.
-pub fn open(app: &AppHandle, note_id: Option<String>) -> Result<(), String> {
-    crate::hide_window(app, false, true);
+const OPEN_FAILED: &str = "error.notes.open_failed";
+static OPEN_LOCK: Mutex<()> = Mutex::new(());
 
+pub fn request_open(app: &AppHandle, note_id: Option<String>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if open(&app, note_id).is_err() {
+            let _ = app.emit("launcher://notice", crate::Notice {
+                code: OPEN_FAILED.into(),
+                detail: String::new(),
+            });
+        }
+    });
+}
+
+/// Opens the floating Notes window from a worker so WebView2 can start.
+pub fn open(app: &AppHandle, note_id: Option<String>) -> Result<(), String> {
+    let _creation = OPEN_LOCK.lock().map_err(|_| OPEN_FAILED)?;
     if let Some(window) = app.get_webview_window(NOTE_LABEL) {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_always_on_top(true);
-        let _ = window.set_focus();
-        #[cfg(target_os = "macos")]
-        let _ = flickdash_platform::activate_self();
-        let _ = window.emit("note://open", NoteOpenPayload { note_id });
-        return Ok(());
+        return present(app, window, Some(NoteOpenPayload { note_id }));
     }
 
     let url = initial_note_url(note_id.as_deref());
@@ -62,7 +71,7 @@ pub fn open(app: &AppHandle, note_id: Option<String>) -> Result<(), String> {
         .always_on_top(true)
         .skip_taskbar(true)
         .center()
-        .visible(true)
+        .visible(false)
         .shadow(true)
         .transparent(cfg!(any(target_os = "macos", target_os = "windows")));
 
@@ -78,11 +87,30 @@ pub fn open(app: &AppHandle, note_id: Option<String>) -> Result<(), String> {
     let color = crate::material::panel_background(app);
     let _ = crate::material::apply_to_window(&window, requested, color);
 
-    let _ = window.show();
-    let _ = window.set_focus();
-    #[cfg(target_os = "macos")]
-    let _ = flickdash_platform::activate_self();
-    Ok(())
+    present(app, window, None)
+}
+
+fn present(
+    app: &AppHandle,
+    window: WebviewWindow,
+    navigation: Option<NoteOpenPayload>,
+) -> Result<(), String> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if !crate::place_window_on_builtin_if_requested(&window) {
+            return;
+        }
+        crate::hide_window(&handle, false, true);
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        #[cfg(target_os = "macos")]
+        let _ = flickdash_platform::activate_self();
+        if let Some(navigation) = navigation {
+            let _ = window.emit("note://open", navigation);
+        }
+    })
+    .map_err(|error| format!("{OPEN_FAILED}: {error}"))
 }
 
 /// Closes the floating Notes window if it is currently open.

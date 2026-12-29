@@ -139,7 +139,9 @@ pub fn show_window(app: &AppHandle) {
         // on. A panel that already sits on that screen keeps the place it was
         // dragged to.
         #[cfg(target_os = "macos")]
-        if std::env::var_os("FLICKDASH_WINDOW_ORIGIN").is_none() {
+        if std::env::var_os("FLICKDASH_WINDOW_BUILTIN").is_none()
+            && std::env::var_os("FLICKDASH_WINDOW_ORIGIN").is_none()
+        {
             match window.ns_window() {
                 Ok(pointer) => {
                     if let Err(error) = flickdash_platform::center_on_pointer(pointer) {
@@ -523,9 +525,15 @@ fn install_test_trigger(app: &AppHandle) {
     }
 }
 
-/// Default global shortcut. Changed from `alt+space` to avoid conflicting
-/// with Raycast.
+/// Default global shortcut.
+///
+/// On macOS it is the familiar `cmd+space`. Windows reserves `Win+Space`
+/// (which `cmd+space` parses to there) for switching the input language, so
+/// the default is `ctrl+space` instead.
+#[cfg(target_os = "macos")]
 pub const DEFAULT_HOTKEY: &str = "cmd+space";
+#[cfg(not(target_os = "macos"))]
+pub const DEFAULT_HOTKEY: &str = "ctrl+space";
 
 fn register_hotkey(app: &AppHandle, spec: &str) -> Result<(), String> {
     let (modifiers, code) = hotkey::parse(spec)?;
@@ -664,13 +672,10 @@ fn builtin_preview() -> bool {
 /// `FLICKDASH_WINDOW_BUILTIN=1`. If the built-in display cannot be identified
 /// or the window does not fit, the show is cancelled instead of risking a
 /// window on the main display.
-fn place_on_builtin_if_requested(app: &AppHandle) -> bool {
+pub(crate) fn place_window_on_builtin_if_requested(window: &tauri::WebviewWindow) -> bool {
     if std::env::var_os("FLICKDASH_WINDOW_BUILTIN").is_none() {
         return true;
     }
-    let Some(window) = app.get_webview_window("main") else {
-        return false;
-    };
     #[cfg(target_os = "macos")]
     {
         let pointer = match window.ns_window() {
@@ -700,6 +705,16 @@ fn place_on_builtin_if_requested(app: &AppHandle) -> bool {
     }
 }
 
+fn place_on_builtin_if_requested(app: &AppHandle) -> bool {
+    if std::env::var_os("FLICKDASH_WINDOW_BUILTIN").is_none() {
+        return true;
+    }
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    place_window_on_builtin_if_requested(&window)
+}
+
 pub fn run() {
     // macOS may silently kill an idle app that has no visible windows, which
     // would leave the launcher dead but its global shortcut registered.
@@ -720,7 +735,7 @@ pub fn run() {
             window.focusable = false;
         }
     }
-    builder
+    let builder = builder
         .register_asynchronous_uri_scheme_protocol(
             preview_media::MEDIA_SCHEME,
             |ctx, request, responder| {
@@ -732,8 +747,11 @@ pub fn run() {
         )
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_nspanel::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    // The panel plugin only exists on macOS, so it is registered there only.
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_nspanel::init());
+    builder
         .setup(|app| {
             let handle = app.handle().clone();
             // A launcher lives in the background. Without this macOS treats it

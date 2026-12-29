@@ -1628,7 +1628,7 @@
   "window.preview.applyBtn": "预览布局",
   "window.preview.aria": "窗口布局预览",
   "window.preview.banner": "模拟预览模式（不注册全局热键、不移动真实窗口） · {count} 块屏幕",
-  "window.preview.bounds": "显示器边界：{frame} · 工作区：",
+  "window.preview.bounds": "显示器边界：{frame} · 工作区：{workArea}",
   "window.preview.conflict": "冲突",
   "window.preview.conflictWith": "快捷键冲突：{conflicts}",
   "window.preview.detailAria": "布局计算详情",

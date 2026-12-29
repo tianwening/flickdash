@@ -669,7 +669,7 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
 
   if (!isPreviewEnabled(enabled)) {
     return (
-      <section className={className ? `rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm ${className}` : "rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm"} aria-label={t("window.preview.aria")}>
+      <section className={className ? `py-2.5 ${className}` : "py-2.5"} aria-label={t("window.preview.aria")}>
         <EmptyState
           artwork="layout"
           title={t("window.preview.disabledTitle")}
@@ -681,8 +681,8 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
 
   if (!activePreset) {
     return (
-      <section className={className ? `space-y-3 rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm ${className}` : "space-y-3 rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm"} aria-label={t("window.preview.simAria")}>
-        <div className="flex items-center gap-2">
+      <section className={className ? `space-y-2.5 py-2.5 ${className}` : "space-y-2.5 py-2.5"} aria-label={t("window.preview.simAria")}>
+        <div className="flex items-center gap-2 px-2.5">
           <span className="text-[12px] text-muted-foreground">
             {t("window.preview.banner", { count: screens.length })}
           </span>
@@ -752,11 +752,11 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
 
   return (
     <section
-      className={className ? `space-y-3 rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm ${className}` : "space-y-3 rounded-panel border border-border bg-elevated/60 p-3.5 shadow-sm"}
+      className={className ? `space-y-2.5 py-2.5 ${className}` : "space-y-2.5 py-2.5"}
       aria-label={t("window.preview.simAria")}
       onKeyDown={handleKeyDown}
     >
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 px-2.5">
         <span className="text-[12px] text-muted-foreground">
           {t("window.preview.banner", { count: screens.length })}
         </span>
@@ -814,8 +814,10 @@ export function WindowLayoutView(props: WindowLayoutViewProps) {
             <p>{t("window.preview.logical", { rect: formatRect(preview.logical) })}</p>
             <p>{t("window.preview.physical", { rect: formatRect(preview.physical) })}</p>
             <p>
-              {t("window.preview.bounds", { frame: formatRect(preview.targetScreen.frame) })}
-              {formatRect(usableWorkArea(preview.targetScreen))}
+              {t("window.preview.bounds", {
+                frame: formatRect(preview.targetScreen.frame),
+                workArea: formatRect(usableWorkArea(preview.targetScreen)),
+              })}
             </p>
             <p>
               {t("window.preview.workAreaCheck", {

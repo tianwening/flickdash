@@ -211,7 +211,7 @@ export default function SettingsWindowApp() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || event.repeat) return;
       const action = keyAction({
         key: event.key,
         keyCode: event.keyCode,

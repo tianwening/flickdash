@@ -754,7 +754,9 @@ function parseThemePresets(source) {
   const groups = { light: [], dark: [] };
   let group = null;
   let preset = null;
-  for (const line of source.split("\n")) {
+  // A checkout on Windows carries CRLF line endings, and the patterns below
+  // anchor at the end of a line.
+  for (const line of source.replace(/\r\n/g, "\n").split("\n")) {
     let match = line.match(/^export const (LIGHT_THEME_MAP|DARK_THEME_MAP)/);
     if (match) {
       group = match[1] === "LIGHT_THEME_MAP" ? "light" : "dark";

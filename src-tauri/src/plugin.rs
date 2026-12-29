@@ -906,7 +906,7 @@ fn execute(
                 .plugin_host
                 .session_extension(session_id)
                 .ok_or_else(|| "error.plugin.unknown_session".to_string())?;
-            let _ = crate::settings_window::open(app, Some("extension".to_string()), Some(extension.clone()));
+            crate::settings_window::request_open(app, Some("extension".to_string()), Some(extension.clone()));
             Ok(json!({ "extensionId": extension }))
         }
         Capability::OpenCommandPreferences => {
@@ -916,7 +916,7 @@ fn execute(
                 .ok_or_else(|| "error.plugin.unknown_session".to_string())?;
             let commands = plugin_commands_of(state, &extension);
             let command = commands.first().cloned();
-            let _ = crate::settings_window::open(app, Some("extension".to_string()), Some(extension.clone()));
+            crate::settings_window::request_open(app, Some("extension".to_string()), Some(extension.clone()));
             Ok(json!({ "extensionId": extension, "command": command }))
         }
         Capability::LaunchCommand => launch_command(app, state, session_id, args),

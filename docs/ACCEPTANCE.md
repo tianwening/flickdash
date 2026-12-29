@@ -1,5 +1,7 @@
 # Flickdash 验收对照（M0 / M1）
 
+当前双端验收矩阵见 [STATUS.md](STATUS.md#2026-12-29--双端验收第二批与设置窗口复验)。本页下方为此前各批次的历史记录。
+
 M0/M1 架构复核见 [阶段审查](ARCHITECTURE_REVIEW.md)。以下功能的正常流程通过不代表失败恢复、并发或完整生命周期已验收。
 
 环境：macOS 27.3（26C62）arm64 / Tauri 2.13.1 / React 19.3 / Rust 1.100.1。Windows 无实机。交叉目标检查使用 rustup 工具链，格式化使用 Homebrew rustfmt。

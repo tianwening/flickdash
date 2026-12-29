@@ -31,7 +31,6 @@ flickdash-core = { path = "crates/core" }
 flickdash-packages = { path = "crates/packages" }
 flickdash-platform = { path = "crates/platform" }
 tauri = { version = "2", features = ["macos-private-api"] }
-tauri-nspanel = "2.1"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-opener = "2"
@@ -51,6 +50,7 @@ webpki-roots = "0.26"
 tray = ["tauri/tray-icon"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
+tauri-nspanel = "2.1"
 objc2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-foundation = "0.3"

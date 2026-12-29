@@ -168,8 +168,10 @@ pub fn note_delete(app: AppHandle, state: State<'_, AppState>, id: String) -> Re
 }
 
 #[tauri::command]
-pub fn note_open(app: AppHandle, note_id: Option<String>) -> Result<(), String> {
-    crate::note_window::open(&app, note_id)
+pub async fn note_open(app: AppHandle, note_id: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::note_window::open(&app, note_id))
+        .await
+        .map_err(|_| "error.notes.open_failed")?
 }
 
 #[tauri::command]

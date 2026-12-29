@@ -57,7 +57,22 @@ fn permission_flag(version: Option<(u32, u32)>) -> Option<&'static str> {
 }
 
 fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    let value = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(target_os = "windows")]
+    {
+        // Windows canonicalizes a path to the extended-length prefix. Node
+        // keeps the allow-list of its permission model in the plain
+        // spelling, so the prefix would put every path outside the list.
+        if let Some(raw) = value.to_str() {
+            if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+                return PathBuf::from(format!(r"\\{rest}"));
+            }
+            if let Some(rest) = raw.strip_prefix(r"\\?\") {
+                return PathBuf::from(rest);
+            }
+        }
+    }
+    value
 }
 
 fn node_permission_args(node: &Path, runtime: &Path, read_roots: &[PathBuf]) -> Vec<OsString> {
@@ -132,11 +147,16 @@ pub fn runtime_sandbox(
     let node = canonical(node);
     let runtime = canonical(runtime);
     let mut args = node_permission_args(&node, &runtime, read_roots);
+    // An AppContainer may read the runtime bundle but cannot list the
+    // directories above it. Node resolves the main module to its real path
+    // before it starts, and that walk reaches the drive root and fails with
+    // `EPERM`. The flag keeps the loader on the path the host granted.
     if !sandbox_enabled(std::env::var("FLICKDASH_PLUGIN_SANDBOX").ok().as_deref())
         && args.is_empty()
     {
         return None;
     }
+    args.push(OsString::from("--preserve-symlinks-main"));
     args.push(runtime.into_os_string());
     Some(RuntimeSandbox {
         program: node,

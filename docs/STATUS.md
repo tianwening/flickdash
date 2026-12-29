@@ -1,8 +1,165 @@
 # 开发进度
 
-最后更新于 2026-12-28。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
+最后更新于 2026-12-29。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
+
+## 下一步 TODO（新窗口可直接续接）
+
+### 当前状态与环境约束
+
+- **双端同步基线**：macOS `/Users/jerry/Project/flickdash` 与 Windows `D:\Project\flickdash` 工作树源码、测试、文档一致（上一基线 `b9deb64`，本轮提交在 macOS 本地生成；未推送）。Windows `D:\Project\flickdash` 仍保留同期同步的未提交工作树及临时诊断文件 `src-tauri/crates/platform/examples/icon_probe.rs`（勿提交），待推送后再统一同步到 Windows。
+- **已通过的自动化基线**：两端 `npm run check:all`（554/554 前端、162/162 IPC、1889/1889 国际化、330/350 CSS、对比度、SDK 10/10、CLI 10/10）、`npm run build`、插件运行时 111/111 + smoke、`plugin-compat.mjs`（0 异常/0 残留）、`verify-windows-parity --static-only`（72/72）、`raycast-import-e2e.mjs`（21/21）、`home_bench --release`（万条匹配 P95 ≤ 20 ms）；macOS Rust 工作区 930/930（含 `recognizes_synthetic_image_with_apple_vision`）；Windows Rust 除 4 项 SSH 下报 Win32 1312 的原生 `windows_keyring` 用例外全绿（`windows_keyring_logic` 10/10，9 项 `windows_sandbox::probe` 此前已在交互桌面通过），Clippy `-D warnings` 通过。Mac Chromium 161 合成回归全项通过（含 `file-scroll` P95 16.7–16.8 ms、0 空白）。
+- **双机屏幕分工（全局约束）**：Mac 与 Windows 同时在线时，Dell U2720QM 外屏留给 Windows HDMI 直连，Mac 使用内建屏（`-1512,0,1512,982`，启动 Dev 必须加 `FLICKDASH_WINDOW_BUILTIN=1` 并通过 Ghostty 运行）。未从 Dell 实体菜单确认当前显示 Windows HDMI 前，不执行依赖外屏的 Windows 桌面操作；不擅自切换显示器输入、KVM、主屏或镜像设置。
+- **环境与安全约束**：Windows 原生 SSH 别名为 `windows-pc`，PowerShell 用 `win-ps`（禁止走 WSL）；Scoop Git 需解析 `C:\Users\Jerry\scoop\apps\git\current` 的实际目标并 `.Trim()` 后运行 `cmd\git.exe`。禁止批量/递归/通配符删除（白名单构建缓存目录除外）。只使用合成数据与隔离配置（`FLICKDASH_CLIPBOARD=memory`、`FLICKDASH_SECRET_STORE=memory`），不放宽插件隔离或商店签名校验。
+
+### 按顺序待办
+
+1. **确认显示输入与设计决策**
+   - 从 Dell U2720QM 实体菜单核对当前输入为 Windows HDMI 以及 `Auto Select` 设置，确认后恢复 Windows 实窗 UI 对照与原生 WebView2 复测。
+   - 决定是否按 `docs/design/UI_PARITY_STANDARD.md` W1–W3 改造 `src/App.tsx:792` 的主面板高度（当前除设置/引导外固定为 460 px）。
+2. **第 2 批剩余真机交互**
+   - 双端物理键盘全局热键冲突（macOS `⌘Space` 与 Spotlight，Windows `Ctrl+Space` 与输入法）。
+   - 真实中文输入法候选窗、选词 `Enter` / `Esc` 与焦点恢复。
+3. **第 3 批系统剪贴板与自动粘贴**
+   - 隔离桌面下使用合成文本和 PNG 验证真实采集、预览、恢复、暂停／排除策略，以及焦点变化取消自动粘贴。
+4. **第 4 批 Mac 文件预览实窗与窗口管理搜索**
+   - Mac 内建屏隔离 Dev 下授权合成目录 `.git/acceptance-files/mac/dev/fixture`，验证 A→B 复用预览窗口、`Esc` 关闭、撤权拒绝。
+   - 实窗复核搜索「窗口管理」直达「窗口布局预览」及底部无外框裁切。
+5. **第 5 批商店与 Windows 边界环境**
+   - 双端客户端拉取签名商店索引、下载安装、更新及篡改／截断回滚（含撤权保留）。
+   - Windows 嵌套终端（Windows Terminal / VS Code）及多版本 Node 运行时隔离启动。
+6. **第 6–9 批双端实窗全量对照**
+   - 多缩放、深浅主题、玻璃／实色材质及滚动条静止／滚动／悬停／拖拽全状态截图对照。
+   - 真实窗口移动与多显示器工作区、全部内置功能逐项实窗确认、开机自启与托盘生命周期。
+7. **第 10 批性能与稳定性**
+   - 物理热键呼出到可输入延迟（目标 P95 ≤ 50 ms）、长期运行内存与句柄稳定性。
+8. **第 11 批授权真实服务与原生凭证**
+   - 获授权后验证真实 OAuth／外部服务与系统凭证库读写及按扩展清理。
+   - Windows 交互式桌面会话复跑 4 项 `windows_keyring` 原生用例（排除 SSH 1312 干扰）。
+9. **第 12 批最终打包与交付**
+   - 基于最新代码重打双端 Release 安装包（Mac 本地 DMG、Windows NSIS/MSI），完成干净安装、覆盖升级、卸载与磁盘占用测量。
+   - 确认推送后让 Windows 仓库对齐提交 SHA，并清理临时诊断文件（若不再需要）。
 
 ## 迭代记录
+
+### 2026-12-29 · 离线可自动验证收口与窗口布局/国际化修复
+
+- **双端代码修复与同步（Git 哈希一致，未提交、未推送）**。
+  - `src/components/WindowLayoutView.tsx`：移除外层圆角边框与卡片底板，修复底部悬浮底栏处边框裁切；将 `window.preview.bounds` 改为传入 `{ frame, workArea }`。
+  - `src/locales/zh-CN.json`、`src/locales/en-US.json`：修复 `window.preview.bounds` 末尾缺少 `{workArea}` 占位符的问题（扫描确认两者无其他同类遗漏）。
+  - `src-tauri/src/state.rs`：为 `builtin:window-layout` 补充关键词「窗口管理」与「window management」。
+  - 以上改动已按 CRLF 同步到 Windows `D:\Project\flickdash`，双端 `git hash-object` 一致（`WindowLayoutView.tsx` `fc8429a4`、`zh-CN.json` `28a084d6`、`en-US.json` `6a4c7a5e`、`state.rs` `15db6c95`）。
+
+| 项目 | 预期 | macOS | Windows |
+| --- | --- | --- | --- |
+| 前端全量门禁与构建（`npm run check:all && npm run build`） | 零警告、全绿 | **已通过**。554/554 前端、162/162 IPC、1889/1889 i18n、330/350 CSS、550 graded / 980 preset 对比度、10/10 SDK、10/10 CLI，构建 305 ms | **已通过**。同量级全绿，构建 300 ms |
+| Rust 工作区测试（`cargo test --workspace --offline -- --test-threads=1`） | 零失败 | **已通过** 930/930（`flickdash` 171、`browser-bridge` 19、`core` 481 + 7 + 5 + 3、`geom` 10、`packages` 10、`platform` 224，含此前环境异常的 `recognizes_synthetic_image_with_apple_vision` 已恢复通过） | **部分通过**。`flickdash` 171、`browser-bridge` 18、`core` 477 + 7 + 5 + 3、`geom` 10、`packages` 10、`platform` 207 + 独立复跑 `windows_keyring_logic` 10/10 通过；4 项原生 `windows_keyring` 用例在 SSH 会话返回 Win32 1312，9 项 `windows_sandbox::probe` 保持 ignored（桌面探针此前已通过） |
+| Rust 静态检查（`cargo clippy -p flickdash --all-targets --offline -- -D warnings`） | 零警告 | 随此前工作区门禁通过，本轮仅改前端与文案 | **已通过**（原生 PowerShell） |
+| 插件运行时、兼容矩阵与静态对等（`plugin-runtime/test`、`smoke.mjs`、`plugin-compat.mjs`、`verify-windows-parity --static-only`） | 零失败、0 残留子进程 | **已通过**。运行时 111/111、smoke、兼容 11 条（0 异常/0 残留）、静态对等 72/72 | **已通过**。运行时 111/111、smoke、兼容 10 条（0 异常/0 残留）、静态对等 72/72 |
+| 导入端到端合成回归（`raycast-import-e2e.mjs`） | 预览无副作用、冲突跳过、加密拒绝 | **已通过** 21/21 | **已通过** 21/21（原生 PowerShell） |
+| 合成浏览器回归（`scripts/home-browser.mjs dist`，Chromium 161） | 列表虚拟滚动、筛选、错误隔离、滚动条正常 | **已通过**。`check`、`link-filter`、`emoji`、`errors`、`scrollbar`、`clipboard`、`file-types`、`file-large`、`desktop`、`memory`（50 轮节点 397→397）、`quicklink`、`wake`（P95 0.5 ms）、`file-scroll`（3×601 帧 P95 16.7–16.8 ms、0 慢帧、0 空白） | 待外屏确认后补测原生 WebView2 |
+| 窗口布局与子视图空态/错误态抽查（Chromium `dist/`，中文 locale） | 无外框裁切、`window.preview.bounds` 完整、零控制台错误与未处理 IPC | **已通过**。`WindowLayoutView` 浅深色 `borderTopWidth=0px`、`borderRadius=0px`、边界文本完整；`clipboard-disabled`、`clipboard-empty`、`snippets-empty`、`notes-empty`、`bookmarks-empty`、`packages-empty`、`uninstall-empty`、`store-404`、`store-empty`、`files-empty` 均零错误 | 待外屏确认后复测 |
+| Mac 内建屏窗口定位（`visible-guard.sh` + `capture-panel.sh`） | 主面板落入内建屏且未触碰 Dell | **已通过定位**。Space 6 `(-1116, 278) 720×461`；因未带 Vite dev server 的裸 debug 二进制不含前端产物，画面为黑屏，视觉核对由上述 `dist/` Chromium 截图完成 | 不适用 |
+
+- **待决策项（第 6 批）**。`src/App.tsx:792` 对除设置/引导外的主面板统一固定 460 px 高度，与 `docs/design/UI_PARITY_STANDARD.md` W1–W3（短结果自适应高度）存在差异，本轮保持现状待用户在场确认是否改造。
+- **待用户回到电脑前处理**。① 从 Dell U2720QM 实体菜单确认当前输入为 Windows HDMI 及自动选源设置，随后补测 Windows 实窗 UI 对照与 WebView2。② 双端物理热键冲突、真实中文输入法候选窗与选词、焦点恢复。③ 隔离桌面真实系统剪贴板、图片采集、暂停/排除及焦点变化自动粘贴取消。④ Mac 实窗文件预览（A→B 复用、Esc、撤权拒绝）与「窗口管理」搜索实窗抽查。⑤ 第 5 批签名商店远端下载安装/更新回滚、Windows 嵌套终端与多版本 Node。⑥ 第 6–9 批多缩放/材质/滚动条全状态对照、真实窗口移动与多显示器工作区、开机自启与托盘生命周期。⑦ 第 10 批物理热键 P95 ≤50 ms 与长期运行稳定性。⑧ 第 11 批授权真实 OAuth/服务及 4 项 `windows_keyring` 原生用例。⑨ 第 12 批最终 Release 打包（需按最新修复重打双端安装包）、干净安装、覆盖升级、卸载与磁盘占用测量。
+
+### 2026-12-29 · 第 4–11 批自动化补验与 Mac 内建屏真机复测
+
+- **双端代码修复与同步**。`src-tauri/src/lib.rs` 在 `FLICKDASH_WINDOW_BUILTIN=1` 时跳过 `center_on_pointer`，避免指针位于 Dell 外屏时将主面板拉离内建屏。新增 `place_window_on_builtin_if_requested` 接入 `src-tauri/src/settings_window.rs`、`src-tauri/src/note_window.rs`、`src-tauri/src/preview_window.rs`，且置于 `hide_window` 之前，定位失败时保留主面板可见。`scripts/home-browser.mjs` 更新 `link-filter` 与 `emoji` 两处已过时的图标选择器断言，改按 `FilterGlyphs` 单色 SVG 校验。5 个文件已按 CRLF 同步至 Windows，`git hash-object` 双端一致。
+- **双端自动化门禁（本轮新增实测）**。最终修订后双端 `npm run check:threads`、`cargo test --manifest-path src-tauri/Cargo.toml -p flickdash --lib --offline -- --test-threads=1`（各 171/171）与 `cargo clippy --manifest-path src-tauri/Cargo.toml -p flickdash --all-targets --offline -- -D warnings` 全部通过。
+
+| 批次与项目 | 预期 | macOS | Windows |
+| --- | --- | --- | --- |
+| 4. 文件搜索、授权与预览回归（`tools::tests::` + 前端 3 个用例文件） | 空根目录拒绝、撤权隔离、文档与文本预览边界、键盘与隐私策略正确 | **已通过**。Rust 15/15，前端 56/56 | **已通过**。Rust 15/15，前端 56/56，原生 PowerShell |
+| 4–6 / 10. 合成浏览器回归（`scripts/home-browser.mjs dist`，Chromium 161，`raw 1,410,841 B / gzip 446,005 B`） | 列表虚拟滚动无空白、筛选互斥、错误隔离、图标与滚动条拖拽正常 | **已通过**。`check`、`clipboard`、`file-types`、`file-large`（挂载 51/99/52/53）、`file-scroll`（3×601 帧 P95 16.7–16.8 ms，0 空白）、`errors`、`desktop`、`scrollbar`、`memory`（50 轮节点 397→397）、`quicklink`、`wake`（P95 0.6 ms）、`link-filter`、`emoji` 全部通过 | 本轮仅在 Mac Chromium 复跑合成构建；Windows 原生 WebView2 待按外屏确认后复测 |
+| 5. 商店签名与更新回滚回归（`store_interop`） | CLI 打包与 Rust 验签一致，篡改与截断回滚保留旧版与撤权状态 | **已通过** 3/3 | **已通过** 3/3，原生 PowerShell |
+| 7–9. 窗口布局、危险确认、动作、设置、托盘与生命周期回归 | 布局与确认纯逻辑、上下文动作、设置与托盘菜单模型正确 | **已通过**。前端 103/103，`tray::tests::` 7/7 | **已通过**。前端 103/103，`tray::tests::` 7/7，原生 PowerShell |
+| 8. 导入端到端合成回归（`raycast-import-e2e.mjs`） | 预览无副作用、冲突跳过、加密归档拒绝 | **已通过** 21/21 | 未在 Windows 重跑 |
+| 10. 万条匹配基准（`home_bench --release`） | 1 万条本地匹配 P95 ≤ 20 ms | **已通过**。`empty` 2.43/3.09 ms、`wide` 10.03/10.65 ms、`zh` 1.88/2.09 ms、`alias` 9.01/9.63 ms、`miss` 1.29/1.40 ms、`reorder` 2.81/3.41 ms | **已通过**。`empty` 2.33/2.51 ms、`wide` 8.01/8.24 ms、`zh` 1.64/1.74 ms、`alias` 7.14/15.36 ms、`miss` 1.47/1.70 ms、`reorder` 6.52/7.42 ms |
+| 11. 离线 OAuth PKCE 回归（`oauth_offline_fixture`） | 校验 state、并发刷新折叠、吊销清理且不泄漏密钥 | **已通过** 5/5 | **已通过** 5/5，原生 PowerShell |
+| 2 / 4 / 6 / 8. Mac 内建屏隔离 Dev 实窗抽查（Ghostty + `FLICKDASH_WINDOW_BUILTIN=1` + 内存剪贴板/凭证） | 全部窗口落在内建屏，核心视图无空白且关闭后主面板仍响应 | **部分通过**。已实拍并核对主面板 `(-1116, 278) 720×461`、计算器 `12*34=408`、悬浮便签 `(-946, 388) 380×241` 开关、设置 `(-1146, 218) 780×581` 浅深主题与 8 个分类切换、原生红色关闭按钮关闭并重开主面板、Emoji 网格、合并进程/监控卡片、窗口布局模拟预览（识别 2 块屏幕）。预览窗口实窗与物理热键/中文候选窗仍待验 | **待验**。需先确认 Dell 外屏显示 Windows HDMI 输入后再做实窗补验 |
+
+- **UI 巡检新记录（留第 6 批统一评估）**。单条结果（如「打开设置」）时主面板仍保持 `src/App.tsx:792` 固定的 460 px 高度，下半区留白较大；`窗口布局模拟预览` 外层圆角边框在面板底端被悬浮底栏处裁切；主面板输入「窗口管理」未命中「窗口布局预览」而落入回退动作。
+- **未动项与待验**。临时 Mac Dev 会话与 Ghostty 进程已退出。未提交、未推送。剩余需人工或外部条件的真机项集中为：确认 Dell 物理输入、双端物理热键冲突与真实中文输入法候选窗、隔离系统剪贴板与自动粘贴、Mac 预览窗口与真实目录授权/撤权、第 5 批签名商店远端下载安装与回滚、第 6 批双端多缩放/材质/滚动条全量对照、第 7–9 批真实窗口移动/开机自启/托盘生命周期、第 10 批物理热键延迟与长跑、第 11 批授权真实服务与 4 项 Windows 系统凭证用例、第 12 批最终打包升级卸载。
+
+### 2026-12-29 · 第 3 批剪贴板、自动粘贴与隐私回归
+
+| 项目与步骤 | 预期 | macOS | Windows |
+| --- | --- | --- | --- |
+| Rust 剪贴板回归。运行 `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash --lib --offline tools::clipboard:: -- --test-threads=1` | 默认关闭，暂停和排除先于内容读取；来源或剪贴板版本变化时取消粘贴；合成 SQLite 中的图像预览和保留规则正确 | **已通过** 6/6 | **已通过** 6/6，原生 PowerShell |
+| 前端剪贴板回归。运行 `node --test src/__tests__/clipboardHistory.test.mjs` | 过滤、去重、置顶、禁用态和图片尺寸正确 | **已通过** 18/18 | **已通过** 18/18，原生 PowerShell |
+| 系统剪贴板与自动粘贴。使用隔离桌面和合成文本、PNG，分别验证采集、预览、恢复、暂停、排除及焦点变化时取消 | 只采集合成且允许的内容，粘贴仅送到原目标窗口 | **待验**。需要隔离的系统剪贴板，自动粘贴按本机辅助功能授权验证 | **待验**。需要隔离的登录桌面与系统剪贴板，实窗检查前须先核对 Dell 显示 Windows HDMI 输入 |
+
+- 本轮无产品代码修复。SQLite 和 PNG 夹具留在各端仓库的 `.git/acceptance-clipboard/` 下。下一次桌面联调一起补验第 2 批真实热键与中文候选窗、第 3 批系统剪贴板和自动粘贴。
+
+### 2026-12-29 · 双机显示链路排查
+
+| 项目与步骤 | 预期 | macOS | Windows |
+| --- | --- | --- | --- |
+| 双机在线。查看系统显示报告，回查 WindowServer、Windows System 和 Kernel-PnP 事件 | Dell U2720QM 显示 Windows 的 HDMI 画面，Mac 测试窗口在内建屏 | **已确认显示链路**。内建屏在线，Dell 仍被枚举为主屏。约 08:40 有显示模式重新枚举记录 | **已确认显示链路**。系统识别 Dell 的活动 HDMI 链路。08:36–08:38 有会话解锁和输入事件，所查窗口没有匹配到显示器断连记录 |
+| 显示器实际输入与自动选源 | 外屏持续显示 Windows | **待验**。系统报告无法读取 Dell 当前选源 | **待验**。需从 Dell 实体菜单核对当前输入和自动选源，才能继续定位切屏原因 |
+
+- 全局协作规则已固定 Windows 使用外屏、Mac 使用内建屏，覆盖 UI 展示、截图、真机测试与桌面自动化。Mac 测试主面板可用现有 `FLICKDASH_WINDOW_BUILTIN=1`，其他窗口单独核对位置。确认物理输入后继续桌面验收。
+- 本次仅检查显示链路和日志，补充验收记录。
+
+### 2026-12-29 · 双端验收第二批与设置窗口复验
+
+- 两端在阶段一的 \`b9deb64\` 未提交统一基线上增量修复。使用 Dev 模式，macOS 在 Ghostty 启动，Windows 在已登录桌面的 PowerShell 启动。临时配置留在仓库内，使用内存剪贴板、内存凭证、合成编辑器文字和两份合成预览文本。Windows 的 WebView 验证通过本机回环，窗口点击和前台焦点通过登录桌面会话验证。
+- 目标仍为 \`main\`、\`settings\`、\`note\`、\`preview\`。设置与便签打开已有窗口时复用同一标签；预览必须有当前授权，撤权或授权版本变化时取消显示。未新增主面板命令类型、上下文动作或子视图。关闭只针对当前独立窗口，主面板继续常驻。
+
+| 项目与步骤 | 预期 | 原表现及修复 | macOS | Windows |
+| --- | --- | --- | --- | --- |
+| 全局热键与焦点。聚焦合成编辑器，注入默认系统热键；主面板空查询按 Esc | 呼出并聚焦搜索，Esc 恢复原应用 | 无需改动热键注册。macOS 首次自动化后续按键让面板失焦，重新注入热键后核对就绪、收起和前台记录 | **已通过（注入键）**。⌘Space 触发全局事件，搜索已就绪，Esc 走焦点恢复，前台仍为测试 TextEdit | **已通过（注入键）**。Ctrl+Space 经系统热键呼出，Esc 恢复到同一合成编辑器窗口 |
+| 搜索与键盘导航。输入 emoji、上下移动、回车进入；切换 K/P、Esc、空 Backspace；Mod+, 打开设置 | 同一目标 ID、浮层互斥，Esc 只处理一层 | 未改主面板分发；按现有默认返回模式复测 | **已通过**。搜索、Enter、⌘P→⌘K、Esc 关浮层、空 Backspace、⌘, 已在实窗观察。上下键具体 ID 未单独采样 | **已通过**。WebView 里观察上下键目标 ID、Enter、Ctrl+K/P 双向互斥、Esc 清查询及关浮层、空 Backspace、Ctrl+, |
+| 中文输入法。组合态 Enter/Esc，旧式键码 229；设置搜索 Ctrl+F 后输入「隐私」 | 组合态保留给输入法，候选提交不执行命令或误关闭 | Windows WebView 复现设置搜索吃掉组合态 Enter。设置搜索接入共享组合态判断，同时拦住重复导航和长按 Esc 误关窗；增加纯逻辑回归 | **部分通过**。组合态回归通过；真实候选窗、选词及物理热键待验 | **部分通过**。WebView 注入组合态 Enter/Esc/229 已通过，普通 Esc 清查询；真实候选窗、选词及物理热键待验 |
+| 设置窗口。由主面板打开，切换设置页，点原生关闭，重开 | 显示内容、复用窗口、关闭后主面板仍响应 | Windows 同步创建 WebView2 时，画面未加载且后续 IPC 超时。设置 IPC、主页命令、托盘和插件入口统一把构建交给后台 | **已通过**。快捷键打开、页面可见、实际点击红色原生关闭钮及 Esc 关闭 | **已通过**。5 次切页始终复用一个设置窗口；实际点击右上角 × 后窗口退出，主面板 IPC 正常 |
+| 浮动便签。打开、再开、关闭 | 正常渲染、只保留一个浮窗 | Windows 同类同步调用复现无页面且 IPC 超时。构建移到后台，复用与原生显隐保留 | **待真机复测**。编译和门禁已通过 | **已通过**。合成空便签窗口显示、复用、关闭，主面板随后响应 |
+| 文件预览。授权合成目录，从 A 切到 B，Esc 关闭 | 授权内读取，并在同一个窗口切换内容 | 原来在 UI 线程构建；另外已实际复现首份能渲染而第二份不更新。改为后台构建，显示前重核授权版本；预览窗口只补本地事件订阅与退订权限，卸载时退订 | **待真机复测**。编译和门禁已通过 | **已通过**。未授权文件拒绝；授权后 A→B 保持相同窗口 ID，B 正确显示，Esc 关闭 |
+| 设置 UI 早巡。切深浅主题、设置导航、滚动窄视口 | 无空白、无整窗横溢，可正常滚动，搜索始终可见 | 深浅色截图已对照；主面板只有一个搜索结果时仍维持约 460 点高度，留白列为 UI 批次待处理 | **部分通过**。深浅主题和原生标题栏实拍。缩放切换、各种材质和滚动条状态待验 | **部分通过**。DPR 2 实窗验证 7 个设置入口、深浅色、鼠标滚动时搜索仍可见。700×500 为模拟视口；更多原生缩放、材质与滚动条全状态待验 |
+
+- **门禁**。\`npm run check:all\`、\`npm run build\` 双端通过，前端 554 项，主线程门禁增加三个独立窗口 IPC 必须使用后台构建的回归。macOS 一次 CLI 文件监听未升到第二次修订，结束 Dev 会话后重跑完整前端门禁和构建通过。Rust 工作区 macOS 930 项通过、Windows 924 项通过，两端全目标 Clippy 通过。Windows 沿用阶段一口径，四项要求真实 Credential Manager 的既有用例先过滤，留授权批次。
+- **线程与失败行为**。Tauri IPC 和界面回调只发起构建或执行短窗口操作。窗口构建依赖系统 WebView2/WKWebView，未人为设置启动超时；同标签串行只约束后台请求。设置及便签的失败通过既有稳定错误码返回或通知；预览显示前的授权版本比较、窗口显示和焦点切换留在主线程，只有后台工作项等待结果，失败沿用 \`error.preview.open_failed\` / \`error.files.access_changed\`。
+- **集中待验**。用两端真实物理按键复核热键冲突、中文输入法候选窗和选词，再执行剪贴板、自动粘贴及隐私批次。全量 UI 巡检仍需覆盖其余页面、不同系统缩放、材料组合、多显示器及滚动条静止／滚动／悬停／拖拽。当前 Windows 复验以 Dev 构建为准，未重新打包或覆盖任何已安装版本。双端变更的 44 个代码、配置、夹具和文档文件按 Git 内容哈希核对一致，Windows 临时任务和调试连接均已撤销。
+
+### 2026-12-29 · 双端真机验收第一阶段
+
+- **基线**。macOS 27.3 arm64、Windows 26H2 x64（26300.10251），两端 HEAD 均为 \`b9deb64\`。Windows 通过原生 SSH 审查，Scoop 的 Git 使用 \`current\` 实际目标内的 \`cmd/git.exe\`。初始 Windows 共有 27 个已跟踪差异（含 7 个已暂存夹具）和 1 个未跟踪图标探针。两端已核对 28 个改动代码/夹具文件的 Git 内容哈希，清单 SHA-256 \`4066ab249d51ff3d8323f72a43f544b557259135154b87690f4ba42fd9524079\`。
+- **原始成果**。两端仓库的 \`.git/acceptance-b9deb64-original/\` 保存 Windows 原始工作树补丁、暂存补丁、stash 引用及 \`icon_probe.rs\` 副本；Windows 同目录另保留旧 MSI / NSIS。原 stash \`9cb1a793\` 保留，包含 NSPanel 早期实现和历史记录；正式依赖与注册只在 macOS 的修复已吸收。图标探针仍在 Windows 原路径，作为一次性诊断，不计入统一源码。7 个例子与历史 Git 对象逐字一致，只用于兼容回归。未提交、未推送。
+- **修复**。保留 Windows 隔离 \`LOCALAPPDATA\`、Node 主模块与路径拼写修复、AppContainer SID 竞争回退、归档本地化日期兼容、Windows 测试路径和 CRLF 修复。恢复生产启动器固定的零能力 AppContainer、显式句柄列表、挂入 Job 后恢复执行与最小环境，移除临时探针使用的通用开关和原始运行时日志拼接。剪贴板改动只修正 Win32 内存块测试断言。默认热键 macOS 为 ⌘Space、Windows 为 Ctrl+Space，设置还原与 Rust 默认值一致，旧偏好按既有逻辑处理。隐藏自检改用合成应用索引和前台应用，内存剪贴板及内存凭证。
+- **主线程复核**。本批未新增 IPC 或窗口等待。Windows 的网络宿主调用由后台线程收取结果，取消标志的检查间隔为 50 ms，返回 \`error.cancelled\`；底层请求保留 100–30,000 ms 的原请求超时设置，外部 DNS、TLS 或 socket 可能仍在后台，迟到结果不会投递。Windows 隔离目录创建、ACL、进程启动走插件运行时路径，隔离启动失败仍走 \`error.plugin.sandbox_unavailable\`。NSPanel 注册与设置窗口 builder 是短初始化调用。合成 TLS 停顿/取消回归和主线程门禁双端通过。
+
+| 项目与复现方法 | 预期 | macOS 复测 | Windows 复测 |
+| --- | --- | --- | --- |
+| 1. 前端与运行时。运行 \`npm run check:all\`、\`npm run build\`、\`npm run runtime:build\`、样例构建、运行时单测及 smoke、\`plugin-compat\`、\`verify-windows-parity --static-only\` | 零失败，兼容子进程归零 | **已通过**。前端 553、运行时 111、兼容 11 条、静态覆盖 72 | **已通过**。前端 553、运行时 111、兼容 10 条、静态覆盖 72；报告按平台选样 |
+| 1. Rust。运行 \`cargo test --workspace --offline -- --test-threads=1\` 与全目标 Clippy \`-D warnings\` | 自动回归与编译通过 | **已通过**。930 项、Clippy、调试二进制；另行全仓格式检查仍报基线存量差异 | **部分通过**。924 项、Clippy、调试二进制；未过滤运行有 4 项既有 \`windows_keyring\` 原生用例在 SSH 会话返回 Win32 1312。仅过滤这 4 项复测通过，原生凭证场景留第 11 批 |
+| 1. Windows 原生隔离。已登录桌面会话运行 \`cargo test -p flickdash-platform --offline windows_sandbox::probe -- --ignored --test-threads=1\` | 按授权读、拒绝未授权读写及本地网络、限制子进程、作业结束即回收、运行时正常退出 | Windows 专项不适用。Seatbelt 随 macOS Rust 回归与隐藏自检通过 | **已通过**。9/9，另有普通门禁中的原生 Job 用例通过；SSH 会话中的 Node 启动失败，改在登录桌面里复跑。探针要求实际输出或进程退出码，避免把提前退出误判为隔离通过 |
+| 1. 隐藏自检。用独立数据目录、合成插件、内存剪贴板与凭证启动调试二进制 | 插件渲染、动作、存储、跨插件限制、运行中卸载与宿主退出均通过 | **已通过**。\`SELFTEST OK\`、退出 0，NSPanel 隐藏与 Space 属性检查通过 | **已通过**。原生 SSH 的 WebView2 初始化返回 \`0x80070578\`；改由已登录桌面会话执行，\`SELFTEST OK\`、退出 0。临时启动任务已撤销 |
+| 1. Windows Release。原生执行 \`npm run app:build\` | 产出两种 x64 安装包且均 ≤15 MB | 本轮打包待第 12 批，已通过调试构建 | **已通过**。NSIS 3.52 MiB（3,696,068 字节）、MSI 4.58 MiB（4,804,608 字节）、EXE 7.97 MiB、打包运行时 0.46 MiB。首次下载、安装占用、安装升级待验 |
+| 2. 主面板、热键、中文输入法、焦点、键盘 | 从合成编辑窗口呼出；选词 Enter 只提交候选；Esc 逐层关闭并回原窗口，空框 Backspace 和返回按钮一致；验证键位冲突及操作/筛选互斥 | **待验**。Ghostty 启动 Dev；测试 ⌘Space 和 Spotlight 冲突 | **待验**。登录桌面终端启动 Dev；测试 Ctrl+Space 和中文输入法冲突，Win+Space 继续由系统切换输入语言 |
+| 3. 剪贴板、自动粘贴、隐私 | 合成文本/图像；暂停或排除时不采集；焦点改变时取消自动粘贴 | **待验**。内存回归已通过 | **待验**。Win32 内存块回归已通过 |
+| 4. 文件搜索、授权、预览、撤权 | 合成目录授权后可搜且可预览，撤权后无法搜到或重开预览 | **待验** | **待验** |
+| 5. 插件、商店与回滚 | 受信签名样包安装运行；篡改或更新中断保留旧版本与权限 | **部分通过**。隔离和本地合成插件已测；商店待验 | **部分通过**。交互式会话原生探针已测；Windows Terminal / VS Code 嵌套启动、其他 Node 安装路径和版本、商店待验 |
+| 6. UI 对照 | 双主题、多缩放、截图及滚动交互 | **待验** | **待验** |
+| 7. 窗口、多显示器、工作区 | 两个合成窗口，预览无副作用，显式应用后位置正确 | **待验** | **待验** |
+| 8. 内置功能 | 按功能逐项验证，危险项确认后取消且无副作用 | **待验** | **待验** |
+| 9. 设置、托盘、自启、生命周期 | 隔离设置重启后保留且关闭和退出各自正确 | **待验** | **待验** |
+| 10. 性能、内存、长跑 | 物理热键 P95 ≤50 ms，1 万条匹配 P95 ≤20 ms，长跑无异常增长 | **待验** | **待验** |
+| 11. 真实服务、OAuth、系统凭证 | 经授权后在隔离账户验证授权、撤销及清理 | **待验** | **待验**。4 项既有系统凭证用例同批复验 |
+| 12. 最终安装、升级与交付 | 安装、覆盖升级、卸载及磁盘占用均符合验收要求 | **待验** | **待验**。安装包已重建 |
+
+- **下一批**。集中验收第 2 批物理输入、输入法与焦点。保持现有插件隔离和商店签名准入，后续批次按表中顺序推进。
+
+### 2026-12-28 · Windows 实机验收：AppContainer + Job 隔离通过，安装包达标
+
+- **环境**。Windows 10/11 x64；`node v26.15.1`、`npm 11.21.3`、`cargo 1.100.1`、`rustc 1.100.1`、`clippy 0.1.100`、`rustup` 工具链 `stable-x86_64-pc-windows-msvc`（MSVC 14.44 + Windows SDK 可用）；系统已装 WebView2 `159.0.4402.78`。仓库 `D:\Project\flickdash`，基线 `b9deb64`（`git pull --ff-only origin main` 后）。
+- **开工时的脏工作区**：初始 `git status` 非空（上次会话遗留的 nspanel 平台化改动 + `docs/STATUS.md`）。已先 `git stash push -m windows-nspanel-platforming` 保存并备份补丁，再在干净基线上 `pull --ff-only`，随后把 nspanel 平台化改动重新应用到工作区（未提交）。stash 仍在 `windows-nspanel-platforming`。
+- **基础门禁（Windows 实机，全部通过）**。`npm ci`、`npm --prefix plugin-runtime ci`（esbuild postinstall 被 npm 拦截，手动执行 `node node_modules/esbuild/install.js`）、`npm run runtime:build`、`node scripts/build-example-plugin.mjs`、`npm run check:all`（前端 552 项 + IPC/i18n/对比度/CSS/SDK/CLI 全绿）、`npm run build`、`node scripts/verify-windows-parity.mjs`（74 passed / 2 warned / 0 failed；warn 为 `cmdkey` 不可用与无窗口句柄，属环境限制）、`node --test plugin-runtime/test/*.test.mjs`（111/111）、`node plugin-runtime/test/smoke.mjs`、`node scripts/plugin-compat.mjs`（unexpectedFailures=0，activeChildCount=0）。`cargo test --workspace --offline -- --test-threads=1` 全绿（app 171、core 477、browser-bridge 19、geom/packages 等，platform 236）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 与 `cargo clippy -p flickdash-platform --all-targets --offline -- -D warnings` 通过；`cargo test -p flickdash-platform --offline` 236 项通过，**`windows_job_containment_tracks_and_terminates_the_child` 真机实际运行并通过**。
+- **AppContainer + Job 隔离矩阵（真机探针，全部 PASS）**。新增 `windows_sandbox::probe` 10 项测试，使用真实 `spawn_in_container` 启动真实 Node 跑合成脚本：① 可读授权插件/运行时/Node 目录，`read_plugin`/`read_runtime`/`read_node`=1；② 用户临时目录文件不可读、插件/数据/用户目录不可写（写入必须回宿主）；③ 外网 `1.1.1.1:443`、保留网段 `192.0.2.1:80`、真实监听的 `127.0.0.1:<port>` 全部连接失败；④ 容器 + Job 下 `child_process.spawn` 无新 `node.exe`（Node 26 `--permission` 直接 `ERR_ACCESS_DENIED`）；⑤ 环境变量只有 `LOCALAPPDATA/SystemRoot/TEMP/TMP/WINDIR`，且都在隔离目录内；⑥ 结束/杀宿主后无残留 `node.exe`（ToolHelp 快照计数回到基线）；⑦ 无可见顶层窗口（`IsWindowVisible`=0）；⑧ `Program Files` Node 与 fnm 用户目录 Node 均可启动；⑨ 嵌套 Job 下仍可启动；⑩ `FLICKDASH_PLUGIN_SANDBOX=off` 跳过容器但保留 `--permission`/`--preserve-symlinks-main`（另有 `sandbox` 单元测试覆盖）。隐藏自检（隔离 `FLICKDASH_DATA_DIR`/`FLICKDASH_PLUGIN_DIR`/`HOME`/`USERPROFILE`，内存剪贴板，`FLICKDASH_NODE=C:\Program Files\nodejs\node.exe`，`FLICKDASH_SELFTEST_INSTALL` 指向仓库 `plugins/hello-world,plugins/other-world`）退出码 0，输出 `SELFTEST OK`，覆盖视图渲染/动作/剪贴板/Toast/no-view/存储/跨扩展限制/运行中卸载；结束后无残留 node/runtime.cjs。
+- **真机暴露并修复的问题**：① `CreateProcessW` 在 AppContainer 缺少 `LOCALAPPDATA` 时返回 `0x800700CB`，环境块改为注入隔离目录 `LOCALAPPDATA`（Windows 重写为 `<隔离目录>\Packages\flickdash.pluginruntime\AC` 并生成 `TEMP/TMP`，不泄漏真实 profile）。② Node 主模块 realpath 会在盘根 `lstat` 得 `EPERM`，Windows 追加 `--preserve-symlinks-main`；未给祖先目录加 ACE（可继承 ACE 会触发 NTFS 继承遍历，已回退）。③ `canonicalize` 的 `\\?\` 前缀与 Node 权限模型允许列表不一致导致 `ERR_ACCESS_DENIED`，Windows 下去掉前缀。④ `CreateAppContainerProfile` 并发竞争 `0x8000FFFF`，改为先 `DeriveAppContainerSidFromAppContainerName`。⑤ 前一轮尝试遗留的两处 `AppData\Local`、`Temp` 容器 SID ACE 已用 `icacls /remove` 清除（仅保留 Node 安装目录的读取权限）。**偏差记录**：`C:\Windows\win.ini` 在 OS 容器层可读（Windows 默认给 `ALL APPLICATION PACKAGES` 系统目录读权限），由第二层 Node `--permission` 拒绝（探针 `read_win_ini=0`）；容器 + Job 下 `child_process.spawn` 表现为阻塞而非快速报错，生产路径由 Node 权限模型快速拒绝。
+- **安装包（`npm run app:build`，release）**。`src-tauri\target\release\flickdash.exe` 7.98 MiB；`bundle\msi\Flickdash_0.1.0_x64_en-US.msi` **4.58 MiB**；`bundle\nsis\Flickdash_0.1.0_x64-setup.exe` **3.52 MiB**（均 ≤ 15 MiB 目标）；`plugin-runtime\dist\runtime.cjs` 0.46 MiB 作为资源 `plugin-runtime/runtime.cjs` 打包；`webviewInstallMode = downloadBootstrapper`，使用系统已装 WebView2（本机 159.0.4402.78）。安装后磁盘占用未实测（待验）。
+- **修改文件与原因**：`src-tauri/Cargo.toml`（`tauri-nspanel` 仅 macOS 依赖）；`src-tauri/src/lib.rs`（nspanel 仅 macOS 注册、builder move 修正）；`src-tauri/src/state.rs`（`local_app_data` 隔离目录、`PANEL_POSITIONS_SETTING` 仅 macOS、传入 launcher）；`src-tauri/src/settings_window.rs`（cfg 重绑定消除 `unused_mut`）；`src-tauri/src/node.rs`（Windows 测试夹具/`set_modified`/`is_executable`）；`src-tauri/src/tools.rs`（测试用绝对临时路径）；`src-tauri/src/network.rs`（Windows 取消：工作线程 + 50ms 轮询取消标志，`shutdown` 不能中断跨线程 `recv`）；`src-tauri/src/selftest.rs`（超时报错附带 runtime stderr 日志，便于定位）；`src-tauri/crates/core/src/host.rs`（`RuntimeLauncher.local_app_data`）；`src-tauri/crates/core/src/registry.rs`（`tar.exe -tvf` 输出 lossy UTF-8 解码，Windows bsdtar 本地化月份）；`src-tauri/crates/platform/src/sandbox.rs`（Windows `canonical()` 去 `\\?\`、追加 `--preserve-symlinks-main`）；`src-tauri/crates/platform/src/windows_sandbox.rs`（LOCALAPPDATA 注入、profile 并发、`spawn_in_container`/`ContainerOptions`、探针 10 项）；`src-tauri/crates/platform/src/windows_clipboard.rs`（`GlobalFree` 返回 NULL 不算失败、`GlobalSize` 不对齐）；`src-tauri/crates/platform/src/browser_host.rs`（测试绝对路径）；`src-tauri/crates/platform/src/lib.rs`（`windows_sandbox` 公开给探针）；`src-tauri/crates/platform/Cargo.toml`（`Win32_System_Diagnostics_ToolHelp` 特性）；`examples/**`（恢复上游误删的 7 个 fixture，`build-example-plugin.mjs`/selftest 依赖）；`src/__tests__/clipboardHistory.test.mjs`、`scripts/contrast-check.mjs`（CRLF 归一化）；`docs/WINDOWS_CHECKLIST.md` 第 7、8 节。
+- **待验（未实际运行，不写成通过）**：商店端到端（release 公钥构建拉签名索引、真实归档下载 → sha256 → 安装 → 运行、断网/截断回滚、卸载清理）；安装后磁盘占用；Node < 20 在容器内启动；真实 Windows Terminal / VS Code 里手工启动 Flickdash 的嵌套 Job 与失败提示 `error.plugin.sandbox_unavailable`；全部人工 GUI 项（热键、中文输入法、托盘、真实剪贴板/凭证/OAuth/DeepL/GitHub、窗口布局、粘贴）。
+- **下一步**：用户在场时按 `WINDOWS_CHECKLIST.md` 第 1–6 节与第 8 节手工补齐 GUI 与商店项；确认后提交并推送本轮改动（本轮未提交、未推送）。
 
 ### 2026-12-28 · 进程与系统监控合并、Windows AppContainer 隔离落地（真机待验）
 

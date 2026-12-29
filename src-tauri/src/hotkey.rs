@@ -325,16 +325,17 @@ mod tests {
     }
 
     #[test]
-    fn default_shortcut_is_available_and_keeps_raycast_free() {
-        // The default is Command+Space: the user asked for it explicitly, and
-        // it keeps the plain Option+Space of Raycast free.
+    fn default_shortcut_uses_the_platform_modifier() {
         let spec = crate::DEFAULT_HOTKEY;
         let (modifiers, code) = parse(spec).expect("default parses");
-        assert!(modifiers.contains(Modifiers::SUPER));
-        assert!(!modifiers.contains(Modifiers::ALT));
+        let expected = if cfg!(target_os = "macos") {
+            Modifiers::SUPER
+        } else {
+            Modifiers::CONTROL
+        };
+        assert_eq!(modifiers, expected);
         assert_eq!(code, Code::Space);
         assert_eq!(format(modifiers, code), spec);
-        assert_ne!(spec, "alt+space");
     }
 
     #[test]

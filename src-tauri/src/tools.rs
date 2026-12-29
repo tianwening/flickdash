@@ -1152,7 +1152,10 @@ mod tests {
     #[test]
     fn ensure_authorized_file_rejects_empty_roots() {
         let tools = Tools::default();
-        let result = ensure_authorized_file(&tools, "/tmp/some-file.txt");
+        // The path has to be absolute on every platform, otherwise the
+        // absolute-path check answers before the authorization check.
+        let target = std::env::temp_dir().join("flickdash-empty-roots.txt");
+        let result = ensure_authorized_file(&tools, &target.to_string_lossy());
         assert_eq!(result.unwrap_err(), "files.error.permissionDenied");
     }
 

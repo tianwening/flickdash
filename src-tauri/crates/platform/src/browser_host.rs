@@ -443,9 +443,19 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    /// An absolute path to the native host binary on this platform.
+    fn host_binary() -> PathBuf {
+        if cfg!(target_os = "windows") {
+            PathBuf::from(r"C:\Program Files\Flickdash\flickdash-host.exe")
+        } else {
+            PathBuf::from("/usr/local/bin/flickdash-host")
+        }
+    }
+
     #[test]
     fn generates_chromium_and_firefox_manifests() {
-        let bin = Path::new("/usr/local/bin/flickdash-host");
+        let bin = host_binary();
+        let bin = bin.as_path();
         let chrome = generate_manifest_json(
             BrowserKind::Chrome,
             DEFAULT_NATIVE_HOST_NAME,
@@ -471,7 +481,8 @@ mod tests {
     fn installs_and_uninstalls_in_tempdir() {
         let dir = tempdir().unwrap();
         let target = dir.path().join("NativeMessagingHosts");
-        let bin = Path::new("/usr/local/bin/flickdash-host");
+        let bin = host_binary();
+        let bin = bin.as_path();
         let installed = install_manifest(
             &target,
             BrowserKind::Brave,

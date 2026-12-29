@@ -166,9 +166,26 @@ fn read_archive_listing(source: &Path, flag: &str, limit: u64) -> io::Result<Str
     Ok(listing)
 }
 
+/// Reads the verbose listing, whose date column is written in the text
+/// encoding of the machine. On Windows that encoding carries locale month
+/// names, so the bytes are replaced rather than rejected. Only the leading
+/// type character of every line is used, and the entry names are read from
+/// the plain listing.
+fn read_archive_details(source: &Path, flag: &str, limit: u64) -> io::Result<String> {
+    let mut raw = Vec::new();
+    archive_stream(source, flag, None, |output| {
+        output.take(limit + 1).read_to_end(&mut raw)?;
+        Ok(())
+    })?;
+    if raw.len() as u64 > limit {
+        return Err(io::Error::other("archive listing too large"));
+    }
+    Ok(String::from_utf8_lossy(&raw).into_owned())
+}
+
 fn copy_archive(source: &Path, stage: &Path) -> io::Result<()> {
     let listing = read_archive_listing(source, "-tf", MAX_LISTING_BYTES)?;
-    let details = read_archive_listing(source, "-tvf", MAX_DETAIL_LISTING_BYTES)?;
+    let details = read_archive_details(source, "-tvf", MAX_DETAIL_LISTING_BYTES)?;
     let names: Vec<&str> = listing.lines().collect();
     let detail_lines: Vec<&str> = details.lines().collect();
     if names.len() != detail_lines.len() {

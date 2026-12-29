@@ -68,12 +68,19 @@ export default function PreviewWindowApp() {
 
   useEffect(() => {
     let disposed = false;
+    let unlisten: (() => void) | undefined;
     void onEvent<{ path: string; name: string }>("preview://open", (payload) => {
       if (disposed) return;
       setTarget({ path: payload.path, name: payload.name || nameOfPath(payload.path) });
-    });
+    })
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch(() => undefined);
     return () => {
       disposed = true;
+      unlisten?.();
     };
   }, []);
 
