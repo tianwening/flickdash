@@ -13,7 +13,7 @@ use flickdash_core::color_picker::{
     ColorFormat, ColorGrid, CopyState, PickerDirection, PickerGesture, PickerOutcome,
     PickerReading, PickerState, PixelPoint, Rgb8,
 };
-use flickdash_platform::screen_capture::{ScreenError, Session};
+use flickdash_platform::screen_capture::{ScreenError, ScreenPoint, Session};
 use flickdash_platform::screen_overlay::{Overlay, OverlayEvent, PhysicalKey, PointerButton};
 
 use crate::color_picker::HELPER_ARG;
@@ -22,6 +22,7 @@ use crate::color_picker_protocol::{HelperEvent, HostMessage, StartConfig, HELPER
 const SESSION_LIMIT: Duration = Duration::from_secs(300);
 const CONFIRM_SHOW: Duration = Duration::from_millis(900);
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
+const SAMPLE_MAX_AGE: Duration = Duration::from_millis(500);
 const SAMPLE_RADIUS: u32 = 7;
 
 /// Runs the helper entry point when this process was started for it.
@@ -99,6 +100,10 @@ fn screen_error_code(error: ScreenError) -> String {
     .to_string()
 }
 
+fn sample_is_fresh(captured_at: Instant, frozen: bool, now: Instant) -> bool {
+    frozen || now.saturating_duration_since(captured_at) <= SAMPLE_MAX_AGE
+}
+
 fn run_helper(config: &StartConfig) -> bool {
     let session = match Session::start(SAMPLE_RADIUS) {
         Ok(session) => session,
@@ -136,6 +141,7 @@ fn run_session(overlay: &Overlay, session: &Session, config: &StartConfig) -> bo
     let mut latest_scene = None;
     let mut visual_visible = false;
     let mut copied_at: Option<Instant> = None;
+    let mut last_sample: Option<(Instant, ScreenPoint)> = None;
     let mut hud_dirty = true;
     let deadline = Instant::now() + SESSION_LIMIT;
 
@@ -220,47 +226,63 @@ fn run_session(overlay: &Overlay, session: &Session, config: &StartConfig) -> bo
             match session.pointer() {
                 None => {
                     latest_grid = None;
+                    last_sample = None;
                     if visual_visible {
                         overlay.clear();
                         latest_scene = None;
                         visual_visible = false;
                     }
                 }
-                Some(pointer) => match session.latest_sample(SAMPLE_RADIUS) {
+                Some(_) => match session.latest_sample(SAMPLE_RADIUS) {
                     None => {
                         latest_grid = None;
+                        last_sample = None;
                         if visual_visible {
                             overlay.clear();
                             latest_scene = None;
                             visual_visible = false;
                         }
                     }
-                    Some(sample) if sample.point == pointer => {
-                        if let Some(grid) = ColorGrid::from_rgba(
-                            sample.width,
-                            sample.height,
-                            &sample.rgba,
-                            sample.hotspot_x,
-                            sample.hotspot_y,
-                        ) {
-                            if let Some(center) = grid.center() {
-                                if state.update_reading(PickerReading {
-                                    color: center,
-                                    coordinate: PixelPoint {
-                                        x: sample.point.x,
-                                        y: sample.point.y,
-                                    },
-                                }) {
-                                    hud_dirty = true;
-                                }
-                                if latest_grid.as_ref() != Some(&grid) {
-                                    latest_grid = Some(grid);
-                                    hud_dirty = true;
+                    Some(sample) => {
+                        // Do not require sample.point to equal the latest
+                        // pointer again: at 30 fps a moving mouse changes
+                        // pixels between capture and poll, which starved the
+                        // HUD until the pointer stopped.
+                        if !sample_is_fresh(sample.captured_at, state.frozen(), Instant::now()) {
+                            latest_grid = None;
+                            last_sample = None;
+                            if visual_visible {
+                                overlay.clear();
+                                latest_scene = None;
+                                visual_visible = false;
+                            }
+                        } else if last_sample != Some((sample.captured_at, sample.point)) {
+                            last_sample = Some((sample.captured_at, sample.point));
+                            if let Some(grid) = ColorGrid::from_rgba(
+                                sample.width,
+                                sample.height,
+                                &sample.rgba,
+                                sample.hotspot_x,
+                                sample.hotspot_y,
+                            ) {
+                                if let Some(center) = grid.center() {
+                                    if state.update_reading(PickerReading {
+                                        color: center,
+                                        coordinate: PixelPoint {
+                                            x: sample.point.x,
+                                            y: sample.point.y,
+                                        },
+                                    }) {
+                                        hud_dirty = true;
+                                    }
+                                    if latest_grid.as_ref() != Some(&grid) {
+                                        latest_grid = Some(grid);
+                                        hud_dirty = true;
+                                    }
                                 }
                             }
                         }
                     }
-                    Some(_) => {}
                 },
             }
         }
@@ -487,6 +509,23 @@ mod tests {
             gesture(OverlayEvent::FocusLost),
             Some(PickerGesture::Cancel)
         );
+    }
+
+    #[test]
+    fn old_live_samples_are_dropped_but_frozen_frame_samples_remain_usable() {
+        let captured_at = Instant::now();
+        let now = captured_at + SAMPLE_MAX_AGE;
+        assert!(sample_is_fresh(captured_at, false, now));
+        assert!(!sample_is_fresh(
+            captured_at,
+            false,
+            now + Duration::from_millis(1)
+        ));
+        assert!(sample_is_fresh(
+            captured_at,
+            true,
+            now + Duration::from_secs(60)
+        ));
     }
 
     #[test]

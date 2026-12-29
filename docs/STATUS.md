@@ -36,16 +36,49 @@
 8. **第 11 批授权真实服务与原生凭证**
    - 获授权后验证真实 OAuth／外部服务与系统凭证库读写及按扩展清理。
    - ✅ 2026-12-29 已在 Windows 交互式桌面会话复跑 `windows_keyring` 原生用例（20/20 通过，含此前 SSH 下报 1312 的 4 项）；真实凭证库 UI 授权流程仍待用户在场。
-10. **全局取色器（第一、二期实窗验收完成，待 Release 打包与边界复验）**
+10. **全局取色器（功能实窗通过，macOS 性能二次修复待复测）**
    - 已拆成可复用底层：`screen_capture`（按半径局部采样、设备像素坐标、跨屏切换、逐像素移动，以及 `freeze` / `resume` / `is_frozen` 与 `FrozenFrame` / `crop_frozen`）、`screen_overlay`（全屏透明事件层、视觉卡片、数据驱动场景、焦点交还）、`flickdash-core::color_picker`（格式、提交与最近颜色状态机）；helper 只组合这些能力，后续放大镜可直接复用底层。
    - 已完成隔离 helper、版本化 JSON 协议（v2）、重做 HUD、全屏键鼠接管（左键 / C / Enter 复制，右键 / Esc 取消，Shift 循环，1 / 2 / 3 直选，WASD / 方向键移动 1 px）、上次格式持久化、复制回执与成功态、zh-CN / en-US 原生文案；第二期新增 `Space` 冻结 / 恢复当前显示器画面（冻结帧上继续用鼠标与 WASD / 方向键逐设备像素微调）、`Tab` 循环预览最近颜色、HUD 冻结徽标与最多 8 个最近颜色色块；仅在剪贴板真实写入成功后保存 `color_picker.recent`。父进程仍只做启动、超时、协议校验、写剪贴板 / 设置与错误恢复，冻结帧内存不跨进程。
    - 已实窗通过（2026-12-29，详见首条迭代记录）：macOS 内建 Retina 屏上的实时采样、冻结 / 恢复、逐设备像素移动、格式切换、复制成功态、Tab 历史预览、右键 / Esc / 失焦取消、helper 被 `SIGKILL` 后父进程存活并恢复面板、格式与最近颜色跨会话持久化、下层窗口零事件穿透；Windows 3840×2160@200% 主屏上的同一组交互（含中文输入法与物理像素移动修复）以及临时移除 WDA 截图后的 HUD 视觉复核。
+   - 2026-12-29 用户反馈 macOS 日常取色明显卡顿；已修复覆盖层整屏重绘、主线程每 16 ms 同步检查、HUD 无条件重建、持续移动时采样坐标必须完全相等导致的更新饥饿，以及冻结整屏的逐像素拷贝；自动化与 Clippy 通过，仍需重启 Dev 后在 Mac 实窗复测手感、helper 与 WindowServer 占用。
    - 仍需：真实系统剪贴板路径、屏幕录制权限拒绝 / 撤权、跨显示器与混合 DPI 组合、Windows 最终修改后的主机 `cargo test`、Release 安装包实测；第二期之后可再评估最近颜色管理（清空 / 收藏 / 搜索）与更大放大镜的复用 API 边界。
 9. **第 12 批最终打包与交付**
    - 基于最新代码重打双端 Release 安装包（Mac 本地 DMG、Windows NSIS/MSI），完成干净安装、覆盖升级、卸载与磁盘占用测量。
    - 确认推送后让 Windows 仓库对齐提交 SHA，并清理临时诊断文件（若不再需要）。
 
 ## 迭代记录
+
+### 2026-12-29 · 取色隐患复核：移动采样饥饿、冻结拷贝与剩余性能边界
+
+- **复核结论**：不能称为“完全优化”。上一批解决的是全屏重绘与同步阻塞，本轮继续检查又发现两处实际问题，并列出仍未消除的架构成本。
+- **已修隐患**
+  - `color_picker_helper.rs` 原来只在 `sample.point == pointer` 时更新 HUD。30 fps 采帧与 16 ms 轮询之间，鼠标持续移动几乎必然改变设备像素，导致新帧被大量丢弃、HUD 停顿到鼠标停下才跳变。现按采样帧自己的坐标显示最新样本，用 `(captured_at, point)` 去重；实时帧超过 500 ms 视为失联并清空预览，冻结帧不受时效影响。
+  - macOS `copy_frame_rgba` 原来对整屏逐像素 `Vec::extend_from_slice`。现按行切块、一次处理一个 4 字节像素，并拒绝 `row_bytes < width * 4` 的畸形缓冲；新增 BGRA 换序、行填充与不透明 alpha 回归。
+- **已通过（macOS，2026-12-29）**：`cargo test -p flickdash-platform --offline screen_capture::macos` 4/4、`cargo test -p flickdash --offline color_picker` 10/10；`cargo clippy -p flickdash-platform -p flickdash --all-targets --offline -- -D warnings` 通过；`cargo build -p flickdash --offline` 通过；`npm run check:native-safety` 通过。
+- **仍存在的风险（未改或待实窗测量）**
+  - ScreenCaptureKit 仍按整块显示器、设备分辨率、30 fps 输出；内置 Retina 约 24 MB/帧，5K/6K 更高，WindowServer/GPU 成本可能仍是下一主要瓶颈。若重启后仍卡，优先改指针周边局部区域采集或自适应帧率。
+  - 跨显示器时在采样工作线程同步停旧流、建新流；最坏边界是停止等 2 s、启动等 10 s，正常通常较短，但跨屏瞬间可能卡顿。
+  - 冻结期间只是忽略实时帧，底层整屏 30 fps stream 仍在运行，冻结微调时不会节省采集成本。
+  - 冻结整帧仍占用一份整屏 RGBA 内存（内置 Retina 约 24 MB，5K/6K 更大）；拷贝已加速但仍是 O(全屏像素)。
+  - 全屏透明输入 shield 虽不再重绘，但 WindowServer 仍需长期合成一个全屏透明窗口；这是输入接管方式的固定成本。
+- **待验**：当前正在运行的 Dev 进程若启动时间早于最新二进制，必须先重启；随后需在真实屏幕验证持续移动、动态背景、Space 冻结、多屏切换、混合 DPI 与 10 分钟长跑，并记录 helper / WindowServer CPU。未推送。
+
+### 2026-12-29 · macOS 取色卡顿定位与覆盖层性能修复
+
+- **用户反馈**：macOS 实际进入全局取色后“卡得要死”。此前双端功能验收只覆盖采样、键鼠和文案，未测持续绘制时的主线程与 WindowServer 开销。
+- **根因**：
+  - `screen_overlay/macos.rs` 把全屏输入层和 372 px 视觉卡片画在同一个全屏透明 `NSWindow` 中；每次 HUD 更新都对整屏 `setNeedsDisplay(true)`，并在主线程同步 `displayIfNeeded`，Retina 下反复失效并重绘整块显示器 backing store。多屏时还会给非当前屏反复清空内容并重绘。
+  - helper 工作线程每 16 ms 调一次 `Overlay::poll`，macOS 实现通过 `DispatchQueue::main().exec_sync` 强制等待主线程；主线程一被重绘拖慢，工作线程也跟着阻塞，放大卡顿。
+  - HUD 每帧 225 个网格单元逐格创建 `NSColor` / `NSBezierPath`，绘制前还多次深拷贝整张 `Scene`；helper 即便像素和状态没变，也每 16 ms 重新分配并构建一次场景。
+- **修复**：
+  - macOS 覆盖层拆成两个窗口：全屏透明输入 shield 只接管键鼠、不再绘制；独立无边框、点击穿透的小卡片窗口只承载 HUD，移动或刷新时只失效 372×N 的卡片区域。焦点丢失改用 `NSApplicationDidResignActiveNotification` 驱动，`Overlay::poll` 不再跨线程同步等主线程。
+  - 像素网格与无圆角填充改走 `CGContext`，避免逐格创建 AppKit 对象；绘制路径直接借用当前 `Scene`，卡片更新不再克隆三次。
+  - helper 增加 `hud_dirty`，只在格式、冻结、复制状态或 15×15 像素网格变化时重建 HUD；新增卡片定位纯函数回归，覆盖贴边翻转、负坐标外接屏和卡片大于屏幕时不 panic。
+- **实测与验证（macOS，2026-12-29）**：
+  - `color_picker_probe` 在当前环境连续采样 5.89 秒，136 个样本，进程 CPU 约 `0.05 s user + 0.04 s sys`，说明 ScreenCaptureKit 采样本体不是卡顿主因；同段观察 `WindowServer` 有波动，仅作为后续观察项，不作为正式性能基线。
+  - `cargo test -p flickdash-platform --offline -- --test-threads=1`：231/231 通过（含本批 2 个卡片定位用例）；`flickdash` 的 `color_picker` 9/9、`flickdash-core` 的 `color_picker` 13/13 通过。
+  - `cargo clippy -p flickdash-platform -p flickdash --all-targets --offline -- -D warnings` 通过；`npm run check:native-safety` 通过；`cargo check -p flickdash-platform -p flickdash --offline` 通过。
+- **待验**：本轮没有在代理会话里弹出全屏覆盖层。需在 Mac Dev 实窗复测取色时鼠标跟随、动态背景、冻结与跨屏手感，并用活动监视器对比 helper 与 `WindowServer` CPU；若仍偏高，下一步把 ScreenCaptureKit 从整屏 30 fps 输出改为按指针周边局部输出或降低无效帧重采样。Windows 未改动。本轮未推送。
 
 ### 2026-12-29 · 全局取色器第一、二期双端实窗验收与平台修复
 

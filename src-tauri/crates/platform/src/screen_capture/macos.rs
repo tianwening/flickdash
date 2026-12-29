@@ -198,14 +198,17 @@ fn copy_frame_rgba(base: *const u8, width: usize, height: usize, row_bytes: usiz
     let mut rgba = vec![0u8; width * height * 4];
     for y in 0..height {
         let source = unsafe { std::slice::from_raw_parts(base.add(y * row_bytes), width * 4) };
-        let row_start = y * width * 4;
-        for x in 0..width {
-            let source_offset = x * 4;
-            let destination = row_start + source_offset;
-            rgba[destination] = source[source_offset + 2];
-            rgba[destination + 1] = source[source_offset + 1];
-            rgba[destination + 2] = source[source_offset];
-            rgba[destination + 3] = 255;
+        let destination = &mut rgba[y * width * 4..(y + 1) * width * 4];
+        for (pixel, source) in destination
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(source.as_chunks::<4>().0)
+        {
+            pixel[0] = source[2];
+            pixel[1] = source[1];
+            pixel[2] = source[0];
+            pixel[3] = 255;
         }
     }
     rgba
@@ -232,7 +235,7 @@ fn store_sample(capture: &Arc<Mutex<CaptureState>>, stream_id: u64, pixel_buffer
     }
     let row_bytes = unsafe { CVPixelBufferGetBytesPerRow(pixel_buffer) };
     let base = unsafe { CVPixelBufferGetBaseAddress(pixel_buffer) }.cast::<u8>();
-    if base.is_null() {
+    if base.is_null() || row_bytes < width * 4 {
         return;
     }
 
@@ -933,6 +936,25 @@ mod tests {
         assert_eq!(
             apply_fine_offset(ScreenPoint { x: 3023, y: 1963 }, left, (4, 4)),
             ScreenPoint { x: 3023, y: 1963 }
+        );
+    }
+
+    #[test]
+    fn copying_bgra_rows_ignores_padding_and_marks_every_pixel_opaque() {
+        let width = 2;
+        let height = 2;
+        let row_bytes = width * 4 + 4;
+        let mut source = vec![0u8; row_bytes * height];
+        source[0..4].copy_from_slice(&[1, 2, 3, 4]);
+        source[4..8].copy_from_slice(&[5, 6, 7, 8]);
+        let padded_row = row_bytes;
+        source[padded_row..padded_row + 4].copy_from_slice(&[9, 10, 11, 12]);
+        source[padded_row + 4..padded_row + 8].copy_from_slice(&[13, 14, 15, 16]);
+
+        let rgba = copy_frame_rgba(source.as_ptr(), width, height, row_bytes);
+        assert_eq!(
+            rgba,
+            vec![3, 2, 1, 255, 7, 6, 5, 255, 11, 10, 9, 255, 15, 14, 13, 255]
         );
     }
 }
