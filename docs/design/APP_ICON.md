@@ -55,6 +55,6 @@
 
 - 打包机需要 Xcode 26 及以上（actool ≥ 26）。当前 `xcode-select` 指向 CommandLineTools，打包时要设 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`，否则 Tauri 会跳过 `Assets.car` 只发 icns。
 - 图层必须满铺方角、不带圆角和阴影，圆角由系统遮罩生成。HIG 指出预置遮罩会影响系统高光并让边缘发锯。
-- 外观：浅色白底黑 F；深色 `#35363B` 底白 F；着色外观用 `mono.png`。
+- 外观：采用与 SayMint、RimeFlow、Sonivela 统一的 A1 家族色板。扁平母版浅色为 `#FFFFFF → #ECECEF` 底板（10% 黑边）配 `#242428 → #0A0A0C` 字形，应用内主搜索框深色为 `#2E2F34 → #1A1B1F` 底板配白色字形；分层包浅色白底黑 F、深色 `#24252A` 底白 F、着色外观用 `mono.png`。
 - 保持扁平：`specular`、`translucency`、`shadow` 全部关闭，与应用内标志的克制风格一致。
 - 字形按 `1024 / 824` 放大，使分层图标里字形占可见砖高的比例与扁平版一致（约 51.6%）。

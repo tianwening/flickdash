@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
   <defs>
     <linearGradient id="ink" x1="512" y1="300" x2="512" y2="724" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#2B2B30"/>
-      <stop offset="1" stop-color="#0B0B0D"/>
+      <stop offset="0" stop-color="#242428"/>
+      <stop offset="1" stop-color="#0A0A0C"/>
     </linearGradient>
   </defs>
   <g fill="url(#ink)" transform="translate(512 512) scale(1.24272) skewX(-9) translate(-512 -512)">

@@ -1,5 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
-  <g fill="#FFFFFF" transform="translate(512 512) scale(1.24272) skewX(-9) translate(-512 -512)">
+  <defs>
+    <linearGradient id="ink" x1="512" y1="300" x2="512" y2="724" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DFDFE4"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#ink)" transform="translate(512 512) scale(1.24272) skewX(-9) translate(-512 -512)">
     <rect x="352" y="300" width="96" height="424" rx="48"/>
     <rect x="352" y="300" width="320" height="96" rx="48"/>
     <rect x="486" y="464" width="168" height="96" rx="48"/>

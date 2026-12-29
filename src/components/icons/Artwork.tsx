@@ -737,11 +737,11 @@ function brandMark(id: string, size: number, adaptive: boolean) {
     <>
       <defs>
         <linearGradient id={`brand-${id}`} x2="0" y2="1">
-          <stop stopColor="#fff" className={adaptive ? "dark:[stop-color:#414247]" : undefined} />
+          <stop stopColor="#fff" className={adaptive ? "dark:[stop-color:#2e2f34]" : undefined} />
           <stop
             offset="1"
-            stopColor="#e9e9ec"
-            className={adaptive ? "dark:[stop-color:#292a2f]" : undefined}
+            stopColor="#ececef"
+            className={adaptive ? "dark:[stop-color:#1a1b1f]" : undefined}
           />
         </linearGradient>
       </defs>
@@ -758,7 +758,7 @@ function brandMark(id: string, size: number, adaptive: boolean) {
       />
       <g
         transform={`translate(64 64) scale(${size <= 32 ? 1.1 : 1}) skewX(-9) translate(-64 -64)`}
-        fill="#19191d"
+        fill="#161619"
         className={adaptive ? "dark:fill-white" : undefined}
       >
         <rect x="40" y="32" width="14.5" height="64" rx="7.25" />

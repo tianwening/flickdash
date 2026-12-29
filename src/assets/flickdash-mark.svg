@@ -2,11 +2,11 @@
   <defs>
     <linearGradient id="fd-tile" x1="64" y1="2" x2="64" y2="126" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#E9E9EC"/>
+      <stop offset="1" stop-color="#ECECEF"/>
     </linearGradient>
     <linearGradient id="fd-ink" x1="64" y1="32" x2="64" y2="96" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#2B2B30"/>
-      <stop offset="1" stop-color="#0B0B0D"/>
+      <stop offset="0" stop-color="#242428"/>
+      <stop offset="1" stop-color="#0A0A0C"/>
     </linearGradient>
   </defs>
   <rect x="2" y="2" width="124" height="124" rx="28" fill="url(#fd-tile)"/>
