@@ -86,10 +86,7 @@ mod tests {
     #[test]
     fn a_development_build_refuses_to_become_a_login_item() {
         if cfg!(debug_assertions) {
-            assert_eq!(
-                set_now(true).unwrap_err(),
-                "error.autostart.dev_build"
-            );
+            assert_eq!(set_now(true).unwrap_err(), "error.autostart.dev_build");
         }
     }
 }

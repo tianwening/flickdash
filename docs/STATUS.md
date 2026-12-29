@@ -6,8 +6,8 @@
 
 ### 当前状态与环境约束
 
-- **双端同步基线**：macOS `/Users/jerry/Project/flickdash` 与 Windows `D:\Project\flickdash` 工作树源码、测试、文档一致（上一基线 `b9deb64`，本轮提交在 macOS 本地生成；未推送）。Windows `D:\Project\flickdash` 仍保留同期同步的未提交工作树及临时诊断文件 `src-tauri/crates/platform/examples/icon_probe.rs`（勿提交），待推送后再统一同步到 Windows。
-- **已通过的自动化基线**：两端 `npm run check:all`（554/554 前端、162/162 IPC、1889/1889 国际化、330/350 CSS、对比度、SDK 10/10、CLI 10/10）、`npm run build`、插件运行时 111/111 + smoke、`plugin-compat.mjs`（0 异常/0 残留）、`verify-windows-parity --static-only`（72/72）、`raycast-import-e2e.mjs`（21/21）、`home_bench --release`（万条匹配 P95 ≤ 20 ms）；macOS Rust 工作区 930/930（含 `recognizes_synthetic_image_with_apple_vision`）；Windows Rust 除 4 项 SSH 下报 Win32 1312 的原生 `windows_keyring` 用例外全绿（`windows_keyring_logic` 10/10，9 项 `windows_sandbox::probe` 此前已在交互桌面通过），Clippy `-D warnings` 通过。Mac Chromium 161 合成回归全项通过（含 `file-scroll` P95 16.7–16.8 ms、0 空白）。
+- **双端同步基线**：macOS `/Users/jerry/Project/flickdash` 与 Windows `D:\Project\flickdash` 工作树源码、测试一致（上一基线 `b9deb64`，文档以本仓为准）；全局取色器第一、二期已于 2026-12-29 完成双端实窗验收（macOS 内建屏、Windows 3840×2160@200% 主屏）。Windows 侧临时计划任务与测试进程已清理，最终 6 个修复文件已同步；原未提交内容备份在 `D:\Project\flickdash\.git\picker-acceptance-backup\pre-picker.patch`。Windows 仍保留历史临时诊断文件 `src-tauri/crates/platform/examples/icon_probe.rs`（勿提交）。
+- **已通过的自动化基线**：两端 `npm run check:all`（554/554 前端、162/162 IPC、1911 键国际化、330/350 CSS、对比度、SDK 10/10、CLI 10/10、native-safety）、`npm run build`、插件运行时 111/111 + smoke、`plugin-compat.mjs`（0 异常/0 残留）、`verify-windows-parity --static-only`（72/72）、`raycast-import-e2e.mjs`（21/21）、`home_bench --release`（万条匹配 P95 ≤ 20 ms）；macOS Rust 工作区 958 通过 + 1 ignored（含本轮新增的 Retina 逐设备像素与冻结帧裁剪测试，`recognizes_synthetic_image_with_apple_vision` 通过），Clippy `-D warnings` 与 Release `cargo check` 通过。Windows 侧此前除 4 项 SSH 下报 Win32 1312 的原生 `windows_keyring` 用例外全绿，该 4 项已在交互桌面复跑（20/20）；本轮 Windows 主机完成最终 debug build 与取色实窗矩阵，最终修改后的完整 `cargo test` 尚待复跑。Mac Chromium 161 合成回归全项通过（含 `file-scroll` P95 16.7–16.8 ms、0 空白）。2026-12-29 双端商店真实链路（`live_signed_registry` 单测 debug/release profile + 隐藏自检 `FLICKDASH_SELFTEST_STORE=1`）通过。
 - **双机屏幕分工（全局约束）**：Mac 与 Windows 同时在线时，Dell U2720QM 外屏留给 Windows HDMI 直连，Mac 使用内建屏（`-1512,0,1512,982`，启动 Dev 必须加 `FLICKDASH_WINDOW_BUILTIN=1` 并通过 Ghostty 运行）。未从 Dell 实体菜单确认当前显示 Windows HDMI 前，不执行依赖外屏的 Windows 桌面操作；不擅自切换显示器输入、KVM、主屏或镜像设置。
 - **环境与安全约束**：Windows 原生 SSH 别名为 `windows-pc`，PowerShell 用 `win-ps`（禁止走 WSL）；Scoop Git 需解析 `C:\Users\Jerry\scoop\apps\git\current` 的实际目标并 `.Trim()` 后运行 `cmd\git.exe`。禁止批量/递归/通配符删除（白名单构建缓存目录除外）。只使用合成数据与隔离配置（`FLICKDASH_CLIPBOARD=memory`、`FLICKDASH_SECRET_STORE=memory`），不放宽插件隔离或商店签名校验。
 
@@ -25,7 +25,8 @@
    - Mac 内建屏隔离 Dev 下授权合成目录 `.git/acceptance-files/mac/dev/fixture`，验证 A→B 复用预览窗口、`Esc` 关闭、撤权拒绝。
    - 实窗复核搜索「窗口管理」直达「窗口布局预览」及底部无外框裁切。
 5. **第 5 批商店与 Windows 边界环境**
-   - 双端客户端拉取签名商店索引、下载安装、更新及篡改／截断回滚（含撤权保留）。
+   - 已通过（2026-12-29，自动化）：双端真实签名索引 → 下载 → sha256 → 安装 → 启用 → 运行 `hello-flickdash` → 卸载（隐藏自检 `FLICKDASH_SELFTEST_STORE=1` 与 `live_signed_registry` 单测，debug + release profile）；篡改/截断/未签名拒绝与更新失败回滚由该单测与 `store_interop` 覆盖。
+   - 仍需实窗：商店 UI 的安装/更新/卸载点击与未签名索引错误文案、`FLICKDASH_ALLOW_UNSIGNED_REGISTRY=1` 的实机豁免；带凭证扩展的凭证清理见第 11 批。
    - Windows 嵌套终端（Windows Terminal / VS Code）及多版本 Node 运行时隔离启动。
 6. **第 6–9 批双端实窗全量对照**
    - 多缩放、深浅主题、玻璃／实色材质及滚动条静止／滚动／悬停／拖拽全状态截图对照。
@@ -34,12 +35,122 @@
    - 物理热键呼出到可输入延迟（目标 P95 ≤ 50 ms）、长期运行内存与句柄稳定性。
 8. **第 11 批授权真实服务与原生凭证**
    - 获授权后验证真实 OAuth／外部服务与系统凭证库读写及按扩展清理。
-   - Windows 交互式桌面会话复跑 4 项 `windows_keyring` 原生用例（排除 SSH 1312 干扰）。
+   - ✅ 2026-12-29 已在 Windows 交互式桌面会话复跑 `windows_keyring` 原生用例（20/20 通过，含此前 SSH 下报 1312 的 4 项）；真实凭证库 UI 授权流程仍待用户在场。
+10. **全局取色器（第一、二期实窗验收完成，待 Release 打包与边界复验）**
+   - 已拆成可复用底层：`screen_capture`（按半径局部采样、设备像素坐标、跨屏切换、逐像素移动，以及 `freeze` / `resume` / `is_frozen` 与 `FrozenFrame` / `crop_frozen`）、`screen_overlay`（全屏透明事件层、视觉卡片、数据驱动场景、焦点交还）、`flickdash-core::color_picker`（格式、提交与最近颜色状态机）；helper 只组合这些能力，后续放大镜可直接复用底层。
+   - 已完成隔离 helper、版本化 JSON 协议（v2）、重做 HUD、全屏键鼠接管（左键 / C / Enter 复制，右键 / Esc 取消，Shift 循环，1 / 2 / 3 直选，WASD / 方向键移动 1 px）、上次格式持久化、复制回执与成功态、zh-CN / en-US 原生文案；第二期新增 `Space` 冻结 / 恢复当前显示器画面（冻结帧上继续用鼠标与 WASD / 方向键逐设备像素微调）、`Tab` 循环预览最近颜色、HUD 冻结徽标与最多 8 个最近颜色色块；仅在剪贴板真实写入成功后保存 `color_picker.recent`。父进程仍只做启动、超时、协议校验、写剪贴板 / 设置与错误恢复，冻结帧内存不跨进程。
+   - 已实窗通过（2026-12-29，详见首条迭代记录）：macOS 内建 Retina 屏上的实时采样、冻结 / 恢复、逐设备像素移动、格式切换、复制成功态、Tab 历史预览、右键 / Esc / 失焦取消、helper 被 `SIGKILL` 后父进程存活并恢复面板、格式与最近颜色跨会话持久化、下层窗口零事件穿透；Windows 3840×2160@200% 主屏上的同一组交互（含中文输入法与物理像素移动修复）以及临时移除 WDA 截图后的 HUD 视觉复核。
+   - 仍需：真实系统剪贴板路径、屏幕录制权限拒绝 / 撤权、跨显示器与混合 DPI 组合、Windows 最终修改后的主机 `cargo test`、Release 安装包实测；第二期之后可再评估最近颜色管理（清空 / 收藏 / 搜索）与更大放大镜的复用 API 边界。
 9. **第 12 批最终打包与交付**
    - 基于最新代码重打双端 Release 安装包（Mac 本地 DMG、Windows NSIS/MSI），完成干净安装、覆盖升级、卸载与磁盘占用测量。
    - 确认推送后让 Windows 仓库对齐提交 SHA，并清理临时诊断文件（若不再需要）。
 
 ## 迭代记录
+
+### 2026-12-29 · 全局取色器第一、二期双端实窗验收与平台修复
+
+- **实窗结论**：macOS（内建 Retina 屏，1512×982 @2x，隔离 Dev 与 helper 直连）和 Windows（Dell U2720QM，3840×2160 @200%，交互式桌面会话）的第一、二期主要链路均已实测通过；验证使用合成色块与临时配置，未修改用户 Dev 实例。
+- **macOS 修复与验证**
+  - 捕获分辨率改为读取 `CGDisplayCopyDisplayMode` 的设备像素（失败回退旧路径），Retina 下从逻辑 1512×982 修正为设备 3024×1964；HUD 坐标实测由 `X 0712` 修正为 `X 1424`。
+  - 为 `CGWarpMouseCursorPosition` 的整点吸附增加 `fine_anchor` / `fine_offset`：冻结帧上 `d` / `→` 实测 `X 1424 → 1425 → 1426`，每次严格 1 个设备像素，颜色仍来自冻结帧。
+  - 最近颜色预览只在坐标变化时退出，动态背景刷新不清除预览；动态调色板下 Tab 依次稳定预览 `#101820` / `#F2C94C` / `#2D9CDB`，移动后恢复实时采样。
+  - 截图确认 HUD 放大镜、大号当前格式、两行次级格式、设备像素坐标、快捷键、冻结徽标、最近颜色高亮、复制成功 `Copied` 徽标；左键 / C / Enter、右键 / Esc、失焦取消与剪贴板 ack 失败均得到预期事件；下层合成调色板日志 0 事件。
+  - 隔离主应用端到端：首次以 RGB 确认后 `color_picker.format=rgb` 与 `color_picker.recent` 写入 SQLite；重启后 HUD 直接以 RGB 启动并带回最近颜色；启动 helper 后 `kill -9`，父进程存活、主面板恢复并记录 `error.color_picker.helper_failed`。
+- **Windows 修复与验证**
+  - 定位到中文输入法在覆盖层吞掉字母 / 方向键（`WM_KEYDOWN` 收到 `VK_PROCESSKEY`）：在覆盖层消息线程调用 `ImmDisableIME(GetCurrentThreadId())` 后，WASD 与 C 均正常送达。
+  - 定位到 helper 在 Tauri 初始化前启动，缺少 Per-Monitor DPI 感知，200% 缩放下会把 1 个逻辑像素量化成 2 个设备像素并造成坐标偏移：在 `Session::start` / `Overlay::show` 幂等开启 `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`，并将指针移动改为 `SetPhysicalCursorPos`；实测相同时 `d` / `→` 为 `1350 → 1351 → 1352`，Y 保持不变。
+  - 交互式桌面 A–F 矩阵全部通过：实时 / 冻结 / 恢复、冻结下 1 px 移动、格式直选与 Shift 循环、C / 左键复制、Tab 最近颜色、右键 / Esc 取消、失焦取消、剪贴板 ack 失败（`error.clipboard.write_failed`）；合成调色板日志仅启动记录，确认无键鼠穿透。
+  - 为取得可见 HUD 截图，临时移除了 `WDA_EXCLUDEFROMCAPTURE` 后重建并复核（冻结徽标、RGB 大号值、最近颜色、Copied 状态、2x 字体清晰）；随后恢复 WDA 产品代码并重建最终 debug 二进制。最终代码保留 WDA 排除，Windows 侧临时计划任务与进程已清理。
+- **已通过（自动化门禁，2026-12-29）**：macOS `cargo test --manifest-path src-tauri/Cargo.toml --workspace --offline -- --test-threads=1` 958 通过 + 1 ignored（app 181 + 1 ignored、browser-bridge 19、core 494+7+5+3、geom 10、packages 10、platform 229）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 0 警告；`cargo check --release -p flickdash --features tauri/custom-protocol --offline` 通过；`npm run check:all && npm run build` 全绿（554/554 前端、162 IPC、i18n 1911 键对齐、CSS 330/350、native-safety、对比度、SDK 10/10、CLI 10/10、Vite 构建）；`git diff --check` 通过。
+- **待验 / 限制**：真实系统剪贴板路径（本轮使用 `FLICKDASH_CLIPBOARD=memory`）；屏幕录制权限拒绝 / 撤权 UI；跨显示器切换与混合 DPI（本轮两台机器各自只在单屏内实测）；Windows 主机最终修改后的完整 `cargo test`；Release 安装包与安装后占用。macOS 本机 `x86_64-pc-windows-msvc` 交叉 target 未安装，交叉 check 改由 Windows 主机最终编译与实窗验证覆盖。
+
+### 2026-12-29 · 全局取色器第二期：Space 冻结微调与最近颜色历史
+
+- **可复用底层扩展**
+  - `flickdash-core::color_picker`：新增 `Rgb8::parse_hex`、`RecentColors`（`parse` / `encode` / `record`，去重、最新在前、最多 8 个）、`PickerState::with_recent` / `selected_color` / `frozen` / `recent` / `history_index`；手势新增 `ToggleFreeze` / `NextRecent`，结果新增 `Freeze(bool)` / `RecentChanged(Option<usize>)`。冻结与历史预览只存在于纯状态机，不接触屏幕或原生类型。
+  - `flickdash-platform::screen_capture`：新增 `FrozenFrame` 与 `crop_frozen`。`Session::freeze` 捕获当前显示器整帧（macOS 在 ScreenCaptureKit 回调中按行将 BGRA 转 RGBA 并保留行填充；Windows 用临时 DIB `BitBlt` 当前显示器），帧只驻留 helper 内存；冻结后 `pointer` / `latest_sample` / `move_pointer` 改为在冻结帧内映射与裁决，并按调用方传入的半径裁剪样本；`resume` 清空冻结帧回到实时流，`stop` / 切屏 / 异代帧会清理冻结状态与等待者。macOS 冻结等待 3 秒超时返回 `CaptureFailed`，失败由 helper 转稳定错误码并恢复主界面。
+  - `flickdash-platform::screen_overlay`：`PhysicalKey` 增加 `Space`（macOS 49 / `VK_SPACE`）与 `Tab`（macOS 48 / `VK_TAB`）；同时修复 macOS 场景更新在并发合并时可能丢掉最后一次场景的问题（改为互斥待处理场景 + 主线程循环排空，`clear` 与 `update` 保持调用顺序）。
+- **交互与 HUD**：`Space` 冻结 / 恢复当前显示器画面，冻结期间鼠标与 WASD / 方向键每次移动 1 个设备像素并在冻结帧上取样；`Tab` 在最近颜色与实时采样间循环，移动或新采样回到实时；左键 / C / Enter 复制当前预览（画面网格不可用时忽略确认，避免复制旧值）；HUD 增加“已冻结 / Frozen”徽标、最近颜色标题与最多 8 个色块（当前预览高亮），大号色值与两种次级格式均跟随预览色，并增加 Space / Tab 提示。
+- **协议与持久化**：协议升级为版本 2，`StartConfig` 校验 `recent`（最多 8 个合法 `#RRGGBB`）并下发给 helper；`HelperEvent::Commit` 解析同时校验颜色格式与 `#RRGGBB`。父进程仅在剪贴板写入成功后以 `color_picker.recent` 持久化最近颜色，失败不写历史；helper 不接触剪贴板、设置或跨进程像素。`zh-CN` / `en-US` 新增 `colorPicker.freeze` / `frozen` / `recent` / `unfreeze`，`build.rs` 与 `native_strings.rs` 的原生文案表同步到 12 项。
+- **已通过（macOS，2026-12-29）**：`cargo test --workspace --offline -- --test-threads=1` 957 通过 + 1 ignored（app 181 + 1 ignored、browser-bridge 19、core 494+7+5+3、geom 10、packages 10、platform 228）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 0 警告；`cargo check --release -p flickdash --features tauri/custom-protocol --offline` 通过；`npm run check:all && npm run build` 全绿（前端 554/554、IPC 162/162、i18n 1911 键对齐、CSS 330/350、native-safety、对比度、SDK 10/10、CLI 10/10、Vite 构建）。
+- **已通过（Windows 目标交叉检查）**：`cargo check -p flickdash-platform --target x86_64-pc-windows-msvc --offline` 与同目标 `cargo clippy --all-targets -- -D warnings` 通过；覆盖 Windows 冻结帧捕获、`Space` / `Tab` 键位与覆盖层代码编译，未在 Windows 主机链接运行。
+- **待验（实窗，尚不能视为通过）**：macOS Dev（Ghostty，内建屏）与 Windows 实机：`Space` 首次冻结是否在静态 / 动态画面都能在超时内拿到整帧、冻结后放大镜与像素值准确（含 Retina / 混合 DPI）、边缘裁剪、冻结下鼠标移出 / 移回与 WASD 钳制、`Space` 恢复实时、`Tab` 最近颜色循环与高亮、复制成功后的 `color_picker.recent` 跨会话持久化与 8 项去重、失焦取消与会话清理；以及第一期已列出的权限、不穿透、焦点恢复、helper 被杀降级等实窗项。双机屏幕分工约束下未在代理会话里触发真实覆盖层。
+- **下一步**：待用户确认后进行 macOS / Windows 实窗验收；若无界面问题，可再评估最近颜色管理（清空 / 收藏 / 搜索）以及更大放大镜复用的 API 边界。本轮未提交、未推送。
+
+### 2026-12-29 · 全局取色器第一期：可复用底层、完整 HUD 与键鼠交互
+
+- **可复用分层**
+  - `flickdash-core::color_picker`：纯色彩转换、格式枚举、`PickerState` 状态机、方向 / 格式 / 确认 / 取消输入结果和剪贴板提交状态；不接触屏幕、窗口或原生类型。
+  - `flickdash-platform::screen_capture`：提供 `Session::start(radius)`、`pointer`、`latest_sample(radius)`、`move_pointer` 与 `ScreenSample`。调用方按需传入采样半径，不再写死取色器的 7 px；macOS 通过 `SCShareableContent` 保存显示器列表，指针跨屏时停止旧流并为目标显示器重建 `SCStream`，回调按 stream id 与 generation 丢弃旧屏 / 停止后的迟到帧；Windows 继续按当前 monitor 使用复用 DIB 局部采样。
+  - `flickdash-platform::screen_overlay`：提供全屏透明事件层、独立透明视觉卡片与数据驱动 `Scene`；平台实现独立消费真实鼠标 / 键盘事件并把失焦转成 `FocusLost`。macOS 支持从 worker 线程请求主线程建窗，并在捕获完成、激活覆盖层前记录当前前台应用；正常结束时只在实际由 helper 占前台时恢复，用户主动切走时不抢回。Windows 使用显示覆盖层前的前台窗口，退出时仍在 shield 占前台时恢复。该层不含取色业务，后续原生放大镜可直接复用。
+  - `src-tauri/src/color_picker_hud.rs` 只把 `PickerState` 与像素网格组合成通用 `Scene`；`src-tauri/src/native_strings.rs` + `build.rs` 从 `src/locales/*.json` 生成原生文案目录，不维护第二份 Rust 文案表。
+- **第一期交互**：HUD 含 15×15 放大镜与中心框、当前格式大号色值、其余两种格式、设备像素坐标、全部快捷键提示、状态徽标；全屏透明事件窗口接管取色期间的鼠标与键盘，不再穿透到下层应用。左键 / C / Enter 确认当前格式，右键 / Esc 取消，仅 Shift 循环 HEX → RGB → HSL，1 / 2 / 3 直选，WASD / 方向键每次移动 1 个设备像素；失焦取消会话。Windows 另对 shield / card 尝试设置 `WDA_EXCLUDEFROMCAPTURE`，避免自身进入 GDI 采样（旧系统调用失败时仍保留原有几何避让，实窗待验）。
+- **格式记忆与复制回执**：默认 HEX，上次格式写入现有 SQLite 设置 `color_picker.format`；helper 只发送版本化 JSON 协议（`Start` / `Format` / `Commit` / `Ack` / `Cancelled` / `Error`），不接触剪贴板。主进程校验格式与 `#RRGGBB` 后写入系统剪贴板，只有真实写入成功并回执后 HUD 才显示“已复制 / Copied”，失败返回 `error.clipboard.write_failed`；helper 崩溃、超时或非法输出仍统一降级为 `error.color_picker.helper_failed`。
+- **权限与焦点交接**：macOS 先启动屏幕捕获再显示覆盖层，避免首次屏幕录制授权弹窗抢占已经激活的取色窗口；父进程隐藏主面板并归还前台后，helper 才在激活覆盖层前记录当前前台应用，正常结束后仅在 helper 仍占前台时恢复，用户主动切走或系统接管焦点时不抢回。Windows 同样由覆盖层线程在显示前记录前台窗口，且只在 shield 仍占前台时恢复；原生窗口句柄不跨进程。
+- **文案与配置**：`zh-CN.json` / `en-US.json` 同步内置命令说明、8 个原生 HUD 文案与全部取色 / 剪贴板错误码；`check:i18n` 通过。
+- **已通过（macOS，2026-12-29）**：`cargo test --workspace --offline -- --test-threads=1` 951 通过 + 1 ignored（app 180 + 1 ignored、browser-bridge 19、core 491+7+5+3、geom 10、packages 10、platform 226）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 0 警告；`cargo check --release -p flickdash --features tauri/custom-protocol --offline` 通过；`npm run check:all && npm run build` 全绿（前端 554/554、IPC 162/162、i18n 1907 键对齐、CSS 330/350、native-safety、对比度、SDK 10/10、CLI、Vite 构建）。
+- **已通过（Windows 目标交叉检查）**：`cargo check -p flickdash-platform --target x86_64-pc-windows-msvc --offline` 与同目标 `cargo clippy --all-targets -- -D warnings` 通过；覆盖 Windows 覆盖层、焦点目标解析与捕获代码编译。未在 Windows 主机链接运行。
+- **待验（实窗，尚不能视为通过）**：macOS Dev（Ghostty，内建屏）：权限允许 / 拒绝 / 撤权、全屏事件层确实消费点击与键盘且不穿透、左键只确认、右键 / Esc 取消、Shift / 1 / 2 / 3 / WASD / 方向键、复制成功态、跨显示器切换重建流与 HUD 重定位、退出后焦点恢复、覆盖层不进入采样且无残留；Windows 实机：GDI 采样、全屏 shield 与卡片层级、不穿透、混合 DPI / 多屏、真实键盘与剪贴板、焦点恢复、helper 被杀后的面板恢复。双机屏幕分工约束下未在代理会话里触发真实覆盖层。
+- **第二期**：`Space` 冻结画面微调与最近颜色历史尚未开始。本轮未提交、未推送。
+
+### 2026-12-29 · 取色崩溃根因修复与原生能力进程隔离
+
+- **Release 影响结论**：会。崩溃发生在新功能自带的原生取色代码里（ScreenCaptureKit / CoreMedia 手工桥接），不是 Dev 模式专属，正式版执行同一路径同样可能被系统信号直接结束；仅靠 `catch_unwind` 或全局 panic hook 接不住 `SIGBUS` / `SIGSEGV`。
+- **已修根因**：`Session::start` 的 `SCShareableContent` 完成回调参数是 +0 借用对象，旧代码在回调外按自有对象释放导致 `objc_release` SIGBUS；现改为回调内 `Retained::retain` 后转移所有权。`CMSampleBufferGetImageBuffer` 是 +0，旧代码多调用一次 `CFRelease`；已去掉。两处均由真实 `DiagnosticReports` 与独立探针定位。
+- **结构性兜底（`src-tauri/src/color_picker.rs`）**：主进程不再调用原生 `Session` / `Overlay`，而是启动同可执行文件的 `--flickdash-color-picker-helper` 子进程，stdout 只接受 `picked:#RRGGBB` / `cancelled` / 白名单 `error:error.color_picker.*`；480 秒超时强制结束并回收，主程序退出时也会清理仍存活的 helper；helper 启动失败、被信号杀死、超时、输出缺失或畸形都恢复主面板并发 `launcher://notice`（`error.color_picker.helper_failed`）。新增安全码同步 `zh-CN` / `en-US`。
+- **隔离实现（`src-tauri/src/color_picker_helper.rs` + 平台层）**：helper 在 Tauri 启动前识别参数并直接走原生取色，`catch_unwind` 包住 worker；macOS helper 初始化 `NSApplication`（Accessory，无 Dock 图标）并运行自身事件循环，结束后 `terminate`；Windows 继续使用独立覆盖层消息线程。复制的颜色只由主进程写系统剪贴板。
+- **防复发约束**：新增 [原生能力隔离与崩溃降级](NATIVE_SAFETY.md)；`AGENTS.md` 将屏幕捕获、覆盖层、全局输入钩子、无障碍自动化、OCR/编解码及 `unsafe` FFI 列入必须进程隔离的范围；新增 `scripts/check-native-safety.mjs` 并接入 `npm run check:all`，校验 Release 禁止 `panic = "abort"`、父侧零 `unsafe`、helper 参数与早期入口、helper `catch_unwind`、主进程 `unsafe` 白名单。`src-tauri/Cargo.toml` Release profile 改为 `panic = "unwind"`，后台 worker panic 只结束该任务。
+- **已通过（macOS，2026-12-29）**：`cargo test --workspace --offline -- --test-threads=1` 941 通过 + 1 ignored（app 173、browser-bridge 19、core 488+7+5+3、geom 10、packages 10、platform 226；新增 `color_picker` 协议与 helper 被 `SIGBUS` 杀死后父进程存活的单测 2/2）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 0 警告；`cargo check --release -p flickdash --features tauri/custom-protocol --offline` 通过；`npm run check:all && npm run build` 全绿（554/554 前端、162 IPC、1899 键 i18n 对齐、330/350 CSS、对比度、SDK 10/10、CLI 10/10、native-safety OK、构建 371 ms）。Swift 最小探针确认独立 AppKit `finishLaunching` + `run` 可由 `terminate` 正常退出（`stop` 不会结束 run，故 helper 采用 `terminate`）。
+- **已通过（Windows 目标交叉编译）**：`cargo check -p flickdash-platform --target x86_64-pc-windows-msvc --offline` 通过，覆盖 Windows helper 的 `prepare_helper` / `run_helper_loop` / `finish_helper` 与覆盖层代码编译。
+- **失败（环境限制，非代码）**：macOS 上交叉 `cargo check -p flickdash --target x86_64-pc-windows-msvc --offline` 在 `ring` 构建脚本处失败（找不到 `assert.h`，本机缺 Windows C 工具链/头文件），未完成 Windows 主机侧整包交叉检查；需在 Windows 实机复跑。
+- **待验（需用户在场/双端实机）**：macOS Dev 实窗点击取色：权限弹窗 / 已授权采样、覆盖层跟随、左键复制、右键取消、多屏、再点一次不残留；在取色会话中人为结束 helper 或让其启动失败时，主面板必须重新出现并显示「取色组件未能正常运行，主程序不受影响」且主进程存活；Windows 实机取色全流程、helper 隔离与混合 DPI；Release 安装包实测。因当前指针位于 Dell 外屏且双机屏幕分工约束，未在代理内触发实窗覆盖层。本轮未提交、未推送。
+
+### 2026-12-29 · 全局取色器首版（内置命令 + 双端原生采样与覆盖层）
+
+- **核心（`flickdash-core::color_picker`）**：`Rgb8` / `Hsl` / `ColorFormat` / `ColorGrid` / `OverlayModel`，HEX / RGB / HSL 三种输出与 sRGB↔HSL 往返；7 个单测覆盖主色、灰阶、色相环绕、RGBA 网格与热点像素。
+- **平台（`flickdash-platform::color_picker`）**：macOS 用 ScreenCaptureKit 按显示器取设备分辨率 BGRA 帧（`showsCursor=false`，30 fps，单流，`CGBitmapContext` 不参与），从帧内切出 15×15 设备像素；覆盖层是无边框、忽略鼠标事件、置顶的 `NSWindow`，自绘放大格、中心框、色块与 HEX/RGB/HSL 文本，位置相对指针偏移 26 pt 并夹在屏幕工作区内，靠几何避让保证自身不出现在采样区。Windows 用 `BitBlt` 把指针周围 15×15 物理像素拷进复用 DIB（屏幕 DC 不绘制光标），覆盖层为独立线程上的 `WS_EX_TOPMOST|TOOLWINDOW|NOACTIVATE|TRANSPARENT` 窗口，`StretchDIBits` + `DrawTextW` 绘制。指针位置与左右键均用系统查询轮询，不安装钩子、不抢占焦点。
+- **宿主（`src-tauri/src/color_picker.rs`）**：`builtin:color-picker` 在同一条激活入口启动；先校验能力再隐藏面板，采集与轮询在 worker 线程（16 ms），采样与当前指针偏差 >2 pt 时丢弃旧帧；左键把最新 HEX 写入系统剪贴板并停留 1.4 s，右键取消，5 分钟自动结束；迟到失败走 `launcher://notice` + 稳定码 `error.color_picker.*`。
+- **界面与文案**：`src/locales/zh-CN.json` / `en-US.json` 新增 `builtin.color-picker.title/description` 与 3 个错误码；`Artwork.tsx` 新增 `color-picker` 图标与命令映射（`artwork.test.mjs` 通过）。
+- **已通过（macOS 本机）**：`cargo test --workspace` 939 通过 0 失败（含新增 core 7 项、platform 2 项）、`cargo clippy --all-targets -- -D warnings` 0 警告；对 Windows 目标交叉 `cargo check -p flickdash-platform` 与 `cargo clippy -p flickdash-platform --all-targets -- -D warnings` 0 警告（整包因 `ring` 需目标 C 工具链未能交叉链接）；`npm run check:all`（含 i18n 1897 键对齐、IPC、CSS 预算）与 `npm run build` 通过。Swift 探针在本机验证过 SCK 帧率（4K@2x 30 fps）、`CGEvent` 与 `NSEvent` 坐标换算、覆盖窗口尺寸约束。
+- **实窗反馈修复（2026-12-29 18:xx）**：dev 首次点击取色出现「弹了权限框后窗口直接消失」。根因：隐藏面板后 `Session::start()` 在等 `SCShareableContent` 回调，首次请求会弹屏幕录制授权框，旧 5 s 超时先返回 `CaptureFailed`，错误只发到已隐藏的面板，用户看不到。现在：授权等待放宽到 120 s（`startCapture` 10 s）；失败会 `eprintln` 具体 `NSError` 并把面板重新显示以呈现 `error.color_picker.permission_denied` 文案（含系统设置路径与重启提示）；`-3801` 或在失败后 `CGPreflightScreenCaptureAccess` 为 false 一律归为权限错误；同时在按钮从按下变松开后才开始接受「取色/取消」点击，避免打开取色的那一次点击被误判为确认。
+- **崩溃排查与修复（18:22–18:35）**：dev 点击取色后进程直接消失（`DiagnosticReports/flickdash-2026-12-29-182005.ips`）。崩溃在 `Session::start` 释放 `Retained<SCShareableContent>` 时的 `objc_release`（SIGBUS）：`getShareableContentWithCompletionHandler` 回调参数是借用对象（+0），旧代码在回调外按自有对象释放，属过度释放。现改为在回调内 `Retained::retain` 后再把所有权交给等待线程。修复后用新增探针 `cargo run -p flickdash-platform --example color_picker_probe` 复测又发现第二处：`CMSampleBufferGetImageBuffer` 是 get 规则（+0），旧代码多调用了一次 `CFRelease`，导致 CoreMedia `sBufFinalize` 崩溃；已去掉。探针现可 5 s 稳定取到 15×15 采样（138 帧）并正常 `stop` 退出（exit 0）。
+- **待验（未运行）**：macOS 实窗取色全流程（权限弹窗、放大镜跟随、边缘夹取、多屏、点击复制、右键取消、面板隐藏后首帧干净）；Windows 实机全部路径（GDI 采样、覆盖层窗口与点击穿透、混合 DPI、剪贴板）。首版**未实现**：会话内切换输出格式（三格式同屏显示，仅复制 HEX）、Esc 取消、颜色历史/收藏（P1）。本轮未提交、未推送。
+
+### 2026-12-29 · 商店真实链路双端验证、代理环境变量与 Windows AppContainer 插件 ACL 修复
+
+- **真实商店链路（客户端）**。`src-tauri/src/store_cmd.rs` 新增 `#[ignore]` 网络测试 `live_signed_registry_fetch_verify_install_and_uninstall`：从默认地址拉取已发布签名索引（内置生产公钥验签）→ 解析 → 下载 `hello-flickdash-0.1.0.zip` → 校验 sha256/size → 截断归档被拒、篡改索引 `error.store.signature_invalid`、去签名索引 `error.store.signature_required` → `Registry::stage_verified` + `commit_verified` 安装进临时数据目录 → 读取安装后的权限/域名元数据 → `uninstall` 后目录与记录均清空。手动触发：`cargo test --manifest-path src-tauri/Cargo.toml -p flickdash --lib store_cmd::tests::live_signed_registry --offline -- --ignored --nocapture --test-threads=1`（debug 与 `--release` profile 均跑）。
+- **隐藏自检（`FLICKDASH_SELFTEST_STORE=1`）**。`selftest.rs` 在隐藏自检中加入商店步骤（`store_cmd::selftest_live_store`）：真实拉取 → 验签 → `search_extensions` → `install_archive` → 启用 → 重建索引 → 以 no-view 会话运行 `plugin:hello-flickdash/hello` → 等待 `System.showHud` 标题 `Hello from Flickdash Store!` 与 `Finished` → 卸载并确认命令与插件目录消失。双端 `SELFTEST OK`，输出 `signed store live chain verified: hello-flickdash 0.1.0`。
+- **代理环境变量**。`src-tauri/Cargo.toml` 为 `ureq` 打开 `proxy-from-env`（零额外依赖）：商店/图标/插件网络请求现在遵循 `ALL_PROXY`/`HTTPS_PROXY`/`HTTP_PROXY`（及小写）。原因：Windows 侧环境 `HTTPS_PROXY=http://127.0.0.1:3067`，PowerShell 走代理返回 200，而 ureq 直连 `raw.githubusercontent.com` 反复超时（10060 / timed out reading response）。限制：ureq 2.12 不处理 `NO_PROXY`，也不读取 macOS/Windows 系统代理设置（仅环境变量）。
+- **Windows AppContainer 安装后授权修复**。隐藏自检在 Windows 暴露：商店安装的 `hello-flickdash` 运行时 `EPERM ... open '...\data\plugins\hello-flickdash\hello.js'`。根因：插件在 `plugin-staging` 解包后 `rename` 进 `data\plugins`，Windows 保留原处继承的 ACL（无容器 SID ACE），父目录已存在的同名 ACE 不会再传播到新目录；此前仅首次启动前已存在的插件（或重启后首次 spawn 传播）可用。新增 `windows_sandbox::grant_plugin_read_access`（插件根目录 + 整棵目录树逐项授予容器只读 ACE），`plugin::refresh_locked` 在 Windows 且沙箱开启、`enabled == Some(true)` 且可信根校验通过后调用，失败返回 `error.plugin.sandbox_unavailable`；`sandbox.rs` 重新导出。macOS 无此路径。
+- **已通过（macOS）**：debug 与 `--release` 的 live 商店单测 1/1（2.29–2.37 s）；隐藏自检（含商店步骤）`SELFTEST OK` / `exit=0`；`cargo test --workspace --offline -- --test-threads=1` 930 通过 + 1 ignored；`cargo clippy --workspace --all-targets --offline -- -D warnings` 与 Windows 目标 `flickdash-platform` clippy 0 警告；`npm run check:all && npm run build` 通过。
+- **已通过（Windows，SSH 原生 PowerShell + 交互会话计划任务）**：live 商店单测 debug 与 `--release` 1/1；隐藏自检（交互桌面会话、`FLICKDASH_SELFTEST_STORE=1`）`SELFTEST OK` / `signed store live chain verified: hello-flickdash 0.1.0` / `exit=0`；workspace 测试与既有基线一致（app 171 + 1 ignored、core 477、platform 223 通过，4 项 `windows_keyring` 原生用例在 SSH 会话仍为 1312 已知失败）；workspace clippy `-D warnings` 0 警告。临时计划任务与脚本已清理。
+- **Windows 交互式会话复跑**：通过计划任务在用户登录桌面会话运行 `cargo test -p flickdash-platform --offline windows_keyring -- --test-threads=1`，20/20 通过（含 `windows_keyring_logic` 与原生用例），退出码 0；此前 SSH 会话下 4 项报 Win32 1312 属会话环境限制。任务与临时脚本已清理。
+- **待验（需用户在场/真实界面）**：Tauri 实窗商店 UI 的安装/更新/卸载点击、权限确认弹框与未签名索引的界面文案；`FLICKDASH_ALLOW_UNSIGNED_REGISTRY=1` 的实机豁免；更新失败（断网/截断）在商店 UI 的完整回滚展示（`store_interop` 3/3 已过）；Windows Terminal / VS Code 嵌套启动与多版本 Node。本轮未提交、未推送。
+
+### 2026-12-29 · 双端全局取色器技术评估
+
+- [完整评估与 PoC 计划](COLOR_PICKER_FEASIBILITY.md)。已核对本地 `e311821` 及工作树的命令、热键、剪贴板与窗口入口，实查 PowerToys 固定提交、xcap 发布源码和 Apple SDK 捕获 API 的版本标注。建议内置命令复用现有入口，用轻量原生覆盖层，先对比 Windows GDI 局部采样和 macOS ScreenCaptureKit 的移动区域与单屏局部读回。
+- **macOS 与 Windows 构建、实窗及性能均待验**。本轮仅调研，无功能改动。下一步按报告做双端 PoC，重点验证合成像素颜色、混合 DPI、覆盖层排除、点击与焦点、TCC 与旧版部署兼容，再决定 MVP 支持范围。
+
+### 2026-12-29 · 双端隐藏态内存实测、macOS 高刷开关与 Windows WebView2 挂起降内存
+
+- **变更范围（双端源码已同步，未提交、未推送）**
+  - `src-tauri/src/high_refresh.rs` 与 `src-tauri/crates/core/src/settings.rs` 新增 macOS 实验设置 `appearance.high_refresh`（`"true"` / `"false"`，默认关闭），非法值返回 `error.setting.invalid_high_refresh_flag`。开启时通过 `WKPreferences._features` 类方法与 `respondsToSelector:` 保护关闭私有偏好 `PreferPageRenderingUpdatesNear60FPSEnabled`，关闭时恢复默认上限，并支持 `FLICKDASH_HIGH_REFRESH` 环境变量覆盖诊断。设置变更后调用 `apply_all` 立即同步到全部已打开 WebView 窗口（主面板、设置、便签、预览）。
+  - `src/settings/settings.ts`、`src/components/settings/GeneralPage.tsx`、`src/components/SettingsView.tsx`、`src/locales/zh-CN.json`、`src/locales/en-US.json` 在设置通用页增加仅 macOS 显示的开关「跟随显示器刷新率」，默认关闭，标注实验性并立即生效，同时接入设置搜索索引与重置默认值。
+  - `src-tauri/src/webview_suspend.rs`、`src-tauri/Cargo.toml`、`src-tauri/src/lib.rs` 在 Windows 下主面板隐藏满 5 秒后依次执行 `SetIsVisible(false)`、`SetMemoryUsageTargetLevel(LOW)` 与 `TrySuspend`，显示前执行 `SetIsVisible(true)`、`SetMemoryUsageTargetLevel(NORMAL)` 与 `Resume`。支持 `FLICKDASH_WEBVIEW_SUSPEND=0` 关闭对照及 `FLICKDASH_WEBVIEW_SUSPEND_DELAY_MS` 调整宽限时间。非 macOS 之外通过 `#[cfg(not(target_os = "macos"))]` 裁剪 `on_show` 消除 clippy `dead_code` 告警。
+  - 新增全进程内存采样脚本 `scripts/webview-memory.sh`（macOS，`footprint` + `rss`，含全部 `com.apple.WebKit.*` 辅助进程）与 `scripts/webview-memory.ps1`（Windows，进程树遍历全部 `msedgewebview2.exe` 的 WorkingSet 与 Private）。
+  - 原生渲染评估结论已归档于 `docs/NATIVE_RENDERING_ASSESSMENT.md`（参考项，暂不实施）。
+
+| 项目 | 预期 | macOS | Windows |
+| --- | --- | --- | --- |
+| 代码门禁与构建 | 零警告、全绿 | **已通过**。`cargo clippy --workspace --all-targets --offline -- -D warnings` 0 警告、`cargo test --workspace --offline` 全通过、`npm run check:all`（554/554 前端、162/162 IPC、1892/1892 i18n、330/350 CSS、对比度、SDK 10/10、CLI 10/10）、`npm run build`、Release（`--features tauri/custom-protocol`）1m11s | **已通过**。`npm run build` 297ms、`cargo clippy --workspace --all-targets --offline -- -D warnings` 0 警告（含 `webview_suspend.rs`）、Release（`--features tauri/custom-protocol`）2m12s |
+| macOS 高刷 Release rAF 探针（内建屏 120 Hz，120 帧） | 开启后帧间隔跟随 120 Hz | **已通过**。默认 `mean=16.59 / p50=17 / p95=19 / min=6 / max=19 ms`；`FLICKDASH_HIGH_REFRESH=1` 为 `mean=8.34 / p50=8 / p95=10 / min=6 / max=11 ms`。新版 Release 启动日志打印 `high refresh enabled=true for the web view` 且无崩溃 | 不适用（WebView2 无 60 fps 上限） |
+| Release 隐藏态全进程内存（基准） | 统计主进程与全部 WebView 辅助进程 | **已测**（`scripts/webview-memory.sh --seconds 20 --visible`）。hidden 20s 总 `phys_footprint` **79,729 KiB（约 77.9 MiB）**（主进程 26,624 KiB，3 个 WebKit 辅助进程 53,105 KiB），visible **84,192 KiB**，hidden-again **89,312 KiB**，退出后残留 `0 (of 3)` | **已测**（交互计划任务，同版 Release `FLICKDASH_WEBVIEW_SUSPEND=0` 对照）。20s 总 WS **376.48 MiB** / Private **222.44 MiB**（6 个 `msedgewebview2.exe` 占 WS 343.69 / Private 214.50 MiB，其中 `gpu-process` Private 120.32 MiB）；60s 总 WS **378.32 MiB** / Private **216.20 MiB** |
+| Windows WebView2 挂起降内存 A/B（`webview_suspend.rs`） | 隐藏 5s 后进入低内存与挂起，不残留子进程 | 不适用 | **已通过**（交互计划任务，`FLICKDASH_DEBUG=1` 均返回 `memory target low ok=true` 与 `suspend done hr=Ok(()) ok=true`）。20s 总 WS **317.89 MiB**（-15.6%）/ Private **183.21 MiB**（-17.6%）；60s 总 WS **55.51 MiB**（wv2 仅 24.06 MiB，**-85.3%**）/ Private **181.52 MiB**（**-16.0%**，`gpu-process` Private 降至 84.77 MiB）；唤醒后 3s WS 154.42 / Private 255.96 MiB；二次隐藏 15s WS 140.68 / Private 192.95 MiB 且再次挂起成功；退出后残留子进程 `0` |
+| Windows 挂起后热键唤醒首帧与输入就绪 | 物理热键下唤醒迅速且输入框立即可用 | 不适用 | **待验**。交互计划任务无前台焦点下，对照与开启两组均在测试触发器日志出现 `input did not become ready`，需用户在真实桌面用物理热键对比开启与 `FLICKDASH_WEBVIEW_SUSPEND=0` 的体感及 `ready in` 耗时 |
+| macOS 高刷开关 UI 实时切换与外屏拖动 | 设置页开关立即生效、60 Hz 外屏兼容、功耗无异常 | **待验**。需用户在设置通用页实窗切换开关、观察滚动流畅度与功耗，并验证跨不同刷新率显示器表现 | 不适用 |
+
+- **环境备忘**。CLI 回归 `cli/test/cli.test.mjs:199` 在与 `cargo test` 并行抢 CPU 时偶发超时，单独重跑 `npm run test:cli` 通过（10/10）。Windows 临时计划任务与 5 个临时脚本/结果文件已清理。
 
 ### 2026-12-29 · 离线可自动验证收口与窗口布局/国际化修复
 

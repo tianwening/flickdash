@@ -125,14 +125,16 @@ pub fn list_shortcuts() -> Result<Vec<AppleShortcutItem>, PlatformError> {
         }
         let all_raw = run_shortcuts_cli(&["list"], COMMAND_TIMEOUT)?;
         let all_names = parse_lines(&all_raw);
-        let folders_raw = run_shortcuts_cli(&["list", "--folders"], COMMAND_TIMEOUT).unwrap_or_default();
+        let folders_raw =
+            run_shortcuts_cli(&["list", "--folders"], COMMAND_TIMEOUT).unwrap_or_default();
         let folder_names = parse_lines(&folders_raw);
         let mut folder_entries = Vec::new();
         for folder in folder_names {
             if !is_valid_name(&folder) {
                 continue;
             }
-            if let Ok(raw) = run_shortcuts_cli(&["list", "--folder-name", &folder], COMMAND_TIMEOUT) {
+            if let Ok(raw) = run_shortcuts_cli(&["list", "--folder-name", &folder], COMMAND_TIMEOUT)
+            {
                 folder_entries.push((folder, parse_lines(&raw)));
             }
         }
@@ -146,7 +148,9 @@ pub fn list_shortcuts() -> Result<Vec<AppleShortcutItem>, PlatformError> {
 
 pub fn run_shortcut(name: &str) -> Result<(), PlatformError> {
     if !is_valid_name(name) {
-        return Err(PlatformError::LaunchFailed("invalid shortcut name".to_string()));
+        return Err(PlatformError::LaunchFailed(
+            "invalid shortcut name".to_string(),
+        ));
     }
     #[cfg(target_os = "macos")]
     {
@@ -170,7 +174,9 @@ pub fn run_shortcut(name: &str) -> Result<(), PlatformError> {
 
 pub fn view_shortcut(name: &str) -> Result<(), PlatformError> {
     if !is_valid_name(name) {
-        return Err(PlatformError::OpenFailed("invalid shortcut name".to_string()));
+        return Err(PlatformError::OpenFailed(
+            "invalid shortcut name".to_string(),
+        ));
     }
     #[cfg(target_os = "macos")]
     {
@@ -214,7 +220,12 @@ mod tests {
         let lines = parse_lines("\n Alpha \r\n\nBeta\nGamma\n");
         assert_eq!(lines, vec!["Alpha", "Beta", "Gamma"]);
         let merged = merge_shortcuts_with_folders(
-            vec!["Alpha".into(), "Beta".into(), "Alpha".into(), "Gamma".into()],
+            vec![
+                "Alpha".into(),
+                "Beta".into(),
+                "Alpha".into(),
+                "Gamma".into(),
+            ],
             vec![
                 ("Work".into(), vec!["Alpha".into()]),
                 ("Other".into(), vec!["Alpha".into(), "Gamma".into()]),

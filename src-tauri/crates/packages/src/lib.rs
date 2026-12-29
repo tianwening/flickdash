@@ -194,7 +194,10 @@ pub fn parse_brew_outdated(output: &str) -> Vec<PackageRow> {
         return Vec::new();
     };
     let mut rows = Vec::new();
-    for (key, kind) in [("formulae", PackageKind::Formula), ("casks", PackageKind::Cask)] {
+    for (key, kind) in [
+        ("formulae", PackageKind::Formula),
+        ("casks", PackageKind::Cask),
+    ] {
         let Some(Value::Array(items)) = root.get(key) else {
             continue;
         };
@@ -559,10 +562,7 @@ git               2.42.0      2.43.0   Update
             select_providers("auto", &available),
             vec![Provider::Winget, Provider::Scoop]
         );
-        assert_eq!(
-            select_providers("scoop", &available),
-            vec![Provider::Scoop]
-        );
+        assert_eq!(select_providers("scoop", &available), vec![Provider::Scoop]);
         assert!(select_providers("brew", &available).is_empty());
     }
 

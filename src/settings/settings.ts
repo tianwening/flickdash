@@ -9,6 +9,8 @@ export const HISTORY_SETTING = "history.enabled";
 /** The package manager the packages page is locked to, `auto` or an id. */
 export const PACKAGES_PROVIDER_SETTING = "packages.provider";
 export const MATERIAL_SETTING = "appearance.material";
+export const HIGH_REFRESH_SETTING = "appearance.high_refresh";
+export const DEFAULT_HIGH_REFRESH = false;
 export const LOCALE_SETTING = "appearance.locale";
 /** The directories the file index is allowed to look at. */
 export const AUTHORIZED_ROOTS_SETTING = "files.authorized_roots";

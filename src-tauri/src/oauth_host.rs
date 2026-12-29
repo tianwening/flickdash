@@ -303,7 +303,11 @@ mod tests {
         );
         let path = authorize_url
             .split_once("127.0.0.1:")
-            .map(|(_, rest)| rest.split_once('/').map(|(_, path)| format!("/{path}")).unwrap_or_default())
+            .map(|(_, rest)| {
+                rest.split_once('/')
+                    .map(|(_, path)| format!("/{path}"))
+                    .unwrap_or_default()
+            })
             .unwrap_or_default();
         let answer = http_request(server.port(), "GET", &path, None).unwrap();
         assert_eq!(answer.status, 302);
@@ -314,7 +318,10 @@ mod tests {
         let code = answer
             .query_value("code")
             .expect("the authorization server handed out a code");
-        assert_eq!(answer.query_value("state").as_deref(), Some(start.state.as_str()));
+        assert_eq!(
+            answer.query_value("state").as_deref(),
+            Some(start.state.as_str())
+        );
 
         // The plugin hands the callback back to the host.
         let accepted = host
@@ -368,7 +375,9 @@ mod tests {
         let stored = host.stored_tokens(&secrets).expect("the token was stored");
         assert_eq!(stored.access_token().expose(), "fixture-access-token");
         assert_eq!(
-            stored.refresh_token().map(|value| value.expose().to_string()),
+            stored
+                .refresh_token()
+                .map(|value| value.expose().to_string()),
             Some("fixture-refresh-token".to_string())
         );
 

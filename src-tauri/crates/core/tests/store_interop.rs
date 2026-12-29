@@ -4,8 +4,8 @@ use std::process::Command;
 use flickdash_core::registry::Registry;
 use flickdash_core::store::Store;
 use flickdash_core::store_registry::{
-    parse_and_validate_registry, verify_archive_bytes, verify_registry_signature,
-    SignatureStatus, StoreError, DEFAULT_ALLOWED_HOSTS,
+    parse_and_validate_registry, verify_archive_bytes, verify_registry_signature, SignatureStatus,
+    StoreError, DEFAULT_ALLOWED_HOSTS,
 };
 use serde_json::Value;
 
@@ -21,7 +21,11 @@ fn node() -> Option<PathBuf> {
             return Some(path);
         }
     }
-    let probe = if cfg!(target_os = "windows") { "where" } else { "which" };
+    let probe = if cfg!(target_os = "windows") {
+        "where"
+    } else {
+        "which"
+    };
     let output = Command::new(probe).arg("node").output().ok()?;
     if !output.status.success() {
         return None;
@@ -104,7 +108,11 @@ fn create_fixture(
     manifest["version"] = Value::String(version.to_string());
     manifest["permissions"] = serde_json::json!(permissions);
     manifest["network"] = serde_json::json!(network);
-    std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
     let release = project_dir.join("release");
     let release_text = release.to_string_lossy().to_string();
     run_cli(
@@ -189,9 +197,8 @@ fn cli_archive_and_registry_entry_install_through_rust_store_contract() {
         "extensions": [entry],
     })
     .to_string();
-    let registry =
-        parse_and_validate_registry(registry_json.as_bytes(), DEFAULT_ALLOWED_HOSTS)
-            .expect("registry validates");
+    let registry = parse_and_validate_registry(registry_json.as_bytes(), DEFAULT_ALLOWED_HOSTS)
+        .expect("registry validates");
     assert_eq!(registry.extensions.len(), 1);
     let extension = &registry.extensions[0];
     assert_eq!(extension.id, "interop-fixture");
@@ -220,10 +227,9 @@ fn cli_archive_and_registry_entry_install_through_rust_store_contract() {
         store: &store,
         data: &data,
     };
-    let staged = Registry::stage_verified(&data, &archive_path, extension).expect("signed metadata matches archive");
-    let installed = installer
-        .commit_verified(staged)
-        .expect("archive installs");
+    let staged = Registry::stage_verified(&data, &archive_path, extension)
+        .expect("signed metadata matches archive");
+    let installed = installer.commit_verified(staged).expect("archive installs");
     assert_eq!(installed.id, "interop-fixture");
     assert_eq!(installed.version.as_deref(), Some("0.1.0"));
     assert!(

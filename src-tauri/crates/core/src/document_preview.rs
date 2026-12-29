@@ -37,7 +37,9 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
 fn find_signature_backwards(bytes: &[u8], signature: &[u8]) -> Option<usize> {
     let last = bytes.len().checked_sub(signature.len())?;
     let earliest = last.saturating_sub(65_535);
-    (earliest..=last).rev().find(|&at| &bytes[at..at + signature.len()] == signature)
+    (earliest..=last)
+        .rev()
+        .find(|&at| &bytes[at..at + signature.len()] == signature)
 }
 
 fn parse_zip_entries(bytes: &[u8]) -> Option<Vec<ZipEntry>> {
@@ -167,7 +169,9 @@ fn decode_entities(raw: &str) -> String {
             "apos" => Some('\''),
             "nbsp" => Some(' '),
             _ if entity.starts_with("#x") || entity.starts_with("#X") => {
-                u32::from_str_radix(&entity[2..], 16).ok().and_then(char::from_u32)
+                u32::from_str_radix(&entity[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
             }
             _ if entity.starts_with('#') => {
                 entity[1..].parse::<u32>().ok().and_then(char::from_u32)
@@ -197,8 +201,18 @@ fn is_skipped_text_tag(local: &str) -> bool {
 fn is_block_end_tag(local: &str) -> bool {
     matches!(
         local,
-        "p" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote"
-            | "section" | "article"
+        "p" | "div"
+            | "li"
+            | "tr"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "blockquote"
+            | "section"
+            | "article"
     )
 }
 
@@ -225,7 +239,10 @@ fn xml_text(xml: &str) -> String {
         if bytes[index] == b'<' {
             if bytes[index..].starts_with(b"<!--") {
                 let rest = &xml[index + 4..];
-                index = rest.find("-->").map(|at| index + 4 + at + 3).unwrap_or(length);
+                index = rest
+                    .find("-->")
+                    .map(|at| index + 4 + at + 3)
+                    .unwrap_or(length);
                 continue;
             }
             if bytes[index..].starts_with(b"<![CDATA[") {
@@ -241,7 +258,10 @@ fn xml_text(xml: &str) -> String {
                 continue;
             }
             if bytes[index..].starts_with(b"<?") || bytes[index..].starts_with(b"<!") {
-                index = xml[index..].find('>').map(|at| index + at + 1).unwrap_or(length);
+                index = xml[index..]
+                    .find('>')
+                    .map(|at| index + at + 1)
+                    .unwrap_or(length);
                 continue;
             }
             let mut end = index + 1;
@@ -270,10 +290,7 @@ fn xml_text(xml: &str) -> String {
             let inner = xml[index + 1..end].trim();
             let closing = inner.starts_with('/');
             let self_closing = inner.ends_with('/');
-            let body = inner
-                .trim_start_matches('/')
-                .trim_end_matches('/')
-                .trim();
+            let body = inner.trim_start_matches('/').trim_end_matches('/').trim();
             let name = body.split_whitespace().next().unwrap_or("");
             let local = local_name(name).to_string();
             if let Some(skip) = skip_name.as_deref() {
@@ -301,7 +318,10 @@ fn xml_text(xml: &str) -> String {
             }
             index = end + 1;
         } else {
-            let next = xml[index..].find('<').map(|at| index + at).unwrap_or(length);
+            let next = xml[index..]
+                .find('<')
+                .map(|at| index + at)
+                .unwrap_or(length);
             let text = &xml[index..next];
             if skip_name.is_none() {
                 let whitespace_only = text.chars().all(char::is_whitespace);
@@ -497,7 +517,9 @@ fn xlsx_text(bytes: &[u8], entries: &[ZipEntry], budget: usize) -> Option<String
         .iter()
         .filter_map(|entry| {
             let name = entry.name.as_str();
-            let rest = name.strip_prefix("xl/worksheets/sheet")?.strip_suffix(".xml")?;
+            let rest = name
+                .strip_prefix("xl/worksheets/sheet")?
+                .strip_suffix(".xml")?;
             if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
                 return None;
             }
@@ -532,7 +554,9 @@ fn slides_text(bytes: &[u8], entries: &[ZipEntry], budget: usize) -> Option<Stri
         .iter()
         .filter_map(|entry| {
             let name = entry.name.as_str();
-            let rest = name.strip_prefix("ppt/slides/slide")?.strip_suffix(".xml")?;
+            let rest = name
+                .strip_prefix("ppt/slides/slide")?
+                .strip_suffix(".xml")?;
             if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
                 return None;
             }
@@ -811,7 +835,11 @@ mod tests {
         let archive = stored_zip(&[("OEBPS/chapter1.xhtml", chapter)]);
         let preview = preview_document_text(&archive, "epub", 1000).unwrap();
         assert!(preview.content.contains("Chapter 1"));
-        assert!(preview.content.contains("Hello world 中"), "{:?}", preview.content);
+        assert!(
+            preview.content.contains("Hello world 中"),
+            "{:?}",
+            preview.content
+        );
         assert!(preview.content.contains("End"));
         assert!(!preview.content.contains("bad()"));
         assert!(!preview.content.contains("p{}"));
@@ -822,6 +850,10 @@ mod tests {
         assert!(preview_document_text(b"not a zip", "docx", 100).is_none());
         let archive = stored_zip(&[("word/document.xml", b"<doc>text</doc>")]);
         assert!(preview_document_text(&archive, "pdf", 100).is_none());
-        assert!(preview_document_text(&archive, "docx", 0).unwrap().truncated);
+        assert!(
+            preview_document_text(&archive, "docx", 0)
+                .unwrap()
+                .truncated
+        );
     }
 }

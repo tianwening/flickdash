@@ -307,7 +307,6 @@ impl LayoutCommand {
             LayoutCommand::PreviousScreen,
         ]
     }
-
 }
 
 /// The padding kept around a tiled window, in logical points. A small gap stops
@@ -460,12 +459,18 @@ pub fn tile(area: Rect, command: LayoutCommand, insets: Insets) -> Rect {
         LayoutCommand::LeftThird => Rect::new(area.x, area.y, third_left, area.height),
         LayoutCommand::CenterThird => Rect::new(third_mid_x, area.y, third_mid, area.height),
         LayoutCommand::RightThird => Rect::new(third_right_x, area.y, third_right, area.height),
-        LayoutCommand::FirstTwoThirds => {
-            Rect::new(area.x, area.y, third_left.saturating_add(third_mid), area.height)
-        }
-        LayoutCommand::LastTwoThirds => {
-            Rect::new(third_mid_x, area.y, third_mid.saturating_add(third_right), area.height)
-        }
+        LayoutCommand::FirstTwoThirds => Rect::new(
+            area.x,
+            area.y,
+            third_left.saturating_add(third_mid),
+            area.height,
+        ),
+        LayoutCommand::LastTwoThirds => Rect::new(
+            third_mid_x,
+            area.y,
+            third_mid.saturating_add(third_right),
+            area.height,
+        ),
         // Center keeps the size; the caller passes the window itself as the
         // thing to centre.
         LayoutCommand::Restore
@@ -620,12 +625,7 @@ pub fn clamp(rect: Rect, area: &Rect) -> Rect {
     let height = geom::fit_size_i32(rect.height, area.height);
     let x = geom::clamp_origin_in_span(rect.x, i64::from(width), area.x, area.right());
     let y = geom::clamp_origin_in_span(rect.y, i64::from(height), area.y, area.bottom());
-    Rect::new(
-        x,
-        y,
-        width,
-        height,
-    )
+    Rect::new(x, y, width, height)
 }
 
 #[cfg(test)]
@@ -1163,7 +1163,10 @@ mod tests {
             .map(LayoutCommand::as_str)
             .collect();
         assert_eq!(all_ids.as_slice(), HOTKEY_COMMAND_IDS);
-        assert_eq!(LayoutCommand::parse("window.restore"), Some(LayoutCommand::Restore));
+        assert_eq!(
+            LayoutCommand::parse("window.restore"),
+            Some(LayoutCommand::Restore)
+        );
         assert_eq!(
             apply(&single(), &window(), LayoutCommand::Restore, Insets::zero()),
             window()
@@ -1175,10 +1178,20 @@ mod tests {
         let screen = Screen::without_insets(1, Rect::new(0, 0, 1000, 800), 1.0, true);
         let window = Rect::new(200, 200, 500, 400);
 
-        let almost = layout_on(&screen, &window, LayoutCommand::AlmostMaximize, Insets::zero());
+        let almost = layout_on(
+            &screen,
+            &window,
+            LayoutCommand::AlmostMaximize,
+            Insets::zero(),
+        );
         assert_eq!(almost, Rect::new(50, 40, 900, 720));
 
-        let tall = layout_on(&screen, &window, LayoutCommand::MaximizeHeight, Insets::zero());
+        let tall = layout_on(
+            &screen,
+            &window,
+            LayoutCommand::MaximizeHeight,
+            Insets::zero(),
+        );
         assert_eq!(tall, Rect::new(200, 0, 500, 800));
 
         let bigger = layout_on(&screen, &window, LayoutCommand::Larger, Insets::zero());

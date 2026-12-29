@@ -141,7 +141,12 @@ pub fn script_commands() -> Vec<IndexCommand> {
                 .description
                 .or(meta.package_name)
                 .or_else(|| Some("builtin.scripts.description".to_string()));
-            IndexCommand::builtin(format!("script:{}", meta.id), meta.title, subtitle, keywords)
+            IndexCommand::builtin(
+                format!("script:{}", meta.id),
+                meta.title,
+                subtitle,
+                keywords,
+            )
         })
         .collect()
 }
@@ -215,8 +220,8 @@ fn command_for_script(path: &Path) -> Command {
 }
 
 fn spawn_script(dir: &Path, id: &str) -> Result<std::process::Child, String> {
-    let path = resolve_script_in_dir(dir, id)
-        .ok_or_else(|| format!("error.script.not_found: {id}"))?;
+    let path =
+        resolve_script_in_dir(dir, id).ok_or_else(|| format!("error.script.not_found: {id}"))?;
     command_for_script(&path)
         .spawn()
         .map_err(|error| format!("error.script.failed: {error}"))

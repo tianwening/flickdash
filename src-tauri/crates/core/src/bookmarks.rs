@@ -54,7 +54,11 @@ pub fn extract_domain(url: &str) -> String {
 /// Parses a Chromium-family `Bookmarks` JSON document.
 /// Supports UTF-8 BOM, walks `roots` recursively, and skips empty titles or
 /// disallowed (non-`http`/`https`) URLs.
-pub fn parse_chromium_bookmarks(browser: &str, profile: &str, raw: &str) -> Result<Vec<Bookmark>, String> {
+pub fn parse_chromium_bookmarks(
+    browser: &str,
+    profile: &str,
+    raw: &str,
+) -> Result<Vec<Bookmark>, String> {
     let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let value: Value = serde_json::from_str(text).map_err(|err| format!("invalid json: {err}"))?;
     let Some(roots) = value.get("roots").and_then(Value::as_object) else {
@@ -83,11 +87,7 @@ fn walk_chromium_node(
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim();
-        let url = node
-            .get("url")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
+        let url = node.get("url").and_then(Value::as_str).unwrap_or("").trim();
         if title.is_empty() || !is_allowed_bookmark_url(url) {
             return;
         }

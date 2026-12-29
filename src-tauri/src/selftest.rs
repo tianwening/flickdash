@@ -51,7 +51,7 @@ pub fn run(app: AppHandle) {
     });
 }
 
-fn wait_for(
+pub(crate) fn wait_for(
     receiver: &Receiver<RuntimeMessage>,
     seen: &mut Vec<RuntimeMessage>,
     predicate: impl Fn(&RuntimeMessage) -> bool,
@@ -117,7 +117,10 @@ fn find_action_handle(node: &RenderNode, title: &str) -> Option<String> {
     None
 }
 
-fn plugin_entry(app: &AppHandle, command_id: &str) -> Result<(String, PluginMode), String> {
+pub(crate) fn plugin_entry(
+    app: &AppHandle,
+    command_id: &str,
+) -> Result<(String, PluginMode), String> {
     let state = app.state::<AppState>();
     let index = state
         .index
@@ -203,7 +206,12 @@ fn execute(app: &AppHandle) -> Result<String, String> {
             String::new(),
             true,
         )?;
-        let clips = tools::clip_history_now(app.clone(), app.state(), app.state::<Tools>(), ClipAction::Capture)?;
+        let clips = tools::clip_history_now(
+            app.clone(),
+            app.state(),
+            app.state::<Tools>(),
+            ClipAction::Capture,
+        )?;
         if expanded.cursor != Some(1)
             || clips.first().and_then(|row| row.entry.text.as_deref()) != Some("字2026-12-21")
         {
@@ -220,7 +228,11 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         // one is the sample plugin; the others exist to cover the behaviour
         // between two extensions.
         let mut first = true;
-        for entry in path.split(',').map(str::trim).filter(|entry| !entry.is_empty()) {
+        for entry in path
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+        {
             let installed = plugin::install_local(app.clone(), entry.to_string())?;
             if installed.enabled || state.plugin_host.is_running() {
                 return Err("invalid install state".into());
@@ -302,7 +314,12 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         }
         drop(index);
         let tools = app.state::<Tools>();
-        let clips = tools::clip_history_now(app.clone(), app.state(), app.state::<Tools>(), ClipAction::List)?;
+        let clips = tools::clip_history_now(
+            app.clone(),
+            app.state(),
+            app.state::<Tools>(),
+            ClipAction::List,
+        )?;
         let status = tools::tools_status(app.state(), app.state::<Tools>());
         let sensitivity = *state
             .sensitivity
@@ -448,11 +465,13 @@ fn execute(app: &AppHandle) -> Result<String, String> {
     // through the same path a plugin uses: the runtime asks, the host
     // answers. The answer the plugin computed is reported in the title of
     // the HUD it shows at the end.
-    *state.frontmost_override.lock().map_err(|err| err.to_string())? =
-        Some(flickdash_platform::FrontmostApp {
-            id: FIXTURE_APP_ID.into(),
-            name: FIXTURE_APP_NAME.into(),
-        });
+    *state
+        .frontmost_override
+        .lock()
+        .map_err(|err| err.to_string())? = Some(flickdash_platform::FrontmostApp {
+        id: FIXTURE_APP_ID.into(),
+        name: FIXTURE_APP_NAME.into(),
+    });
     let (query_entry, query_mode) = plugin_entry(app, "plugin:hello-world/hostquery")?;
     if query_mode != PluginMode::NoView {
         return Err("hostquery command should be a no-view command".into());
@@ -530,7 +549,9 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         return Err("the host did not return the synthetic application data".into());
     }
     if !summary.contains("other=started") {
-        return Err(format!("the command of the other extension was not started: {summary}"));
+        return Err(format!(
+            "the command of the other extension was not started: {summary}"
+        ));
     }
     wait_for(
         &receiver,
@@ -606,7 +627,9 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         _ => String::new(),
     };
     if !refusal_text.contains("refused") {
-        return Err(format!("the same extension launch was not refused: {refusal_text}"));
+        return Err(format!(
+            "the same extension launch was not refused: {refusal_text}"
+        ));
     }
     wait_for(
         &receiver,
@@ -711,6 +734,14 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         );
     }
 
+    // Optional live check of the published signed store. It needs network
+    // access, so it only runs when `FLICKDASH_SELFTEST_STORE` is set.
+    if std::env::var_os("FLICKDASH_SELFTEST_STORE").is_some() {
+        report.push(crate::store_cmd::selftest_live_store(
+            app, &receiver, &mut seen,
+        )?);
+    }
+
     // The Raycast import runs end to end against a synthetic export written
     // into the isolated data dir: a preview that writes nothing, then a commit
     // that leaves the rows in the database. No network, no real export file.
@@ -726,7 +757,8 @@ fn execute(app: &AppHandle) -> Result<String, String> {
         }
         // A preview must not have written anything.
         let before = tools::snippet_list(app.state())?.len();
-        let report_value = crate::import::commit_for(app, preview.id.clone(), path, None, None, None)?;
+        let report_value =
+            crate::import::commit_for(app, preview.id.clone(), path, None, None, None)?;
         let after = tools::snippet_list(app.state())?.len();
         if !report_value.committed || report_value.failed > 0 {
             return Err("import commit did not complete".into());

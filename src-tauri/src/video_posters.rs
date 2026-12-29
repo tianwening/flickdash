@@ -217,10 +217,7 @@ fn write_disk(data_dir: &Path, key: &str, bytes: &[u8]) {
         return;
     }
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temp = dir.join(format!(
-        "{key}.jpg.tmp-{}-{sequence}",
-        std::process::id()
-    ));
+    let temp = dir.join(format!("{key}.jpg.tmp-{}-{sequence}", std::process::id()));
     if fs::write(&temp, bytes).is_err() {
         let _ = fs::remove_file(&temp);
         return;
@@ -284,7 +281,11 @@ fn prune_disk_cache_with(dir: &Path, keep_key: &str, max_entries: usize, max_byt
 
 fn rgba_to_rgb(thumbnail: &Thumbnail, width: u32, height: u32) -> Option<Vec<u8>> {
     if thumbnail.width == width && thumbnail.height == height {
-        if thumbnail.rgba.len() != (width as usize).checked_mul(height as usize)?.checked_mul(4)? {
+        if thumbnail.rgba.len()
+            != (width as usize)
+                .checked_mul(height as usize)?
+                .checked_mul(4)?
+        {
             return None;
         }
         let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
@@ -293,11 +294,8 @@ fn rgba_to_rgb(thumbnail: &Thumbnail, width: u32, height: u32) -> Option<Vec<u8>
         }
         return Some(rgb);
     }
-    let source = image::RgbaImage::from_raw(
-        thumbnail.width,
-        thumbnail.height,
-        thumbnail.rgba.clone(),
-    )?;
+    let source =
+        image::RgbaImage::from_raw(thumbnail.width, thumbnail.height, thumbnail.rgba.clone())?;
     let resized = image::imageops::resize(
         &source,
         width,
@@ -416,12 +414,7 @@ mod tests {
         let mut rgba = Vec::with_capacity((width * height * 4) as usize);
         for y in 0..height {
             for x in 0..width {
-                rgba.extend_from_slice(&[
-                    (x * 17) as u8,
-                    (y * 13) as u8,
-                    ((x + y) * 7) as u8,
-                    255,
-                ]);
+                rgba.extend_from_slice(&[(x * 17) as u8, (y * 13) as u8, ((x + y) * 7) as u8, 255]);
             }
         }
         Thumbnail {
@@ -550,7 +543,10 @@ mod tests {
         .expect("disk hit");
         assert!(disk_url.starts_with("data:image/jpeg;base64,"));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
-        assert_eq!(resolve_with(&data_dir, &video, 5, 42, |_| None).as_deref(), Some(url.as_str()));
+        assert_eq!(
+            resolve_with(&data_dir, &video, 5, 42, |_| None).as_deref(),
+            Some(url.as_str())
+        );
 
         // A corrupt cache file is ignored and regenerated.
         let broken = dir.path().join("broken.mp4");

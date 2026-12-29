@@ -123,8 +123,18 @@ mod tests {
     #[test]
     fn suggestion_eligibility_filters_stale_unused_and_maintenance() {
         let now = 1_000_000;
-        assert!(is_suggestion_eligible("builtin:clipboard-history", 1, now - 60, now));
-        assert!(!is_suggestion_eligible("builtin:clipboard-history", 0, now - 60, now));
+        assert!(is_suggestion_eligible(
+            "builtin:clipboard-history",
+            1,
+            now - 60,
+            now
+        ));
+        assert!(!is_suggestion_eligible(
+            "builtin:clipboard-history",
+            0,
+            now - 60,
+            now
+        ));
         assert!(!is_suggestion_eligible(
             "builtin:clipboard-history",
             5,

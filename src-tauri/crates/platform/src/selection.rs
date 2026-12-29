@@ -138,9 +138,7 @@ pub fn is_editable_macos_element(
     }
     match role {
         Some("AXTextField" | "AXSearchField" | "AXComboBox") => value_settable != Some(false),
-        Some("AXTextArea") => {
-            value_settable == Some(true) || selected_text_settable == Some(true)
-        }
+        Some("AXTextArea") => value_settable == Some(true) || selected_text_settable == Some(true),
         _ => false,
     }
 }
@@ -454,8 +452,7 @@ mod imp {
     fn attribute_settable(element: AxUiElementRef, name: &str) -> Option<bool> {
         let attribute = Attribute::new(name)?;
         let mut settable: u8 = 0;
-        let status =
-            unsafe { AXUIElementIsAttributeSettable(element, attribute.0, &mut settable) };
+        let status = unsafe { AXUIElementIsAttributeSettable(element, attribute.0, &mut settable) };
         if status == AX_ERROR_SUCCESS {
             Some(settable != 0)
         } else {

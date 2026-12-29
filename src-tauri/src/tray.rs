@@ -92,10 +92,7 @@ fn builtin_title(id: &str, chinese: bool) -> &'static str {
 /// keyed by command id. They win over the built-in fallback, so a language
 /// only needs a dictionary entry, not a change in this file.
 #[cfg_attr(not(feature = "tray"), allow(dead_code))]
-pub fn menu_model(
-    locale: &str,
-    titles: Option<&HashMap<String, String>>,
-) -> Vec<TrayMenuItem> {
+pub fn menu_model(locale: &str, titles: Option<&HashMap<String, String>>) -> Vec<TrayMenuItem> {
     let chinese = locale.starts_with("zh");
     let title = |id: &str| {
         titles
@@ -266,7 +263,9 @@ pub fn menu_bar_item_id(extra_id: &str, item_id: &str) -> String {
 /// Parses a namespaced menu item id back into `(extra_id, item_id)`.
 #[cfg_attr(not(feature = "tray"), allow(dead_code))]
 pub fn parse_menu_bar_event_id(menu_id: &str) -> Option<(&str, &str)> {
-    let rest = menu_id.strip_prefix(MENU_BAR_EXTRA_PREFIX)?.strip_prefix('.')?;
+    let rest = menu_id
+        .strip_prefix(MENU_BAR_EXTRA_PREFIX)?
+        .strip_prefix('.')?;
     let (extra_id, item_id) = rest.split_once('.')?;
     if extra_id.is_empty() || item_id.is_empty() {
         return None;
@@ -481,7 +480,10 @@ mod tests {
     #[test]
     fn the_stored_language_is_used_verbatim() {
         assert_eq!(tray_locale(Some("ja-JP")), "ja-JP");
-        assert_eq!(tray_locale(Some("system")), flickdash_platform::locale::system_locale());
+        assert_eq!(
+            tray_locale(Some("system")),
+            flickdash_platform::locale::system_locale()
+        );
     }
 
     #[test]

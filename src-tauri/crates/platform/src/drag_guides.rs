@@ -135,8 +135,8 @@ mod imp {
     };
     use objc2_foundation::{NSPoint, NSRect, NSSize};
 
-    use super::{compute_guide_layout, has_moved_enough, GuideLayout, GuideRect};
     use super::guide_segments;
+    use super::{compute_guide_layout, has_moved_enough, GuideLayout, GuideRect};
 
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
@@ -318,7 +318,10 @@ mod imp {
 
             let view = DragGuideView::new(
                 thread,
-                NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(frame.size.width, frame.size.height)),
+                NSRect::new(
+                    NSPoint::new(0.0, 0.0),
+                    NSSize::new(frame.size.width, frame.size.height),
+                ),
             );
             window.setContentView(Some(&view));
 

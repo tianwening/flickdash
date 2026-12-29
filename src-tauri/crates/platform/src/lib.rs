@@ -6,44 +6,46 @@ pub mod browser_host;
 pub mod clipboard;
 pub mod drag_guides;
 pub mod file_contents;
-pub mod fs_watch;
 mod focus;
+pub mod fs_watch;
 mod icon;
 pub mod keyring;
+mod lnk;
 pub mod locale;
 pub mod metrics;
 pub mod packages;
 pub mod paste;
+mod paths;
+mod png;
 pub mod powertoys;
 pub mod processes;
 pub mod sandbox;
+pub mod screen_capture;
+pub mod screen_overlay;
 pub mod screenshot_ocr;
-mod lnk;
-mod paths;
-mod png;
 pub mod selection;
 pub mod system;
 pub mod thumbnails;
 pub mod uninstall;
-pub mod windows_uninstall;
+pub mod window_ops;
 mod windows_clipboard_logic;
 mod windows_keyring_logic;
 mod windows_logic;
 #[cfg(any(target_os = "windows", test))]
 mod windows_spawn_logic;
-pub mod window_ops;
+pub mod windows_uninstall;
 
 #[cfg(target_os = "windows")]
 pub(crate) mod windows_sandbox;
 
 #[cfg(target_os = "macos")]
 mod macos;
+pub use drag_guides::{drag_guides_begin, drag_guides_end, drag_guides_update};
 #[cfg(target_os = "macos")]
 pub use macos::{
     center_on_pointer, configure_launcher_spaces, place_on_builtin, preview_builtin,
     restore_panel_positions, set_panel_size_keep_top, snapshot_panel_positions,
 };
-pub use drag_guides::{drag_guides_begin, drag_guides_end, drag_guides_update};
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
@@ -145,22 +147,86 @@ pub fn scan_applications_with_options(include_system_settings: bool) -> Vec<AppE
 #[cfg(any(target_os = "windows", test))]
 pub(crate) fn windows_system_settings_entries() -> Vec<AppEntry> {
     const PANES: &[(&str, &str, &[&str])] = &[
-        ("ms-settings:display", "Display Settings", &["显示", "屏幕", "分辨率", "display", "screen"]),
-        ("ms-settings:sound", "Sound Settings", &["声音", "音频", "音量", "sound", "audio"]),
-        ("ms-settings:bluetooth", "Bluetooth & Devices", &["蓝牙", "设备", "bluetooth", "devices"]),
-        ("ms-settings:network", "Network & Internet", &["网络", "wifi", "internet", "network"]),
-        ("ms-settings:personalization", "Personalization", &["个性化", "壁纸", "主题", "theme", "wallpaper"]),
-        ("ms-settings:appsfeatures", "Installed Apps", &["应用", "卸载", "apps", "installed"]),
-        ("ms-settings:privacy", "Privacy & Security", &["隐私", "安全", "privacy", "security"]),
-        ("ms-settings:windowsupdate", "Windows Update", &["更新", "update", "windows update"]),
-        ("ms-settings:dateandtime", "Date & Time", &["时间", "日期", "时区", "date", "time"]),
-        ("ms-settings:regionlanguage", "Language & Region", &["语言", "区域", "language", "region"]),
-        ("ms-settings:powersleep", "Power & Sleep", &["电源", "睡眠", "power", "sleep"]),
-        ("ms-settings:batterysaver", "Battery Saver", &["电池", "省电", "battery"]),
-        ("ms-settings:storagesense", "Storage", &["存储", "磁盘", "storage", "disk"]),
-        ("ms-settings:defaultapps", "Default Apps", &["默认应用", "default apps"]),
-        ("ms-settings:easeofaccess", "Accessibility", &["辅助功能", "无障碍", "accessibility"]),
-        ("ms-settings:accounts", "Accounts", &["账户", "账号", "accounts"]),
+        (
+            "ms-settings:display",
+            "Display Settings",
+            &["显示", "屏幕", "分辨率", "display", "screen"],
+        ),
+        (
+            "ms-settings:sound",
+            "Sound Settings",
+            &["声音", "音频", "音量", "sound", "audio"],
+        ),
+        (
+            "ms-settings:bluetooth",
+            "Bluetooth & Devices",
+            &["蓝牙", "设备", "bluetooth", "devices"],
+        ),
+        (
+            "ms-settings:network",
+            "Network & Internet",
+            &["网络", "wifi", "internet", "network"],
+        ),
+        (
+            "ms-settings:personalization",
+            "Personalization",
+            &["个性化", "壁纸", "主题", "theme", "wallpaper"],
+        ),
+        (
+            "ms-settings:appsfeatures",
+            "Installed Apps",
+            &["应用", "卸载", "apps", "installed"],
+        ),
+        (
+            "ms-settings:privacy",
+            "Privacy & Security",
+            &["隐私", "安全", "privacy", "security"],
+        ),
+        (
+            "ms-settings:windowsupdate",
+            "Windows Update",
+            &["更新", "update", "windows update"],
+        ),
+        (
+            "ms-settings:dateandtime",
+            "Date & Time",
+            &["时间", "日期", "时区", "date", "time"],
+        ),
+        (
+            "ms-settings:regionlanguage",
+            "Language & Region",
+            &["语言", "区域", "language", "region"],
+        ),
+        (
+            "ms-settings:powersleep",
+            "Power & Sleep",
+            &["电源", "睡眠", "power", "sleep"],
+        ),
+        (
+            "ms-settings:batterysaver",
+            "Battery Saver",
+            &["电池", "省电", "battery"],
+        ),
+        (
+            "ms-settings:storagesense",
+            "Storage",
+            &["存储", "磁盘", "storage", "disk"],
+        ),
+        (
+            "ms-settings:defaultapps",
+            "Default Apps",
+            &["默认应用", "default apps"],
+        ),
+        (
+            "ms-settings:easeofaccess",
+            "Accessibility",
+            &["辅助功能", "无障碍", "accessibility"],
+        ),
+        (
+            "ms-settings:accounts",
+            "Accounts",
+            &["账户", "账号", "accounts"],
+        ),
     ];
     PANES
         .iter()
@@ -245,7 +311,6 @@ pub fn stop_outside_dismiss_monitor() {
     imp::stop_outside_dismiss_monitor();
 }
 
-
 /// PNG bytes for an application icon, when the platform can render one.
 pub fn application_icon(path: &str) -> Option<Vec<u8>> {
     imp::application_icon(path)
@@ -270,9 +335,17 @@ mod windows_settings_tests {
         assert!(!entries.is_empty());
         let mut seen = HashSet::new();
         for entry in &entries {
-            assert!(entry.path.starts_with("ms-settings:"), "unexpected path: {}", entry.path);
+            assert!(
+                entry.path.starts_with("ms-settings:"),
+                "unexpected path: {}",
+                entry.path
+            );
             assert!(!entry.title.is_empty());
-            assert!(seen.insert(entry.path.clone()), "duplicate uri: {}", entry.path);
+            assert!(
+                seen.insert(entry.path.clone()),
+                "duplicate uri: {}",
+                entry.path
+            );
         }
     }
 }

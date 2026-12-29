@@ -7,7 +7,7 @@
 - 界面：React + TypeScript + Vite
 - 插件：按需启动的 Node.js 子进程，提供 [`@flickdash/api` 本地预览](docs/SDK.md)，旧兼容层冻结
 
-当前任务按[扩展与迁移路线](docs/EXTENSIONS.md)推进。参阅[架构审查与阶段复查清单](docs/ARCHITECTURE_REVIEW.md)、[进度](docs/STATUS.md)、[规划](docs/PLAN.md)、[机器可执行任务清单](docs/NEXT_TASKS.md)和[协作规则](AGENTS.md)。
+当前任务按[扩展与迁移路线](docs/EXTENSIONS.md)推进。参阅[架构审查与阶段复查清单](docs/ARCHITECTURE_REVIEW.md)、[进度](docs/STATUS.md)、[规划](docs/PLAN.md)、[机器可执行任务清单](docs/NEXT_TASKS.md)、[原生渲染架构评估（参考项）](docs/NATIVE_RENDERING_ASSESSMENT.md)和[协作规则](AGENTS.md)。
 
 ## 目录结构
 

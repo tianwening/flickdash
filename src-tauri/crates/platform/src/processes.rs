@@ -73,9 +73,11 @@ pub fn parse_ps_output(output: &str, own_pid: u32) -> Vec<ProcessEntry> {
             continue;
         }
         let rss_kb = rss_str.parse::<u64>().unwrap_or(0);
-        let comm_start = trimmed
-            .find(rss_str)
-            .and_then(|pos| trimmed[pos + rss_str.len()..].find(|c: char| !c.is_whitespace()).map(|off| pos + rss_str.len() + off));
+        let comm_start = trimmed.find(rss_str).and_then(|pos| {
+            trimmed[pos + rss_str.len()..]
+                .find(|c: char| !c.is_whitespace())
+                .map(|off| pos + rss_str.len() + off)
+        });
         let raw_name = comm_start.map(|idx| &trimmed[idx..]).unwrap_or("");
         let name = basename_of(raw_name);
         if name.is_empty() {
@@ -92,7 +94,11 @@ pub fn parse_ps_output(output: &str, own_pid: u32) -> Vec<ProcessEntry> {
             icon_path: app_bundle_path(raw_name),
         });
     }
-    rows.sort_by(|a, b| b.memory_kb.cmp(&a.memory_kb).then_with(|| a.name.cmp(&b.name)));
+    rows.sort_by(|a, b| {
+        b.memory_kb
+            .cmp(&a.memory_kb)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     rows
 }
 
@@ -153,7 +159,11 @@ pub fn parse_tasklist_csv(output: &str, own_pid: u32) -> Vec<ProcessEntry> {
             icon_path: None,
         });
     }
-    rows.sort_by(|a, b| b.memory_kb.cmp(&a.memory_kb).then_with(|| a.name.cmp(&b.name)));
+    rows.sort_by(|a, b| {
+        b.memory_kb
+            .cmp(&a.memory_kb)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     rows
 }
 

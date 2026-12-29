@@ -2,6 +2,7 @@ pub mod bookmarks;
 pub mod calculator;
 pub mod capabilities;
 pub mod clipboard;
+pub mod color_picker;
 pub mod command_hotkey;
 pub mod document_preview;
 pub mod files;

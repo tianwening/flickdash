@@ -5,9 +5,9 @@ use std::time::Duration;
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetObjectW,
-    GetMonitorInfoW, MonitorFromWindow, SelectObject, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetMonitorInfoW,
+    GetObjectW, MonitorFromWindow, SelectObject, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows::Win32::System::Threading::{
@@ -35,10 +35,10 @@ use crate::icon::{self, icon_bitmaps_to_release, icon_destination, DibLayout};
 use crate::lnk::{parse_shortcut, read_shortcut_bytes, scan_shortcuts, LocalFileSystem};
 use crate::paths::{normalize_windows_path, start_menu_scopes};
 use crate::png::{dib_to_rgba, encode_rgba};
+pub(crate) use crate::windows_logic::REQUESTED_ICON_SIZE;
 use crate::windows_logic::{
     image_name_from_buffer, is_shortcut_path, shortcuts_to_app_entries, IMAGE_NAME_BUFFER,
 };
-pub(crate) use crate::windows_logic::REQUESTED_ICON_SIZE;
 use crate::{AppEntry, FrontmostApp, PlatformError};
 
 pub fn default_search_scopes() -> Vec<PathBuf> {
@@ -706,7 +706,12 @@ pub fn start_outside_dismiss_monitor(
                     }
                 }
                 if OUTSIDE_MONITOR_GEN
-                    .compare_exchange(generation, generation + 1, Ordering::SeqCst, Ordering::SeqCst)
+                    .compare_exchange(
+                        generation,
+                        generation + 1,
+                        Ordering::SeqCst,
+                        Ordering::SeqCst,
+                    )
                     .is_ok()
                 {
                     on_dismiss();

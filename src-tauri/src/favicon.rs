@@ -758,7 +758,11 @@ mod tests {
 
     #[test]
     fn writes_and_reads_the_cached_icon() {
-        let dir = tempfile::Builder::new().disable_cleanup(true).tempdir().unwrap().keep();
+        let dir = tempfile::Builder::new()
+            .disable_cleanup(true)
+            .tempdir()
+            .unwrap()
+            .keep();
         let host = "example.com";
         let icon = "data:image/png;base64,iVBORw0KGgo=";
         write_cache(&dir, host, icon);

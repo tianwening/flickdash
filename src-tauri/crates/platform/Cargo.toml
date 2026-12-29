@@ -11,6 +11,7 @@ thiserror = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
+dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-av-foundation = { version = "0.3", default-features = false, features = [
   "std",
@@ -23,16 +24,20 @@ objc2-av-foundation = { version = "0.3", default-features = false, features = [
 objc2-app-kit = { version = "0.3", features = [
   "block2",
   "NSApplication",
+  "NSAttributedString",
   "NSBezierPath",
   "NSColor",
+  "NSFont",
   "NSRunningApplication",
   "NSBitmapImageRep",
   "NSEvent",
   "NSGraphics",
+  "NSGraphicsContext",
   "NSImage",
   "NSPasteboard",
   "NSResponder",
   "NSScreen",
+  "NSStringDrawing",
   "NSView",
   "NSWindow",
   "NSWorkspace",
@@ -47,11 +52,28 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
   "CGBitmapContext",
   "CGColorSpace",
   "CGContext",
+  "CGGeometry",
   "CGImage",
   "objc2",
 ] }
-objc2-core-media = { version = "0.3", default-features = false, features = ["std", "objc2"] }
-objc2-foundation = { version = "0.3", features = ["block2", "NSArray", "NSData", "NSDictionary", "NSError", "NSFileManager", "NSNotification", "NSOperation", "NSString", "NSURL"] }
+objc2-core-media = { version = "0.3", default-features = false, features = [
+  "std",
+  "CMSampleBuffer",
+  "CMTime",
+  "objc2",
+] }
+objc2-foundation = { version = "0.3", features = ["block2", "NSArray", "NSAttributedString", "NSData", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSLocale", "NSNotification", "NSOperation", "NSString", "NSURL"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "SCShareableContent",
+  "SCStream",
+  "libc",
+  "block2",
+  "dispatch2",
+  "objc2-core-foundation",
+  "objc2-core-graphics",
+  "objc2-core-media",
+] }
 libc = "0.2"
 plist = "1"
 security-framework = "3.7"
@@ -61,6 +83,7 @@ windows = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Globalization",
   "Win32_Graphics_Gdi",
+  "Win32_System_LibraryLoader",
   "Win32_Security",
   "Win32_Security_Authorization",
   "Win32_Security_Credentials",
@@ -77,6 +100,8 @@ windows = { version = "0.101", features = [
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Input_Ime",
+  "Win32_UI_HiDpi",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }

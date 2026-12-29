@@ -71,10 +71,10 @@
 ## 8. 商店签名与更新回滚（2026-12-28 新增）
 
 - [x] **已通过（单元级，Windows 实机 cargo test）**：未签名索引在要求签名时返回 `error.store.signature_required`（`store_cmd::tests::unsigned_registry_is_rejected_only_when_signature_is_required`）；篡改/错误签名返回 `error.store.signature_invalid`（`store_registry` 的 Ed25519 验签用例）；生产公钥为 32 字节 Ed25519 密钥（`production_registry_public_key_is_a_32_byte_ed25519_key`）；`FLICKDASH_ALLOW_UNSIGNED_REGISTRY` 的豁免策略由 `signature_policy_requires_a_key_in_release_and_allows_explicit_opt_out` 覆盖；非 https 地址在建连前就被拒绝（`fetch_registry_rejects_non_https_urls_before_connecting`）。
-- [ ] **待验** release 构建（编译期 `FLICKDASH_REGISTRY_PUBLIC_KEY`）实际拉取已发布签名索引。
+- [x] **已通过（自动化，2026-12-29）**：release profile 的 `store_cmd::tests::live_signed_registry_fetch_verify_install_and_uninstall` 用编译期生产公钥拉取并验签已发布索引；实体 `npm run app:build` 包内打开商店的 GUI 路径仍待验。
 - [ ] **待验** `FLICKDASH_ALLOW_UNSIGNED_REGISTRY=1` 的本地豁免实际读取未签名索引。
-- [ ] **待验** 真实归档从签名索引下载 → 校验 sha256 → 安装成功；安装后能看到权限清单（本轮不安装任何未知第三方插件，也没有可用的已发布 `hello-flickdash` 归档）。
+- [x] **已通过（自动化，2026-12-29）**：`live_signed_registry` 单测与隐藏自检 `FLICKDASH_SELFTEST_STORE=1` 真实拉取签名索引并下载 `hello-flickdash-0.1.0.zip` → 校验 sha256/size → `stage_verified` + `commit_verified` 安装 → 读取安装后的权限/域名元数据 → 启用 → 运行 `Say Hello`（HUD `Hello from Flickdash Store!`）；商店 UI 的权限清单展示仍待实窗。
 - [ ] **待验** 更新失败（断网 / 截断归档 / 摘要不符）后旧版本仍可运行，权限与已撤销状态保持。
-- [ ] **待验** 卸载清理插件目录与凭证，无残留。
+- [x] **已通过（自动化，2026-12-29，无凭证样例）**：隐藏自检卸载后插件目录、索引命令均消失；带凭证扩展的凭证清理仍待验。
 
-**当前准入**：继续执行已验签商店条目和包指纹的受信门禁。端到端下载、安装、更新回滚与卸载仍需实测。签名索引及原生样包的发布记录见 [扩展平台路线](EXTENSIONS.md)。
+**当前准入**：继续执行已验签商店条目和包指纹的受信门禁。双端下载、安装、运行与卸载已通过 2026-12-29 自动化；更新回滚仍以 `store_interop` 本地互操作测试为准，商店 UI 实窗交互、带凭证扩展与嵌套终端场景仍待验。签名索引及原生样包的发布记录见 [扩展平台路线](EXTENSIONS.md)。

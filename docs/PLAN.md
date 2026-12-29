@@ -145,6 +145,8 @@ Tinycast 是另一个仓库，只允许查阅，禁止向其中写入或提交�
 
 2026-12-28 · 合并进程监控与系统监控为单一 `processes` 子视图（顶部 CPU / 内存 / 磁盘仪表 + 分组进程列表，保留筛选、复制指标、结束前确认与启动身份复验，旧 `system-monitor` 搜索入口落到同页）；Windows 插件运行时接入 AppContainer + Job Object 原子启动（空能力列表、最小只读 ACL、仅 stdin/stdout/stderr 句柄继承、`CREATE_SUSPENDED` 后挂 Job 再恢复，任何隔离失败均终止启动）。macOS 侧 930 项 Rust 测试、双目标 Clippy、前端 552 项测试与构建通过；AppContainer 真机行为、Windows 整仓构建和双端实机交互仍待验。
 
+2026-12-29 · 原生渲染架构评估结论：保持 Tauri + React WebView 架构，**暂不迁移 GPUI / CPUI / Slint 等原生 UI**。现有实测已满足延迟目标（唤醒 P95 29.5–35.1 ms、1 万条匹配 P95 4.58–14 ms），未达标项集中在常驻内存（Debug 下 WebKit WebContent 约 155 MB）、WKWebView 默认约 60 fps 上限与冷启动首帧，且需先补 Release 基线再判断是否构成真实瓶颈。完整评估、方案评分与复核触发条件作为参考项保存于 [原生渲染架构评估](NATIVE_RENDERING_ASSESSMENT.md)，条件出现前不安排 PoC 或迁移。
+
 ## 7. 如何判断做得好不好
 
 - **包体**：以单平台、单架构的 Release 安装包为准，首版争取 ≤15 MB。分别记录主安装包、首次下载量、安装后磁盘占用、Node 和插件增量。Windows 默认使用已有 WebView2，缺失时另计下载量。

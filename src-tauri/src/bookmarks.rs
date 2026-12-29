@@ -31,20 +31,17 @@ pub fn load_from_sources_checked(sources: &[BookmarkSource]) -> Result<Vec<Bookm
     for source in sources {
         let browser = source.browser.as_str();
         match source.kind {
-            BookmarkFileKind::ChromiumJson => {
-                match std::fs::read_to_string(&source.path) {
-                    Ok(raw) => {
-                        if let Ok(parsed) = parse_chromium_bookmarks(browser, &source.profile, &raw)
-                        {
-                            out.extend(parsed);
-                        }
+            BookmarkFileKind::ChromiumJson => match std::fs::read_to_string(&source.path) {
+                Ok(raw) => {
+                    if let Ok(parsed) = parse_chromium_bookmarks(browser, &source.profile, &raw) {
+                        out.extend(parsed);
                     }
-                    Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
-                        denied_sources.push(browser.to_string());
-                    }
-                    Err(_) => {}
                 }
-            }
+                Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                    denied_sources.push(browser.to_string());
+                }
+                Err(_) => {}
+            },
             BookmarkFileKind::FirefoxSqlite => {
                 match read_firefox_bookmarks(&source.profile, &source.path) {
                     Ok(parsed) => out.extend(parsed),
@@ -146,29 +143,26 @@ fn enabled_sources(app: &AppHandle) -> Vec<BookmarkSource> {
 /// bookmarks each one contributes.
 #[tauri::command]
 pub async fn bookmark_browsers(_app: AppHandle) -> Result<Vec<BookmarkBrowserInfo>, String> {
-    tauri::async_runtime::spawn_blocking(
-        || -> Result<Vec<BookmarkBrowserInfo>, String> {
-            let sources = default_bookmark_sources();
-            let mut grouped: BTreeMap<String, (Vec<String>, usize)> = BTreeMap::new();
-            for source in &sources {
-                let items =
-                    load_from_sources_checked(std::slice::from_ref(source)).unwrap_or_default();
-                let entry = grouped
-                    .entry(source.browser.as_str().to_string())
-                    .or_insert_with(|| (Vec::new(), 0));
-                entry.0.push(source.profile.clone());
-                entry.1 += items.len();
-            }
-            Ok(grouped
-                .into_iter()
-                .map(|(browser, (profiles, count))| BookmarkBrowserInfo {
-                    browser,
-                    profiles,
-                    count,
-                })
-                .collect())
-        },
-    )
+    tauri::async_runtime::spawn_blocking(|| -> Result<Vec<BookmarkBrowserInfo>, String> {
+        let sources = default_bookmark_sources();
+        let mut grouped: BTreeMap<String, (Vec<String>, usize)> = BTreeMap::new();
+        for source in &sources {
+            let items = load_from_sources_checked(std::slice::from_ref(source)).unwrap_or_default();
+            let entry = grouped
+                .entry(source.browser.as_str().to_string())
+                .or_insert_with(|| (Vec::new(), 0));
+            entry.0.push(source.profile.clone());
+            entry.1 += items.len();
+        }
+        Ok(grouped
+            .into_iter()
+            .map(|(browser, (profiles, count))| BookmarkBrowserInfo {
+                browser,
+                profiles,
+                count,
+            })
+            .collect())
+    })
     .await
     .map_err(|_| "error.bookmarks.load_failed".to_string())?
 }

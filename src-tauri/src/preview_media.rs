@@ -279,7 +279,10 @@ mod tests {
 
     #[test]
     fn percent_decoding_and_ranges_cover_the_usual_forms() {
-        assert_eq!(percent_decode("%2Ftmp%2Fa%20b.mp4").unwrap(), "/tmp/a b.mp4");
+        assert_eq!(
+            percent_decode("%2Ftmp%2Fa%20b.mp4").unwrap(),
+            "/tmp/a b.mp4"
+        );
         assert!(percent_decode("%2").is_none());
         assert_eq!(parse_range("bytes=0-99", 1000), Some(Ok((0, 99))));
         assert_eq!(parse_range("bytes=900-", 1000), Some(Ok((900, 999))));
@@ -292,8 +295,14 @@ mod tests {
     #[test]
     fn media_mime_only_accepts_streamable_preview_formats() {
         assert_eq!(media_mime(std::path::Path::new("a.mp4")), Some("video/mp4"));
-        assert_eq!(media_mime(std::path::Path::new("a.MOV")), Some("video/quicktime"));
-        assert_eq!(media_mime(std::path::Path::new("a.pdf")), Some("application/pdf"));
+        assert_eq!(
+            media_mime(std::path::Path::new("a.MOV")),
+            Some("video/quicktime")
+        );
+        assert_eq!(
+            media_mime(std::path::Path::new("a.pdf")),
+            Some("application/pdf")
+        );
         assert_eq!(media_mime(std::path::Path::new("a.txt")), None);
         assert_eq!(media_mime(std::path::Path::new("noext")), None);
     }

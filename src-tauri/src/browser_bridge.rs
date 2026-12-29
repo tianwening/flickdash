@@ -218,7 +218,10 @@ impl BrowserBridge {
                     self.describe(&host_id, &browser, version, profile);
                 }
                 BridgeMessage::Response {
-                    id, ok, result, error
+                    id,
+                    ok,
+                    result,
+                    error,
                 } => {
                     self.deliver(id, ok, result, error);
                 }
@@ -305,7 +308,8 @@ impl BrowserBridge {
         let Ok(hosts) = self.hosts.lock() else {
             return Vec::new();
         };
-        hosts.iter()
+        hosts
+            .iter()
             .map(|host| PairedBrowser {
                 id: host.id.clone(),
                 browser: host.browser.clone(),
@@ -317,7 +321,10 @@ impl BrowserBridge {
 
     /// Whether any browser is connected.
     pub fn is_connected(&self) -> bool {
-        self.hosts.lock().map(|hosts| !hosts.is_empty()).unwrap_or(false)
+        self.hosts
+            .lock()
+            .map(|hosts| !hosts.is_empty())
+            .unwrap_or(false)
     }
 
     /// The families of browsers the user has forgotten.
@@ -366,7 +373,7 @@ impl BrowserBridge {
 
     /// The open tabs of every connected browser.
     ///
-/// The list is kept for a short moment, so a search over many keys does
+    /// The list is kept for a short moment, so a search over many keys does
     /// not ask the browsers again for every letter.
     pub fn tabs(self: &Arc<Self>, refresh: bool) -> Result<Vec<TabEntry>, String> {
         if !refresh {
@@ -384,13 +391,7 @@ impl BrowserBridge {
             };
             locked
                 .iter()
-                .map(|host| {
-                    (
-                        host.id.clone(),
-                        host.browser.clone(),
-                        host.outbox.clone(),
-                    )
-                })
+                .map(|host| (host.id.clone(), host.browser.clone(), host.outbox.clone()))
                 .collect()
         };
         if hosts.is_empty() {
@@ -467,7 +468,9 @@ impl BrowserBridge {
             pending.remove(&id);
         }
         match answer? {
-            BridgeMessage::Response { ok, result, error, .. } => {
+            BridgeMessage::Response {
+                ok, result, error, ..
+            } => {
                 if ok {
                     Ok(result.unwrap_or_default())
                 } else {
@@ -515,7 +518,12 @@ impl BrowserBridge {
     }
 
     /// Sends one call to one browser.
-    fn call(self: &Arc<Self>, host_id: &str, method: &str, tab_id: i64) -> Result<Vec<BrowserTab>, String> {
+    fn call(
+        self: &Arc<Self>,
+        host_id: &str,
+        method: &str,
+        tab_id: i64,
+    ) -> Result<Vec<BrowserTab>, String> {
         let outbox = {
             let Ok(hosts) = self.hosts.lock() else {
                 return Err(ERR_NOT_CONNECTED.to_string());
@@ -837,7 +845,10 @@ pub fn browser_set_nickname(
     if trimmed.is_empty() {
         nicknames.remove(kind.as_str());
     } else {
-        nicknames.insert(kind.as_str().to_string(), trimmed.chars().take(64).collect());
+        nicknames.insert(
+            kind.as_str().to_string(),
+            trimmed.chars().take(64).collect(),
+        );
     }
     let raw = serde_json::to_string(&nicknames).map_err(|error| error.to_string())?;
     persist_setting(&state, BROWSER_NICKNAMES_SETTING, &raw)

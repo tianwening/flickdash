@@ -18,9 +18,11 @@
 | image | 0.25.10 | MIT / Apache-2.0 | 书签 favicon 规范化（裁掉透明留白并缩放到 48×48 PNG）与视频封面缩略图的 JPEG 编码；features 为 `ico`、`jpeg`、`png`，版本已在 Cargo.lock 中随剪贴板插件引入，未新增 crate |
 | objc2 / objc2-app-kit / objc2-foundation | 0.6 / 0.3 | MIT | macOS 应用枚举、启动、前台应用与焦点还原 |
 | objc2-av-foundation / objc2-core-foundation / objc2-core-graphics / objc2-core-media | 0.3.2 | MIT（`objc2-av-foundation` 为 Zlib OR Apache-2.0 OR MIT） | macOS 视频封面抽帧：`AVURLAsset` + `AVAssetImageGenerator` 解码首帧，`CGBitmapContext` 转 RGBA；版本已在 Cargo.lock 中随 objc2-app-kit / Tauri 引入，未新增 crate |
+| objc2-screen-capture-kit / dispatch2 | 0.3.2 / 0.3.1 | Zlib OR Apache-2.0 OR MIT | macOS 全局取色器的屏幕采样：`SCShareableContent` 枚举显示器、`SCContentFilter` + `SCStream` 按显示器输出 BGRA 帧，`DispatchQueue` 承载帧回调队列；`dispatch2` 同时用于把覆盖层更新投递到主线程。两者均属既有 objc2 0.6 家族，前端无新增依赖 |
 | security-framework | 3.7.0 | MIT / Apache-2.0 | macOS 系统钥匙串（Keychain）安全存储，仅在显式启用 `FLICKDASH_SECRET_STORE=system\|keychain` 时调用 |
 | plist | 1.10 | MIT | 读取 `Info.plist` |
 | windows | 0.101 | MIT / Apache-2.0 | Windows 启动、打开、前台窗口、`.lnk` 图标提取（GDI/DIB）、进程名查询、系统区域名（`Win32_Globalization`）、系统剪贴板（`Win32_System_DataExchange` / `Win32_System_Memory` / `Win32_System_Ole`）、系统凭证库（`Win32_Security_Credentials`）与视频封面缩略图（`IShellItemImageFactory` + `GetDIBits`）；features 为 `Win32_Foundation`、`Win32_Globalization`、`Win32_Graphics_Gdi`、`Win32_Security_Credentials`、`Win32_Storage_FileSystem`、`Win32_System_Com`、`Win32_System_DataExchange`、`Win32_System_Memory`、`Win32_System_Ole`、`Win32_System_Threading`、`Win32_UI_Input_KeyboardAndMouse`、`Win32_UI_Shell`、`Win32_UI_WindowsAndMessaging`，未新增 crate |
+| webview2-com / windows-core | 0.39.1 / 0.62.2 | MIT / Apache-2.0 | Windows 隐藏态 WebView2 内存优化（`ICoreWebView2_3::TrySuspend` / `Resume`、`ICoreWebView2_19::SetMemoryUsageTargetLevel`）；版本已在 Cargo.lock 中随 wry 0.58.2 引入，未新增 crate |
 | scrypt | 0.11 | MIT / Apache-2.0 | `RAYCFG3` 加密导入文件的口令密钥派生（`N=16384, r=8, p=1, dkLen=32`），仅在用户主动导入时于内存调用 |
 | aes-gcm | 0.10 | MIT / Apache-2.0 | `RAYCFG3` 加密导入文件的 `AES-256-GCM` 认证解密（含 16 字节 tag 校验） |
 | flate2 | 1.1 | MIT / Apache-2.0 | `RAYCFG3` header 与解密后 payload 的 gzip 解压（带上限保护） |

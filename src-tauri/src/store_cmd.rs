@@ -398,6 +398,99 @@ pub async fn store_uninstall_extension(app: AppHandle, id: String) -> Result<(),
         .map_err(|_| "error.plugin.unavailable".to_string())?
 }
 
+/// Headless end-to-end check of the published signed store. It drives the same
+/// fetch / verify / download / install code paths the panel uses, so it only
+/// runs when `FLICKDASH_SELFTEST_STORE` is set (the check needs network).
+pub(crate) fn selftest_live_store(
+    app: &AppHandle,
+    receiver: &std::sync::mpsc::Receiver<flickdash_core::protocol::RuntimeMessage>,
+    seen: &mut Vec<flickdash_core::protocol::RuntimeMessage>,
+) -> Result<String, String> {
+    use flickdash_core::model::PluginMode;
+    use flickdash_core::protocol::RuntimeMessage;
+    use serde_json::json;
+
+    let registry_json = fetch_registry(DEFAULT_REGISTRY_URL)?;
+    let matches = search_extensions(app, &registry_json, None, None, None)?;
+    let view = matches
+        .into_iter()
+        .find(|row| row.extension.id == "hello-flickdash")
+        .ok_or("store selftest: hello-flickdash is missing from the signed index")?;
+    let extension = view.extension.clone();
+    let request = InstallRequest {
+        registry_json: registry_json.clone(),
+        id: extension.id.clone(),
+        version: extension.version.clone(),
+        sha256: extension.sha256.clone(),
+        installed_version: view.installed_version.clone(),
+    };
+    install_archive(app, request, None)?;
+    crate::plugin::refresh_plugin(app, &extension.id, Some(true))?;
+    let (entry, mode) = crate::selftest::plugin_entry(app, "plugin:hello-flickdash/hello")?;
+    if mode != PluginMode::NoView {
+        return Err("store selftest: hello-flickdash/hello should be a no-view command".into());
+    }
+    let state = app.state::<AppState>();
+    let session = state
+        .plugin_host
+        .start_session(
+            &state,
+            &extension.id,
+            &entry,
+            PluginMode::NoView,
+            json!({ "launchType": "userInitiated", "arguments": {} }),
+        )
+        .map_err(|error| error.to_string())?;
+    if let Err(error) = crate::selftest::wait_for(
+        receiver,
+        seen,
+        |message| {
+            matches!(
+                message,
+                RuntimeMessage::HostCall { api, method, args, .. }
+                    if api == "System"
+                        && method == "showHud"
+                        && args
+                            .first()
+                            .and_then(|value| value.get("title"))
+                            .and_then(|value| value.as_str())
+                            == Some("Hello from Flickdash Store!")
+            )
+        },
+        "the greeting from the installed store extension",
+    ) {
+        let recent = seen
+            .iter()
+            .rev()
+            .take(4)
+            .map(|message| format!("{message:?}"))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        return Err(format!("{error} (recent: {recent})"));
+    }
+    crate::selftest::wait_for(
+        receiver,
+        seen,
+        |message| {
+            matches!(
+                message,
+                RuntimeMessage::Finished { session_id } if session_id == &session
+            )
+        },
+        "the completion of the store extension command",
+    )?;
+    crate::plugin::refresh_plugin(app, &extension.id, None)?;
+    if crate::selftest::plugin_entry(app, "plugin:hello-flickdash/hello").is_ok()
+        || state.data_dir.join("plugins").join(&extension.id).exists()
+    {
+        return Err("store selftest: uninstall left files or commands behind".into());
+    }
+    Ok(format!(
+        "signed store live chain verified: {} {}",
+        extension.id, extension.version
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,6 +620,93 @@ mod tests {
         assert_eq!(
             installed_permission_metadata(dir.path(), "missing"),
             (None, None)
+        );
+    }
+
+    #[test]
+    #[ignore = "live network: fetches the published signed registry from GitHub"]
+    fn live_signed_registry_fetch_verify_install_and_uninstall() {
+        let registry_json = fetch_registry(DEFAULT_REGISTRY_URL).expect("fetch published registry");
+        verify_registry(&registry_json).expect("published registry passes production signature");
+        let registry = parse_and_validate_registry(registry_json.as_bytes(), DEFAULT_ALLOWED_HOSTS)
+            .expect("published registry parses");
+        let extension = registry
+            .extensions
+            .iter()
+            .find(|entry| entry.id == "hello-flickdash")
+            .expect("hello-flickdash is published")
+            .clone();
+
+        let archive = download_archive(&extension.archive_url).expect("download published archive");
+        verify_archive_bytes(&archive, &extension.sha256, extension.size_bytes as usize)
+            .expect("archive digest matches the signed entry");
+
+        let mut truncated = archive.clone();
+        truncated.pop();
+        assert!(
+            verify_archive_bytes(&truncated, &extension.sha256, extension.size_bytes as usize)
+                .is_err(),
+            "a truncated archive must be rejected"
+        );
+
+        let mut tampered_value: serde_json::Value =
+            serde_json::from_str(&registry_json).expect("registry is json");
+        tampered_value["extensions"][0]["name"] = serde_json::Value::String("Tampered".into());
+        let tampered = serde_json::to_string(&tampered_value).expect("serialize tampered registry");
+        assert_eq!(
+            verify_registry(&tampered),
+            Err("error.store.signature_invalid".to_string())
+        );
+
+        let mut unsigned_value = tampered_value.clone();
+        unsigned_value
+            .as_object_mut()
+            .expect("registry is an object")
+            .remove("signature");
+        let unsigned = serde_json::to_string(&unsigned_value).expect("serialize unsigned registry");
+        assert_eq!(
+            verify_registry(&unsigned),
+            Err("error.store.signature_required".to_string())
+        );
+
+        let scratch = tempfile::tempdir().expect("temp data dir");
+        let data = scratch.path();
+        let archive_path = data.join("hello-flickdash.zip");
+        std::fs::write(&archive_path, &archive).expect("write archive");
+        let store = Store::open(&data.join("flickdash.sqlite3")).expect("open store database");
+        let installed_plugins = Registry {
+            store: &store,
+            data,
+        };
+        let staged = Registry::stage_verified(data, &archive_path, &extension)
+            .expect("stage verified package");
+        let installed = installed_plugins
+            .commit_verified(staged)
+            .expect("commit verified package");
+        assert_eq!(installed.id, "hello-flickdash");
+        assert_eq!(
+            installed.version.as_deref(),
+            Some(extension.version.as_str())
+        );
+        assert!(data.join("plugins/hello-flickdash/package.json").is_file());
+        assert_eq!(
+            store.plugins().expect("list plugins").len(),
+            1,
+            "installed plugin is recorded"
+        );
+        assert_eq!(
+            installed_permission_metadata(data, "hello-flickdash"),
+            (Some(Vec::new()), Some(Vec::new())),
+            "installed manifest exposes its declared permissions and network list"
+        );
+
+        installed_plugins
+            .uninstall("hello-flickdash")
+            .expect("uninstall verified package");
+        assert!(store.plugins().expect("list plugins").is_empty());
+        assert!(
+            !data.join("plugins/hello-flickdash").exists(),
+            "uninstall removes the plugin directory"
         );
     }
 }

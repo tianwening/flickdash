@@ -118,6 +118,7 @@ pub fn open(app: &AppHandle, path: String, name: String, epoch: u64) -> Result<(
     let window = builder
         .build()
         .map_err(|error| format!("error.preview.open_failed: {error}"))?;
+    crate::high_refresh::apply_stored_to(app, &window);
 
     let _ = window.set_always_on_top(true);
     #[cfg(target_os = "macos")]
@@ -140,7 +141,11 @@ fn present(
     let handle = app.clone();
     app.run_on_main_thread(move || {
         // Authorization can change while native WebView creation is pending.
-        if epoch != handle.state::<crate::tools::Tools>().authorization_version() {
+        if epoch
+            != handle
+                .state::<crate::tools::Tools>()
+                .authorization_version()
+        {
             if navigation.is_none() {
                 let _ = window.close();
             }

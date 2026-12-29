@@ -46,10 +46,13 @@ pub fn request_open(app: &AppHandle, note_id: Option<String>) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if open(&app, note_id).is_err() {
-            let _ = app.emit("launcher://notice", crate::Notice {
-                code: OPEN_FAILED.into(),
-                detail: String::new(),
-            });
+            let _ = app.emit(
+                "launcher://notice",
+                crate::Notice {
+                    code: OPEN_FAILED.into(),
+                    detail: String::new(),
+                },
+            );
         }
     });
 }
@@ -78,6 +81,7 @@ pub fn open(app: &AppHandle, note_id: Option<String>) -> Result<(), String> {
     let window = builder
         .build()
         .map_err(|error| format!("error.notes.open_failed: {error}"))?;
+    crate::high_refresh::apply_stored_to(app, &window);
 
     let _ = window.set_always_on_top(true);
     #[cfg(target_os = "macos")]

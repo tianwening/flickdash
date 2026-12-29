@@ -6,6 +6,7 @@
 //! real clipboard is only touched when the caller opted in.
 
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+use windows::Win32::System::DataExchange::GetClipboardOwner;
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
     OpenClipboard as OpenClipboardWindow, SetClipboardData,
@@ -18,7 +19,6 @@ use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-use windows::Win32::System::DataExchange::GetClipboardOwner;
 
 use crate::clipboard::{
     text_to_utf16_units, utf16_units_to_text, ClipboardError, ClipboardOwner,
@@ -57,7 +57,9 @@ const _: () = {
 /// A missing or malformed history flag is treated conservatively when present.
 pub(crate) fn is_private() -> bool {
     use windows::core::w;
-    use windows::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
+    use windows::Win32::System::DataExchange::{
+        IsClipboardFormatAvailable, RegisterClipboardFormatW,
+    };
     unsafe {
         let exclude = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
         let history = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
@@ -70,13 +72,18 @@ pub(crate) fn is_private() -> bool {
         with_clipboard(|clipboard| {
             let handle = clipboard.data(history).ok_or(ClipboardError::Backend)?;
             let memory = HGLOBAL(handle.0);
-            if GlobalSize(memory) < std::mem::size_of::<u32>() { return Ok(true); }
+            if GlobalSize(memory) < std::mem::size_of::<u32>() {
+                return Ok(true);
+            }
             let ptr = GlobalLock(memory);
-            if ptr.is_null() { return Ok(true); }
+            if ptr.is_null() {
+                return Ok(true);
+            }
             let allowed = ptr.cast::<u32>().read_unaligned() == 1;
             let _ = GlobalUnlock(memory);
             Ok(!allowed)
-        }).unwrap_or(true)
+        })
+        .unwrap_or(true)
     }
 }
 
@@ -329,8 +336,7 @@ mod tests {
         unsafe {
             std::ptr::copy_nonoverlapping(units.as_ptr() as *const u8, pointer as *mut u8, bytes);
         }
-        let read_back =
-            unsafe { std::slice::from_raw_parts(pointer as *const u16, units.len()) };
+        let read_back = unsafe { std::slice::from_raw_parts(pointer as *const u16, units.len()) };
         assert_eq!(read_back.last(), Some(&0));
         assert_eq!(utf16_units_to_text(read_back).as_deref(), Some(text));
 
@@ -355,8 +361,7 @@ mod tests {
         unsafe {
             std::ptr::copy_nonoverlapping(units.as_ptr() as *const u8, pointer as *mut u8, bytes);
         }
-        let read_back =
-            unsafe { std::slice::from_raw_parts(pointer as *const u16, units.len()) };
+        let read_back = unsafe { std::slice::from_raw_parts(pointer as *const u16, units.len()) };
         assert_eq!(read_back.last(), Some(&0));
         assert_eq!(utf16_units_to_text(read_back).as_deref(), Some(text));
 

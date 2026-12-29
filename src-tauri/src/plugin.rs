@@ -70,15 +70,15 @@ use flickdash_core::manifest::ExtensionManifest;
 use flickdash_core::model::{CommandKind, CommandPayload};
 use flickdash_core::oauth::{AuthorizationCallback, TokenSet};
 use flickdash_core::open_target;
-use flickdash_core::permissions::PermissionPolicy;
 use flickdash_core::permissions::Permission;
+use flickdash_core::permissions::PermissionPolicy;
 use flickdash_core::protocol::RuntimeMessage;
 use flickdash_core::registry::{Plugin, Registry};
 use flickdash_core::secrets::SecretValue;
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
 use std::path::Path;
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::oauth_host::OAuthHost;
 use crate::state::AppState;
@@ -95,7 +95,10 @@ const MAX_LAUNCH_DEPTH: u16 = 3;
 #[tauri::command]
 pub fn list_plugins(app: AppHandle) -> Result<Vec<Plugin>, String> {
     let state = app.state::<AppState>();
-    let store = state.store.lock().map_err(|_| "error.database.unavailable")?;
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "error.database.unavailable")?;
     store.plugins().map_err(|error| error.to_string())
 }
 
@@ -124,10 +127,8 @@ fn installed_manifest(state: &AppState, id: &str) -> Result<ExtensionManifest, S
     if !installed {
         return Err("error.plugin.not_found".into());
     }
-    let raw = std::fs::read_to_string(
-        state.data_dir.join("plugins").join(id).join("package.json"),
-    )
-    .map_err(|_| "error.plugin.manifest_missing".to_string())?;
+    let raw = std::fs::read_to_string(state.data_dir.join("plugins").join(id).join("package.json"))
+        .map_err(|_| "error.plugin.manifest_missing".to_string())?;
     ExtensionManifest::parse(&raw).map_err(|_| "error.plugin.manifest_invalid".to_string())
 }
 
@@ -156,8 +157,13 @@ pub(crate) fn stop_sessions_of(app: &AppHandle, id: &str) {
 }
 
 #[tauri::command]
-pub async fn plugin_permissions(app: AppHandle, id: String) -> Result<Vec<PluginPermissionStatus>, String> {
-    tauri::async_runtime::spawn_blocking(move || plugin_permissions_now(app, id)).await.map_err(|_| "error.plugin.unavailable".to_string())?
+pub async fn plugin_permissions(
+    app: AppHandle,
+    id: String,
+) -> Result<Vec<PluginPermissionStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || plugin_permissions_now(app, id))
+        .await
+        .map_err(|_| "error.plugin.unavailable".to_string())?
 }
 
 fn plugin_permissions_now(
@@ -191,8 +197,17 @@ fn plugin_permissions_now(
 }
 
 #[tauri::command]
-pub async fn plugin_set_permission(app: AppHandle, id: String, permission: String, granted: bool) -> Result<Vec<PluginPermissionStatus>, String> {
-    tauri::async_runtime::spawn_blocking(move || plugin_set_permission_now(app, id, permission, granted)).await.map_err(|_| "error.plugin.unavailable".to_string())?
+pub async fn plugin_set_permission(
+    app: AppHandle,
+    id: String,
+    permission: String,
+    granted: bool,
+) -> Result<Vec<PluginPermissionStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        plugin_set_permission_now(app, id, permission, granted)
+    })
+    .await
+    .map_err(|_| "error.plugin.unavailable".to_string())?
 }
 
 fn plugin_set_permission_now(
@@ -202,10 +217,14 @@ fn plugin_set_permission_now(
     granted: bool,
 ) -> Result<Vec<PluginPermissionStatus>, String> {
     let state = app.state::<AppState>();
-    let _operation = state.plugin_lifecycle.lock().map_err(|_| "error.plugin.unavailable")?;
+    let _operation = state
+        .plugin_lifecycle
+        .lock()
+        .map_err(|_| "error.plugin.unavailable")?;
     let manifest = installed_manifest(&state, &id)?;
     let policy = PermissionPolicy::from_manifest(&manifest);
-    let parsed = Permission::parse(&permission).ok_or_else(|| "error.permission.unknown".to_string())?;
+    let parsed =
+        Permission::parse(&permission).ok_or_else(|| "error.permission.unknown".to_string())?;
     if !policy.declares(parsed) {
         return Err("error.permission.not_declared".into());
     }
@@ -276,10 +295,9 @@ fn inspect_plugin_dir(root: &Path, installed: Option<String>) -> Result<PluginIn
     if !metadata.is_file() || metadata.len() > 1_048_576 {
         return Err("error.plugin.manifest_invalid".into());
     }
-    let raw = std::fs::read_to_string(&manifest_path)
-        .map_err(|_| "error.plugin.manifest_invalid")?;
-    let manifest = ExtensionManifest::parse(&raw)
-        .map_err(|_| "error.plugin.manifest_invalid")?;
+    let raw =
+        std::fs::read_to_string(&manifest_path).map_err(|_| "error.plugin.manifest_invalid")?;
+    let manifest = ExtensionManifest::parse(&raw).map_err(|_| "error.plugin.manifest_invalid")?;
 
     let payload = manifest.preferences_payload();
     let top_prefs = payload
@@ -297,7 +315,10 @@ fn inspect_plugin_dir(root: &Path, installed: Option<String>) -> Result<PluginIn
         .iter()
         .any(|item| item.get("required").and_then(|value| value.as_bool()) == Some(true));
     for command in commands {
-        if let Some(cmd_prefs) = command.get("preferences").and_then(|value| value.as_array()) {
+        if let Some(cmd_prefs) = command
+            .get("preferences")
+            .and_then(|value| value.as_array())
+        {
             preference_count += cmd_prefs.len();
             if !has_required_preference {
                 has_required_preference = cmd_prefs.iter().any(|item| {
@@ -331,7 +352,12 @@ fn inspect_plugin_dir(root: &Path, installed: Option<String>) -> Result<PluginIn
 
     let version = serde_json::from_str::<Value>(&raw)
         .ok()
-        .and_then(|value| value.get("version").and_then(|v| v.as_str()).map(str::to_string))
+        .and_then(|value| {
+            value
+                .get("version")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        })
         .unwrap_or_else(|| "0.0.0".to_string());
     let title = manifest
         .title
@@ -365,15 +391,23 @@ pub async fn pick_plugin_source(app: AppHandle) -> Option<String> {
 
 /// Validates a local extension directory and summarizes its manifest, preferences, and build state.
 #[tauri::command]
-pub async fn inspect_local_plugin(app: AppHandle, source: String) -> Result<PluginInspection, String> {
-    tauri::async_runtime::spawn_blocking(move || inspect_local_plugin_now(app, source)).await.map_err(|_| "error.plugin.unavailable".to_string())?
+pub async fn inspect_local_plugin(
+    app: AppHandle,
+    source: String,
+) -> Result<PluginInspection, String> {
+    tauri::async_runtime::spawn_blocking(move || inspect_local_plugin_now(app, source))
+        .await
+        .map_err(|_| "error.plugin.unavailable".to_string())?
 }
 
 fn inspect_local_plugin_now(app: AppHandle, source: String) -> Result<PluginInspection, String> {
     let root = normalize_plugin_source(&source)?;
     let initial = inspect_plugin_dir(&root, None)?;
     let state = app.state::<AppState>();
-    let store = state.store.lock().map_err(|_| "error.database.unavailable")?;
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "error.database.unavailable")?;
     let installed_version = store
         .plugins()
         .map_err(|_| "error.plugin.unavailable")?
@@ -406,19 +440,27 @@ pub(crate) fn install_local(app: AppHandle, source: String) -> Result<Plugin, St
     install_local_with_state(app, source, false)
 }
 
-fn install_local_with_state(app: AppHandle, source: String, enable: bool) -> Result<Plugin, String> {
+fn install_local_with_state(
+    app: AppHandle,
+    source: String,
+    enable: bool,
+) -> Result<Plugin, String> {
     let root = normalize_plugin_source(&source)?;
     let state = app.state::<AppState>();
-    if restricted_runtime() { return Err("error.plugin.trusted_only".into()); }
-    let _operation = state.plugin_lifecycle.lock().map_err(|_| "error.plugin.unavailable")?;
-    let store = flickdash_core::store::Store::open(&state.data_dir.join("flickdash.sqlite3")).map_err(|_| "error.database.unavailable")?;
+    if restricted_runtime() {
+        return Err("error.plugin.trusted_only".into());
+    }
+    let _operation = state
+        .plugin_lifecycle
+        .lock()
+        .map_err(|_| "error.plugin.unavailable")?;
+    let store = flickdash_core::store::Store::open(&state.data_dir.join("flickdash.sqlite3"))
+        .map_err(|_| "error.database.unavailable")?;
     let registry = Registry {
         store: &store,
         data: &state.data_dir,
     };
-    let plugin = registry
-        .install(&root)
-        .map_err(|error| error.to_string())?;
+    let plugin = registry.install(&root).map_err(|error| error.to_string())?;
     drop(store);
     refresh_locked(&app, &plugin.id, Some(enable))?;
     Ok(plugin)
@@ -448,7 +490,9 @@ pub async fn uninstall_plugin(app: AppHandle, id: String) -> Result<(), String> 
 /// cannot be read as `error.plugin.manifest_invalid`.
 #[tauri::command]
 pub async fn plugin_preferences_manifest(app: AppHandle, id: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || plugin_preferences_manifest_now(app, id)).await.map_err(|_| "error.plugin.unavailable".to_string())?
+    tauri::async_runtime::spawn_blocking(move || plugin_preferences_manifest_now(app, id))
+        .await
+        .map_err(|_| "error.plugin.unavailable".to_string())?
 }
 
 fn plugin_preferences_manifest_now(app: AppHandle, id: String) -> Result<Value, String> {
@@ -457,7 +501,10 @@ fn plugin_preferences_manifest_now(app: AppHandle, id: String) -> Result<Value, 
     }
     let state = app.state::<AppState>();
     {
-        let store = state.store.lock().map_err(|_| "error.database.unavailable")?;
+        let store = state
+            .store
+            .lock()
+            .map_err(|_| "error.database.unavailable")?;
         let installed = store
             .plugins()
             .map_err(|_| "error.plugin.unavailable")?
@@ -481,8 +528,7 @@ fn preferences_manifest(root: &Path, id: &str) -> Result<Value, String> {
         return Err("error.plugin.manifest_invalid".into());
     }
     let raw = std::fs::read_to_string(&path).map_err(|_| "error.plugin.manifest_invalid")?;
-    let manifest =
-        ExtensionManifest::parse(&raw).map_err(|_| "error.plugin.manifest_invalid")?;
+    let manifest = ExtensionManifest::parse(&raw).map_err(|_| "error.plugin.manifest_invalid")?;
     if manifest.name != id {
         return Err("error.plugin.manifest_invalid".into());
     }
@@ -493,38 +539,84 @@ fn restricted_runtime() -> bool {
     cfg!(windows) && !(cfg!(debug_assertions) && std::env::var_os("FLICKDASH_SELFTEST").is_some())
 }
 
-pub(crate) fn check_trusted_root(state: &AppState, store: &flickdash_core::store::Store, id: &str, root: &Path) -> Result<(), String> {
-    if !restricted_runtime() { return Ok(()); }
-    let approved = store.get_setting(&format!("verified.plugin.{id}")).map_err(|_| "error.database.unavailable")?;
-    if root != state.data_dir.join("plugins").join(id) || approved.is_none()
-        || flickdash_core::registry::package_fingerprint(root).ok() != approved {
+pub(crate) fn check_trusted_root(
+    state: &AppState,
+    store: &flickdash_core::store::Store,
+    id: &str,
+    root: &Path,
+) -> Result<(), String> {
+    if !restricted_runtime() {
+        return Ok(());
+    }
+    let approved = store
+        .get_setting(&format!("verified.plugin.{id}"))
+        .map_err(|_| "error.database.unavailable")?;
+    if root != state.data_dir.join("plugins").join(id)
+        || approved.is_none()
+        || flickdash_core::registry::package_fingerprint(root).ok() != approved
+    {
         return Err("error.plugin.trusted_only".into());
     }
     Ok(())
 }
 
-pub(crate) fn refresh_plugin(app: &AppHandle, id: &str, enabled: Option<bool>) -> Result<(), String> {
+pub(crate) fn refresh_plugin(
+    app: &AppHandle,
+    id: &str,
+    enabled: Option<bool>,
+) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let _operation = state.plugin_lifecycle.lock().map_err(|_| "error.plugin.unavailable")?;
+    let _operation = state
+        .plugin_lifecycle
+        .lock()
+        .map_err(|_| "error.plugin.unavailable")?;
     refresh_locked(app, id, enabled)
 }
 
-pub(crate) fn refresh_locked(app: &AppHandle, id: &str, enabled: Option<bool>) -> Result<(), String> {
+pub(crate) fn refresh_locked(
+    app: &AppHandle,
+    id: &str,
+    enabled: Option<bool>,
+) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let store = flickdash_core::store::Store::open(&state.data_dir.join("flickdash.sqlite3")).map_err(|_| "error.database.unavailable")?;
-    let registry = Registry { store: &store, data: &state.data_dir };
+    let store = flickdash_core::store::Store::open(&state.data_dir.join("flickdash.sqlite3"))
+        .map_err(|_| "error.database.unavailable")?;
+    let registry = Registry {
+        store: &store,
+        data: &state.data_dir,
+    };
     if enabled == Some(true) {
         check_trusted_root(&state, &store, id, &state.data_dir.join("plugins").join(id))?;
+        #[cfg(target_os = "windows")]
+        if flickdash_platform::sandbox::sandbox_enabled(
+            std::env::var("FLICKDASH_PLUGIN_SANDBOX").ok().as_deref(),
+        ) {
+            // The installed tree was moved in from staging and did not inherit
+            // the container ACE that covers plugins/, so grant it explicitly.
+            flickdash_platform::sandbox::grant_plugin_read_access(
+                &state.data_dir.join("plugins").join(id),
+            )
+            .map_err(|_| "error.plugin.sandbox_unavailable")?;
+        }
     }
-    registry.set_enabled(id, enabled.unwrap_or(false)).map_err(|_| "error.plugin.unavailable")?;
-    if enabled != Some(true) { stop_sessions_of(app,id); }
+    registry
+        .set_enabled(id, enabled.unwrap_or(false))
+        .map_err(|_| "error.plugin.unavailable")?;
+    if enabled != Some(true) {
+        stop_sessions_of(app, id);
+    }
     let additions = if enabled == Some(true) {
         registry.commands().map_err(|_| "error.plugin.unavailable")?.into_iter().filter(|command| {
             matches!(&command.payload, CommandPayload::Plugin { extension, .. } if extension == id)
         }).collect::<Vec<_>>()
-    } else { Vec::new() };
+    } else {
+        Vec::new()
+    };
     let count = {
-        let db = state.store.lock().map_err(|_| "error.database.unavailable")?;
+        let db = state
+            .store
+            .lock()
+            .map_err(|_| "error.database.unavailable")?;
         let aliases = db.aliases().map_err(|_| "error.database.unavailable")?;
         drop(db);
         let mut index = state.index.write().map_err(|_| "error.index.unavailable")?;
@@ -539,18 +631,29 @@ pub(crate) fn refresh_locked(app: &AppHandle, id: &str, enabled: Option<bool>) -
     state.icon_cache.invalidate();
     let _ = app.emit("launcher://index-updated", count);
     if enabled.is_none() {
-        if let Ok(mut hosts) = state.oauth_hosts.lock() { hosts.remove(id); }
+        if let Ok(mut hosts) = state.oauth_hosts.lock() {
+            hosts.remove(id);
+        }
         // Keep a disabled, retryable installation until the credential backend succeeds.
         uninstall_after_cleanup(state.secret_store.as_ref(), id, || {
-            store.set_setting(&format!("verified.plugin.{id}"), "").map_err(|_| "error.save_failed")?;
-            registry.uninstall(id).map_err(|_| "error.plugin.unavailable".to_string())
+            store
+                .set_setting(&format!("verified.plugin.{id}"), "")
+                .map_err(|_| "error.save_failed")?;
+            registry
+                .uninstall(id)
+                .map_err(|_| "error.plugin.unavailable".to_string())
         })?;
     }
     Ok(())
 }
 
-fn uninstall_after_cleanup(secrets: &dyn flickdash_core::secrets::SecretStore, id: &str, uninstall: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
-    crate::preferences::erase_extension_secrets(secrets, id).map_err(|_| "error.plugin.credential_cleanup")?;
+fn uninstall_after_cleanup(
+    secrets: &dyn flickdash_core::secrets::SecretStore,
+    id: &str,
+    uninstall: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    crate::preferences::erase_extension_secrets(secrets, id)
+        .map_err(|_| "error.plugin.credential_cleanup")?;
     uninstall()
 }
 
@@ -771,7 +874,11 @@ fn execute(
             let text = string_argument(args, "text")?;
             crate::commands::write_clipboard(app, state, text)?;
             if !state.simulated_clipboard {
-                crate::tools::paste_checked(state, crate::tools::paste_target(state), crate::tools::clipboard_version()?)?;
+                crate::tools::paste_checked(
+                    state,
+                    crate::tools::paste_target(state),
+                    crate::tools::clipboard_version()?,
+                )?;
             }
             Ok(Value::Null)
         }
@@ -906,7 +1013,11 @@ fn execute(
                 .plugin_host
                 .session_extension(session_id)
                 .ok_or_else(|| "error.plugin.unknown_session".to_string())?;
-            crate::settings_window::request_open(app, Some("extension".to_string()), Some(extension.clone()));
+            crate::settings_window::request_open(
+                app,
+                Some("extension".to_string()),
+                Some(extension.clone()),
+            );
             Ok(json!({ "extensionId": extension }))
         }
         Capability::OpenCommandPreferences => {
@@ -916,7 +1027,11 @@ fn execute(
                 .ok_or_else(|| "error.plugin.unknown_session".to_string())?;
             let commands = plugin_commands_of(state, &extension);
             let command = commands.first().cloned();
-            crate::settings_window::request_open(app, Some("extension".to_string()), Some(extension.clone()));
+            crate::settings_window::request_open(
+                app,
+                Some("extension".to_string()),
+                Some(extension.clone()),
+            );
             Ok(json!({ "extensionId": extension, "command": command }))
         }
         Capability::LaunchCommand => launch_command(app, state, session_id, args),
@@ -1308,13 +1423,15 @@ fn authorize_host_call(
         .ok_or_else(|| "error.plugin.invalid_entry".to_string())?;
     let raw = std::fs::read_to_string(root.join("package.json"))
         .map_err(|_| "error.plugin.manifest_missing".to_string())?;
-    let manifest = ExtensionManifest::parse(&raw)
-        .map_err(|_| "error.plugin.manifest_invalid".to_string())?;
+    let manifest =
+        ExtensionManifest::parse(&raw).map_err(|_| "error.plugin.manifest_invalid".to_string())?;
     if !manifest.name.eq_ignore_ascii_case(&extension) {
         return Err("error.plugin.manifest_invalid".into());
     }
     let policy = PermissionPolicy::from_manifest(&manifest);
-    let required = policy.authorizes(capability).map_err(|error| error.to_string())?;
+    let required = policy
+        .authorizes(capability)
+        .map_err(|error| error.to_string())?;
     let installed_grant = match (policy.is_explicit(), required) {
         (true, Some(permission)) => {
             let store = state
@@ -1355,10 +1472,7 @@ fn authorize_policy(
     if policy.is_explicit() {
         if let Some(permission) = required {
             if installed_grant == Some(false) {
-                return Err(format!(
-                    "error.permission.denied: {}",
-                    permission.as_str()
-                ));
+                return Err(format!("error.permission.denied: {}", permission.as_str()));
             }
         }
     }
@@ -1368,7 +1482,9 @@ fn authorize_policy(
             .and_then(|value| value.get("url"))
             .and_then(|value| value.as_str())
             .ok_or_else(|| "error.network.invalid_url".to_string())?;
-        policy.authorizes_url(url).map_err(|error| error.to_string())?;
+        policy
+            .authorizes_url(url)
+            .map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -1413,13 +1529,15 @@ fn execute_secrets(
                 .map_err(|error| error.to_string())?;
             Ok(Value::Null)
         }
-        Capability::SecretsList => store
-            .list(&extension)
-            .map(|keys| json!(keys))
-            .or_else(|error| match error {
-                flickdash_core::secrets::SecretError::NotFound => Ok(json!([])),
-                other => Err(other.to_string()),
-            }),
+        Capability::SecretsList => {
+            store
+                .list(&extension)
+                .map(|keys| json!(keys))
+                .or_else(|error| match error {
+                    flickdash_core::secrets::SecretError::NotFound => Ok(json!([])),
+                    other => Err(other.to_string()),
+                })
+        }
         _ => Err("error.plugin.unknown_capability".to_string()),
     }
 }
@@ -1457,15 +1575,30 @@ fn handle_host_call(
         }
     };
     // A credential write and the final erase on uninstall must never cross.
-    let _operation = if matches!(capability, Capability::SecretsSet | Capability::SecretsDelete
-        | Capability::OAuthSetTokens | Capability::OAuthRemoveTokens) {
+    let _operation = if matches!(
+        capability,
+        Capability::SecretsSet
+            | Capability::SecretsDelete
+            | Capability::OAuthSetTokens
+            | Capability::OAuthRemoveTokens
+    ) {
         let Ok(guard) = state.plugin_lifecycle.lock() else {
-            let _ = state.plugin_host.respond(session_id, call_id, false, None, Some("error.plugin.unavailable".into()));
+            let _ = state.plugin_host.respond(
+                session_id,
+                call_id,
+                false,
+                None,
+                Some("error.plugin.unavailable".into()),
+            );
             return;
         };
-        if !state.plugin_host.has_session(session_id) { return; }
+        if !state.plugin_host.has_session(session_id) {
+            return;
+        }
         Some(guard)
-    } else { None };
+    } else {
+        None
+    };
     if let Err(error) = authorize_host_call(&state, session_id, capability, args) {
         log_line("debug", "host call denied by permission policy");
         let _ = state
@@ -1586,15 +1719,19 @@ mod tests {
     fn failed_credential_erasure_prevents_removal_and_reinstall_starts_clean() {
         use flickdash_core::secrets::{InMemorySecretStore, SecretStore, SystemKeychainStore};
         let unavailable = SystemKeychainStore::new();
-        assert_eq!(uninstall_after_cleanup(&unavailable,"demo",|| panic!("uninstall ran")),Err("error.plugin.credential_cleanup".into()));
+        assert_eq!(
+            uninstall_after_cleanup(&unavailable, "demo", || panic!("uninstall ran")),
+            Err("error.plugin.credential_cleanup".into())
+        );
         let vault = InMemorySecretStore::new();
-        vault.put("demo","sample","synthetic").unwrap();
-        vault.put("other","sample","synthetic").unwrap();
+        vault.put("demo", "sample", "synthetic").unwrap();
+        vault.put("other", "sample", "synthetic").unwrap();
         uninstall_after_cleanup(&vault, "demo", || {
-            assert!(vault.get("demo","sample").is_err());
+            assert!(vault.get("demo", "sample").is_err());
             Ok(())
-        }).unwrap();
-        assert!(vault.get("other","sample").is_ok());
+        })
+        .unwrap();
+        assert!(vault.get("other", "sample").is_ok());
     }
 
     #[test]
@@ -1739,45 +1876,37 @@ mod tests {
     fn host_permission_gate_denies_undeclared_and_revoked_capabilities() {
         let policy = native_policy(r#"["network"]"#, r#"["api.example.com"]"#);
         let required = policy.authorizes(Capability::NetworkFetch).unwrap();
-        assert!(
-            authorize_policy(
-                &policy,
-                required,
-                Some(true),
-                Capability::NetworkFetch,
-                &[json!({"url": "https://api.example.com/v1"})]
-            )
-            .is_ok()
-        );
-        assert!(
-            authorize_policy(
-                &policy,
-                required,
-                Some(false),
-                Capability::NetworkFetch,
-                &[json!({"url": "https://api.example.com/v1"})]
-            )
+        assert!(authorize_policy(
+            &policy,
+            required,
+            Some(true),
+            Capability::NetworkFetch,
+            &[json!({"url": "https://api.example.com/v1"})]
+        )
+        .is_ok());
+        assert!(authorize_policy(
+            &policy,
+            required,
+            Some(false),
+            Capability::NetworkFetch,
+            &[json!({"url": "https://api.example.com/v1"})]
+        )
+        .unwrap_err()
+        .starts_with("error.permission.denied"));
+        assert!(authorize_policy(
+            &policy,
+            required,
+            Some(true),
+            Capability::NetworkFetch,
+            &[json!({"url": "https://evil.example/v1"})]
+        )
+        .unwrap_err()
+        .starts_with("error.permission.network_domain"));
+        assert!(policy
+            .authorizes(Capability::ClipboardCopy)
             .unwrap_err()
-            .starts_with("error.permission.denied")
-        );
-        assert!(
-            authorize_policy(
-                &policy,
-                required,
-                Some(true),
-                Capability::NetworkFetch,
-                &[json!({"url": "https://evil.example/v1"})]
-            )
-            .unwrap_err()
-            .starts_with("error.permission.network_domain")
-        );
-        assert!(
-            policy
-                .authorizes(Capability::ClipboardCopy)
-                .unwrap_err()
-                .to_string()
-                .starts_with("error.permission.denied")
-        );
+            .to_string()
+            .starts_with("error.permission.denied"));
     }
 
     #[test]

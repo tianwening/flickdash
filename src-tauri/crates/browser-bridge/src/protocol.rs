@@ -25,7 +25,11 @@ pub struct BrowserTab {
     #[serde(default)]
     pub active: bool,
     /// The icon of the page, when the browser offers one.
-    #[serde(rename = "faviconUrl", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "faviconUrl",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub favicon_url: Option<String>,
 }
 
@@ -41,7 +45,11 @@ pub struct Hello {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     /// The id of the extension that opened the connection.
-    #[serde(rename = "extensionId", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "extensionId",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub extension_id: Option<String>,
 }
 

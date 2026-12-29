@@ -27,10 +27,11 @@
 - Flutter / Dart：`build/`、`.dart_tool/`；Swift：`.build/`
 - 全局缓存：`~/.npm`、`~/.cache/<缓存目录>`、`~/Library/Caches/<缓存目录>`、`~/.cargo/registry`、`~/Library/Developer/Xcode/DerivedData`
 - 仅当未被 git 跟踪时：`dist/`（`git ls-files` 有内容就不得删除，例如有些仓库故意提交 `dist/registry.json` 发布索引）
+- 临时测试目录：系统临时目录（`/tmp/`、`/private/tmp/`、`$TMPDIR`、Windows `%TEMP%`）下由当前会话或测试明确创建的独立临时目录（例如一次性测试数据、日志目录），须确认不再使用且不含真实用户数据、仓库源码或唯一备份
 
 执行例外时必须同时满足：
 
-1. 目标必须是明确的绝对路径，且末级目录名属于上面的白名单；不得用通配符 / glob / xargs / find 批量匹配，不得对不确定是否构建产物的目录下手。
+1. 目标必须是明确的绝对路径，且末级目录名属于上面的白名单，或为上述系统临时目录根下的单个独立临时测试目录；不得用通配符 / glob / xargs / find 批量匹配，不得直接删除系统临时根目录本身，也不得对不确定用途的目录下手。
 2. 删除前用 `git ls-files <目录>` 确认其中没有任何被跟踪内容；有就跳过并告诉用户。
 3. `cargo clean` 必须指向含 `Cargo.toml` 的目录（`cargo clean --manifest-path <dir>/Cargo.toml`；Tauri 项目常在 `src-tauri/` 下，在仓库根直接跑会报找不到 `Cargo.toml`）。每个 git worktree 各自有 `target/`（`git worktree list`、`~/.codex/worktrees/*`），也要各自清理。
 4. `build/` 与 `dist/` 最容易混入非编译产物：删除前确认是纯生成物（例如 `saymint/build/asr-models` 是可再下载的模型资产、`saymint/output/` 可能含发布包）；不确定就不删，改问用户。
@@ -61,6 +62,8 @@
   - **保留同步的范围**仅限纯内存、耗时极短且有界的操作（索引查询、小型设置 / 别名 / 链接读写、窗口句柄操作、插件消息投递等），以及必须在主线程执行的短 AppKit 调用。原生模态文件对话框属于系统流程可以同步；不得把耗时工作放在主线程再用「先收输入」或「先显示状态」掩盖。
   - **错误与文案**：前置校验失败沿用同步 `Err("error.<域>.<原因>[: detail]")`，由前端 `errorMessage()` 翻译；异步迟到失败只发稳定码到 `launcher://notice`，技术细节留在详情 / 日志，不写中文或英文句子（遵守 i18n 约定）。
   - **复核与记录**：测试或改动后按「谁在等、最长等多久、是否依赖外部（废纸篓大小、锁文件、磁盘、权限弹窗、慢应用）、跑在哪条线程、失败怎样告知用户」五项自检；搜索新增代码里的 `Command::new`、`.output()`、`.status()`、`.wait()`、`sleep`、`read_dir`、`scan`、`ureq` 与 `#[tauri::command]` 是否 `async`。在 `docs/STATUS.md` 记录哪些耗时路径已异步化、哪些保留同步及有界依据与待验平台。单元测试不得真实触发清空废纸篓 / 关机等副作用，只测纯逻辑与错误码映射。
+
+- **原生能力隔离与崩溃降级（强约束）**：屏幕捕获 / 覆盖层、全局输入钩子、无障碍自动化、OCR / 编解码、厂商 SDK，以及任何需要 `unsafe` 原生 FFI 或手工 retain/release 的新功能，**不得**直接跑在主进程；必须按 [原生能力隔离与崩溃降级](docs/NATIVE_SAFETY.md) 放进 helper 子进程，经严格协议回传结果，崩溃 / 超时 / 非法输出统一降级为 `error.<域>.helper_failed` 并恢复主界面。主进程 `src-tauri/src/` 新增 `unsafe` 需先评审并更新 `scripts/check-native-safety.mjs` 白名单；`[profile.release]` 固定 `panic = "unwind"`；提交前跑通 `npm run check:native-safety`。
 
 ## 验证与记录
 

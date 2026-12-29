@@ -92,11 +92,7 @@ pub struct FsWatcher {
 }
 
 impl FsWatcher {
-    pub fn start(
-        roots: Vec<PathBuf>,
-        ignored_names: Vec<String>,
-        interval: Duration,
-    ) -> Self {
+    pub fn start(roots: Vec<PathBuf>, ignored_names: Vec<String>, interval: Duration) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let ready = Arc::new(AtomicBool::new(roots.is_empty()));
         let dirty = Arc::new(AtomicBool::new(false));
@@ -278,7 +274,10 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(5));
         }
-        assert!(watcher.is_ready(), "watcher should finish baseline snapshot");
+        assert!(
+            watcher.is_ready(),
+            "watcher should finish baseline snapshot"
+        );
         std::fs::create_dir_all(nested.join("deep")).unwrap();
 
         let mut detected = false;
@@ -290,6 +289,9 @@ mod tests {
             thread::sleep(Duration::from_millis(25));
         }
         watcher.stop();
-        assert!(detected, "expected watcher to detect nested directory creation");
+        assert!(
+            detected,
+            "expected watcher to detect nested directory creation"
+        );
     }
 }

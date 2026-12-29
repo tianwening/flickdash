@@ -1421,15 +1421,36 @@ mod tests {
 
     #[test]
     fn classify_text_distinguishes_links_colors_code_and_plain_text() {
-        assert_eq!(classify_text("https://example.com/docs"), ClipboardContentType::Link);
-        assert_eq!(classify_text("http://localhost:8080"), ClipboardContentType::Link);
-        assert_eq!(classify_text("not a link https://example.com"), ClipboardContentType::Text);
+        assert_eq!(
+            classify_text("https://example.com/docs"),
+            ClipboardContentType::Link
+        );
+        assert_eq!(
+            classify_text("http://localhost:8080"),
+            ClipboardContentType::Link
+        );
+        assert_eq!(
+            classify_text("not a link https://example.com"),
+            ClipboardContentType::Text
+        );
         assert_eq!(classify_text("#ff00aa"), ClipboardContentType::Color);
         assert_eq!(classify_text("#abc"), ClipboardContentType::Color);
-        assert_eq!(classify_text("rgb(12, 34, 56)"), ClipboardContentType::Color);
-        assert_eq!(classify_text("hsl(120, 100%, 50%)"), ClipboardContentType::Color);
-        assert_eq!(classify_text("fn main() {\n    let x = 1;\n}"), ClipboardContentType::Code);
-        assert_eq!(classify_text("const foo = () => bar;"), ClipboardContentType::Code);
+        assert_eq!(
+            classify_text("rgb(12, 34, 56)"),
+            ClipboardContentType::Color
+        );
+        assert_eq!(
+            classify_text("hsl(120, 100%, 50%)"),
+            ClipboardContentType::Color
+        );
+        assert_eq!(
+            classify_text("fn main() {\n    let x = 1;\n}"),
+            ClipboardContentType::Code
+        );
+        assert_eq!(
+            classify_text("const foo = () => bar;"),
+            ClipboardContentType::Code
+        );
         assert_eq!(classify_text("普通备忘录文本"), ClipboardContentType::Text);
         assert_eq!(
             ClipboardEntry::image(64, b"img", 1).content_type(),
@@ -1465,13 +1486,40 @@ mod tests {
         history.push(note, 4);
         history.push(ClipboardEntry::image(128, b"pic", 5), 5);
 
-        assert_eq!(history.filter("", Some(ClipboardContentType::Link), false).len(), 1);
-        assert_eq!(history.filter("", Some(ClipboardContentType::Color), false).len(), 1);
-        assert_eq!(history.filter("", Some(ClipboardContentType::Code), false).len(), 1);
-        assert_eq!(history.filter("", Some(ClipboardContentType::Text), false).len(), 1);
-        assert_eq!(history.filter("", Some(ClipboardContentType::Image), false).len(), 1);
         assert_eq!(
-            history.filter("EXAMPLE", Some(ClipboardContentType::Link), false).len(),
+            history
+                .filter("", Some(ClipboardContentType::Link), false)
+                .len(),
+            1
+        );
+        assert_eq!(
+            history
+                .filter("", Some(ClipboardContentType::Color), false)
+                .len(),
+            1
+        );
+        assert_eq!(
+            history
+                .filter("", Some(ClipboardContentType::Code), false)
+                .len(),
+            1
+        );
+        assert_eq!(
+            history
+                .filter("", Some(ClipboardContentType::Text), false)
+                .len(),
+            1
+        );
+        assert_eq!(
+            history
+                .filter("", Some(ClipboardContentType::Image), false)
+                .len(),
+            1
+        );
+        assert_eq!(
+            history
+                .filter("EXAMPLE", Some(ClipboardContentType::Link), false)
+                .len(),
             1
         );
 

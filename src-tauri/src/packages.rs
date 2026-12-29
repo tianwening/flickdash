@@ -250,7 +250,9 @@ fn build_snapshot(selection: &str) -> PackageSnapshotView {
                 upgradable: own()
                     .filter(|row| row.state == PackageState::Upgradable)
                     .count(),
-                broken: own().filter(|row| row.state == PackageState::Broken).count(),
+                broken: own()
+                    .filter(|row| row.state == PackageState::Broken)
+                    .count(),
             }
         })
         .collect();
@@ -388,8 +390,8 @@ fn trim_retained(tasks: &mut Vec<PackageTaskView>) {
 }
 
 fn maybe_send_batch_notification(inner: &mut PackageTaskInner) {
-    let still_busy = !inner.active_providers.is_empty()
-        || inner.queues.values().any(|queue| !queue.is_empty());
+    let still_busy =
+        !inner.active_providers.is_empty() || inner.queues.values().any(|queue| !queue.is_empty());
     if still_busy {
         return;
     }
@@ -403,7 +405,8 @@ fn maybe_send_batch_notification(inner: &mut PackageTaskInner) {
         if let Some(copy) = &inner.batch.notify {
             if !copy.batch_done_title.is_empty() {
                 let body = if inner.batch.failed == 0 {
-                    copy.batch_done_body.replace("{count}", &inner.batch.succeeded.to_string())
+                    copy.batch_done_body
+                        .replace("{count}", &inner.batch.succeeded.to_string())
                 } else {
                     copy.batch_partial_body
                         .replace("{ok}", &inner.batch.succeeded.to_string())
@@ -429,7 +432,10 @@ fn spawn_provider_worker(app: AppHandle, state: PackageTaskState, provider_key: 
                 .get_mut(&provider_key)
                 .and_then(VecDeque::pop_front);
             if let Some(ref queued) = job {
-                if let Some(task) = inner.tasks.iter_mut().find(|item| item.task_id == queued.task_id)
+                if let Some(task) = inner
+                    .tasks
+                    .iter_mut()
+                    .find(|item| item.task_id == queued.task_id)
                 {
                     task.status = "running".to_string();
                 }
@@ -451,28 +457,30 @@ fn spawn_provider_worker(app: AppHandle, state: PackageTaskState, provider_key: 
         let state_for_lines = state.clone();
         let app_for_lines = app.clone();
         let task_id = job.task_id;
-        let outcome = packages::run_streaming(job.provider, &job.action, job.cancel.clone(), |line| {
-            let should_emit = if let Ok(mut inner) = state_for_lines.inner.lock() {
-                if let Some(task) = inner.tasks.iter_mut().find(|item| item.task_id == task_id) {
-                    task.last_line = line.to_string();
-                    if task.tail_lines.len() >= 40 {
-                        task.tail_lines.remove(0);
+        let outcome =
+            packages::run_streaming(job.provider, &job.action, job.cancel.clone(), |line| {
+                let should_emit = if let Ok(mut inner) = state_for_lines.inner.lock() {
+                    if let Some(task) = inner.tasks.iter_mut().find(|item| item.task_id == task_id)
+                    {
+                        task.last_line = line.to_string();
+                        if task.tail_lines.len() >= 40 {
+                            task.tail_lines.remove(0);
+                        }
+                        task.tail_lines.push(line.to_string());
                     }
-                    task.tail_lines.push(line.to_string());
-                }
-                if last_emit.elapsed() >= STREAM_EMIT_INTERVAL {
-                    last_emit = Instant::now();
-                    true
+                    if last_emit.elapsed() >= STREAM_EMIT_INTERVAL {
+                        last_emit = Instant::now();
+                        true
+                    } else {
+                        false
+                    }
                 } else {
                     false
+                };
+                if should_emit {
+                    emit_tasks(&app_for_lines, &state_for_lines);
                 }
-            } else {
-                false
-            };
-            if should_emit {
-                emit_tasks(&app_for_lines, &state_for_lines);
-            }
-        });
+            });
 
         let done_task = {
             let Ok(mut inner) = state.inner.lock() else {
@@ -505,7 +513,9 @@ fn spawn_provider_worker(app: AppHandle, state: PackageTaskState, provider_key: 
                         });
                         was_failure = true;
                         if !job.notify.failed_title.is_empty() {
-                            let body_tpl = if result.needs_terminal && !job.notify.interactive_body.is_empty() {
+                            let body_tpl = if result.needs_terminal
+                                && !job.notify.interactive_body.is_empty()
+                            {
                                 &job.notify.interactive_body
                             } else {
                                 &job.notify.failed_body
@@ -585,7 +595,13 @@ pub fn packages_start(
     let state_value = package_state.unwrap_or_else(|| "upgradable".to_string());
     let display_name = name
         .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| if id_value.is_empty() { provider.clone() } else { id_value.clone() });
+        .unwrap_or_else(|| {
+            if id_value.is_empty() {
+                provider.clone()
+            } else {
+                id_value.clone()
+            }
+        });
     let (parsed_action, is_upgrade_all) = match action.as_str() {
         "upgrade" => (
             PackageAction::Upgrade {

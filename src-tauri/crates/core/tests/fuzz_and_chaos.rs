@@ -471,7 +471,9 @@ fn window_management_rejects_malformed_and_out_of_bounds_payloads() {
         vec![json!({"windowId": 1.5, "bounds": {"x": 0, "y": 0, "width": 100, "height": 100}})],
         vec![json!({"windowId": "12", "bounds": {"x": 0, "y": 0, "width": 100, "height": 100}})],
         vec![json!({"windowId": true, "bounds": {"x": 0, "y": 0, "width": 100, "height": 100}})],
-        vec![json!({"windowId": u64::MAX, "bounds": {"x": 0, "y": 0, "width": 100, "height": 100}})],
+        vec![
+            json!({"windowId": u64::MAX, "bounds": {"x": 0, "y": 0, "width": 100, "height": 100}}),
+        ],
         vec![json!({"windowId": 1})],
         vec![json!({"windowId": 1, "bounds": null})],
         vec![json!({"windowId": 1, "bounds": [0, 0, 100, 100]})],
@@ -483,8 +485,12 @@ fn window_management_rejects_malformed_and_out_of_bounds_payloads() {
         vec![json!({"windowId": 1, "bounds": {"x": 0, "y": 0, "width": -10, "height": 100}})],
         vec![json!({"windowId": 1, "bounds": {"x": 0, "y": 0, "width": 100, "height": 0}})],
         vec![json!({"windowId": 1, "bounds": {"x": 0, "y": 0, "width": 100, "height": -1}})],
-        vec![json!({"windowId": 1, "bounds": {"x": 1_000_000, "y": 0, "width": 100, "height": 100}})],
-        vec![json!({"windowId": 1, "bounds": {"x": 0, "y": -1_000_000, "width": 100, "height": 100}})],
+        vec![
+            json!({"windowId": 1, "bounds": {"x": 1_000_000, "y": 0, "width": 100, "height": 100}}),
+        ],
+        vec![
+            json!({"windowId": 1, "bounds": {"x": 0, "y": -1_000_000, "width": 100, "height": 100}}),
+        ],
         vec![json!({"windowId": 1, "bounds": {"x": 0, "y": 0, "width": 1_000_000, "height": 100}})],
         vec![json!({"windowId": 1, "bounds": {"x": 0, "y": 0, "width": 100, "height": 1_000_000}})],
     ];

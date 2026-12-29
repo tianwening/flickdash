@@ -23,6 +23,10 @@ pub fn validate(key: &str, value: &str) -> Result<(), &'static str> {
             | "nord" | "graphite" => Ok(()),
             _ => Err("error.setting.invalid_theme_preset"),
         },
+        "appearance.high_refresh" => match value {
+            "true" | "false" => Ok(()),
+            _ => Err("error.setting.invalid_high_refresh_flag"),
+        },
         "history.enabled" => match value {
             "true" | "false" => Ok(()),
             _ => Err("error.setting.invalid_history_flag"),
@@ -109,23 +113,27 @@ pub fn validate(key: &str, value: &str) -> Result<(), &'static str> {
 
 /// A JSON array of short strings, for example `["chrome","firefox"]`.
 fn is_string_list(value: &str) -> bool {
-    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(value) else {
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(value)
+    else {
         return false;
     };
-    items
-        .iter()
-        .all(|item| item.as_str().is_some_and(|text| !text.is_empty() && text.len() <= 32))
+    items.iter().all(|item| {
+        item.as_str()
+            .is_some_and(|text| !text.is_empty() && text.len() <= 32)
+    })
 }
 
 /// A bounded JSON array of emoji or symbol strings (ZWJ sequences can be up to ~48 UTF-8 bytes).
 fn is_emoji_list(value: &str, max_items: usize) -> bool {
-    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(value) else {
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(value)
+    else {
         return false;
     };
     items.len() <= max_items
-        && items
-            .iter()
-            .all(|item| item.as_str().is_some_and(|text| !text.is_empty() && text.len() <= 48))
+        && items.iter().all(|item| {
+            item.as_str()
+                .is_some_and(|text| !text.is_empty() && text.len() <= 48)
+        })
 }
 
 /// A BCP 47 language tag such as `zh-CN`, `en-US` or `ja-JP`.
@@ -135,9 +143,7 @@ fn is_emoji_list(value: &str, max_items: usize) -> bool {
 fn is_locale_tag(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 35
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         && !value.starts_with('-')
         && !value.ends_with('-')
 }
@@ -179,19 +185,32 @@ mod tests {
             ),
             (
                 "appearance.dark_theme",
-                &["default", "obsidian", "ocean", "forest", "midnight", "ember", "rosewood"],
+                &[
+                    "default", "obsidian", "ocean", "forest", "midnight", "ember", "rosewood",
+                ],
             ),
             ("history.enabled", &["true", "false"]),
             ("tray.enabled", &["true", "false"]),
+            ("appearance.high_refresh", &["true", "false"]),
             ("apps.enabled", &["true", "false"]),
             ("apps.include_system_settings", &["true", "false"]),
             ("apple_shortcuts.enabled", &["true", "false"]),
             ("powertoys.enabled", &["true", "false"]),
-            ("packages.provider", &["auto", "brew", "winget", "scoop", "choco"]),
+            (
+                "packages.provider",
+                &["auto", "brew", "winget", "scoop", "choco"],
+            ),
             ("window.gap", &["0", "4", "8", "12", "16"]),
             (
                 "emoji.skin_tone",
-                &["default", "light", "medium-light", "medium", "medium-dark", "dark"],
+                &[
+                    "default",
+                    "light",
+                    "medium-light",
+                    "medium",
+                    "medium-dark",
+                    "dark",
+                ],
             ),
             ("emoji.primary_action", &["paste", "copy"]),
         ];

@@ -171,9 +171,8 @@ fn macos_memory() -> Result<(u64, u64), PlatformError> {
     }
     // The pages that are really in use: the active ones, the wired ones and
     // the ones the compressor holds.
-    let used_pages = stats.active_count as u64
-        + stats.wire_count as u64
-        + stats.compressor_page_count as u64;
+    let used_pages =
+        stats.active_count as u64 + stats.wire_count as u64 + stats.compressor_page_count as u64;
     let used_kb = used_pages.saturating_mul(page_size) / 1024;
     let total_kb = macos_total_memory_kb()?;
     Ok((used_kb.min(total_kb), total_kb))
@@ -227,10 +226,7 @@ fn sample_impl() -> Result<SystemMetrics, PlatformError> {
     unsafe { GlobalMemoryStatusEx(&mut memory) }
         .map_err(|error| PlatformError::LaunchFailed(format!("GlobalMemoryStatusEx: {error}")))?;
     let memory_total_kb = memory.ullTotalPhys / 1024;
-    let memory_used_kb = memory
-        .ullTotalPhys
-        .saturating_sub(memory.ullAvailPhys)
-        / 1024;
+    let memory_used_kb = memory.ullTotalPhys.saturating_sub(memory.ullAvailPhys) / 1024;
 
     let mut free_bytes: u64 = 0;
     let mut total_bytes: u64 = 0;
@@ -312,9 +308,17 @@ mod tests {
             nice: 0,
         };
         let usage = cpu_usage(previous, current);
-        assert!((usage.total - 15.0).abs() < 0.01, "total was {}", usage.total);
+        assert!(
+            (usage.total - 15.0).abs() < 0.01,
+            "total was {}",
+            usage.total
+        );
         assert!((usage.user - 10.0).abs() < 0.01, "user was {}", usage.user);
-        assert!((usage.system - 5.0).abs() < 0.01, "system was {}", usage.system);
+        assert!(
+            (usage.system - 5.0).abs() < 0.01,
+            "system was {}",
+            usage.system
+        );
     }
 
     #[test]
@@ -361,20 +365,14 @@ mod tests {
             "cpu was {}",
             metrics.cpu_percent
         );
-        assert!(
-            metrics.memory_total_kb > 0,
-            "the machine has no memory?"
-        );
+        assert!(metrics.memory_total_kb > 0, "the machine has no memory?");
         assert!(
             metrics.memory_used_kb <= metrics.memory_total_kb,
             "used {} of {}",
             metrics.memory_used_kb,
             metrics.memory_total_kb
         );
-        assert!(
-            metrics.disk_total_kb > 0,
-            "the disk has no size?"
-        );
+        assert!(metrics.disk_total_kb > 0, "the disk has no size?");
         assert!(
             metrics.disk_used_kb <= metrics.disk_total_kb,
             "used {} of {}",

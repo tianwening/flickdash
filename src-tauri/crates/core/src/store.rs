@@ -7,12 +7,12 @@ use crate::clipboard::{
     ClipboardEntry, ClipboardHistory, ClipboardKind, ClipboardLimits, PushOutcome, RejectReason,
     SourceApp,
 };
+use crate::command_hotkey::CommandHotkey;
 use crate::index::UsageMap;
 use crate::link;
 use crate::model::Command;
 use crate::notes::{derive_note_title, Note};
 use crate::snippet::{Snippet, SnippetLibrary, SnippetOutcome};
-use crate::command_hotkey::CommandHotkey;
 
 const SCHEMA_VERSION: i32 = 10;
 /// Search history is a convenience list, not an archive. Old entries are
@@ -491,9 +491,9 @@ impl Store {
                 params![id, permission, fresh_install],
             )?;
         }
-        let mut existing = self
-            .connection
-            .prepare("SELECT permission FROM plugin_permissions WHERE plugin_id=?1 COLLATE NOCASE")?;
+        let mut existing = self.connection.prepare(
+            "SELECT permission FROM plugin_permissions WHERE plugin_id=?1 COLLATE NOCASE",
+        )?;
         let rows = existing.query_map([id], |row| row.get::<_, String>(0))?;
         let mut obsolete = Vec::new();
         for value in rows {
@@ -637,10 +637,16 @@ impl Store {
         self.save_file_snapshot(entries, &[])
     }
 
-    pub fn save_file_snapshot(&self, entries: &[crate::files::FileEntry], settings: &[(&str, &str)]) -> Result<(), StoreError> {
+    pub fn save_file_snapshot(
+        &self,
+        entries: &[crate::files::FileEntry],
+        settings: &[(&str, &str)],
+    ) -> Result<(), StoreError> {
         self.ensure_file_index_table()?;
         let tx = self.connection.unchecked_transaction()?;
-        for (key, value) in settings { self.set_setting(key, value)?; }
+        for (key, value) in settings {
+            self.set_setting(key, value)?;
+        }
         tx.execute("DELETE FROM file_index", [])?;
         {
             let mut stmt = tx.prepare(
@@ -763,7 +769,8 @@ impl Store {
         let existing = self.favorites()?;
         let mut final_order = Vec::with_capacity(existing.len());
         for id in ordered_ids {
-            if existing.iter().any(|item| item == id) && !final_order.iter().any(|item| item == id) {
+            if existing.iter().any(|item| item == id) && !final_order.iter().any(|item| item == id)
+            {
                 final_order.push(id.clone());
             }
         }
@@ -774,9 +781,8 @@ impl Store {
         }
         let tx = self.connection.unchecked_transaction()?;
         {
-            let mut stmt = tx.prepare(
-                "UPDATE favorites SET sort_order = ?1 WHERE command_id = ?2",
-            )?;
+            let mut stmt =
+                tx.prepare("UPDATE favorites SET sort_order = ?1 WHERE command_id = ?2")?;
             for (idx, id) in final_order.iter().enumerate() {
                 stmt.execute(params![idx as i64, id])?;
             }
@@ -1201,7 +1207,12 @@ impl Store {
     }
 
     pub fn note_create_with_pin(
-        &self, id: &str, content: &str, daily_date: Option<&str>, now: i64, pinned: bool,
+        &self,
+        id: &str,
+        content: &str,
+        daily_date: Option<&str>,
+        now: i64,
+        pinned: bool,
     ) -> Result<Note, StoreError> {
         let title = derive_note_title(content, daily_date);
         self.connection.execute(
@@ -1243,7 +1254,12 @@ impl Store {
         self.note_create(new_id, &initial_content, Some(daily_date), now)
     }
 
-    pub fn note_update(&self, id: &str, content: &str, now: i64) -> Result<Option<Note>, StoreError> {
+    pub fn note_update(
+        &self,
+        id: &str,
+        content: &str,
+        now: i64,
+    ) -> Result<Option<Note>, StoreError> {
         let Some(existing) = self.note_get(id)? else {
             return Ok(None);
         };
@@ -1305,7 +1321,10 @@ impl Store {
         Ok(out)
     }
 
-    pub fn get_command_hotkey(&self, command_id: &str) -> Result<Option<CommandHotkey>, StoreError> {
+    pub fn get_command_hotkey(
+        &self,
+        command_id: &str,
+    ) -> Result<Option<CommandHotkey>, StoreError> {
         let mut stmt = self.connection.prepare(
             "SELECT command_id, shortcut, enabled, updated_at
              FROM command_hotkeys
@@ -2548,7 +2567,10 @@ mod tests {
         }
         let reopened = Store::open(&path).expect("reopen");
         assert_eq!(reopened.schema_version().expect("version"), SCHEMA_VERSION);
-        assert_eq!(reopened.favorites().expect("persisted"), vec!["app:c", "app:b"]);
+        assert_eq!(
+            reopened.favorites().expect("persisted"),
+            vec!["app:c", "app:b"]
+        );
     }
 
     #[test]

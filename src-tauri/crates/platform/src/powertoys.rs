@@ -45,7 +45,10 @@ pub fn is_safe_module_id(id: &str) -> bool {
 }
 
 pub fn is_safe_light_switch_mode(mode: &str) -> bool {
-    matches!(mode, "Off" | "FixedHours" | "SunsetToSunrise" | "FollowNightLight")
+    matches!(
+        mode,
+        "Off" | "FixedHours" | "SunsetToSunrise" | "FollowNightLight"
+    )
 }
 
 pub fn candidate_cli_dirs() -> Vec<PathBuf> {
@@ -238,7 +241,9 @@ pub fn light_switch_toggle() -> Result<(), PlatformError> {
 
 pub fn light_switch_set_mode(mode: &str) -> Result<(), PlatformError> {
     if !is_safe_light_switch_mode(mode) {
-        return Err(PlatformError::LaunchFailed("invalid light switch mode".to_string()));
+        return Err(PlatformError::LaunchFailed(
+            "invalid light switch mode".to_string(),
+        ));
     }
     #[cfg(target_os = "windows")]
     {

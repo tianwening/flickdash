@@ -273,7 +273,9 @@ impl ExtensionManifest {
         let mut merged = self.clone();
         if let Some(found) = self.commands.iter().find(|entry| entry.name == command) {
             for field in &found.preferences {
-                merged.preferences.retain(|existing| existing.name != field.name);
+                merged
+                    .preferences
+                    .retain(|existing| existing.name != field.name);
                 merged.preferences.push(field.clone());
             }
         }
@@ -362,7 +364,9 @@ impl ExtensionManifest {
     pub fn supports_platform(&self, platform: Platform) -> bool {
         match &self.platforms {
             None => true,
-            Some(values) => values.iter().any(|value| value.eq_ignore_ascii_case(platform.manifest_name())),
+            Some(values) => values
+                .iter()
+                .any(|value| value.eq_ignore_ascii_case(platform.manifest_name())),
         }
     }
 
@@ -372,7 +376,9 @@ impl ExtensionManifest {
         }
         match &command.platforms {
             None => true,
-            Some(values) => values.iter().any(|value| value.eq_ignore_ascii_case(platform.manifest_name())),
+            Some(values) => values
+                .iter()
+                .any(|value| value.eq_ignore_ascii_case(platform.manifest_name())),
         }
     }
 

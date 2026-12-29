@@ -67,7 +67,13 @@ fn detect() -> Option<String> {
     from_posix(&name)
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+fn detect() -> Option<String> {
+    let identifier = objc2_foundation::NSLocale::currentLocale().localeIdentifier();
+    from_posix(&identifier.to_string())
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn detect() -> Option<String> {
     for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(value) = std::env::var(key) {

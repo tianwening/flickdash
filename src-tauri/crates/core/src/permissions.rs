@@ -69,9 +69,7 @@ impl Permission {
 pub fn requirement(capability: Capability) -> Option<Permission> {
     Some(match capability {
         Capability::ClipboardCopy | Capability::ClipboardClear => Permission::ClipboardWrite,
-        Capability::ClipboardRead | Capability::ClipboardReadContents => {
-            Permission::ClipboardRead
-        }
+        Capability::ClipboardRead | Capability::ClipboardReadContents => Permission::ClipboardRead,
         Capability::ClipboardPaste => Permission::ClipboardPaste,
         Capability::OpenTarget => Permission::Open,
         Capability::StorageGet
@@ -124,7 +122,11 @@ impl std::fmt::Display for PermissionError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Denied(permission) => {
-                write!(formatter, "error.permission.denied: {}", permission.as_str())
+                write!(
+                    formatter,
+                    "error.permission.denied: {}",
+                    permission.as_str()
+                )
             }
             Self::NetworkDomain(host) => {
                 write!(formatter, "error.permission.network_domain: {host}")
@@ -175,7 +177,10 @@ impl PermissionPolicy {
     }
 
     /// Checks the manifest declaration, before any per-install user grant.
-    pub fn authorizes(&self, capability: Capability) -> Result<Option<Permission>, PermissionError> {
+    pub fn authorizes(
+        &self,
+        capability: Capability,
+    ) -> Result<Option<Permission>, PermissionError> {
         let Some(required) = requirement(capability) else {
             return Ok(None);
         };
@@ -192,7 +197,11 @@ impl PermissionPolicy {
 
     pub fn authorizes_url(&self, url: &str) -> Result<(), PermissionError> {
         let host = https_host(url).ok_or(PermissionError::InvalidNetworkUrl)?;
-        if self.network_hosts.iter().any(|allowed| host_matches(&host, allowed)) {
+        if self
+            .network_hosts
+            .iter()
+            .any(|allowed| host_matches(&host, allowed))
+        {
             Ok(())
         } else {
             Err(PermissionError::NetworkDomain(host))
@@ -363,21 +372,28 @@ mod tests {
             r#"{"name":"native","sdk":"@flickdash/api","permissions":["network"],"network":["api.example.com","*.github.com"],"commands":[{"name":"run"}]}"#,
         ));
         assert!(policy.authorizes_url("https://api.example.com/v1").is_ok());
-        assert!(policy.authorizes_url("https://api.github.com/repos").is_ok());
+        assert!(policy
+            .authorizes_url("https://api.github.com/repos")
+            .is_ok());
         assert!(policy.authorizes_url("https://evil-example.com/").is_err());
-        assert!(policy.authorizes_url("https://github.com.evil.test/").is_err());
+        assert!(policy
+            .authorizes_url("https://github.com.evil.test/")
+            .is_err());
         assert!(policy.authorizes_url("http://api.example.com/").is_err());
-        assert!(policy.authorizes_url("https://user@api.example.com/").is_err());
-        assert!(policy.authorizes_url("https://api.example.com:443/ok").is_ok());
+        assert!(policy
+            .authorizes_url("https://user@api.example.com/")
+            .is_err());
+        assert!(policy
+            .authorizes_url("https://api.example.com:443/ok")
+            .is_ok());
     }
 
     #[test]
     fn manifest_validation_rejects_duplicates_unknown_permissions_and_bad_hosts() {
-        assert!(validate_manifest_permissions(
-            Some(&["storage".into(), "storage".into()]),
-            &[]
-        )
-        .is_err());
+        assert!(
+            validate_manifest_permissions(Some(&["storage".into(), "storage".into()]), &[])
+                .is_err()
+        );
         assert!(validate_manifest_permissions(Some(&["everything".into()]), &[]).is_err());
         assert!(validate_manifest_permissions(None, &["https://api.example.com".into()]).is_err());
         assert!(validate_manifest_permissions(None, &["*.example.com".into()]).is_ok());

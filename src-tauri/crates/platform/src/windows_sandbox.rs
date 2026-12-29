@@ -41,6 +41,12 @@ use windows::Win32::Security::{
 use windows::Win32::Storage::FileSystem::{
     FILE_ACCESS_RIGHTS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ,
 };
+#[cfg(test)]
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+#[cfg(test)]
+use windows::Win32::System::JobObjects::IsProcessInJob;
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
     SetInformationJobObject, JOBOBJECT_BASIC_LIMIT_INFORMATION,
@@ -48,14 +54,7 @@ use windows::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOB_OBJECT_LIMIT_PROCESS_MEMORY,
 };
-#[cfg(test)]
-use windows::Win32::System::JobObjects::IsProcessInJob;
 use windows::Win32::System::Pipes::CreatePipe;
-#[cfg(test)]
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-    TH32CS_SNAPPROCESS,
-};
 use windows::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
     InitializeProcThreadAttributeList, ResumeThread, TerminateProcess, UpdateProcThreadAttribute,
@@ -74,9 +73,7 @@ use windows::Win32::{
 };
 
 use crate::sandbox::{runtime_job_limits, JobLimits};
-use crate::windows_spawn_logic::{
-    to_wide_null, windows_command_line, windows_environment_block,
-};
+use crate::windows_spawn_logic::{to_wide_null, windows_command_line, windows_environment_block};
 
 const CONTAINER_NAME: &str = "Flickdash.PluginRuntime";
 const HRESULT_ALREADY_EXISTS: i32 = 0x8007_00B7_u32 as i32;
@@ -127,9 +124,8 @@ impl JobContainment {
 }
 
 fn limit_flags(limits: &JobLimits) -> JOB_OBJECT_LIMIT {
-    let mut flags = JOB_OBJECT_LIMIT(
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.0 | JOB_OBJECT_LIMIT_ACTIVE_PROCESS.0,
-    );
+    let mut flags =
+        JOB_OBJECT_LIMIT(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.0 | JOB_OBJECT_LIMIT_ACTIVE_PROCESS.0);
     if limits.memory_limit_bytes > 0 {
         flags = JOB_OBJECT_LIMIT(
             flags.0 | JOB_OBJECT_LIMIT_PROCESS_MEMORY.0 | JOB_OBJECT_LIMIT_JOB_MEMORY.0,
@@ -201,14 +197,8 @@ fn create_pipe() -> Result<Pipe, String> {
 }
 
 fn make_inheritable(handle: HANDLE) -> Result<(), String> {
-    unsafe {
-        SetHandleInformation(
-            handle,
-            HANDLE_FLAG_INHERIT.0,
-            HANDLE_FLAG_INHERIT,
-        )
-    }
-    .map_err(|error| format!("SetHandleInformation failed: {error}"))
+    unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT) }
+        .map_err(|error| format!("SetHandleInformation failed: {error}"))
 }
 
 struct AttributeList {
@@ -286,11 +276,13 @@ fn ensure_container_profile() -> Result<OwnedSid, String> {
     };
     let sid = match profile {
         Ok(sid) => OwnedSid(sid),
-        Err(error) if error.code().0 == HRESULT_ALREADY_EXISTS => unsafe {
-            DeriveAppContainerSidFromAppContainerName(name_ptr)
+        Err(error) if error.code().0 == HRESULT_ALREADY_EXISTS => {
+            unsafe { DeriveAppContainerSidFromAppContainerName(name_ptr) }
+                .map(OwnedSid)
+                .map_err(|error| {
+                    format!("DeriveAppContainerSidFromAppContainerName failed: {error}")
+                })?
         }
-        .map(OwnedSid)
-        .map_err(|error| format!("DeriveAppContainerSidFromAppContainerName failed: {error}"))?,
         Err(error) => derived.map_err(|_| format!("CreateAppContainerProfile failed: {error}"))?,
     };
     if (sid.0).0.is_null() {
@@ -317,11 +309,7 @@ fn acl_path(path: &Path) -> PathBuf {
 /// access. A failure here can only make the container read less, never more,
 /// so it is not a reason to widen the container or fall back to unsandboxed
 /// execution.
-fn grant_access(
-    path: &Path,
-    sid: PSID,
-    permissions: FILE_ACCESS_RIGHTS,
-) -> Result<(), String> {
+fn grant_access(path: &Path, sid: PSID, permissions: FILE_ACCESS_RIGHTS) -> Result<(), String> {
     let metadata = match std::fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -401,6 +389,32 @@ fn grant_access(
 
 fn windows_error(error: windows::core::Error) -> io::Error {
     io::Error::other(error.to_string())
+}
+
+/// Grants the runtime AppContainer read access to an installed plugin tree.
+///
+/// A plugin directory is prepared under `plugin-staging` and then moved into
+/// `plugins/`. Windows keeps the ACL inherited from the old location across
+/// the rename, so the container SID ACE that covers `plugins/` never reaches
+/// the moved tree. Granting the tree explicitly before the runtime spawns
+/// keeps a later-installed extension from failing with EPERM on open.
+pub fn grant_plugin_read_access(path: &Path) -> Result<(), String> {
+    let sid = ensure_container_profile()?;
+    grant_access(path, sid.0, FILE_GENERIC_READ)?;
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let entry_path = entry.path();
+            grant_access(&entry_path, sid.0, FILE_GENERIC_READ)?;
+            if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+                pending.push(entry_path);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A runtime process created inside an AppContainer and a Job Object.
@@ -500,11 +514,7 @@ pub fn spawn_appcontainer(
         (&security_capabilities as *const SECURITY_CAPABILITIES).cast::<c_void>(),
         size_of::<SECURITY_CAPABILITIES>(),
     )?;
-    let inherited_handles = [
-        stdin_pipe.read.0,
-        stdout_pipe.write.0,
-        stderr_pipe.write.0,
-    ];
+    let inherited_handles = [stdin_pipe.read.0, stdout_pipe.write.0, stderr_pipe.write.0];
     attributes.set(
         PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
         inherited_handles.as_ptr().cast::<c_void>(),
@@ -517,7 +527,10 @@ pub fn spawn_appcontainer(
             environment_vars.push((key, value));
         }
     }
-    environment_vars.push(("LOCALAPPDATA", local_app_data.to_string_lossy().into_owned()));
+    environment_vars.push((
+        "LOCALAPPDATA",
+        local_app_data.to_string_lossy().into_owned(),
+    ));
     let environment = windows_environment_block(&environment_vars);
     let program_wide = to_wide_null(program.as_os_str());
     let mut command_line = windows_command_line(program.as_os_str(), args);
@@ -589,13 +602,8 @@ impl JobContainment {
     /// Whether `child` is a member of this job. Only used by tests.
     pub(crate) fn contains(&self, child: &std::process::Child) -> bool {
         let mut inside = windows::core::BOOL(0);
-        let result = unsafe {
-            IsProcessInJob(
-                HANDLE(child.as_raw_handle()),
-                Some(self.job),
-                &mut inside,
-            )
-        };
+        let result =
+            unsafe { IsProcessInJob(HANDLE(child.as_raw_handle()), Some(self.job), &mut inside) };
         result.is_ok() && inside.as_bool()
     }
 }
@@ -821,7 +829,8 @@ setTimeout(() => report('timeout'), 4000);
                 std::fs::create_dir_all(directory).expect("create fixture directory");
             }
             std::fs::write(fixture.plugin_dir.join("plugin.txt"), b"plugin").expect("plugin file");
-            std::fs::write(fixture.runtime_dir.join("runtime.txt"), b"runtime").expect("runtime file");
+            std::fs::write(fixture.runtime_dir.join("runtime.txt"), b"runtime")
+                .expect("runtime file");
             std::fs::write(fixture.user_dir.join("secret.txt"), b"secret").expect("user file");
             fixture
         }
@@ -864,10 +873,7 @@ setTimeout(() => report('timeout'), 4000);
     }
 
     /// Reads both streams of a child, but never waits forever for them.
-    fn read_with_timeout(
-        child: &mut WindowsProcess,
-        timeout: Duration,
-    ) -> (String, String) {
+    fn read_with_timeout(child: &mut WindowsProcess, timeout: Duration) -> (String, String) {
         let stdout = child.take_stdout();
         let stderr = child.take_stderr();
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -882,7 +888,9 @@ setTimeout(() => report('timeout'), 4000);
             }
             let _ = sender.send((out, err));
         });
-        let streams = receiver.recv_timeout(timeout).expect("probe output timed out");
+        let streams = receiver
+            .recv_timeout(timeout)
+            .expect("probe output timed out");
         unsafe { WaitForSingleObject(child.process.0, 2_000) };
         streams
     }
@@ -893,10 +901,7 @@ setTimeout(() => report('timeout'), 4000);
     }
 
     /// Runs the probe inside the container with additional Node arguments.
-    fn run_with(
-        fixture: &Fixture,
-        extra: &[OsString],
-    ) -> BTreeMap<String, String> {
+    fn run_with(fixture: &Fixture, extra: &[OsString]) -> BTreeMap<String, String> {
         let node = node_path().expect("node on this machine");
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
         let port = listener.local_addr().expect("address").port();
@@ -1015,7 +1020,11 @@ setTimeout(() => report('timeout'), 4000);
         .expect("the container starts the runtime");
         let process_id = unsafe { GetProcessId(child.process.0) };
         std::thread::sleep(Duration::from_millis(600));
-        assert_eq!(exit_code(&child), STILL_ACTIVE.0 as u32, "Node must be running");
+        assert_eq!(
+            exit_code(&child),
+            STILL_ACTIVE.0 as u32,
+            "Node must be running"
+        );
         assert_eq!(
             visible_windows(process_id),
             0,
@@ -1032,10 +1041,7 @@ setTimeout(() => report('timeout'), 4000);
         let before = node_process_count();
         let mut child = spawn_appcontainer(
             &node,
-            &[
-                OsString::from("-e"),
-                OsString::from(SPAWN_SCRIPT),
-            ],
+            &[OsString::from("-e"), OsString::from(SPAWN_SCRIPT)],
             &fixture.read_roots(),
             &fixture.local_app_data,
         )
@@ -1044,7 +1050,10 @@ setTimeout(() => report('timeout'), 4000);
         let during = node_process_count();
         let _ = child.kill();
         let (stdout, stderr) = read_with_timeout(&mut child, Duration::from_secs(5));
-        assert!(stdout.lines().any(|line| line == "ready"), "Node did not run: {stderr}");
+        assert!(
+            stdout.lines().any(|line| line == "ready"),
+            "Node did not run: {stderr}"
+        );
         assert!(!stdout.lines().any(|line| line == "exit"), "a child ran");
         std::thread::sleep(Duration::from_millis(800));
         let after = node_process_count();
@@ -1100,7 +1109,11 @@ setTimeout(() => report('timeout'), 4000);
         )
         .expect("the container starts the runtime");
         std::thread::sleep(Duration::from_millis(600));
-        assert_eq!(exit_code(&child), STILL_ACTIVE.0 as u32, "Node must be running");
+        assert_eq!(
+            exit_code(&child),
+            STILL_ACTIVE.0 as u32,
+            "Node must be running"
+        );
         assert_eq!(node_process_count(), before + 1);
         child.kill().expect("kill");
         std::thread::sleep(Duration::from_millis(800));
@@ -1120,10 +1133,7 @@ setTimeout(() => report('timeout'), 4000);
         for candidate in candidates {
             let mut child = spawn_appcontainer(
                 &candidate,
-                &[
-                    OsString::from("-e"),
-                    OsString::from("console.log('ready')"),
-                ],
+                &[OsString::from("-e"), OsString::from("console.log('ready')")],
                 &fixture.read_roots(),
                 &fixture.local_app_data,
             )

@@ -6,11 +6,11 @@ use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use flickdash_core::fuzzy::Sensitivity;
+#[cfg(target_os = "windows")]
+use flickdash_core::host::RuntimeChild;
 use flickdash_core::host::{
     HostConfig, PluginHost, RuntimeContainment, RuntimeLauncher, RuntimeSpawner,
 };
-#[cfg(target_os = "windows")]
-use flickdash_core::host::RuntimeChild;
 use flickdash_core::index::{CommandIndex, UsageMap};
 use flickdash_core::manifest::{ExtensionManifest, Platform};
 use flickdash_core::model::{Command, CommandPayload, PluginMode};
@@ -188,14 +188,33 @@ pub fn builtin_commands() -> Vec<Command> {
             "builtin.file-contents.title",
             Some("builtin.file-contents.description".to_string()),
             vec!["content search", "file text", "文件正文", "文档内容"]
-                .into_iter().map(str::to_string).collect(),
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        ),
+        Command::builtin(
+            "color-picker",
+            "builtin.color-picker.title",
+            Some("builtin.color-picker.description".to_string()),
+            vec![
+                "color picker".to_string(),
+                "eyedropper".to_string(),
+                "pick a color".to_string(),
+                "取色".to_string(),
+                "取色器".to_string(),
+                "吸管".to_string(),
+                "选色".to_string(),
+                "拾取颜色".to_string(),
+            ],
         ),
         Command::builtin(
             "screenshots",
             "builtin.screenshots.title",
             Some("builtin.screenshots.description".to_string()),
             vec!["screenshot", "ocr", "截图", "图中文字"]
-                .into_iter().map(str::to_string).collect(),
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
         ),
         Command::builtin(
             "snippets",
@@ -306,14 +325,18 @@ pub fn builtin_commands() -> Vec<Command> {
             "builtin.search-windows.title",
             Some("builtin.search-windows.description".to_string()),
             vec!["find windows", "switch window", "搜索窗口", "切换窗口"]
-                .into_iter().map(str::to_string).collect(),
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
         ),
         Command::builtin(
             "workspaces",
             "builtin.workspaces.title",
             Some("builtin.workspaces.description".to_string()),
             vec!["workspace", "restore layout", "工作区", "保存当前布局"]
-                .into_iter().map(str::to_string).collect(),
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
         ),
         Command::builtin(
             "browser",
@@ -602,7 +625,10 @@ impl IndexedHost {
         mode: PluginMode,
         mut context: serde_json::Value,
     ) -> Result<String, String> {
-        let _operation = state.plugin_lifecycle.lock().map_err(|_| "error.plugin.unavailable")?;
+        let _operation = state
+            .plugin_lifecycle
+            .lock()
+            .map_err(|_| "error.plugin.unavailable")?;
         let index = self.index.read().map_err(|_| "index is poisoned")?;
         if !index.commands().iter().any(|command| {
             matches!(&command.payload,
@@ -612,8 +638,11 @@ impl IndexedHost {
             return Err("plugin command is disabled or unavailable".into());
         }
         drop(index);
-        let store = Store::open(&state.data_dir.join("flickdash.sqlite3")).map_err(|_| "error.database.unavailable")?;
-        let root = Path::new(entry).parent().ok_or("error.plugin.invalid_entry")?;
+        let store = Store::open(&state.data_dir.join("flickdash.sqlite3"))
+            .map_err(|_| "error.database.unavailable")?;
+        let root = Path::new(entry)
+            .parent()
+            .ok_or("error.plugin.invalid_entry")?;
         crate::plugin::check_trusted_root(state, &store, extension, root)?;
         // The entry of a command is `<root>/<command>.js`, so the name of the
         // command — and with it the fields it declares itself — is known here.
@@ -640,12 +669,7 @@ impl IndexedHost {
             }
         }
         if context.get("appearance").is_none() {
-            let appearance = match store
-                .get_setting(THEME_SETTING)
-                .ok()
-                .flatten()
-                .as_deref()
-            {
+            let appearance = match store.get_setting(THEME_SETTING).ok().flatten().as_deref() {
                 Some("light") => "light",
                 _ => "dark",
             };
@@ -1102,18 +1126,15 @@ impl AppState {
         if let Some(parent) = runtime_parent {
             read_roots.push(parent);
         }
-        let launcher = flickdash_platform::sandbox::runtime_sandbox(
-            &node_path,
-            &runtime_path,
-            &read_roots,
-        )
-        .map(|sandbox| RuntimeLauncher {
-            program: sandbox.program,
-            args: sandbox.args,
-            read_roots: read_roots.clone(),
-            #[cfg(windows)]
-            local_app_data: data_dir.join("runtime-local-app-data"),
-        });
+        let launcher =
+            flickdash_platform::sandbox::runtime_sandbox(&node_path, &runtime_path, &read_roots)
+                .map(|sandbox| RuntimeLauncher {
+                    program: sandbox.program,
+                    args: sandbox.args,
+                    read_roots: read_roots.clone(),
+                    #[cfg(windows)]
+                    local_app_data: data_dir.join("runtime-local-app-data"),
+                });
         #[cfg(target_os = "windows")]
         let spawner: Option<RuntimeSpawner> = if flickdash_platform::sandbox::sandbox_enabled(
             std::env::var("FLICKDASH_PLUGIN_SANDBOX").ok().as_deref(),
@@ -1226,20 +1247,29 @@ pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
             .store
             .lock()
             .ok()
-            .and_then(|store| store.get_setting(APPS_INCLUDE_SYSTEM_SETTINGS_SETTING).ok().flatten())
+            .and_then(|store| {
+                store
+                    .get_setting(APPS_INCLUDE_SYSTEM_SETTINGS_SETTING)
+                    .ok()
+                    .flatten()
+            })
             .is_some_and(|value| value == "true");
         let mut seen = HashSet::new();
         for entry in flickdash_platform::scan_applications_with_options(include_system_settings) {
-            let command =
-                Command::app(entry.path, entry.bundle_id, entry.title).with_keywords(entry.keywords);
+            let command = Command::app(entry.path, entry.bundle_id, entry.title)
+                .with_keywords(entry.keywords);
             if seen.insert(command.id.clone()) {
                 app_commands.push(command);
             }
         }
     }
-    let _operation = state.plugin_lifecycle.lock().map_err(|_| "error.plugin.unavailable")?;
+    let _operation = state
+        .plugin_lifecycle
+        .lock()
+        .map_err(|_| "error.plugin.unavailable")?;
     let mut extras = builtin_commands();
-    let registry_store = Store::open(&state.data_dir.join("flickdash.sqlite3")).map_err(|_| "error.database.unavailable")?;
+    let registry_store = Store::open(&state.data_dir.join("flickdash.sqlite3"))
+        .map_err(|_| "error.database.unavailable")?;
     let store = &registry_store;
     let registry = Registry {
         store,
@@ -1258,8 +1288,13 @@ pub fn rebuild_index(app: &AppHandle) -> Result<usize, String> {
         );
     }
 
-    registry_store.replace_command_cache("app", &app_commands, now_seconds()).map_err(|_| "error.save_failed")?;
-    let store = state.store.lock().map_err(|_| "error.database.unavailable")?;
+    registry_store
+        .replace_command_cache("app", &app_commands, now_seconds())
+        .map_err(|_| "error.save_failed")?;
+    let store = state
+        .store
+        .lock()
+        .map_err(|_| "error.database.unavailable")?;
     // One lock for the whole user data: the links and the aliases are read
     // from the same snapshot.
     let (links, aliases) = {

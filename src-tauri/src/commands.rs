@@ -746,6 +746,25 @@ fn activate_inner(
                     hidden: false,
                 })
             }
+            // The color picker takes over the screen: the panel hides itself
+            // and a native overlay follows the pointer. The capture runs on a
+            // worker, so the window thread is free right away.
+            "color-picker" => {
+                record_use(&state, &command.id)?;
+                record_history(
+                    &state,
+                    "builtin",
+                    &command.id,
+                    query.as_deref().unwrap_or(""),
+                );
+                crate::color_picker::start(app.clone())?;
+                Ok(Activation {
+                    kind: "builtin".into(),
+                    session_id: None,
+                    mode: None,
+                    hidden: true,
+                })
+            }
             // Browser tabs never enter search history or logs.
             "browser" | "file-contents" | "screenshots" | "search-windows" | "workspaces" => {
                 let _ = app.emit(format!("launcher://{action}").as_str(), ());
@@ -1442,6 +1461,9 @@ pub fn settings_set(
     }
     if key == crate::state::THEME_SETTING {
         crate::material::sync_window_themes(&app);
+    }
+    if key == crate::high_refresh::HIGH_REFRESH_SETTING {
+        crate::high_refresh::apply_all(&app, value == "true");
     }
     let _ = app.emit(
         "settings://changed",

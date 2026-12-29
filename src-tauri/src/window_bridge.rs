@@ -108,11 +108,17 @@ pub fn command_i18n_keys(command: LayoutCommand) -> (&'static str, Option<&'stat
 }
 
 fn command_keywords(command: LayoutCommand) -> Vec<String> {
-    let mut keywords = vec!["window".to_string(), "layout".to_string(), "窗口".to_string()];
+    let mut keywords = vec![
+        "window".to_string(),
+        "layout".to_string(),
+        "窗口".to_string(),
+    ];
     keywords.push(command.as_str().to_string());
     match command {
         LayoutCommand::LeftHalf => keywords.extend(["left", "half", "左半屏"].map(str::to_string)),
-        LayoutCommand::RightHalf => keywords.extend(["right", "half", "右半屏"].map(str::to_string)),
+        LayoutCommand::RightHalf => {
+            keywords.extend(["right", "half", "右半屏"].map(str::to_string))
+        }
         LayoutCommand::TopHalf => keywords.extend(["top", "half", "上半屏"].map(str::to_string)),
         LayoutCommand::BottomHalf => {
             keywords.extend(["bottom", "half", "下半屏"].map(str::to_string))
@@ -129,18 +135,26 @@ fn command_keywords(command: LayoutCommand) -> Vec<String> {
         LayoutCommand::BottomRightQuarter => {
             keywords.extend(["quarter", "bottom right", "右下"].map(str::to_string))
         }
-        LayoutCommand::Maximize => keywords.extend(["maximize", "full", "最大化"].map(str::to_string)),
+        LayoutCommand::Maximize => {
+            keywords.extend(["maximize", "full", "最大化"].map(str::to_string))
+        }
         LayoutCommand::AlmostMaximize => {
             keywords.extend(["almost", "maximize", "近似最大化", "留边最大化"].map(str::to_string))
         }
         LayoutCommand::MaximizeHeight => {
             keywords.extend(["height", "vertical", "垂直最大化", "高度最大化"].map(str::to_string))
         }
-        LayoutCommand::Larger => keywords.extend(["larger", "bigger", "grow", "放大"].map(str::to_string)),
-        LayoutCommand::Smaller => keywords.extend(["smaller", "shrink", "缩小"].map(str::to_string)),
+        LayoutCommand::Larger => {
+            keywords.extend(["larger", "bigger", "grow", "放大"].map(str::to_string))
+        }
+        LayoutCommand::Smaller => {
+            keywords.extend(["smaller", "shrink", "缩小"].map(str::to_string))
+        }
         LayoutCommand::Restore => keywords.extend(["restore", "undo", "还原"].map(str::to_string)),
         LayoutCommand::Center => keywords.extend(["center", "居中"].map(str::to_string)),
-        LayoutCommand::LeftThird => keywords.extend(["third", "left", "三分之一"].map(str::to_string)),
+        LayoutCommand::LeftThird => {
+            keywords.extend(["third", "left", "三分之一"].map(str::to_string))
+        }
         LayoutCommand::CenterThird => {
             keywords.extend(["third", "center", "中三分之一"].map(str::to_string))
         }
@@ -210,13 +224,22 @@ pub fn to_core_rect(rect: WindowRect) -> Rect {
 /// Ensures a target rectangle respects minimum dimensions while remaining inside
 /// the screen's usable safe area.
 #[allow(dead_code)]
-pub fn clamp_min_size(rect: WindowRect, min_width: u32, min_height: u32, work_area: Rect) -> WindowRect {
+pub fn clamp_min_size(
+    rect: WindowRect,
+    min_width: u32,
+    min_height: u32,
+    work_area: Rect,
+) -> WindowRect {
     let max_width = work_area.width.max(1) as u32;
     let max_height = work_area.height.max(1) as u32;
     let width = rect.width.max(min_width).min(max_width);
     let height = rect.height.max(min_height).min(max_height);
-    let max_x = work_area.right().saturating_sub(width.min(i32::MAX as u32) as i32);
-    let max_y = work_area.bottom().saturating_sub(height.min(i32::MAX as u32) as i32);
+    let max_x = work_area
+        .right()
+        .saturating_sub(width.min(i32::MAX as u32) as i32);
+    let max_y = work_area
+        .bottom()
+        .saturating_sub(height.min(i32::MAX as u32) as i32);
     let x = rect.x.clamp(work_area.x, max_x.max(work_area.x));
     let y = rect.y.clamp(work_area.y, max_y.max(work_area.y));
     WindowRect::new(x, y, width, height)
@@ -367,7 +390,11 @@ pub fn resolve_cycle_command(
             LayoutCommand::LastTwoThirds,
             LayoutCommand::RightThird,
         ],
-        _ => return LayoutCommand::parse(command_id).map(|cmd| cmd.as_str()).unwrap_or("window.restore"),
+        _ => {
+            return LayoutCommand::parse(command_id)
+                .map(|cmd| cmd.as_str())
+                .unwrap_or("window.restore")
+        }
     };
     let current_core = to_core_rect(current);
     for (index, cmd) in cycle.iter().enumerate() {
@@ -562,15 +589,11 @@ mod tests {
         )
         .expect("restore succeeds");
         assert_eq!(restored, initial);
-        assert!(apply_layout_command_id(
-            &screens,
-            initial,
-            "window.unknown",
-            None,
-            Insets::zero()
-        )
-        .unwrap_err()
-        .starts_with(ERR_UNKNOWN_COMMAND));
+        assert!(
+            apply_layout_command_id(&screens, initial, "window.unknown", None, Insets::zero())
+                .unwrap_err()
+                .starts_with(ERR_UNKNOWN_COMMAND)
+        );
         assert_eq!(
             apply_layout_command_id(&[], initial, "window.left-half", None, Insets::zero()),
             Err(ERR_NO_SCREENS.to_string())
@@ -612,12 +635,25 @@ mod tests {
         let screens = single_screen();
         let initial = WindowRect::new(100, 120, 800, 500);
         assert_eq!(
-            plan_layout_command(false, &screens, initial, "window.left-half", None, Insets::zero()),
+            plan_layout_command(
+                false,
+                &screens,
+                initial,
+                "window.left-half",
+                None,
+                Insets::zero()
+            ),
             Err(ERR_DISABLED.to_string())
         );
-        let planned =
-            plan_layout_command(true, &screens, initial, "window.left-half", None, Insets::zero())
-                .expect("dry-run plan succeeds");
+        let planned = plan_layout_command(
+            true,
+            &screens,
+            initial,
+            "window.left-half",
+            None,
+            Insets::zero(),
+        )
+        .expect("dry-run plan succeeds");
         assert!(planned.dry_run);
         assert!(!planned.applied);
         assert_eq!(planned.target, WindowRect::new(0, 24, 720, 876));
@@ -673,7 +709,10 @@ mod tests {
     #[test]
     fn maps_window_op_errors_to_stable_codes() {
         assert_eq!(map_window_op_error(WindowOpError::Disabled), ERR_DISABLED);
-        assert_eq!(map_window_op_error(WindowOpError::EmptyRect), ERR_INVALID_RECT);
+        assert_eq!(
+            map_window_op_error(WindowOpError::EmptyRect),
+            ERR_INVALID_RECT
+        );
         assert_eq!(
             map_window_op_error(WindowOpError::InvalidScale),
             ERR_INVALID_SCALE
@@ -738,8 +777,12 @@ mod tests {
             resolve_cycle_command(&screens, half, "window.left-half", Insets::zero()),
             "window.first-two-thirds"
         );
-        let two_thirds =
-            compute_layout(&screens, start, LayoutCommand::FirstTwoThirds, Insets::zero());
+        let two_thirds = compute_layout(
+            &screens,
+            start,
+            LayoutCommand::FirstTwoThirds,
+            Insets::zero(),
+        );
         assert_eq!(
             resolve_cycle_command(&screens, two_thirds, "window.left-half", Insets::zero()),
             "window.left-third"

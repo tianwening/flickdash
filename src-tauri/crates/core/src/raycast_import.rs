@@ -27,8 +27,8 @@
 
 mod bindings;
 mod personal;
-pub use personal::CurrentPersonal;
 pub use bindings::{Bindings, CurrentBindings};
+pub use personal::CurrentPersonal;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
@@ -181,7 +181,9 @@ impl Passphrase {
     /// Reuse the original buffer so Drop clears it without an extra copy.
     pub fn new(value: impl Into<String>) -> Passphrase {
         let text = value.into();
-        Passphrase { bytes: text.into_bytes() }
+        Passphrase {
+            bytes: text.into_bytes(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -585,10 +587,16 @@ pub fn read_export(path: &std::path::Path) -> Result<(String, Vec<u8>), ImportEr
         return Err(ImportError::TooLarge { limit, actual });
     }
     let mut bytes = Vec::with_capacity(actual);
-    std::fs::File::open(path).map_err(|_| ImportError::Unreadable)?
-        .take(limit as u64 + 1).read_to_end(&mut bytes).map_err(|_| ImportError::Unreadable)?;
+    std::fs::File::open(path)
+        .map_err(|_| ImportError::Unreadable)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ImportError::Unreadable)?;
     if bytes.len() > limit {
-        return Err(ImportError::TooLarge { limit, actual: bytes.len() });
+        return Err(ImportError::TooLarge {
+            limit,
+            actual: bytes.len(),
+        });
     }
     Ok((file_name, bytes))
 }
@@ -659,7 +667,14 @@ pub fn parse_export(file_name: &str, bytes: &[u8]) -> Result<ParsedExport, Impor
                         if matches!(key, "snippets" | "quicklinks" | "quickLinks") =>
                     {
                         let mut nested = false;
-                        for inner_key in ["items", "snippets", "quicklinks", "quickLinks", "data", "records"] {
+                        for inner_key in [
+                            "items",
+                            "snippets",
+                            "quicklinks",
+                            "quickLinks",
+                            "data",
+                            "records",
+                        ] {
                             if let Some(serde_json::Value::Array(items)) = sub.get(inner_key) {
                                 records.extend(items.iter());
                                 nested = true;
@@ -739,7 +754,9 @@ pub fn parse_export(file_name: &str, bytes: &[u8]) -> Result<ParsedExport, Impor
     let has_snippets = !parsed.snippets.is_empty();
     let has_links = !parsed.quicklinks.is_empty();
     let has_aliases = !parsed.aliases.is_empty();
-    if !parsed.personal.is_empty() || parsed.bindings != Bindings::default() { return Ok(parsed); }
+    if !parsed.personal.is_empty() || parsed.bindings != Bindings::default() {
+        return Ok(parsed);
+    }
     if !has_snippets && !has_links && !has_aliases {
         return Err(ImportError::UnrecognizedShape(
             "没有找到任何可识别的 Snippet、Quicklink 或 Alias 记录",
@@ -827,7 +844,11 @@ fn decode_hex_16(hex_text: &str, field: &'static str) -> Result<[u8; 16], Import
     Ok(out)
 }
 
-fn gunzip_limited(compressed: &[u8], max_bytes: usize, label: &'static str) -> Result<Vec<u8>, ImportError> {
+fn gunzip_limited(
+    compressed: &[u8],
+    max_bytes: usize,
+    label: &'static str,
+) -> Result<Vec<u8>, ImportError> {
     let decoder = flate2::read::GzDecoder::new(compressed);
     let mut limited = decoder.take(max_bytes as u64 + 1);
     let mut out = Vec::new();
@@ -840,7 +861,10 @@ fn gunzip_limited(compressed: &[u8], max_bytes: usize, label: &'static str) -> R
     Ok(out)
 }
 
-pub fn raycfg3_top_level_keys(bytes: &[u8], passphrase: &Passphrase) -> Result<Vec<String>, ImportError> {
+pub fn raycfg3_top_level_keys(
+    bytes: &[u8],
+    passphrase: &Passphrase,
+) -> Result<Vec<String>, ImportError> {
     if !is_raycfg3(bytes) || passphrase.is_empty() {
         return Ok(Vec::new());
     }
@@ -858,10 +882,10 @@ pub fn raycfg3_top_level_keys(bytes: &[u8], passphrase: &Passphrase) -> Result<V
 }
 
 fn decrypt_raycfg3(bytes: &[u8], passphrase: &Passphrase) -> Result<Vec<u8>, ImportError> {
-    use aes_gcm::aes::Aes256;
     use aes_gcm::aead::generic_array::typenum::U16;
     use aes_gcm::aead::generic_array::GenericArray;
     use aes_gcm::aead::Aead;
+    use aes_gcm::aes::Aes256;
     use aes_gcm::{AesGcm, KeyInit};
 
     type Aes256Gcm16 = AesGcm<Aes256, U16>;
@@ -899,7 +923,11 @@ fn decrypt_raycfg3(bytes: &[u8], passphrase: &Passphrase) -> Result<Vec<u8>, Imp
     let (iv_hex, salt_hex) = match (&header.encryption, &header.iv, &header.salt) {
         (Some(enc), _, _) => (enc.iv.as_str(), enc.salt.as_str()),
         (None, Some(iv), Some(salt)) => (iv.as_str(), salt.as_str()),
-        _ => return Err(ImportError::CorruptArchive("header 缺少 encryption.iv 或 encryption.salt")),
+        _ => {
+            return Err(ImportError::CorruptArchive(
+                "header 缺少 encryption.iv 或 encryption.salt",
+            ))
+        }
     };
     let iv = decode_hex_16(iv_hex, "iv 必须是 16 字节 hex")?;
     let salt = decode_hex_16(salt_hex, "salt 必须是 16 字节 hex")?;
@@ -907,7 +935,8 @@ fn decrypt_raycfg3(bytes: &[u8], passphrase: &Passphrase) -> Result<Vec<u8>, Imp
     let params = scrypt::Params::new(14, 8, 1, 32)
         .map_err(|_| ImportError::CorruptArchive("scrypt 参数无效"))?;
     let mut key = [0u8; 32];
-    let derive_result = passphrase.with(|secret| scrypt::scrypt(secret.as_bytes(), &salt, &params, &mut key));
+    let derive_result =
+        passphrase.with(|secret| scrypt::scrypt(secret.as_bytes(), &salt, &params, &mut key));
     if derive_result.is_err() {
         key.fill(0);
         return Err(ImportError::CorruptArchive("密钥派生失败"));
@@ -1011,7 +1040,14 @@ fn read_alias(object: &serde_json::Map<String, serde_json::Value>) -> Option<Raw
         alias: first_string(object, &["alias", "triggerWord", "word"])?,
         command: first_string(
             object,
-            &["commandId", "command", "commandName", "title", "name", "target"],
+            &[
+                "commandId",
+                "command",
+                "commandName",
+                "title",
+                "name",
+                "target",
+            ],
         )?,
     })
 }
@@ -1050,7 +1086,14 @@ fn read_alias_map(map: &serde_json::Map<String, serde_json::Value>) -> Option<Ve
             serde_json::Value::String(value) => value.clone(),
             serde_json::Value::Object(object) => first_string(
                 object,
-                &["commandId", "command", "commandName", "title", "name", "target"],
+                &[
+                    "commandId",
+                    "command",
+                    "commandName",
+                    "title",
+                    "name",
+                    "target",
+                ],
             )
             .unwrap_or_default(),
             _ => String::new(),
@@ -1353,7 +1396,9 @@ pub fn analyze_parsed(
     // reserve keys for new inserts, leaving existing Rename semantics intact.
     let mut claimed = std::collections::HashSet::new();
     for row in &mut candidates {
-        if !matches!(row.status, ItemStatus::New | ItemStatus::Partial) { continue; }
+        if !matches!(row.status, ItemStatus::New | ItemStatus::Partial) {
+            continue;
+        }
         let key = match &row.operation {
             Some(ImportOperation::SaveSnippet { snippet, .. }) => snippet.keyword.to_lowercase(),
             Some(ImportOperation::SaveLink { title, .. }) => title.clone(),
@@ -1418,7 +1463,9 @@ pub fn analyze_parsed(
 
     let pending_aliases = candidates
         .iter()
-        .filter(|candidate| candidate.category == ImportCategory::Aliases && candidate.status == ItemStatus::Pending)
+        .filter(|candidate| {
+            candidate.category == ImportCategory::Aliases && candidate.status == ItemStatus::Pending
+        })
         .map(|candidate| PendingAlias {
             alias: candidate.key.clone(),
             command: candidate.source_command.clone().unwrap_or_default(),
@@ -1429,8 +1476,14 @@ pub fn analyze_parsed(
 
     // Keep shortcut targets visible even when the file has many snippets.
     let truncated = candidates.len() > MAX_PREVIEW_ITEMS;
-    let items = candidates.iter().filter(|c| c.category == ImportCategory::Hotkeys)
-        .chain(candidates.iter().filter(|c| c.category != ImportCategory::Hotkeys))
+    let items = candidates
+        .iter()
+        .filter(|c| c.category == ImportCategory::Hotkeys)
+        .chain(
+            candidates
+                .iter()
+                .filter(|c| c.category != ImportCategory::Hotkeys),
+        )
         .take(MAX_PREVIEW_ITEMS)
         .map(|candidate| PreviewItem {
             category: candidate.category,
@@ -1443,7 +1496,13 @@ pub fn analyze_parsed(
 
     Ok(Analysis {
         preview: ImportPreview {
-            extensions: parsed.bindings.extensions.iter().take(MAX_PREVIEW_ITEMS).cloned().collect(),
+            extensions: parsed
+                .bindings
+                .extensions
+                .iter()
+                .take(MAX_PREVIEW_ITEMS)
+                .cloned()
+                .collect(),
             extension_count: parsed.bindings.extensions.len(),
             id,
             source_file: file_name.to_string(),
@@ -1604,7 +1663,9 @@ fn classify_link(raw: &RawLink, existing: &ExistingData) -> Candidate {
         )));
     }
     for placeholder in target_placeholders(&raw.target) {
-        if placeholder == "{argument}" { continue; }
+        if placeholder == "{argument}" {
+            continue;
+        }
         notes.push(reason_of(format!(
             "地址中的 {placeholder} 原样保留，暂不支持展开"
         )));
@@ -1709,7 +1770,9 @@ fn match_commands(command: &str, existing: &ExistingData) -> Vec<CommandCandidat
     if wanted.is_empty() {
         return Vec::new();
     }
-    if let Some(hit) = bindings::exact(wanted, existing) { return vec![hit.clone()]; }
+    if let Some(hit) = bindings::exact(wanted, existing) {
+        return vec![hit.clone()];
+    }
     let normalized = normalize_name(wanted);
     let mut exact: Vec<CommandCandidate> = Vec::new();
     let mut loose: Vec<CommandCandidate> = Vec::new();
@@ -1856,10 +1919,20 @@ fn classify_alias(raw: &RawAlias, existing: &ExistingData) -> Candidate {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ImportOperation {
     SaveClipboard(crate::clipboard::ClipboardEntry),
-    SaveNote { id: String, content: String, pinned: bool, timestamp: i64 },
+    SaveNote {
+        id: String,
+        content: String,
+        pinned: bool,
+        timestamp: i64,
+    },
     SaveLayout(crate::workspace::Workspace),
-    SaveHotkey { command_id: String, shortcut: String },
-    SaveFavorite { command_id: String },
+    SaveHotkey {
+        command_id: String,
+        shortcut: String,
+    },
+    SaveFavorite {
+        command_id: String,
+    },
     /// Insert a snippet, or replace the one at `replaces_id`.
     ///
     /// The trigger of `snippet` is final, so a rename decided by the plan is
@@ -1873,7 +1946,10 @@ pub enum ImportOperation {
     },
     /// Insert or replace a quick link, keyed by its title. A stored title is
     /// updated in place, so no separate removal is needed.
-    SaveLink { title: String, target: String },
+    SaveLink {
+        title: String,
+        target: String,
+    },
     /// Attach an alias to a command that was matched uniquely.
     ///
     /// `previous_command_id` is the command that holds the word right now, when
@@ -1907,11 +1983,21 @@ impl ImportOperation {
 /// boundary is the [`ImportReport`], which carries identifiers only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UndoOperation {
-    RemoveClipboard { id: String },
-    RemoveNote { id: String },
-    RemoveLayout { id: String },
-    RemoveHotkey { command_id: String },
-    RemoveFavorite { command_id: String },
+    RemoveClipboard {
+        id: String,
+    },
+    RemoveNote {
+        id: String,
+    },
+    RemoveLayout {
+        id: String,
+    },
+    RemoveHotkey {
+        command_id: String,
+    },
+    RemoveFavorite {
+        command_id: String,
+    },
     /// Remove a row the import inserted. The id is the one the store derives,
     /// so the plan knows it before anything is written.
     RemoveSnippet {
@@ -2075,17 +2161,21 @@ pub fn build_plan(
                 outcome: ReportOutcome::Skipped,
                 reason: candidate.reason.clone(),
             }),
-            ItemStatus::Conflict if policy == ConflictPolicy::Skip || candidate.operation.is_none() => skipped.push(ReportEntry {
-                category: candidate.category,
-                key: candidate.key.clone(),
-                outcome: ReportOutcome::Skipped,
-                reason: Some(
-                    candidate
-                        .reason
-                        .clone()
-                        .unwrap_or_else(|| reason_of("冲突，按跳过处理")),
-                ),
-            }),
+            ItemStatus::Conflict
+                if policy == ConflictPolicy::Skip || candidate.operation.is_none() =>
+            {
+                skipped.push(ReportEntry {
+                    category: candidate.category,
+                    key: candidate.key.clone(),
+                    outcome: ReportOutcome::Skipped,
+                    reason: Some(
+                        candidate
+                            .reason
+                            .clone()
+                            .unwrap_or_else(|| reason_of("冲突，按跳过处理")),
+                    ),
+                })
+            }
             _ => {
                 let Some(operation) = candidate.operation.clone() else {
                     continue;
@@ -2134,11 +2224,19 @@ pub fn build_plan(
 /// The undo step of an operation that inserts a new row.
 fn insert_undo(operation: &ImportOperation) -> UndoOperation {
     match operation {
-        ImportOperation::SaveClipboard(entry) => UndoOperation::RemoveClipboard { id: entry.id.clone() },
+        ImportOperation::SaveClipboard(entry) => UndoOperation::RemoveClipboard {
+            id: entry.id.clone(),
+        },
         ImportOperation::SaveNote { id, .. } => UndoOperation::RemoveNote { id: id.clone() },
-        ImportOperation::SaveLayout(workspace) => UndoOperation::RemoveLayout { id: workspace.id.clone() },
-        ImportOperation::SaveHotkey { command_id, .. } => UndoOperation::RemoveHotkey { command_id: command_id.clone() },
-        ImportOperation::SaveFavorite { command_id } => UndoOperation::RemoveFavorite { command_id: command_id.clone() },
+        ImportOperation::SaveLayout(workspace) => UndoOperation::RemoveLayout {
+            id: workspace.id.clone(),
+        },
+        ImportOperation::SaveHotkey { command_id, .. } => UndoOperation::RemoveHotkey {
+            command_id: command_id.clone(),
+        },
+        ImportOperation::SaveFavorite { command_id } => UndoOperation::RemoveFavorite {
+            command_id: command_id.clone(),
+        },
         ImportOperation::SaveSnippet { snippet, .. } => UndoOperation::RemoveSnippet {
             id: snippet.id.clone(),
         },
@@ -2163,8 +2261,11 @@ fn rename_operation(
     now: i64,
 ) -> PlannedOperation {
     match operation {
-        ImportOperation::SaveClipboard(_) | ImportOperation::SaveNote { .. } | ImportOperation::SaveLayout(_)
-        | ImportOperation::SaveHotkey { .. } | ImportOperation::SaveFavorite { .. } => unreachable!("insert-only records never rename"),
+        ImportOperation::SaveClipboard(_)
+        | ImportOperation::SaveNote { .. }
+        | ImportOperation::SaveLayout(_)
+        | ImportOperation::SaveHotkey { .. }
+        | ImportOperation::SaveFavorite { .. } => unreachable!("insert-only records never rename"),
         ImportOperation::SaveSnippet { snippet, .. } => {
             let keyword = unique_keyword(&snippet.keyword, |value| {
                 existing.has_snippet_keyword(value)
@@ -2447,7 +2548,14 @@ pub fn apply_plan(plan: &ImportPlan, sink: &mut dyn ImportSink, now: i64) -> Imp
             };
             (outcome, None)
         } else {
-            (ReportOutcome::Failed, Some(reason_of(if rolled_back { "settings.import.rolledBack" } else { "settings.import.rollbackIncomplete" })))
+            (
+                ReportOutcome::Failed,
+                Some(reason_of(if rolled_back {
+                    "settings.import.rolledBack"
+                } else {
+                    "settings.import.rollbackIncomplete"
+                })),
+            )
         };
         entries.push(ReportEntry {
             category: planned.category,
@@ -2943,7 +3051,9 @@ mod tests {
         assert_eq!(candidate.notes.len(), 2);
         assert!(candidate.notes.iter().any(|note| note.contains("Safari")));
         assert!(candidate.notes.iter().any(|note| note.contains("标签 1")));
-        assert!(matches!(&candidate.operation, Some(ImportOperation::SaveLink { target, .. }) if target.ends_with("{argument}")));
+        assert!(
+            matches!(&candidate.operation, Some(ImportOperation::SaveLink { target, .. }) if target.ends_with("{argument}"))
+        );
     }
 
     #[test]
@@ -3093,8 +3203,12 @@ mod tests {
                         created_at: NOW,
                     }]);
                 }
-                ImportOperation::SaveAlias { .. } | ImportOperation::SaveClipboard(_) | ImportOperation::SaveNote { .. } | ImportOperation::SaveLayout(_)
-                | ImportOperation::SaveHotkey { .. } | ImportOperation::SaveFavorite { .. } => {}
+                ImportOperation::SaveAlias { .. }
+                | ImportOperation::SaveClipboard(_)
+                | ImportOperation::SaveNote { .. }
+                | ImportOperation::SaveLayout(_)
+                | ImportOperation::SaveHotkey { .. }
+                | ImportOperation::SaveFavorite { .. } => {}
             }
         }
 
@@ -3269,13 +3383,24 @@ mod tests {
     #[test]
     fn incoming_duplicates_cannot_overwrite_first_insert_under_skip() {
         let data = ExistingData::new();
-        let analysis = analyze_source(r#"{"quicklinks":[
+        let analysis = analyze_source(
+            r#"{"quicklinks":[
             {"name":"A","url":"https://example.org/1"},
-            {"name":"A","url":"https://example.org/2"}]}"#, &data);
-        let plan = build_plan(&analysis, &data, &ImportCategory::all(), ConflictPolicy::Skip, NOW);
+            {"name":"A","url":"https://example.org/2"}]}"#,
+            &data,
+        );
+        let plan = build_plan(
+            &analysis,
+            &data,
+            &ImportCategory::all(),
+            ConflictPolicy::Skip,
+            NOW,
+        );
         assert_eq!(plan.len(), 1);
         assert_eq!(plan.skipped.len(), 1);
-        assert!(matches!(&plan.operations[0].operation, ImportOperation::SaveLink { target, .. } if target.ends_with("/1")));
+        assert!(
+            matches!(&plan.operations[0].operation, ImportOperation::SaveLink { target, .. } if target.ends_with("/1"))
+        );
     }
 
     #[test]
@@ -3527,8 +3652,13 @@ mod tests {
             }
             self.applied += 1;
             match operation {
-                ImportOperation::SaveClipboard(_) | ImportOperation::SaveNote { .. } | ImportOperation::SaveLayout(_)
-                | ImportOperation::SaveHotkey { .. } | ImportOperation::SaveFavorite { .. } => panic!("unexpected record in legacy fixture"),
+                ImportOperation::SaveClipboard(_)
+                | ImportOperation::SaveNote { .. }
+                | ImportOperation::SaveLayout(_)
+                | ImportOperation::SaveHotkey { .. }
+                | ImportOperation::SaveFavorite { .. } => {
+                    panic!("unexpected record in legacy fixture")
+                }
                 ImportOperation::SaveSnippet {
                     snippet,
                     replaced_id,
@@ -3577,8 +3707,13 @@ mod tests {
 
         fn revert(&mut self, operation: &UndoOperation) -> Result<(), String> {
             match operation {
-                UndoOperation::RemoveClipboard { .. } | UndoOperation::RemoveNote { .. } | UndoOperation::RemoveLayout { .. }
-                | UndoOperation::RemoveHotkey { .. } | UndoOperation::RemoveFavorite { .. } => panic!("unexpected record in legacy fixture"),
+                UndoOperation::RemoveClipboard { .. }
+                | UndoOperation::RemoveNote { .. }
+                | UndoOperation::RemoveLayout { .. }
+                | UndoOperation::RemoveHotkey { .. }
+                | UndoOperation::RemoveFavorite { .. } => {
+                    panic!("unexpected record in legacy fixture")
+                }
                 UndoOperation::RemoveSnippet { id } => self
                     .store
                     .remove_snippet(id)
@@ -4158,8 +4293,11 @@ mod fixture_tests {
                     ImportOperation::SaveSnippet { snippet, .. } => snippet.keyword == key.as_str(),
                     ImportOperation::SaveLink { title, .. } => title == key,
                     ImportOperation::SaveAlias { alias, .. } => alias == key,
-                    ImportOperation::SaveClipboard(_) | ImportOperation::SaveNote { .. } | ImportOperation::SaveLayout(_) => false,
-                    ImportOperation::SaveHotkey { command_id, .. } | ImportOperation::SaveFavorite { command_id } => command_id == key,
+                    ImportOperation::SaveClipboard(_)
+                    | ImportOperation::SaveNote { .. }
+                    | ImportOperation::SaveLayout(_) => false,
+                    ImportOperation::SaveHotkey { command_id, .. }
+                    | ImportOperation::SaveFavorite { command_id } => command_id == key,
                 };
                 if is_key {
                     return Err("模拟写入失败".to_string());
@@ -4167,8 +4305,13 @@ mod fixture_tests {
             }
             self.applied += 1;
             match operation {
-                ImportOperation::SaveClipboard(_) | ImportOperation::SaveNote { .. } | ImportOperation::SaveLayout(_)
-                | ImportOperation::SaveHotkey { .. } | ImportOperation::SaveFavorite { .. } => panic!("unexpected record in legacy fixture"),
+                ImportOperation::SaveClipboard(_)
+                | ImportOperation::SaveNote { .. }
+                | ImportOperation::SaveLayout(_)
+                | ImportOperation::SaveHotkey { .. }
+                | ImportOperation::SaveFavorite { .. } => {
+                    panic!("unexpected record in legacy fixture")
+                }
                 ImportOperation::SaveSnippet {
                     snippet,
                     replaced_id,
@@ -4216,8 +4359,13 @@ mod fixture_tests {
         fn revert(&mut self, operation: &UndoOperation) -> Result<(), String> {
             self.reverts += 1;
             match operation {
-                UndoOperation::RemoveClipboard { .. } | UndoOperation::RemoveNote { .. } | UndoOperation::RemoveLayout { .. }
-                | UndoOperation::RemoveHotkey { .. } | UndoOperation::RemoveFavorite { .. } => panic!("unexpected record in legacy fixture"),
+                UndoOperation::RemoveClipboard { .. }
+                | UndoOperation::RemoveNote { .. }
+                | UndoOperation::RemoveLayout { .. }
+                | UndoOperation::RemoveHotkey { .. }
+                | UndoOperation::RemoveFavorite { .. } => {
+                    panic!("unexpected record in legacy fixture")
+                }
                 UndoOperation::RemoveSnippet { id } => self
                     .store
                     .remove_snippet(id)
@@ -4824,11 +4972,15 @@ mod fixture_tests {
         out
     }
 
-    fn build_synthetic_raycfg3(passphrase: &str, schema_version: u64, payload_json: &str) -> Vec<u8> {
-        use aes_gcm::aes::Aes256;
+    fn build_synthetic_raycfg3(
+        passphrase: &str,
+        schema_version: u64,
+        payload_json: &str,
+    ) -> Vec<u8> {
         use aes_gcm::aead::generic_array::typenum::U16;
         use aes_gcm::aead::generic_array::GenericArray;
         use aes_gcm::aead::Aead;
+        use aes_gcm::aes::Aes256;
         use aes_gcm::{AesGcm, KeyInit};
 
         type Aes256Gcm16 = AesGcm<Aes256, U16>;
@@ -4903,11 +5055,20 @@ mod fixture_tests {
         assert_eq!(parsed.bindings.favorites, ["app:github"]);
         assert_eq!(parsed.bindings.extensions, ["sample"]);
         let a = analyze_parsed("backup.rayconfig", &parsed, &ExistingData::default(), 42).unwrap();
-        for category in [ImportCategory::Clipboard, ImportCategory::Notes, ImportCategory::Layouts] {
+        for category in [
+            ImportCategory::Clipboard,
+            ImportCategory::Notes,
+            ImportCategory::Layouts,
+        ] {
             assert_eq!(a.preview.summary(category).importable, 1);
         }
-        assert!(!serde_json::to_string(&a.preview).unwrap().contains("synthetic"));
-        write_payload("preview-personal.json", &serde_json::to_value(&a.preview).unwrap());
+        assert!(!serde_json::to_string(&a.preview)
+            .unwrap()
+            .contains("synthetic"));
+        write_payload(
+            "preview-personal.json",
+            &serde_json::to_value(&a.preview).unwrap(),
+        );
     }
 
     #[test]

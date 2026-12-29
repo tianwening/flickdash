@@ -40,6 +40,7 @@ interface Props {
   darkThemePreset?: DarkThemePreset;
   material: Material;
   materialStatus: MaterialStatus | null;
+  highRefresh?: boolean;
   sensitivity: Sensitivity;
   escapeBehavior: EscapeBehavior;
   historyEnabled: boolean;
@@ -52,6 +53,7 @@ interface Props {
   changeLightThemePreset?: (value: LightThemePreset) => void;
   changeDarkThemePreset?: (value: DarkThemePreset) => void;
   onMaterialChange: (value: Material) => void;
+  changeHighRefresh?: (enabled: boolean) => void;
   changeSensitivity: (value: Sensitivity) => void;
   changeEscapeBehavior: (value: EscapeBehavior) => void;
   changeHistoryEnabled: (enabled: boolean) => void;
@@ -67,6 +69,7 @@ export function GeneralPage({
   darkThemePreset = "default",
   material,
   materialStatus,
+  highRefresh = false,
   sensitivity,
   escapeBehavior,
   historyEnabled,
@@ -79,6 +82,7 @@ export function GeneralPage({
   changeLightThemePreset,
   changeDarkThemePreset,
   onMaterialChange,
+  changeHighRefresh,
   changeSensitivity,
   changeEscapeBehavior,
   changeHistoryEnabled,
@@ -296,6 +300,19 @@ export function GeneralPage({
             onChange={(value) => changeLocale(value as LocalePreference)}
           />
         </SettingsRowC>
+
+        {platform === "macos" && changeHighRefresh ? (
+          <SettingsRowC
+            label={t("settings.highRefresh.label")}
+            sub={t("settings.highRefresh.desc")}
+          >
+            <SettingsSwitch
+              checked={highRefresh}
+              ariaLabel={t("settings.highRefresh.label")}
+              onCheckedChange={changeHighRefresh}
+            />
+          </SettingsRowC>
+        ) : null}
       </SettingsCard>
 
       {materialWarning ? (

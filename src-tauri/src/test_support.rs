@@ -83,9 +83,8 @@ pub fn http_request(
     body: Option<(&str, &str)>,
 ) -> Result<HttpResponse, String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).map_err(|err| err.to_string())?;
-    let mut request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n"
-    );
+    let mut request =
+        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n");
     if let Some((content_type, content)) = body {
         request.push_str(&format!("Content-Type: {content_type}\r\n"));
         request.push_str(&format!("Content-Length: {}\r\n", content.len()));
@@ -100,7 +99,9 @@ pub fn http_request(
     stream.flush().map_err(|err| err.to_string())?;
 
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).map_err(|err| err.to_string())?;
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|err| err.to_string())?;
     let text = String::from_utf8_lossy(&raw).into_owned();
     let (head, body) = text.split_once("\r\n\r\n").unwrap_or((text.as_str(), ""));
     let mut lines = head.split("\r\n");
@@ -187,9 +188,7 @@ impl FakeOAuthServer {
 
     /// Whether a request matches the needle.
     pub fn saw_request(&self, needle: &str) -> bool {
-        self.requests()
-            .iter()
-            .any(|line| line.contains(needle))
+        self.requests().iter().any(|line| line.contains(needle))
     }
 }
 
@@ -253,7 +252,8 @@ fn serve_one(mut stream: TcpStream, requests: Arc<Mutex<Vec<String>>>) {
             }
         }
         let separator = if redirect.contains('?') { '&' } else { '?' };
-        let location = format!("{redirect}{separator}code=fixture-authorization-code&state={state}");
+        let location =
+            format!("{redirect}{separator}code=fixture-authorization-code&state={state}");
         let response = format!(
             "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         );

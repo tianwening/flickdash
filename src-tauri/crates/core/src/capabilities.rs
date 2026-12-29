@@ -403,13 +403,32 @@ pub fn validate_args(capability: Capability, args: &[Value]) -> Result<(), Capab
                     if name.is_empty()
                         || name.len() > MAX_HEADER_NAME
                         || name.chars().any(|ch| {
-                            !(ch.is_ascii_alphanumeric() || matches!(ch, '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_' | '`' | '|' | '~'))
+                            !(ch.is_ascii_alphanumeric()
+                                || matches!(
+                                    ch,
+                                    '!' | '#'
+                                        | '$'
+                                        | '%'
+                                        | '&'
+                                        | '\''
+                                        | '*'
+                                        | '+'
+                                        | '-'
+                                        | '.'
+                                        | '^'
+                                        | '_'
+                                        | '`'
+                                        | '|'
+                                        | '~'
+                                ))
                         })
                     {
                         return Err(invalid(capability, "invalid header name"));
                     }
                     if value.len() > MAX_HEADER_VALUE
-                        || value.chars().any(|ch| ch == '\r' || ch == '\n' || ch.is_control())
+                        || value
+                            .chars()
+                            .any(|ch| ch == '\r' || ch == '\n' || ch.is_control())
                     {
                         return Err(invalid(capability, "invalid header value"));
                     }
@@ -547,9 +566,9 @@ fn validate_secret_key(
         .ok_or_else(|| invalid(capability, "missing key"))?;
     let valid = !key.is_empty()
         && !key.starts_with('.')
-        && key.chars().all(|ch| {
-            ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':')
-        });
+        && key
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':'));
     if !valid {
         return Err(invalid(capability, "invalid secret key"));
     }
@@ -899,11 +918,7 @@ mod tests {
             &[json!({"key": "github.token", "value": "synthetic"})]
         )
         .is_ok());
-        assert!(validate_args(
-            Capability::SecretsGet,
-            &[json!({"key": ".hidden"})]
-        )
-        .is_err());
+        assert!(validate_args(Capability::SecretsGet, &[json!({"key": ".hidden"})]).is_err());
         assert!(validate_args(
             Capability::SecretsSet,
             &[json!({"key": "token", "value": "x".repeat(MAX_TOKEN + 1)})]

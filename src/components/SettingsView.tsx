@@ -54,12 +54,14 @@ import {
   DEFAULT_EMOJI_PRIMARY_ACTION,
   DEFAULT_EMOJI_SKIN_TONE,
   DEFAULT_ESCAPE_BEHAVIOR,
+  DEFAULT_HIGH_REFRESH,
   DEFAULT_WINDOW_GAP,
   EMOJI_PINNED_SETTING,
   EMOJI_PRIMARY_ACTION_SETTING,
   EMOJI_RECENT_SETTING,
   EMOJI_SKIN_TONE_SETTING,
   ESCAPE_BEHAVIOR_SETTING,
+  HIGH_REFRESH_SETTING,
   HISTORY_SETTING,
   HOTKEY_SETTING,
   LOCALE_SETTING,
@@ -457,6 +459,7 @@ interface SearchIndexEntry {
 const SETTING_SEARCH_ITEMS: SearchIndexEntry[] = [
   { section: "general", labelKey: "settings.theme.label", sectionLabelKey: "settings.section.general.label", keywords: "theme dark light auto 主题 深色 浅色 自动" },
   { section: "general", labelKey: "settings.material.label", sectionLabelKey: "settings.section.general.label", keywords: "material glass solid 材质 毛玻璃 实色" },
+  { section: "general", labelKey: "settings.highRefresh.label", sectionLabelKey: "settings.section.general.label", keywords: "refresh rate 120hz 60fps high refresh 刷新率 高刷 帧率" },
   { section: "general", labelKey: "settings.language.label", sectionLabelKey: "settings.section.general.label", keywords: "language locale zh en 语言 中文 英文" },
   { section: "general", labelKey: "settings.hotkey.toggleLabel", sectionLabelKey: "settings.section.general.label", keywords: "global hotkey toggle 热键 快捷键 呼出" },
   { section: "general", labelKey: "settings.autostart.label", sectionLabelKey: "settings.section.general.label", keywords: "autostart login 开机 自启 登录" },
@@ -638,6 +641,7 @@ export default function SettingsView({
   const [powerToysStatusState, setPowerToysStatusState] = useState<PowerToysStatus | null>(null);
   const [packagesProvider, setPackagesProvider] = useState("auto");
   const [historyEnabled, setHistoryEnabled] = useState(true);
+  const [highRefresh, setHighRefresh] = useState(DEFAULT_HIGH_REFRESH);
   const [lightThemePreset, setLightThemePreset] = useState<LightThemePreset>("default");
   const [darkThemePreset, setDarkThemePreset] = useState<DarkThemePreset>("default");
   const [diagnosticsInfo, setDiagnosticsInfo] = useState<Diagnostics | null>(null);
@@ -771,6 +775,7 @@ export default function SettingsView({
         settingsSet(EMOJI_SKIN_TONE_SETTING, DEFAULT_EMOJI_SKIN_TONE),
         settingsSet(EMOJI_PRIMARY_ACTION_SETTING, DEFAULT_EMOJI_PRIMARY_ACTION),
         settingsSet(HISTORY_SETTING, "true"),
+        settingsSet(HIGH_REFRESH_SETTING, DEFAULT_HIGH_REFRESH ? "true" : "false"),
         hotkeySet(defaultHotkey(platform)),
       ]);
       onThemeChange("auto");
@@ -783,6 +788,7 @@ export default function SettingsView({
       setEmojiSkinTone(DEFAULT_EMOJI_SKIN_TONE);
       setEmojiPrimaryAction(DEFAULT_EMOJI_PRIMARY_ACTION);
       setHistoryEnabled(true);
+      setHighRefresh(DEFAULT_HIGH_REFRESH);
       onHistoryChange(true);
       setAppliedHotkey(defaultHotkey(platform));
       notify(t("settings.advanced.resetDone"), "success");
@@ -850,6 +856,7 @@ export default function SettingsView({
         storedLightThemePreset,
         storedDarkThemePreset,
         storedHistory,
+        storedHighRefresh,
         storedLocale,
         storedPackagesProvider,
         info,
@@ -872,6 +879,7 @@ export default function SettingsView({
         settingsGet(LIGHT_THEME_SETTING),
         settingsGet(DARK_THEME_SETTING),
         settingsGet(HISTORY_SETTING),
+        settingsGet(HIGH_REFRESH_SETTING),
         settingsGet(LOCALE_SETTING),
         settingsGet(PACKAGES_PROVIDER_SETTING),
         diagnostics(),
@@ -891,6 +899,7 @@ export default function SettingsView({
       );
       setDiagnosticsInfo(info);
       setHistoryEnabled(storedHistory !== "false");
+      setHighRefresh(storedHighRefresh === "true");
       if (storedSensitivity === "low" || storedSensitivity === "high") {
         setSensitivity(storedSensitivity);
       }
@@ -1111,6 +1120,15 @@ export default function SettingsView({
     setSensitivity(value);
     try {
       await settingsSet(SENSITIVITY_SETTING, value);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }, []);
+
+  const changeHighRefresh = useCallback(async (enabled: boolean) => {
+    setHighRefresh(enabled);
+    try {
+      await settingsSet(HIGH_REFRESH_SETTING, enabled ? "true" : "false");
     } catch (failure) {
       setError(errorMessage(failure));
     }
@@ -2230,6 +2248,7 @@ export default function SettingsView({
                   darkThemePreset={darkThemePreset}
                   material={material}
                   materialStatus={materialStatus}
+                  highRefresh={highRefresh}
                   sensitivity={sensitivity}
                   escapeBehavior={escapeBehavior}
                   historyEnabled={historyEnabled}
@@ -2242,6 +2261,7 @@ export default function SettingsView({
                   changeLightThemePreset={(value) => void changeLightThemePreset(value)}
                   changeDarkThemePreset={(value) => void changeDarkThemePreset(value)}
                   onMaterialChange={onMaterialChange}
+                  changeHighRefresh={(enabled) => void changeHighRefresh(enabled)}
                   changeSensitivity={changeSensitivity}
                   changeEscapeBehavior={changeEscapeBehavior}
                   changeHistoryEnabled={changeHistoryEnabled}

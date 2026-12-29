@@ -15,8 +15,8 @@ use objc2_app_kit::{
     NSWindowCollectionBehavior, NSWorkspace, NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{
-    NSBundle, NSNotification, NSObjectProtocol, NSOperationQueue, NSPoint, NSProcessInfo, NSString,
-    NSSize, NSURL,
+    NSBundle, NSNotification, NSObjectProtocol, NSOperationQueue, NSPoint, NSProcessInfo, NSSize,
+    NSString, NSURL,
 };
 
 use crate::blur::{
@@ -70,7 +70,11 @@ unsafe extern "C" {
 pub fn configure_launcher_spaces(window: &NSWindow) {
     let mut behavior = NSWindowCollectionBehavior::CanJoinAllSpaces
         | NSWindowCollectionBehavior::FullScreenAuxiliary;
-    if NSProcessInfo::processInfo().operatingSystemVersion().majorVersion >= 13 {
+    if NSProcessInfo::processInfo()
+        .operatingSystemVersion()
+        .majorVersion
+        >= 13
+    {
         // Ventura introduced an explicit opt-in for cross-app overlays.
         behavior |= NSWindowCollectionBehavior::CanJoinAllApplications;
     }
@@ -416,16 +420,9 @@ unsafe extern "C" {
         buffer_size: isize,
         encoding: u32,
     ) -> bool;
-    fn CFNumberGetValue(
-        number: *mut c_void,
-        the_type: i32,
-        value_ptr: *mut c_void,
-    ) -> bool;
+    fn CFNumberGetValue(number: *mut c_void, the_type: i32, value_ptr: *mut c_void) -> bool;
     fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
-    fn dlsym(
-        handle: *mut c_void,
-        symbol: *const c_char,
-    ) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
 
 type LocalizedNameFn = unsafe extern "C" fn(
@@ -461,11 +458,7 @@ impl CfKey {
     fn new(name: &str) -> Option<Self> {
         let text = CString::new(name).ok()?;
         let ptr = unsafe {
-            CFStringCreateWithCString(
-                std::ptr::null_mut(),
-                text.as_ptr(),
-                CF_STRING_ENCODING_UTF8,
-            )
+            CFStringCreateWithCString(std::ptr::null_mut(), text.as_ptr(), CF_STRING_ENCODING_UTF8)
         };
         if ptr.is_null() {
             None
@@ -502,7 +495,10 @@ fn cf_dict_string(dict: *mut c_void, key: &CfKey) -> Option<String> {
     if !ok {
         return None;
     }
-    let end = buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len());
+    let end = buffer
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(buffer.len());
     String::from_utf8(buffer[..end].to_vec()).ok()
 }
 
@@ -551,9 +547,7 @@ fn cf_dict_f64(dict: *mut c_void, key: &CfKey) -> Option<f64> {
 fn active_display_rects() -> Vec<ScreenRect> {
     let mut ids = [0u32; 16];
     let mut count = 0u32;
-    let status = unsafe {
-        CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count)
-    };
+    let status = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
     if status != 0 || count == 0 {
         return Vec::new();
     }
@@ -643,7 +637,9 @@ fn frontmost_app_info() -> Option<FrontmostAppInfo> {
     let pid = application.processIdentifier();
     Some(FrontmostAppInfo {
         pid: if pid > 0 { pid as u32 } else { 0 },
-        bundle_id: application.bundleIdentifier().map(|value| value.to_string()),
+        bundle_id: application
+            .bundleIdentifier()
+            .map(|value| value.to_string()),
         name: application.localizedName().map(|value| value.to_string()),
     })
 }
@@ -760,9 +756,7 @@ pub fn start_outside_dismiss_monitor(
         let Some(frontmost) = frontmost_app_info() else {
             return;
         };
-        if frontmost.pid == own_pid
-            || frontmost.bundle_id.as_deref() == Some(ws_own_id.as_str())
-        {
+        if frontmost.pid == own_pid || frontmost.bundle_id.as_deref() == Some(ws_own_id.as_str()) {
             return;
         }
         // When a screenshot tool closes, macOS often auto-reactivates the app
@@ -1152,8 +1146,7 @@ pub fn scan_applications_with_options(include_system_settings: bool) -> Vec<AppE
             for child in children.flatten() {
                 let path = child.path();
                 if is_preference_pane(&path) && seen.insert(path.clone()) {
-                    if let Some(entry) =
-                        app_entry(&path, &languages, localized_display_name(&path))
+                    if let Some(entry) = app_entry(&path, &languages, localized_display_name(&path))
                     {
                         entries.push(entry);
                     }
@@ -1237,10 +1230,7 @@ pub fn activate_application(id: &str) -> Result<(), PlatformError> {
     })
 }
 
-fn running_app_matches(
-    application: &objc2_app_kit::NSRunningApplication,
-    id: &str,
-) -> bool {
+fn running_app_matches(application: &objc2_app_kit::NSRunningApplication, id: &str) -> bool {
     if application
         .bundleIdentifier()
         .map(|value| value.to_string() == id)
@@ -1332,7 +1322,6 @@ pub fn activate_self() -> Result<(), PlatformError> {
         Ok(())
     })
 }
-
 
 /// The edge length of a rendered icon in pixels.
 ///

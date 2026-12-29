@@ -4,7 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use flickdash_core::store::Store;
 use flickdash_core::window_layout::{screen_of, Rect, Screen};
 use flickdash_core::workspace::{
-    self, Placement, WindowIdentity, Workspace, WorkspaceDisplay, WorkspaceWindow, MAX_NAME_CHARS, MAX_WINDOWS, MAX_WORKSPACES,
+    self, Placement, WindowIdentity, Workspace, WorkspaceDisplay, WorkspaceWindow, MAX_NAME_CHARS,
+    MAX_WINDOWS, MAX_WORKSPACES,
 };
 use flickdash_core::{fuzzy, fuzzy::Sensitivity};
 use flickdash_platform::window_ops::{
@@ -102,7 +103,10 @@ fn search_windows(
                 &window.window.title,
                 sensitivity,
             )?;
-            let screen = screen_of(screens, &crate::window_bridge::to_core_rect(window.window.bounds));
+            let screen = screen_of(
+                screens,
+                &crate::window_bridge::to_core_rect(window.window.bounds),
+            );
             Some((
                 score,
                 WindowSearchView {
@@ -208,22 +212,24 @@ fn window_move_plan(
     screen_id: u32,
     displays: &Displays,
 ) -> Result<(WindowRect, DisplayGeometry), WindowOpError> {
-    let source_index =
-        screen_of(&displays.screens, &to_rect(window.window.bounds)).ok_or(WindowOpError::EmptyRect)?;
+    let source_index = screen_of(&displays.screens, &to_rect(window.window.bounds))
+        .ok_or(WindowOpError::EmptyRect)?;
     let target_index = displays
         .screens
         .iter()
         .position(|screen| screen.id == screen_id)
         .ok_or(WindowOpError::EmptyRect)?;
-    let source = displays.displayed.get(source_index).ok_or(WindowOpError::EmptyRect)?;
-    let target = displays.displayed.get(target_index).ok_or(WindowOpError::EmptyRect)?;
+    let source = displays
+        .displayed
+        .get(source_index)
+        .ok_or(WindowOpError::EmptyRect)?;
+    let target = displays
+        .displayed
+        .get(target_index)
+        .ok_or(WindowOpError::EmptyRect)?;
     let source = display_geometry(source);
     let target = display_geometry(target);
-    let rect = window_ops::scale_between_displays(
-        &window.window.bounds,
-        &source,
-        &target,
-    )?;
+    let rect = window_ops::scale_between_displays(&window.window.bounds, &source, &target)?;
     Ok((rect, target))
 }
 
@@ -237,7 +243,8 @@ pub async fn window_move(app: AppHandle, id: String, screen_id: u32) -> Result<(
             .ok_or(ERR_TARGET_UNAVAILABLE)?;
         let (rect, display) =
             window_move_plan(&target, screen_id, &displays).map_err(map_window_op_error)?;
-        window_ops::set_desktop_window_bounds(&target, &rect, &display).map_err(|error| match error {
+        window_ops::set_desktop_window_bounds(&target, &rect, &display).map_err(|error| match error
+        {
             WindowOpError::Unsupported => ERR_TARGET_UNAVAILABLE.to_owned(),
             error => map_window_op_error(error),
         })
@@ -435,7 +442,9 @@ impl Displays {
         .ok_or(WindowOpError::EmptyRect)?;
         if saved.placement == Placement::Relative {
             let rect = saved.relative_target(destination.bounds);
-            if rect.is_empty() { return Err(WindowOpError::EmptyRect); }
+            if rect.is_empty() {
+                return Err(WindowOpError::EmptyRect);
+            }
             return Ok((to_window_rect(rect), display_geometry(destination)));
         }
         let source = display_geometry(&saved.display);
@@ -623,7 +632,13 @@ mod tests {
     #[test]
     fn search_reports_the_screen_a_window_sits_on() {
         let screens = vec![
-            Screen::new(1, Rect::new(0, 0, 1000, 800), Rect::new(0, 0, 1000, 800), 1.0, true),
+            Screen::new(
+                1,
+                Rect::new(0, 0, 1000, 800),
+                Rect::new(0, 0, 1000, 800),
+                1.0,
+                true,
+            ),
             Screen::new(
                 2,
                 Rect::new(1000, 0, 1000, 800),
@@ -735,10 +750,13 @@ mod tests {
             displayed: vec![display],
         };
         let open = [window(1, "First", 820), window(2, "Second", 1000)];
-        let ambiguous = restore_windows(saved, &open, &screens, false, |_, _, _| panic!("ambiguous"));
+        let ambiguous =
+            restore_windows(saved, &open, &screens, false, |_, _, _| panic!("ambiguous"));
         assert_eq!(ambiguous.missing, 1);
-        let preview = restore_windows(saved, &open[..1], &screens, true, |_, _, _| panic!("preview"));
-        assert_eq!((preview.matched,preview.applied), (1,0));
+        let preview = restore_windows(saved, &open[..1], &screens, true, |_, _, _| {
+            panic!("preview")
+        });
+        assert_eq!((preview.matched, preview.applied), (1, 0));
         let result = restore_windows(saved, &open[..1], &screens, false, |win, rect, _| {
             assert_eq!(win.window.id, 1);
             assert_eq!(*rect, WindowRect::new(1200, 0, 400, 600));

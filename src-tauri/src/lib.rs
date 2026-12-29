@@ -2,14 +2,20 @@ mod autostart;
 mod bookmarks;
 mod browser_bridge;
 mod browser_tabs;
+mod color_picker;
+mod color_picker_helper;
+mod color_picker_hud;
+mod color_picker_protocol;
 mod command_hotkey;
 mod commands;
 mod favicon;
 mod file_contents;
+mod high_refresh;
 mod hotkey;
 mod icons;
 mod import;
 mod material;
+mod native_strings;
 mod network;
 mod node;
 mod note_window;
@@ -18,10 +24,9 @@ mod packages;
 mod plugin;
 mod preferences;
 mod preview_media;
-mod video_posters;
 mod preview_window;
-mod scripts;
 mod screenshot_search;
+mod scripts;
 mod secret_backend;
 mod selftest;
 mod settings_window;
@@ -31,6 +36,8 @@ mod store_cmd;
 mod test_support;
 mod tools;
 mod tray;
+mod video_posters;
+mod webview_suspend;
 mod window_bridge;
 mod workspaces;
 
@@ -98,7 +105,14 @@ pub fn show_window(app: &AppHandle) {
         None
     };
     if let Ok(mut target) = state.paste_window.lock() {
-        *target = previous_pid.and_then(|pid| previous.as_ref()?.id.parse::<u64>().ok().map(|id| (generation,pid,id)));
+        *target = previous_pid.and_then(|pid| {
+            previous
+                .as_ref()?
+                .id
+                .parse::<u64>()
+                .ok()
+                .map(|id| (generation, pid, id))
+        });
     }
     if let Ok(mut guard) = state.previous_app.lock() {
         *guard = previous;
@@ -188,6 +202,7 @@ pub fn show_window(app: &AppHandle) {
         }
         #[cfg(not(target_os = "macos"))]
         {
+            webview_suspend::on_show(app);
             let _ = window.show();
             let _ = window.set_focus();
         }
@@ -207,11 +222,17 @@ pub fn show_window(app: &AppHandle) {
     if let Some(pid) = previous_pid {
         let handle = app.clone();
         std::thread::spawn(move || {
-            let window = flickdash_platform::window_ops::list_windows(true).ok()
+            let window = flickdash_platform::window_ops::list_windows(true)
+                .ok()
                 .and_then(|windows| windows.into_iter().find(|w| w.pid == pid));
             if let Ok(mut target) = handle.state::<AppState>().paste_window.lock() {
-                if handle.state::<AppState>().show_generation.load(Ordering::SeqCst) == generation {
-                    *target = window.map(|w| (generation,pid,w.id));
+                if handle
+                    .state::<AppState>()
+                    .show_generation
+                    .load(Ordering::SeqCst)
+                    == generation
+                {
+                    *target = window.map(|w| (generation, pid, w.id));
                 }
             }
             let focused = flickdash_platform::selection::has_focused_text_input_for_pid(pid);
@@ -334,9 +355,7 @@ fn arm_outside_dismiss_monitor(app: &AppHandle, own_id: String) {
         return;
     };
     #[cfg(target_os = "macos")]
-    let raw_window = window
-        .ns_window()
-        .unwrap_or(std::ptr::null_mut());
+    let raw_window = window.ns_window().unwrap_or(std::ptr::null_mut());
     #[cfg(target_os = "windows")]
     let raw_window = window
         .hwnd()
@@ -391,7 +410,9 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
     eprintln!("flickdash: window hidden (restore_focus={restore_focus})");
     stop_outside_dismiss_monitor(app);
     let state = app.state::<AppState>();
-    if let Ok(mut pending) = state.pending_system.lock() { *pending = None; }
+    if let Ok(mut pending) = state.pending_system.lock() {
+        *pending = None;
+    }
     let (visible, _) = main_window_visibility_and_focus(app);
     let shown = state
         .shown_at
@@ -448,6 +469,7 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
         }
     }
     let _ = app.emit("launcher://hidden", ());
+    webview_suspend::on_hide(app);
 }
 
 fn persist_panel_positions(_app: &AppHandle) {
@@ -614,8 +636,10 @@ pub fn apply_hotkey(app: &AppHandle, spec: &str) -> Result<String, String> {
                 let _ = app.emit(
                     "launcher://notice",
                     Notice {
-                    code: "notice.hotkey_not_released".to_string(),
-                    detail: format!("{next} is active but the old shortcut could not be released: {error}"),
+                        code: "notice.hotkey_not_released".to_string(),
+                        detail: format!(
+                            "{next} is active but the old shortcut could not be released: {error}"
+                        ),
                     },
                 );
             }
@@ -716,6 +740,9 @@ fn place_on_builtin_if_requested(app: &AppHandle) -> bool {
 }
 
 pub fn run() {
+    if let Some(code) = color_picker_helper::run_if_requested() {
+        std::process::exit(code);
+    }
     // macOS may silently kill an idle app that has no visible windows, which
     // would leave the launcher dead but its global shortcut registered.
     flickdash_platform::keep_alive_when_idle();
@@ -809,6 +836,7 @@ pub fn run() {
             }
             app.manage(tools_state);
             app.manage(state);
+            high_refresh::apply_stored(&handle);
             if file_preferences_loaded {
                 tools::Tools::bootstrap_files(handle.clone());
             } else {
@@ -861,6 +889,8 @@ pub fn run() {
                 selftest::run(handle.clone());
             } else if std::env::var_os("FLICKDASH_SHOW_ON_START").is_some() {
                 show_window(&handle);
+            } else {
+                webview_suspend::on_hide(&handle);
             }
             Ok(())
         })
@@ -1130,6 +1160,7 @@ pub fn run() {
                 eprintln!("flickdash: exit requested, code={code:?}");
             }
             if let tauri::RunEvent::Exit = event {
+                color_picker::shutdown();
                 // Stop the plugin runtime before the process goes away so a
                 // Node child is never left orphaned.
                 handle.state::<AppState>().plugin_host.shutdown();

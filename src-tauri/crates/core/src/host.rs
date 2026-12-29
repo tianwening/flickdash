@@ -334,74 +334,73 @@ impl Inner {
             reap_process(&mut guard);
         }
 
-        let (mut child, containment): (Box<dyn RuntimeChild>, _) =
-            if let Some(spawner) = self.config.spawner {
-                let launcher = self.config.launcher.as_ref().ok_or_else(|| {
-                    HostError::SandboxUnavailable(
-                        "platform spawner requires a runtime launcher".into(),
-                    )
-                })?;
-                let child = spawner(launcher).map_err(HostError::SandboxUnavailable)?;
-                (child, None)
-            } else {
-                let mut command = match &self.config.launcher {
-                    Some(launcher) => {
-                        let mut command = Command::new(&launcher.program);
-                        command.args(&launcher.args);
-                        command
-                    }
-                    None => {
-                        let mut command = Command::new(&self.config.node_path);
-                        command.arg(&self.config.runtime_path);
-                        command
-                    }
-                };
-                // The runtime never needs the launcher's environment. Clearing it keeps
-                // user tokens and paths out of an escaped VM context; on Windows Node
-                // still receives the two non-secret variables its loader uses.
-                command.env_clear();
-                #[cfg(target_os = "windows")]
-                for key in ["SystemRoot", "WINDIR"] {
-                    if let Some(value) = std::env::var_os(key) {
-                        command.env(key, value);
-                    }
+        let (mut child, containment): (Box<dyn RuntimeChild>, _) = if let Some(spawner) =
+            self.config.spawner
+        {
+            let launcher = self.config.launcher.as_ref().ok_or_else(|| {
+                HostError::SandboxUnavailable("platform spawner requires a runtime launcher".into())
+            })?;
+            let child = spawner(launcher).map_err(HostError::SandboxUnavailable)?;
+            (child, None)
+        } else {
+            let mut command = match &self.config.launcher {
+                Some(launcher) => {
+                    let mut command = Command::new(&launcher.program);
+                    command.args(&launcher.args);
+                    command
                 }
-                #[cfg(target_os = "windows")]
-                {
-                    use std::os::windows::process::CommandExt;
-                    // Flickdash is a GUI-subsystem process; without this flag Windows
-                    // would create a console window for the console-subsystem Node.
-                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                    command.creation_flags(CREATE_NO_WINDOW);
+                None => {
+                    let mut command = Command::new(&self.config.node_path);
+                    command.arg(&self.config.runtime_path);
+                    command
                 }
-                let mut child = command
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .map_err(|error| {
-                        // Name both parts so the user can tell a missing interpreter
-                        // apart from a missing runtime bundle.
-                        HostError::SpawnDetail(format!(
-                            "{} (node: {}, runtime: {})",
-                            error,
-                            self.config.node_path.display(),
-                            self.config.runtime_path.display()
-                        ))
-                    })?;
-                let containment = match self.config.containment {
-                    Some(adopt) => match adopt(&child) {
-                        Ok(guard) => Some(guard),
-                        Err(detail) => {
-                            let _ = child.kill();
-                            let _ = child.wait();
-                            return Err(HostError::SandboxUnavailable(detail));
-                        }
-                    },
-                    None => None,
-                };
-                (Box::new(child) as Box<dyn RuntimeChild>, containment)
             };
+            // The runtime never needs the launcher's environment. Clearing it keeps
+            // user tokens and paths out of an escaped VM context; on Windows Node
+            // still receives the two non-secret variables its loader uses.
+            command.env_clear();
+            #[cfg(target_os = "windows")]
+            for key in ["SystemRoot", "WINDIR"] {
+                if let Some(value) = std::env::var_os(key) {
+                    command.env(key, value);
+                }
+            }
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                // Flickdash is a GUI-subsystem process; without this flag Windows
+                // would create a console window for the console-subsystem Node.
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                command.creation_flags(CREATE_NO_WINDOW);
+            }
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|error| {
+                    // Name both parts so the user can tell a missing interpreter
+                    // apart from a missing runtime bundle.
+                    HostError::SpawnDetail(format!(
+                        "{} (node: {}, runtime: {})",
+                        error,
+                        self.config.node_path.display(),
+                        self.config.runtime_path.display()
+                    ))
+                })?;
+            let containment = match self.config.containment {
+                Some(adopt) => match adopt(&child) {
+                    Ok(guard) => Some(guard),
+                    Err(detail) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(HostError::SandboxUnavailable(detail));
+                    }
+                },
+                None => None,
+            };
+            (Box::new(child) as Box<dyn RuntimeChild>, containment)
+        };
         let mut stdin = match child.take_stdin() {
             Some(stdin) => stdin,
             None => {
@@ -1323,7 +1322,10 @@ lines.on("line", (line) => {
                 .iter()
                 .all(|key| matches!(*key, "__CF_USER_TEXT_ENCODING")));
         } else {
-            assert!(keys.is_empty(), "unexpected inherited environment: {keys:?}");
+            assert!(
+                keys.is_empty(),
+                "unexpected inherited environment: {keys:?}"
+            );
         }
         host.shutdown();
         std::env::remove_var(sentinel);

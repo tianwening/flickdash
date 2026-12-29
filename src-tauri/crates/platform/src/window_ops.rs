@@ -836,7 +836,6 @@ mod native {
         }
     }
 
-
     pub fn list_desktop_windows() -> Result<Vec<DesktopWindow>, WindowOpError> {
         ensure_accessibility_trusted()?;
         Ok(autoreleasepool(|_| {
@@ -887,9 +886,7 @@ mod native {
             // A minimized window stays in the Dock; it has to come back first.
             if target.window.minimized {
                 if let Some(minimized) = Key::new("AXMinimized") {
-                    unsafe {
-                        AXUIElementSetAttributeValue(element, minimized.0, kCFBooleanFalse)
-                    };
+                    unsafe { AXUIElementSetAttributeValue(element, minimized.0, kCFBooleanFalse) };
                 }
             }
             let raise = Key::new("AXRaise").ok_or(WindowOpError::Unsupported)?;
@@ -1209,8 +1206,8 @@ mod native {
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect,
         GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
-        SetWindowPos, ShowWindow, GWL_EXSTYLE, GW_OWNER, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE,
-        WS_EX_TOOLWINDOW, SW_MINIMIZE,
+        SetWindowPos, ShowWindow, GWL_EXSTYLE, GW_OWNER, SWP_NOACTIVATE, SWP_NOZORDER, SW_MINIMIZE,
+        SW_RESTORE, WS_EX_TOOLWINDOW,
     };
 
     /// A window the enumeration callback found.

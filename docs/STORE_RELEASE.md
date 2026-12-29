@@ -55,9 +55,17 @@ CLI `package` 产出：
 - `cargo test -p flickdash-core --offline --test store_interop -- --test-threads=1`（2026-12-28 更新）：CLI 归档经 `stage_verified` + `commit_verified` 安装；用 v1 条目安装 v2 归档被拒；清单任一字段（权限、域名、平台、命令入口）与索引不符时拒绝安装；解包后被改动的包在提交前指纹复核失败，数据库不留安装记录。
 - `npm run test:cli` 与 `npm run check:all`：清单转换、确定性归档、keygen/sign 规范化与签名验证、前端权限摘要/更新差异。
 
+### 真实链路自动验证（2026-12-29）
+
+- `cargo test --manifest-path src-tauri/Cargo.toml -p flickdash --lib store_cmd::tests::live_signed_registry --offline -- --ignored --nocapture --test-threads=1`：从默认 URL 拉取已发布签名索引（内置生产公钥验签）→ 解析 → 下载 `hello-flickdash-0.1.0.zip` → 校验 sha256/size → 截断归档被拒、篡改索引 `error.store.signature_invalid`、去签名索引 `error.store.signature_required` → 临时数据目录安装（`stage_verified` + `commit_verified`）→ 读取权限/域名元数据 → `uninstall` 清空目录与记录。debug 与 `--release` profile 在 macOS / Windows 均通过。
+- 隐藏自检 `FLICKDASH_SELFTEST_STORE=1`（连同 `FLICKDASH_SELFTEST=1` 与隔离的 `FLICKDASH_DATA_DIR` / `FLICKDASH_PLUGIN_DIR` / `HOME` / `USERPROFILE`）：在真实客户端调用 `fetch_registry` / `search_extensions` / `install_archive`，启用后重建索引，以 no-view 会话运行 `plugin:hello-flickdash/hello`，等待 `System.showHud`（`Hello from Flickdash Store!`）与 `Finished`，再卸载并确认命令与目录消失；双端输出 `signed store live chain verified: hello-flickdash 0.1.0`。
+- 网络请求遵循 `ALL_PROXY` / `HTTPS_PROXY` / `HTTP_PROXY` 环境变量（`ureq` 的 `proxy-from-env` 特性；不处理 `NO_PROXY`，不读取系统代理设置）。Windows 侧 `HTTPS_PROXY` 指向本机代理时商店链路可用。
+- Windows 在 AppContainer 中运行商店安装的扩展需要显式容器只读 ACE：插件从 `plugin-staging` rename 进 `plugins/` 不会继承父目录 ACE，`plugin::refresh_locked` 在启用时调用 `windows_sandbox::grant_plugin_read_access` 逐项授予。
+
 ## 待验与发布前门禁
 
-- 真机客户端验证：macOS Tauri Dev / release 包打开商店 → 拉取已签名索引 → 安装 `hello-flickdash` → 运行 `Say Hello`；以及未签名/篡改索引被 `error.store.signature_*` 拒绝的界面表现（自动化侧已用真实发布索引做过 Rust 解析 + 生产公钥验签 + 归档 digest 校验）。
-- macOS/Windows 真机下载、安装、更新、失败回滚、卸载与系统凭证清理。
+- 实窗 UI（需用户在场）：macOS Tauri Dev / release 包打开商店点击安装/更新/卸载 → 权限确认弹框 → 运行 `Say Hello`；未签名/篡改索引在界面上的 `error.store.signature_*` 文案；`FLICKDASH_ALLOW_UNSIGNED_REGISTRY=1` 的实机豁免。
+- 更新失败（断网 / 截断归档 / 摘要不符）后旧版本与已撤销权限保持：`store_interop` 3/3 双端通过（本地夹具），商店 UI 的完整回滚展示待实窗。
+- 带凭证扩展的系统凭证清理（`hello-flickdash` 未声明凭证，自动化只验证了目录、索引与记录清理）。
 - 真实生产密钥轮换（更新 `store_cmd.rs` 与扩展仓库 `registry-public-key.txt` 后重新签名）；纯内存轮换演练脚本已完成并通过。CI 自动签名工作流已准备，仍需用户确认后才能把私钥写入 GitHub Actions secret 并实跑。
 - 真实扩展提交的审核案例；审核与发布流程文档已落在扩展仓库 `docs/REVIEW.md`（`main = 4013a83`），但在双端隔离验证完成前仍仅允许受信插件进入索引。

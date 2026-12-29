@@ -39,7 +39,10 @@ pub struct BookmarkSource {
 
 /// Discovers Chromium `Bookmarks` JSON files directly inside `user_data_dir`
 /// profiles (e.g. `Default`, `Profile 1`, `Profile 2`).
-pub fn discover_chromium_bookmarks(browser: BrowserKind, user_data_dir: &Path) -> Vec<BookmarkSource> {
+pub fn discover_chromium_bookmarks(
+    browser: BrowserKind,
+    user_data_dir: &Path,
+) -> Vec<BookmarkSource> {
     let mut sources = Vec::new();
     let Ok(entries) = std::fs::read_dir(user_data_dir) else {
         return sources;
@@ -165,9 +168,9 @@ pub fn default_bookmark_sources() -> Vec<BookmarkSource> {
         match (local, roaming) {
             (Some(local), Some(roaming)) => discover_windows_sources(&local, &roaming),
             (Some(local), None) => discover_windows_sources(&local, &local),
-            (None, Some(roaming)) => discover_firefox_bookmarks(
-                &roaming.join("Mozilla/Firefox/Profiles"),
-            ),
+            (None, Some(roaming)) => {
+                discover_firefox_bookmarks(&roaming.join("Mozilla/Firefox/Profiles"))
+            }
             (None, None) => Vec::new(),
         }
     }

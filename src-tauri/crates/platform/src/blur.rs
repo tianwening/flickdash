@@ -281,10 +281,7 @@ pub fn should_dismiss_on_macos_blur(
                 .bundle_id
                 .as_deref()
                 .is_some_and(is_dedicated_screenshot_app)
-                || app
-                    .name
-                    .as_deref()
-                    .is_some_and(is_dedicated_screenshot_app);
+                || app.name.as_deref().is_some_and(is_dedicated_screenshot_app);
             if dedicated {
                 return false;
             }
@@ -558,7 +555,10 @@ mod tests {
             bounds: monitor,
             monitor,
         };
-        assert!(!should_dismiss_on_windows_blur(OWN_PID, Some(&clipping_host)));
+        assert!(!should_dismiss_on_windows_blur(
+            OWN_PID,
+            Some(&clipping_host)
+        ));
 
         let snipaste = WindowsForegroundCandidate {
             pid: 7002,
@@ -576,7 +576,10 @@ mod tests {
             bounds: monitor,
             monitor,
         };
-        assert!(!should_dismiss_on_windows_blur(OWN_PID, Some(&wechat_capture)));
+        assert!(!should_dismiss_on_windows_blur(
+            OWN_PID,
+            Some(&wechat_capture)
+        ));
     }
 
     #[test]
@@ -599,7 +602,10 @@ mod tests {
             bounds: ScreenRect::new(400.0, 200.0, 500.0, 360.0),
             monitor,
         };
-        assert!(should_dismiss_on_windows_blur(OWN_PID, Some(&small_topmost)));
+        assert!(should_dismiss_on_windows_blur(
+            OWN_PID,
+            Some(&small_topmost)
+        ));
 
         let own_settings = WindowsForegroundCandidate {
             pid: OWN_PID,

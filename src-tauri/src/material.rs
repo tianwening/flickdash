@@ -129,13 +129,11 @@ pub fn apply_to_window(
             } else {
                 Effect::Popover
             };
-            let mut builder = EffectsBuilder::new()
-                .effect(effect)
-                .state(if is_settings {
-                    EffectState::FollowsWindowActiveState
-                } else {
-                    EffectState::Active
-                });
+            let mut builder = EffectsBuilder::new().effect(effect).state(if is_settings {
+                EffectState::FollowsWindowActiveState
+            } else {
+                EffectState::Active
+            });
             if !is_settings {
                 builder = builder.radius(PANEL_RADIUS);
             }

@@ -173,7 +173,10 @@ pub fn validate_archive_url(url: &str, allowed_hosts: &[&str]) -> Result<(), Sto
     };
     let host_port = rest.split('/').next().unwrap_or_default();
     let host = host_port.strip_suffix(":443").unwrap_or(host_port);
-    if host.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    if host.is_empty()
+        || url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
         || !allowed_hosts
             .iter()
             .any(|allowed| allowed.eq_ignore_ascii_case(host))
@@ -287,7 +290,10 @@ pub fn filter_extensions<'a>(
         .collect()
 }
 
-pub fn install_status(ext: &StoreExtension, installed: &[Plugin]) -> (InstallStatus, Option<String>) {
+pub fn install_status(
+    ext: &StoreExtension,
+    installed: &[Plugin],
+) -> (InstallStatus, Option<String>) {
     match installed.iter().find(|p| p.id == ext.id) {
         None => (InstallStatus::NotInstalled, None),
         Some(plugin) => {
@@ -309,10 +315,7 @@ pub fn install_status(ext: &StoreExtension, installed: &[Plugin]) -> (InstallSta
 }
 
 fn parse_semver(value: &str) -> Option<(u64, u64, u64)> {
-    let core = value
-        .split(['-', '+'])
-        .next()
-        .unwrap_or(value);
+    let core = value.split(['-', '+']).next().unwrap_or(value);
     let mut parts = core.split('.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;
@@ -373,7 +376,9 @@ pub fn verify_registry_signature(
         .decode(signature.value.trim())
         .map_err(|_| StoreError::InvalidSignature("value is not base64".into()))?;
     if signature_bytes.len() != 64 || key.len() != 32 {
-        return Err(StoreError::InvalidSignature("invalid key or signature length".into()));
+        return Err(StoreError::InvalidSignature(
+            "invalid key or signature length".into(),
+        ));
     }
     let payload = canonical_registry_payload(raw)?;
     UnparsedPublicKey::new(&ED25519, key)
@@ -439,7 +444,8 @@ pub fn sha256_hex(data: &[u8]) -> String {
             w[idx] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
         }
         for idx in 16..64 {
-            let s0 = w[idx - 15].rotate_right(7) ^ w[idx - 15].rotate_right(18) ^ (w[idx - 15] >> 3);
+            let s0 =
+                w[idx - 15].rotate_right(7) ^ w[idx - 15].rotate_right(18) ^ (w[idx - 15] >> 3);
             let s1 = w[idx - 2].rotate_right(17) ^ w[idx - 2].rotate_right(19) ^ (w[idx - 2] >> 10);
             w[idx] = w[idx - 16]
                 .wrapping_add(s0)
@@ -534,7 +540,8 @@ mod tests {
 
     #[test]
     fn rejects_disallowed_url_and_bad_digest() {
-        let bad = sample_registry_json().replace("https://raw.githubusercontent.com", "http://evil.example");
+        let bad = sample_registry_json()
+            .replace("https://raw.githubusercontent.com", "http://evil.example");
         assert!(matches!(
             parse_and_validate_registry(bad.as_bytes(), DEFAULT_ALLOWED_HOSTS),
             Err(StoreError::DisallowedUrl(_))
@@ -614,8 +621,7 @@ mod tests {
 
     #[test]
     fn accepts_sdk_permission_metadata_and_hides_yanked_entries() {
-        let mut value: serde_json::Value =
-            serde_json::from_str(&sample_registry_json()).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&sample_registry_json()).unwrap();
         let entry = &mut value["extensions"][0];
         entry["sdk"] = serde_json::json!("@flickdash/api");
         entry["permissions"] = serde_json::json!(["clipboard.write", "network"]);
@@ -667,7 +673,10 @@ mod tests {
 
         let mut value: serde_json::Value = serde_json::from_str(&raw).unwrap();
         let canonical = serde_json::to_vec(&value).unwrap();
-        assert_eq!(canonical_registry_payload(raw.as_bytes()).unwrap(), canonical);
+        assert_eq!(
+            canonical_registry_payload(raw.as_bytes()).unwrap(),
+            canonical
+        );
         let keypair = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7u8; 32]).unwrap();
         let signature = keypair.sign(&canonical);
         value.as_object_mut().unwrap().insert(
@@ -695,10 +704,7 @@ mod tests {
             .unwrap()
             .replace("Hello Flickdash", "Tampered Flickdash");
         assert!(matches!(
-            verify_registry_signature(
-                tampered.as_bytes(),
-                Some(keypair.public_key().as_ref())
-            ),
+            verify_registry_signature(tampered.as_bytes(), Some(keypair.public_key().as_ref())),
             Err(StoreError::InvalidSignature(_))
         ));
     }

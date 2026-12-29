@@ -26,8 +26,12 @@ pub fn validate_daily_date(value: &str) -> Result<String, &'static str> {
     if !year_ok || !month_ok || !day_ok {
         return Err("error.notes.invalid_date");
     }
-    let month: u32 = trimmed[5..7].parse().map_err(|_| "error.notes.invalid_date")?;
-    let day: u32 = trimmed[8..10].parse().map_err(|_| "error.notes.invalid_date")?;
+    let month: u32 = trimmed[5..7]
+        .parse()
+        .map_err(|_| "error.notes.invalid_date")?;
+    let day: u32 = trimmed[8..10]
+        .parse()
+        .map_err(|_| "error.notes.invalid_date")?;
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return Err("error.notes.invalid_date");
     }
@@ -85,20 +89,32 @@ mod tests {
 
     #[test]
     fn derives_title_from_first_non_empty_line() {
-        assert_eq!(derive_note_title("\n   Hello World  \nSecond", None), "Hello World");
-        assert_eq!(derive_note_title("   \n\t", Some("2026-12-25")), "2026-12-25");
+        assert_eq!(
+            derive_note_title("\n   Hello World  \nSecond", None),
+            "Hello World"
+        );
+        assert_eq!(
+            derive_note_title("   \n\t", Some("2026-12-25")),
+            "2026-12-25"
+        );
         assert_eq!(derive_note_title("   ", None), "");
     }
 
     #[test]
     fn caps_long_titles_at_max_chars() {
         let long = "a".repeat(MAX_TITLE_CHARS + 20);
-        assert_eq!(derive_note_title(&long, None).chars().count(), MAX_TITLE_CHARS);
+        assert_eq!(
+            derive_note_title(&long, None).chars().count(),
+            MAX_TITLE_CHARS
+        );
     }
 
     #[test]
     fn validates_daily_date_format() {
-        assert_eq!(validate_daily_date("2026-12-25"), Ok("2026-12-25".to_string()));
+        assert_eq!(
+            validate_daily_date("2026-12-25"),
+            Ok("2026-12-25".to_string())
+        );
         assert!(validate_daily_date("2026/12/25").is_err());
         assert!(validate_daily_date("2026-13-01").is_err());
         assert!(validate_daily_date("2026-12-32").is_err());

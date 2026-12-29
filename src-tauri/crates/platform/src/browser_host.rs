@@ -133,9 +133,7 @@ pub fn manifest_dir_for(browser: BrowserKind, home: &Path, os: TargetOs) -> Path
             match browser {
                 BrowserKind::Chrome => base.join("Google/Chrome/NativeMessagingHosts"),
                 BrowserKind::Edge => base.join("Microsoft Edge/NativeMessagingHosts"),
-                BrowserKind::Brave => {
-                    base.join("BraveSoftware/Brave-Browser/NativeMessagingHosts")
-                }
+                BrowserKind::Brave => base.join("BraveSoftware/Brave-Browser/NativeMessagingHosts"),
                 BrowserKind::Arc => base.join("Arc/User Data/NativeMessagingHosts"),
                 BrowserKind::Vivaldi => base.join("Vivaldi/NativeMessagingHosts"),
                 BrowserKind::Firefox => base.join("Mozilla/NativeMessagingHosts"),
@@ -151,9 +149,7 @@ pub fn manifest_dir_for(browser: BrowserKind, home: &Path, os: TargetOs) -> Path
                 }
                 BrowserKind::Arc => base.join("Arc/User Data/NativeMessagingHosts"),
                 BrowserKind::Vivaldi => base.join("Vivaldi/User Data/NativeMessagingHosts"),
-                BrowserKind::Firefox => {
-                    home.join("AppData/Roaming/Mozilla/NativeMessagingHosts")
-                }
+                BrowserKind::Firefox => home.join("AppData/Roaming/Mozilla/NativeMessagingHosts"),
             }
         }
     }
@@ -338,7 +334,10 @@ pub fn browser_host_states() -> Vec<BrowserHostState> {
         .map(|browser| {
             let installed = user_data_dir(browser, &home, os).is_dir();
             let host_installed = manifest_dir(browser)
-                .map(|dir| dir.join(format!("{DEFAULT_NATIVE_HOST_NAME}.json")).is_file())
+                .map(|dir| {
+                    dir.join(format!("{DEFAULT_NATIVE_HOST_NAME}.json"))
+                        .is_file()
+                })
                 .unwrap_or(false);
             BrowserHostState {
                 browser,
@@ -366,17 +365,14 @@ pub fn install_host_manifest(
 ) -> Result<PathBuf, BrowserHostError> {
     let dir = manifest_dir(browser)
         .ok_or_else(|| BrowserHostError::Io("the home directory is unknown".to_string()))?;
-    install_manifest(
-        &dir,
-        browser,
-        host_name,
-        binary_path,
-        &allow_list(browser),
-    )
+    install_manifest(&dir, browser, host_name, binary_path, &allow_list(browser))
 }
 
 /// Removes the manifest of the native host for one browser.
-pub fn remove_host_manifest(browser: BrowserKind, host_name: &str) -> Result<bool, BrowserHostError> {
+pub fn remove_host_manifest(
+    browser: BrowserKind,
+    host_name: &str,
+) -> Result<bool, BrowserHostError> {
     let Some(dir) = manifest_dir(browser) else {
         return Ok(false);
     };

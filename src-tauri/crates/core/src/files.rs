@@ -40,7 +40,9 @@ const OPAQUE_BUNDLE_SUFFIXES: &[&str] = &[
 
 fn is_opaque_bundle_dir(name: &str) -> bool {
     let lower = name.to_lowercase();
-    OPAQUE_BUNDLE_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix))
+    OPAQUE_BUNDLE_SUFFIXES
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
 }
 
 /// Returns the user's home directory from standard environment variables.
@@ -66,9 +68,15 @@ fn expand_direct_path(query: &str) -> Option<PathBuf> {
     }
     let candidate = if trimmed == "~" {
         default_home_dir()?
-    } else if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+    } else if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
         default_home_dir()?.join(rest)
-    } else if trimmed.starts_with('/') || is_windows_drive_path(trimmed) || trimmed.starts_with("\\\\") {
+    } else if trimmed.starts_with('/')
+        || is_windows_drive_path(trimmed)
+        || trimmed.starts_with("\\\\")
+    {
         PathBuf::from(trimmed)
     } else {
         return None;
@@ -108,14 +116,29 @@ fn file_entry_from_fs(path: PathBuf, meta: &std::fs::Metadata, depth: usize) -> 
 /// Returns `None` when `query` is not a direct path query (or contains `..`).
 /// Returns `Some(entries)` when the query is a path: the exact file, a
 /// directory's direct children, or matching siblings for a partial prefix.
-pub fn resolve_direct_path(query: &str, max_children: usize, roots: &AuthorizedRoots) -> Option<Vec<FileEntry>> {
+pub fn resolve_direct_path(
+    query: &str,
+    max_children: usize,
+    roots: &AuthorizedRoots,
+) -> Option<Vec<FileEntry>> {
     let target = expand_direct_path(query)?;
-    if roots.is_empty() { return Some(Vec::new()); }
+    if roots.is_empty() {
+        return Some(Vec::new());
+    }
     let authorized = roots.validate(&target).is_ok()
-        || (!target.exists() && target.parent().is_some_and(|parent| roots.validate(parent).is_ok()));
-    if !authorized { return Some(Vec::new()); }
+        || (!target.exists()
+            && target
+                .parent()
+                .is_some_and(|parent| roots.validate(parent).is_ok()));
+    if !authorized {
+        return Some(Vec::new());
+    }
     let rows = list_direct_path(target, max_children)?;
-    Some(rows.into_iter().filter(|row| roots.validate(&row.path).is_ok()).collect())
+    Some(
+        rows.into_iter()
+            .filter(|row| roots.validate(&row.path).is_ok())
+            .collect(),
+    )
 }
 
 fn list_direct_path(target: PathBuf, max_children: usize) -> Option<Vec<FileEntry>> {
@@ -684,10 +707,7 @@ pub fn scan_authorized_dirs(
             } else {
                 Some(meta)
             };
-            let size = entry_meta
-                .as_ref()
-                .filter(|m| !m.is_dir())
-                .map(|m| m.len());
+            let size = entry_meta.as_ref().filter(|m| !m.is_dir()).map(|m| m.len());
             let modified = entry_meta
                 .as_ref()
                 .and_then(|m| m.modified().ok())
@@ -727,7 +747,11 @@ pub fn authorized_document_hits(
     cancelled: impl Fn() -> bool,
 ) -> Vec<FileEntry> {
     let mut seen = HashSet::new();
-    let mut scopes: Vec<_> = roots.roots().iter().map(|root| (root, HashMap::new())).collect();
+    let mut scopes: Vec<_> = roots
+        .roots()
+        .iter()
+        .map(|root| (root, HashMap::new()))
+        .collect();
     let mut result = Vec::new();
     for candidate in paths {
         if cancelled() {
@@ -2267,7 +2291,11 @@ mod security_tests {
         let root_dir = temp.path().join("root");
         std::fs::create_dir_all(root_dir.join("sub")).unwrap();
         std::fs::create_dir_all(root_dir.join("skipdir")).unwrap();
-        std::fs::write(root_dir.join(".flickignore"), "# comment\n*.bak\nskipdir/\n!keep.bak\n").unwrap();
+        std::fs::write(
+            root_dir.join(".flickignore"),
+            "# comment\n*.bak\nskipdir/\n!keep.bak\n",
+        )
+        .unwrap();
         std::fs::write(root_dir.join("a.bak"), "ignore").unwrap();
         std::fs::write(root_dir.join("keep.bak"), "keep").unwrap();
         std::fs::write(root_dir.join("sub/b.txt"), "ok").unwrap();
@@ -2276,12 +2304,28 @@ mod security_tests {
         let mut roots = AuthorizedRoots::new();
         roots.add_root(&root_dir).unwrap();
         let rules = IgnoreRules::default_rules();
-        let index = scan_authorized_dirs(&roots, &rules, &ScanOptions::with_roots(roots.roots().to_vec()));
+        let index = scan_authorized_dirs(
+            &roots,
+            &rules,
+            &ScanOptions::with_roots(roots.roots().to_vec()),
+        );
         let names: Vec<&str> = index.entries().iter().map(|e| e.name.as_str()).collect();
-        assert!(names.contains(&"keep.bak"), "negation must keep keep.bak: {names:?}");
-        assert!(!names.contains(&"a.bak"), "*.bak must be ignored: {names:?}");
-        assert!(!names.contains(&"skipdir"), "skipdir/ must be ignored: {names:?}");
-        assert!(!names.contains(&"c.txt"), "children of skipdir/ must be ignored: {names:?}");
+        assert!(
+            names.contains(&"keep.bak"),
+            "negation must keep keep.bak: {names:?}"
+        );
+        assert!(
+            !names.contains(&"a.bak"),
+            "*.bak must be ignored: {names:?}"
+        );
+        assert!(
+            !names.contains(&"skipdir"),
+            "skipdir/ must be ignored: {names:?}"
+        );
+        assert!(
+            !names.contains(&"c.txt"),
+            "children of skipdir/ must be ignored: {names:?}"
+        );
         assert!(names.contains(&"b.txt"));
         assert!(!index.is_truncated());
 
@@ -2324,7 +2368,9 @@ mod security_tests {
         std::fs::write(&file_b, "txt").unwrap();
 
         let mut roots = AuthorizedRoots::new();
-        assert!(resolve_direct_path(file_a.to_str().unwrap(), 10, &roots).unwrap().is_empty());
+        assert!(resolve_direct_path(file_a.to_str().unwrap(), 10, &roots)
+            .unwrap()
+            .is_empty());
         roots.add_root(&dir).unwrap();
         assert!(resolve_direct_path("footer", 10, &roots).is_none());
         assert!(resolve_direct_path("/tmp/../etc/passwd", 10, &roots).is_none());

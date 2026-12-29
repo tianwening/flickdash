@@ -15,8 +15,8 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::process::Child;
+use std::process::Command;
 
 #[cfg(target_os = "windows")]
 use crate::windows_sandbox;
@@ -132,10 +132,7 @@ pub fn runtime_sandbox(
     ];
     args.extend(permission);
     args.push(runtime.into_os_string());
-    Some(RuntimeSandbox {
-        program,
-        args,
-    })
+    Some(RuntimeSandbox { program, args })
 }
 
 #[cfg(target_os = "windows")]
@@ -228,7 +225,9 @@ pub fn runtime_containment(child: &Child) -> Result<Box<dyn std::any::Any + Send
 }
 
 #[cfg(target_os = "windows")]
-pub use crate::windows_sandbox::{spawn_appcontainer as spawn_windows_runtime, WindowsProcess};
+pub use crate::windows_sandbox::{
+    grant_plugin_read_access, spawn_appcontainer as spawn_windows_runtime, WindowsProcess,
+};
 
 /// See the Windows variant; this platform has no post-spawn containment.
 #[cfg(not(target_os = "windows"))]
@@ -398,15 +397,27 @@ mod tests {
             let _ = child.kill();
         }
         let _ = child.wait();
-        assert!(exited, "closing the last job handle must terminate the child");
+        assert!(
+            exited,
+            "closing the last job handle must terminate the child"
+        );
     }
 
     #[test]
     fn node_permission_model_flag_matches_the_runtime_version() {
-        assert_eq!(permission_flag(Some((20, 0))), Some("--experimental-permission"));
-        assert_eq!(permission_flag(Some((22, 12))), Some("--experimental-permission"));
+        assert_eq!(
+            permission_flag(Some((20, 0))),
+            Some("--experimental-permission")
+        );
+        assert_eq!(
+            permission_flag(Some((22, 12))),
+            Some("--experimental-permission")
+        );
         assert_eq!(permission_flag(Some((22, 13))), Some("--permission"));
-        assert_eq!(permission_flag(Some((23, 4))), Some("--experimental-permission"));
+        assert_eq!(
+            permission_flag(Some((23, 4))),
+            Some("--experimental-permission")
+        );
         assert_eq!(permission_flag(Some((23, 5))), Some("--permission"));
         assert_eq!(permission_flag(Some((24, 0))), Some("--permission"));
         assert_eq!(permission_flag(Some((18, 19))), None);
@@ -492,7 +503,11 @@ const [allowed, write, outside, home, node, port] = process.argv.slice(2);
             .arg(port.to_string())
             .env_clear();
         let output = command.output().expect("sandbox probe");
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let text = String::from_utf8_lossy(&output.stdout);
         assert!(text.contains("\"read\":\"synthetic\""), "{text}");
         assert!(text.contains("\"writeDenied\":true"), "{text}");

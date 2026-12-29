@@ -16,6 +16,7 @@ const surfaces = {
   apps: charcoal,
   rescan: silver,
   "clear-history": silver,
+  "color-picker": ["#ffb648", "#f2705c", "#9b5de5"],
   quit: silver,
   "lock-screen": silver,
   sleep: silver,
@@ -61,6 +62,7 @@ const commands = {
   settings: "general",
   rescan: "rescan",
   "clear-history": "clear-history",
+  "color-picker": "color-picker",
   quit: "quit",
   "clipboard-history": "clipboard",
   "file-search": "files",
@@ -434,6 +436,14 @@ function featureObject(name: ArtName, id: string) {
           <rect x="13" y="14" width="22" height="20" rx="5" fill="#d8c8ff" />
           <circle cx="27" cy="20" r="2.1" fill="#fff" />
           <path d="m15 30 6-8 5 6 4-4 4 6Z" fill="#7653ce" />
+        </g>
+      );
+    case "color-picker":
+      return (
+        <g strokeLinecap="round" strokeLinejoin="round">
+          <path d="M28 11.5 36.5 20 21 35.5l-8.5-8.5Z" fill="#fdfdff" stroke="#33303f" strokeWidth="2.2" />
+          <path d="M24.5 18 30.5 24" stroke="#918ca4" strokeWidth="3.4" />
+          <path d="M12.5 27 20 34.5 8 36Z" fill="#e8455f" stroke="#33303f" strokeWidth="2" />
         </g>
       );
     case "search-windows":

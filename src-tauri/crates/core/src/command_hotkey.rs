@@ -16,7 +16,10 @@ pub enum HotkeyValidationError {
     MultipleKeys(String),
     UnsupportedKey(String),
     ConflictsWithLauncher(String),
-    ConflictsWithCommand { command_id: String, shortcut: String },
+    ConflictsWithCommand {
+        command_id: String,
+        shortcut: String,
+    },
 }
 
 impl std::fmt::Display for HotkeyValidationError {

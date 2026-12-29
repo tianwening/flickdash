@@ -140,9 +140,7 @@ fn run_with_timeout_env(
                     let _ = child.kill();
                     let _ = child.wait();
                     let _ = reader.join();
-                    return Err(PlatformError::LaunchFailed(format!(
-                        "{program} timed out"
-                    )));
+                    return Err(PlatformError::LaunchFailed(format!("{program} timed out")));
                 }
                 std::thread::sleep(Duration::from_millis(40));
             }
@@ -162,8 +160,8 @@ fn find_in_path(program: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let mut candidates = vec![program.to_string()];
     if cfg!(target_os = "windows") {
-        let extensions = std::env::var("PATHEXT")
-            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+        let extensions =
+            std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
         for extension in extensions.split(';').filter(|value| !value.is_empty()) {
             candidates.push(format!("{program}{extension}"));
         }
@@ -223,7 +221,9 @@ pub fn detect_providers() -> Vec<ProviderStatus> {
                 .any(|name| find_in_path(name).is_some());
             let version = if installed {
                 version_command(*provider)
-                    .and_then(|(program, args)| run_with_timeout(program, args, DETECT_TIMEOUT).ok())
+                    .and_then(|(program, args)| {
+                        run_with_timeout(program, args, DETECT_TIMEOUT).ok()
+                    })
                     .filter(|output| output.success)
                     .map(|output| version_of(&output.stdout))
                     .unwrap_or_default()
@@ -255,21 +255,33 @@ fn collect_brew() -> Result<ProviderSnapshot, PlatformError> {
         ("HOMEBREW_NO_ENV_HINTS", "1"),
     ];
     let (outdated, missing, cleanup) = std::thread::scope(|scope| {
-        let outdated_handle =
-            scope.spawn(|| run_with_timeout_env("brew", &["outdated", "--json=v2"], BREW_ENV, COLLECT_TIMEOUT));
+        let outdated_handle = scope.spawn(|| {
+            run_with_timeout_env(
+                "brew",
+                &["outdated", "--json=v2"],
+                BREW_ENV,
+                COLLECT_TIMEOUT,
+            )
+        });
         let missing_handle =
             scope.spawn(|| run_with_timeout_env("brew", &["missing"], BREW_ENV, COLLECT_TIMEOUT));
-        let cleanup_handle =
-            scope.spawn(|| run_with_timeout_env("brew", &["cleanup", "-n"], BREW_ENV, CLEANUP_TIMEOUT));
+        let cleanup_handle = scope
+            .spawn(|| run_with_timeout_env("brew", &["cleanup", "-n"], BREW_ENV, CLEANUP_TIMEOUT));
         (
             outdated_handle.join().unwrap_or_else(|_| {
-                Err(PlatformError::LaunchFailed("brew outdated panicked".to_string()))
+                Err(PlatformError::LaunchFailed(
+                    "brew outdated panicked".to_string(),
+                ))
             }),
             missing_handle.join().unwrap_or_else(|_| {
-                Err(PlatformError::LaunchFailed("brew missing panicked".to_string()))
+                Err(PlatformError::LaunchFailed(
+                    "brew missing panicked".to_string(),
+                ))
             }),
             cleanup_handle.join().unwrap_or_else(|_| {
-                Err(PlatformError::LaunchFailed("brew cleanup panicked".to_string()))
+                Err(PlatformError::LaunchFailed(
+                    "brew cleanup panicked".to_string(),
+                ))
             }),
         )
     });
@@ -336,7 +348,10 @@ fn collect_choco() -> Result<ProviderSnapshot, PlatformError> {
 }
 
 /// The command line that carries out an action of a provider.
-pub fn provider_command(provider: Provider, action: &PackageAction) -> Result<String, PlatformError> {
+pub fn provider_command(
+    provider: Provider,
+    action: &PackageAction,
+) -> Result<String, PlatformError> {
     let id = match action {
         PackageAction::Upgrade { id, .. } => id,
         _ => "",
@@ -378,9 +393,8 @@ fn open_in_terminal(command: &str) -> Result<(), PlatformError> {
 
 #[cfg(target_os = "macos")]
 fn open_in_terminal_impl(command: &str) -> Result<(), PlatformError> {
-    let script = format!(
-        "tell application \"Terminal\"\nactivate\ndo script \"{command}\"\nend tell"
-    );
+    let script =
+        format!("tell application \"Terminal\"\nactivate\ndo script \"{command}\"\nend tell");
     let output = run_with_timeout("osascript", &["-e", &script], Duration::from_secs(20))?;
     if output.success {
         Ok(())
@@ -460,10 +474,14 @@ pub fn provider_program_and_args(
             ],
         ),
         (Provider::Winget, PackageAction::Diagnostics) => ("winget", vec!["source", "update"]),
-        (Provider::Scoop, PackageAction::Upgrade { id, .. }) => ("scoop", vec!["update", id.as_str()]),
+        (Provider::Scoop, PackageAction::Upgrade { id, .. }) => {
+            ("scoop", vec!["update", id.as_str()])
+        }
         (Provider::Scoop, PackageAction::UpgradeAll) => ("scoop", vec!["update", "*"]),
         (Provider::Scoop, PackageAction::Diagnostics) => ("scoop", vec!["checkup"]),
-        (Provider::Choco, PackageAction::Upgrade { id, .. }) => ("choco", vec!["upgrade", "-y", id.as_str()]),
+        (Provider::Choco, PackageAction::Upgrade { id, .. }) => {
+            ("choco", vec!["upgrade", "-y", id.as_str()])
+        }
         (Provider::Choco, PackageAction::UpgradeAll) => ("choco", vec!["upgrade", "-y", "--all"]),
         (Provider::Choco, PackageAction::Diagnostics) => {
             return Err(PlatformError::Unsupported("choco.diagnostics".to_string()));
@@ -579,9 +597,7 @@ where
                         let _ = handle.join();
                     }
                     drain_lines(&mut needs_terminal, &mut tail, &mut on_line);
-                    return Err(PlatformError::LaunchFailed(format!(
-                        "{program} timed out"
-                    )));
+                    return Err(PlatformError::LaunchFailed(format!("{program} timed out")));
                 }
                 std::thread::sleep(Duration::from_millis(60));
             }
@@ -615,7 +631,8 @@ pub fn send_system_notification(title: &str, body: &str) {
 
 #[cfg(target_os = "macos")]
 fn send_system_notification_impl(title: &str, body: &str) {
-    let script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run";
+    let script =
+        "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run";
     let _ = Command::new("/usr/bin/osascript")
         .args(["-e", script, title, body])
         .stdin(Stdio::null())
@@ -724,10 +741,16 @@ mod tests {
     #[test]
     fn detects_interactive_prompts_in_output() {
         assert!(looks_interactive("Password:"));
-        assert!(looks_interactive("sudo: a terminal is required to read the password"));
+        assert!(looks_interactive(
+            "sudo: a terminal is required to read the password"
+        ));
         assert!(looks_interactive("Proceed? [y/N]"));
-        assert!(!looks_interactive("==> Downloading https://example.com/pkg.tar.gz"));
-        assert!(!looks_interactive("==> Pouring git--2.45.0.arm64_sonoma.bottle.tar.gz"));
+        assert!(!looks_interactive(
+            "==> Downloading https://example.com/pkg.tar.gz"
+        ));
+        assert!(!looks_interactive(
+            "==> Pouring git--2.45.0.arm64_sonoma.bottle.tar.gz"
+        ));
     }
 
     #[test]

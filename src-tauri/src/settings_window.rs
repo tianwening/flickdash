@@ -54,10 +54,13 @@ pub fn request_open(app: &AppHandle, section: Option<String>, extension_id: Opti
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if open(&app, section, extension_id).is_err() {
-            let _ = app.emit("launcher://notice", crate::Notice {
-                code: OPEN_FAILED.into(),
-                detail: String::new(),
-            });
+            let _ = app.emit(
+                "launcher://notice",
+                crate::Notice {
+                    code: OPEN_FAILED.into(),
+                    detail: String::new(),
+                },
+            );
         }
     });
 }
@@ -70,8 +73,11 @@ pub fn open(
 ) -> Result<(), String> {
     let _creation = OPEN_LOCK.lock().map_err(|_| OPEN_FAILED)?;
     if let Some(window) = app.get_webview_window(SETTINGS_LABEL) {
-        let navigation = (section.is_some() || extension_id.is_some())
-            .then_some(SettingsNavigatePayload { section, extension_id });
+        let navigation =
+            (section.is_some() || extension_id.is_some()).then_some(SettingsNavigatePayload {
+                section,
+                extension_id,
+            });
         return present(app, window, navigation);
     }
 
@@ -94,6 +100,7 @@ pub fn open(
     let window = builder
         .build()
         .map_err(|error| format!("error.settings.open_failed: {error}"))?;
+    crate::high_refresh::apply_stored_to(app, &window);
 
     let requested = crate::commands::stored_material_value(app);
     let color = crate::material::panel_background(app);
