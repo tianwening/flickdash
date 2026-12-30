@@ -1825,7 +1825,7 @@
   "desktop.workspaces.restoreResult": "Restored: {applied} · Unmatched: {missing} · Failed: {failed}",
   "desktop.contents.placeholder": "Search for text inside files",
   "desktop.contents.start": "Enter text to search inside files",
-  "desktop.contents.hint": "Search covers authorized folders. Results depend on the Spotlight or Windows Search content index.",
+  "desktop.contents.hint": "Search covers authorized folders. macOS uses the local content index first (falling back to Spotlight when unavailable or disabled); Windows uses the Windows Search content index.",
   "desktop.screenshots.placeholder": "Search filenames or text in screenshots",
   "desktop.screenshots.empty": "No matching screenshots",
   "desktop.screenshots.hint": "Authorize your screenshots folder in File Search settings.",

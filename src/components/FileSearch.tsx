@@ -165,7 +165,7 @@ export interface FilePreviewBodyProps {
 }
 
 const PREVIEW_STAGE_CLASS =
-  "h-[180px] w-full overflow-hidden rounded-[10px]";
+  "h-[148px] w-full overflow-hidden rounded-[10px]";
 
 function PreviewPlaceholder({ row, label }: { row: FileRow; label?: string }) {
   return (
@@ -718,7 +718,7 @@ export function FileSearch({
               className="flex min-h-0 min-w-0 flex-col justify-between gap-2 overflow-y-auto border-l border-border/60 pl-4 pr-3.5 pb-[54px]"
               aria-label={t("files.preview.aria")}
             >
-              <div className="space-y-3">
+              <div className="space-y-2">
                 <FilePreviewBody
                   row={current}
                   previewKind={currentPreviewKind}
@@ -734,7 +734,7 @@ export function FileSearch({
                     {t("files.preview.metadata")}
                   </div>
                   <dl className="divide-y divide-border/50 text-[12px]">
-                    <div className="flex items-center justify-between gap-3 py-1.5">
+                    <div className="flex items-center justify-between gap-3 py-1">
                       <dt className="shrink-0 text-faint-foreground">
                         {t("files.preview.name")}
                       </dt>
@@ -742,7 +742,7 @@ export function FileSearch({
                         {nameOf(current)}
                       </dd>
                     </div>
-                    <div className="flex items-center justify-between gap-3 py-1.5">
+                    <div className="flex items-center justify-between gap-3 py-1">
                       <dt className="shrink-0 text-faint-foreground">
                         {t("files.preview.where")}
                       </dt>
@@ -753,7 +753,7 @@ export function FileSearch({
                         {previewPath(parentDirOf(current.path), PREVIEW_WIDTH)}
                       </dd>
                     </div>
-                    <div className="flex items-center justify-between gap-3 py-1.5">
+                    <div className="flex items-center justify-between gap-3 py-1">
                       <dt className="shrink-0 text-faint-foreground">
                         {t("files.preview.kind")}
                       </dt>
@@ -762,7 +762,7 @@ export function FileSearch({
                       </dd>
                     </div>
                     {formatFileSize(current.size) ? (
-                      <div className="flex items-center justify-between gap-3 py-1.5">
+                      <div className="flex items-center justify-between gap-3 py-1">
                         <dt className="shrink-0 text-faint-foreground">
                           {t("files.preview.size")}
                         </dt>
@@ -772,7 +772,7 @@ export function FileSearch({
                       </div>
                     ) : null}
                     {formatModified(current.modified) ? (
-                      <div className="flex items-center justify-between gap-3 py-1.5">
+                      <div className="flex items-center justify-between gap-3 py-1">
                         <dt className="shrink-0 text-faint-foreground">
                           {t("files.preview.modified")}
                         </dt>

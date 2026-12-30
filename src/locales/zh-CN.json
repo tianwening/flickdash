@@ -1825,7 +1825,7 @@
   "desktop.workspaces.restoreResult": "已恢复 {applied} 个窗口，{missing} 个未匹配，{failed} 个移动失败",
   "desktop.contents.placeholder": "输入文件正文中的关键词",
   "desktop.contents.start": "输入关键词搜索文件正文",
-  "desktop.contents.hint": "在已授权目录内搜索，结果取决于 Spotlight 或 Windows Search 的正文索引。",
+  "desktop.contents.hint": "在已授权目录内搜索。macOS 优先使用本地正文索引（未就绪或禁用时回退 Spotlight），Windows 使用 Windows Search 正文索引。",
   "desktop.screenshots.placeholder": "搜索截图名称或图中文字",
   "desktop.screenshots.empty": "没有匹配的截图",
   "desktop.screenshots.hint": "在文件搜索设置中授权存放截图的目录。",

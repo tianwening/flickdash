@@ -776,9 +776,9 @@ test("every preview state keeps the same fixed stage height so the sidebar never
   ];
   for (const props of cases) {
     const html = renderToStaticMarkup(createElement(FilePreviewBody, props));
-    assert.ok(html.includes("h-[180px]"), `${props.previewKind} keeps the fixed stage`);
+    assert.ok(html.includes("h-[148px]"), `${props.previewKind} keeps the fixed stage`);
     assert.ok(!html.includes("h-[108px]"), `${props.previewKind} has no shorter placeholder`);
-    assert.ok(!html.includes("max-h-[180px]"), `${props.previewKind} stage cannot grow`);
+    assert.ok(!html.includes("max-h-[148px]"), `${props.previewKind} stage cannot grow`);
   }
 
   const videoHtml = renderToStaticMarkup(

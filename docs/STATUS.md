@@ -7,7 +7,7 @@
 ### 当前状态与环境约束
 
 - **双端同步基线**：macOS `/Users/jerry/Project/flickdash` 与 Windows `D:\Project\flickdash` 已同步文件索引阶段 1–4 源码与测试（上一提交基线 `b9deb64`，文档以本仓为准）。Windows 侧临时计划任务与测试进程已清理；原未提交内容备份在 `D:\Project\flickdash\.git\picker-acceptance-backup\pre-picker.patch`。Windows 仍保留历史临时诊断文件 `src-tauri/crates/platform/examples/icon_probe.rs`（勿提交）。
-- **已通过的自动化基线**：macOS `npm run check:all`（2026-12-30 评审修整与原生解析隔离收口：560/560 前端、162/162 IPC、1915 键国际化、330/350 CSS、对比度、SDK 10/10、CLI 10/10、threads/native-safety）、`npm run build`、插件运行时 111/111 + smoke、`plugin-compat.mjs`（0 异常/0 残留）、`verify-windows-parity --static-only`（72/72）、`raycast-import-e2e.mjs`（21/21）、`home_bench --release`（万条匹配 P95 ≤ 20 ms）。macOS Rust 工作区 1040 通过 + 1 ignored（2026-12-30 评审修整与原生解析隔离收口：`flickdash` 203 + 1、`browser-bridge` 19、`core` 519 + 集成 7/5/3、`geom` 10、`packages` 10、`platform` 264），Clippy `-D warnings`、`cargo fmt --check` 与 `check-native-safety` 通过。Windows（`windows-pc`，2026-12-30 已同步 59 文件，备份于 `D:\Project\flickdash\.git\sync-backup-20261230\`）已通过 `npm run check:all`、`npm run build`、`cargo clippy --workspace --all-targets -- -D warnings`；Rust 工作区：`flickdash` 199 + 1 ignored、`browser-bridge` 18、`core` 515 + 集成 7/5/3、`geom` 10、`packages` 10、`platform` 238 + 9 ignored（另有 4 项既有 SSH 会话 `windows_keyring` 用例报 Win32 1312，此前已在交互桌面复跑 20/20）；Windows 独有临时探针 `screen_freeze_probe.rs` 有 `rustfmt` 差异；**随后新增的 OCR / 缩略图 helper 隔离改动待同步到 Windows 复跑**。Mac 无头 Chrome `159.0.8154.113` 合成回归（`dist/`，`file-types` / `file-large` / `file-scroll` / `check` 双端主题）全项通过（`file-scroll` 热开 19.6 ms、跨页键盘 `110`、3×601 帧 P95 `16.7–16.8 ms`、`slowFrames: 0`、`blank: 0`）。2026-12-29 双端商店真实链路（`live_signed_registry` 单测 debug/release profile + 隐藏自检 `FLICKDASH_SELFTEST_STORE=1`）通过。
+- **已通过的自动化基线**：macOS `npm run check:all`（2026-12-30 UI 打磨收口：560/560 前端、162/162 IPC、1915 键国际化、330/350 CSS、对比度、SDK 10/10、CLI 10/10、threads/native-safety）、`npm run build`（304 ms）、插件运行时 111/111 + smoke、`plugin-compat.mjs`（0 异常/0 残留）、`verify-windows-parity --static-only`（72/72）、`raycast-import-e2e.mjs`（21/21）、`home_bench --release`（万条匹配 P95 ≤ 20 ms）。macOS Rust 工作区 1040 通过 + 1 ignored（`598dcdb`：`flickdash` 203 + 1、`browser-bridge` 19、`core` 519 + 集成 7/5/3、`geom` 10、`packages` 10、`platform` 264），Clippy `-D warnings`、`cargo fmt --check` 与 `check-native-safety` 通过。Windows（`windows-pc`，2026-12-30 已同步含 `598dcdb` 与 UI 打磨 5 文件，备份于 `D:\Project\flickdash\.git\sync-backup-20261230\`）已通过 `check:native-safety`、`npm run check:all`、`npm run build`（306 ms）、`cargo clippy --workspace --all-targets -- -D warnings`（0 警告）；Rust 工作区：`flickdash` 199 + 1 ignored、`browser-bridge` 18、`core` 515 + 集成 7/5/3、`geom` 10、`packages` 10、`platform` 240 + 9 ignored（含 OCR / 缩略图 helper 协议测试；仅余 4 项既有 SSH 会话 `windows_keyring` Win32 1312，此前已在交互桌面复跑 20/20）；Windows 独有临时探针 `screen_freeze_probe.rs` 有 `rustfmt` 差异。Mac 无头 Chrome `159.0.8154.113` 合成回归（`dist/`，`file-types` / `file-large` / `file-scroll` / `check` 双端主题）全项通过；Mac 内建屏真实 WKWebView 验收已通过文件分页、FSEvents 增量增删、EPUB/RTF/短词正文搜索与拼音输入法 `Enter` 提交（验收临时 PNG 已逐个删除）。Windows Session 1 已启动隔离 debug 实例（PID `28172`），待在 Windows 本机排查 `.git` 隐藏目录下种子目录为何 `file_index = 0`（并复核 WebView2 分页、UI 打磨与取色器十字准星）。2026-12-29 双端商店真实链路（`live_signed_registry` 单测 debug/release profile + 隐藏自检 `FLICKDASH_SELFTEST_STORE=1`）通过。
 - **文件搜索性能（2026-12-30 优化收口）**：macOS 三项补齐（`getattrlistbulk` / FSEvents / `NSMetadataQuery`）+ 增量索引重建原地化（30,165 项单叶刷新 1.03–1.16 ms）+ 自建正文索引 v3（独立 `content_index.sqlite3`，FTS5 trigram + **`content_short` 全字符短词倒排**，`fn` 从 6.5–7.2 ms LIKE 降至 **0.043–0.045 ms P50 / 0.046–0.050 ms P95**；新增 **EPUB / RTF** 提取；256 MiB 正文预算、最新文件优先、批间自适应 5–50 ms 休眠、取消旧全量、`FLICKDASH_CONTENT_INDEX` / `FLICKDASH_CONTENT_INDEX_MAX_MB` 开关）+ 名称查询路径（字符 Bloom 预筛 / score-only + ASCII 栈上 DP / top-k / 1,024 候选粒度取消，100k 预览 P95 0.12–17.80 ms）+ 冷唤醒二进制快照（100k 32.7–33.9 ms）。验证见 `docs/FILE_SEARCH_QUERY_COLD_WAKE_VERIFY.md` 与 `docs/CONTENT_INDEX_AND_INCREMENTAL_VERIFY.md`。
 - **文件搜索分页与扩容评估（2026-12-30 收口）**：核心新增 `search_slots_cancellable` / `recent_slots_cancellable` / 公开 `entry_at_slot` 及 **16,384+ 候选多线程并行槽位排名**（最多 8 线程 + `AtomicBool` 协作取消）；`file_paging.rs` 快照租约（页大小 100、上限 200、TTL 30s、最多 2 个 LRU 租约、游标 `v1.<id>.<offset>`）；`Footer` 已展示 `files.page.count`（已加载/总数）。100k 无干扰 Release 基准（R3/R4）：`report` 首屏 **7.66–8.23 / 9.18–9.43 ms**、`worker` **2.25–2.44 / 2.70–3.01 ms**、`a`（58,750 命中）**12.55–16.06 / 14.30–43.41 ms**（较并行前提速 2.5–4×），空查询 `12.78–12.83 / 12.98–13.24 ms`，续页 `0.03 / 0.03–0.04 ms`，载荷约 19 KB。**100k / 200k / 300k 扩容评估已完成**：维持 `DEFAULT_MAX_ENTRIES = 100_000`（200k 起空查询 60.3 ms / `a` 198.3 ms 超 50 ms，300k 冷唤醒 P50 159.5 ms / 快照 59.6 MB / RSS 325 MiB）。详情见 `docs/design/FILE_SEARCH_PAGINATION.md`。**待验**：真实 WKWebView/WebView2 端到端、Windows 主机构建与回归、真实 10 万目录与租约固定快照的真实应用 RSS、外置/网络/iCloud/FSEvents 风暴边界。
 - **双机屏幕分工（全局约束）**：Mac 与 Windows 同时在线时，Dell U2720QM 外屏留给 Windows HDMI 直连，Mac 使用内建屏（`-1512,0,1512,982`，启动 Dev 必须加 `FLICKDASH_WINDOW_BUILTIN=1` 并通过 Ghostty 运行）。未从 Dell 实体菜单确认当前显示 Windows HDMI 前，不执行依赖外屏的 Windows 桌面操作；不擅自切换显示器输入、KVM、主屏或镜像设置。
@@ -52,6 +52,32 @@
    - 确认推送后让 Windows 仓库对齐提交 SHA，并清理临时诊断文件（若不再需要）。
 
 ## 迭代记录
+
+### 2026-12-30 · 实窗 UI 3 处打磨、临时截图清理与推送准备
+
+- **3 处 UI / 文案修复（`src/components/FileSearch.tsx`、`src/__tests__/fileSearch.test.mjs`、`src/components/DesktopSearchView.tsx`、`src/locales/zh-CN.json`、`src/locales/en-US.json`）**：
+  - 文件子页右侧预览舞台固定高度由 `h-[180px]` 调为 `h-[148px]`，元数据间距由 `space-y-3` / `py-1.5` 收紧为 `space-y-2` / `py-1`，让「修改时间」行完全避让右下悬浮 `打开 / 操作` 胶囊（同步更新 `fileSearch.test.mjs` 固定高度断言）。
+  - `desktop.contents.hint` 中英文文案补充 macOS 本地正文索引优先、不可用或禁用时回退 Spotlight，Windows 使用 Windows Search 正文索引。
+  - `DesktopSearchView` 列表行标题增加 `shrink-0 max-w-[55%]`、副标题增加 `flex-1`，避免短文件名（如 `book-sample.epub`）在长路径旁过早截断成 `book-sample.ep...`。
+- **验证与清理**：双端 `npm run build`（Mac 304 ms / Windows 306 ms）与 Mac `npm run check:all`（560 前端、162 IPC、1915 i18n、330/350 CSS）通过；已逐个删除 Mac `.git/acceptance-files/mac/dev-paging/` 下全部 17 张临时验收截图。
+- **Windows 现场续接说明**：`windows-pc` 已编译包含上述修复的 debug `flickdash.exe` 并以隔离数据目录启动于 Session 1（PID `28172`，拉取代码重编译前请先退出该进程）；使用位于 `D:\Project\flickdash\.git\acceptance-files\win\dev-paging\fixture`（`.git` 具 `Hidden` 属性）的种子目录时，`file.index_generation` 升至 `2` 但 `file_index = 0`、`usn_cursors = {}`，建议直接在 Windows 侧用非隐藏路径与交互窗口排查 `bootstrap_files` / `list_dir_fast`，并同步复核 WebView2 分页、UI 修复与取色器十字准星。
+
+### 2026-12-30 · Mac 内建屏 WKWebView 实窗验收与 Windows `598dcdb` 全量同步验证
+
+- **Windows `598dcdb` 补齐同步与无头复验（`windows-pc`）**：
+  - 同步 OCR / 视频缩略图 helper 隔离 6 个文件（`docs/NATIVE_SAFETY.md`、`docs/STATUS.md`、`scripts/check-native-safety.mjs`、`src-tauri/crates/platform/src/screenshot_ocr.rs`、`src-tauri/crates/platform/src/thumbnails.rs`、`src-tauri/src/lib.rs`）。
+  - 通过：`check:native-safety`、`cargo clippy --workspace --all-targets -- -D warnings`（0 警告）、`flickdash` 199+1 ignored、`flickdash-platform` 240+9 ignored（含 `screenshot_ocr` / `thumbnails` 协议测试；仅余 4 项既有 SSH `windows_keyring` Win32 1312）。
+- **Mac 内建 Retina 屏真实 WKWebView 验收（`.git/acceptance-files/mac/dev-paging/`，Ghostty 启动，`Built-in Retina Display` `(-1116, 341) 720x461`）**：
+  - 预授权 264 项合成目录（260 `.txt` + `notes-alpha.md` + `memo-sample.rtf` + `book-sample.epub` + `pixel.png`），自动生成 `file.fsevent_cursors`、`file_index_snapshot.bin`（`FDIX v1`，77→81 KB）与 `content_index.sqlite3`（`schema=3`、`complete=1`、263 篇 / 22,337 B）。
+  - 热唤起面板耗时 `25.9 ms`（聚焦 `9.6 ms`）。
+  - **分页与预取**：首屏显示 `已加载 100 / 264 条` 与实时 EPUB 预览；`ArrowUp` 绕回第 99 行（`report-095.txt`）自动触发预取至 `已加载 200 / 264 条`；`ArrowDown` 跨页到第 100 行（`report-096.txt`）无跳行，悬浮滚动条贴线不压字。
+  - **真实 FSEvents 增量刷新**：新增 `report-delta-live.txt` 后 `file_index` 264→265（`gen 2→3`）、`content_docs` 263→264、`deltauniq77` 0→1，界面实时命中 `已加载 1 / 1 条`；删除后回落 264 / 263（`gen 3→4`），快照同步更新至 `gen=4`。
+  - **正文搜索 v3（含真实拼音 IME 提交）**：`epubneedle` 命中 `book-sample.epub`、`rtfneedle` 命中 `memo-sample.rtf`、`fn`（`content_short` 短词）即时命中 `epub` / `rtf` / `md` / `txt`。
+- **实窗发现 3 处轻微视觉/文案待打磨**：
+  - 文件子页右侧预览区底部的「修改时间」元数据行被右下悬浮 `打开 / 操作` 胶囊部分遮挡（需补底部安全内边距）。
+  - `搜索文件正文` 空态提示文案仍仅写「结果取决于 Spotlight 或 Windows Search 的正文索引」，应补充本地正文索引 v3 与回退说明。
+  - `搜索文件正文` 单行结果中 `book-sample.ep...` 标题在长路径旁截断偏早。
+- **待验**：确认 Dell U2720QM 已切至 Windows HDMI 后，开展 Windows WebView2 分页、取色器十字准星 MSB-first 实窗与桌面收口验收。
 
 ### 2026-12-30 · 近期收口验收启动：无头 Chrome 159 分页验收与 2 个滚动/预取 Bug 修复
 

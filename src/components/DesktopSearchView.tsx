@@ -94,8 +94,8 @@ export function DesktopSearchView({
           >
             <BuiltinIcon name={artwork} size={20} className="shrink-0" />
             <div className="row-main">
-              <span className="row-title">{row.title}</span>
-              <span className="row-subtitle">{detail}</span>
+              <span className="row-title shrink-0 max-w-[55%]">{row.title}</span>
+              <span className="row-subtitle flex-1">{detail}</span>
             </div>
             {row.kind === "window" && row.minimized ? (
               <span className="shrink-0 text-[11px] text-muted-foreground">{t("desktop.windows.minimized")}</span>
