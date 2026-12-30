@@ -389,8 +389,27 @@ unsafe extern "system" fn collect_process_windows(
 /// shell reports no icon, or the device context could not be created. The
 /// caller already treats that as "show no icon", so guessing is never useful.
 pub fn application_icon(path: &str) -> Option<Vec<u8>> {
-    let source = icon_source(path)?;
-    unsafe { render_icon_png(&source.path, source.index) }
+    if let Some(source) = icon_source(path) {
+        if let Some(png) = unsafe { render_icon_png(&source.path, source.index) } {
+            return Some(png);
+        }
+        if let Ok(canon) = std::fs::canonicalize(&source.path) {
+            let canon_str = canon.to_string_lossy();
+            let clean = canon_str.strip_prefix(r"\\?\").unwrap_or(&canon_str);
+            if clean != source.path {
+                if let Some(png) = unsafe { render_icon_png(clean, source.index) } {
+                    return Some(png);
+                }
+            }
+        }
+        if source.path != path {
+            if let Some(png) = unsafe { render_icon_png(path, 0) } {
+                return Some(png);
+            }
+        }
+        return None;
+    }
+    unsafe { render_icon_png(path, 0) }
 }
 
 /// Which file, and which icon inside it, belongs to this entry.
@@ -520,7 +539,23 @@ unsafe fn draw_icon_to_png(icon: HICON) -> Option<Vec<u8>> {
     let _ = GdiFlush();
 
     let pixels = core::slice::from_raw_parts(bits as *const u8, layout.size_image);
-    let rgba = dib_to_rgba(pixels, layout.width, layout.height, layout.stride, false)?;
+    let mut rgba = dib_to_rgba(pixels, layout.width, layout.height, layout.stride, false)?;
+    let has_alpha = rgba.as_chunks::<4>().0.iter().any(|px| px[3] != 0);
+    if !has_alpha {
+        let has_rgb = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[0] != 0 || px[1] != 0 || px[2] != 0);
+        if !has_rgb {
+            return None;
+        }
+        for px in rgba.as_chunks_mut::<4>().0 {
+            if px[0] != 0 || px[1] != 0 || px[2] != 0 {
+                px[3] = 0xff;
+            }
+        }
+    }
     let png = encode_rgba(&rgba, layout.width, layout.height)?;
     drop(device);
     Some(png)

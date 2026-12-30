@@ -69,6 +69,16 @@
 - **待验（Windows）**：未在本轮推送，也未在 Windows 主机编译或运行实窗验证；同步到 Windows 后需跑通 `cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace -- --test-threads=1`，并在真实目录中验证无 PDF 时不拉起 `WSearch`、有 PDF 时本地文本/EPUB/RTF 与 `WSearch` PDF 合并去重、`WSearch` 停用时仍返回本地命中、`FLICKDASH_CONTENT_INDEX=0` 回退完整 `WSearch`。
 - **五项非阻塞复核**：`file_content_search` 保持 `pub async fn` + `spawn_blocking`；`PdfPresenceProbe` 与 `search_pdfs` 均在 `spawn_blocking` 内执行，不阻塞主线程；`WSearch` 保留取消立即 `kill()`、12 s 硬超时与 24 MB 输出上限；未新增主进程 `unsafe`；未提交、未推送。
 
+### 2026-12-30 · Windows 实窗验收收口（圆角、图标兜底、双端拖动辅助线吸附与 Emoji 缓冲）
+
+- **主面板圆角直角白边修复（`src-tauri/src/material.rs`）**：Solid 模式下仅对独立设置窗（`is_settings`）填充实色背景，主面板在 Windows 与 macOS 上统一保持透明背景（`set_background_color(None)`），消除 CSS 圆角外的直角白边。
+- **Windows 图标提取通用兜底（`src-tauri/crates/platform/src/windows.rs`）**：`application_icon` 在原路径提取失败后，依次尝试 `canonicalize` 解析 junction/软链接真实路径（去除 `\\?\`）以及直接用原始 `.lnk` 路径走 `SHGetFileInfoW` 提取；`draw_icon_to_png` 增加全透明/全 0 像素检测（全 0 返回 `None` 触发兜底，有 RGB 但 alpha 全 0 时将非黑像素 alpha 设为 `0xff`）。实窗确认 `7-Zip File Manager` 图标正常渲染（其原生图标色浅，选中行浅蓝底色下可见 `7z` 轮廓）。
+- **Windows 原生拖动辅助线与双端轻柔松手吸附（`src-tauri/crates/platform/src/drag_guides.rs`、`src-tauri/src/commands.rs`、`src-tauri/src/lib.rs`）**：
+  - Windows 端实现分层透明点击穿透覆盖层（`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` + `LWA_COLORKEY`），复用 `compute_guide_layout` / `guide_segments` 绘制四条虚线（居中高亮 `#0A84FF` / 未对齐 `#8E8E93`），并在 `commands.rs` 与 `lib.rs` 补齐 `#[cfg(target_os = "windows")]` 调用。
+  - 双端新增 `SNAP_TOLERANCE_PT = 12.0` 与纯逻辑 `snap_origin_to_center`：仅在松手时且单轴/双轴偏移落入 `12 pt`（Windows 按 `GetDpiForWindow` 缩放）内才轻吸到精确中心坐标；macOS 同步调用 `remember_panel_position`。新增 `snap_origin_to_center_is_gentle_and_axis_independent` 单测。
+- **Emoji 页面 Windows 渲染优化（`src/components/EmojiPickerView.tsx`）**：Windows WebView2 下将 `OVERSCAN_ROWS` 由 `20` 降为 `6`（减少离屏彩色字形光栅化开销），macOS WKWebView 保持 `20`。
+- **验证**：Windows 侧 `09c1ba7` 基线 `npm run check:all`（560/560 前端、162/162 IPC、1915 键 i18n、330/350 CSS、对比度、SDK 10/10、CLI 10/10、threads/native-safety）、`npm run build`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo test --workspace -- --test-threads=1`（1011 通过 / 10 ignored）全部通过；本轮改动后 `cargo clippy -p flickdash-platform --all-targets -- -D warnings`（0 警告）与 `drag_guides`（5/5）通过，Windows 实窗确认圆角、7-Zip 图标、拖动辅助线与轻柔松手吸附效果达标。**待验**：macOS 实窗复测松手居中吸附手感。
+
 ### 2026-12-30 · 实窗 UI 3 处打磨、临时截图清理与推送准备
 
 - **3 处 UI / 文案修复（`src/components/FileSearch.tsx`、`src/__tests__/fileSearch.test.mjs`、`src/components/DesktopSearchView.tsx`、`src/locales/zh-CN.json`、`src/locales/en-US.json`）**：

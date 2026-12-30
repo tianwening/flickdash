@@ -1061,6 +1061,17 @@ pub fn panel_start_drag(app: AppHandle) {
                 });
             });
         }
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = window.hwnd() {
+            let end_handle = app_handle.clone();
+            flickdash_platform::drag_guides_begin(hwnd.0, move || {
+                let persist_handle = end_handle.clone();
+                let _ = end_handle.run_on_main_thread(move || {
+                    flickdash_platform::drag_guides_end();
+                    crate::persist_panel_positions(&persist_handle);
+                });
+            });
+        }
         let _ = window.start_dragging();
     });
 }

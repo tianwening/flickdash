@@ -18,7 +18,10 @@ const ROW_GAP = 8;
 // WKWebView can let React commits trail a fast wheel or scrollbar drag by
 // several frames (about 10 rows at full fling). This buffer keeps those rows
 // mounted until the next commit so the scroller never exposes bare background.
-const OVERSCAN_ROWS = 20;
+// WebView2 (Chromium/DirectWrite) commits synchronously enough that a lighter
+// overscan avoids rasterizing hundreds of color emoji glyphs offscreen.
+const OVERSCAN_ROWS =
+  typeof navigator !== "undefined" && /win/i.test(navigator.userAgent) ? 6 : 20;
 const HEADER_H = 24;
 const SECTION_GAP = 10;
 const DEFAULT_VIEWPORT_H = 460;
