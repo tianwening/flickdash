@@ -3,6 +3,7 @@ import type { MessageKey } from "../locales";
 import type { SettingsSection } from "../hooks/useLauncher";
 import type { BookmarkMatchItem } from "../lib/bookmarks";
 import { directUrlForResult } from "../lib/fallbackCommands";
+import { formatDisplayPath } from "../lib/fileSearchLogic";
 import {
   displayEmojiName,
   formatCodePoints,
@@ -278,7 +279,7 @@ function rootAppProvider(
         hotkey: { key: "c", mod: true, shift: true },
         keywords: ["copy", "path", "路径", "复制"],
         section: "copy",
-        onSelect: () => deps.copyText(path, deps.t("files.action.pathCopied")),
+        onSelect: () => deps.copyText(formatDisplayPath(path), deps.t("files.action.pathCopied")),
       },
     );
   }
@@ -859,7 +860,8 @@ function fileActions(file: FileActionTarget, open: () => void, deps: ActionDeps)
       hotkey: { key: "c", mod: true, shift: true },
       keywords: ["copy", "path", "路径", "复制"],
       section: "copy",
-      onSelect: () => deps.copyText(file.path, deps.translateText("files.action.pathCopied")),
+      onSelect: () =>
+        deps.copyText(formatDisplayPath(file.path), deps.translateText("files.action.pathCopied")),
     },
     {
       id: "file-copy-name",

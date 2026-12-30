@@ -140,6 +140,17 @@ function separatorOf(path: string): string {
   return path.includes("\\") && !path.includes("/") ? "\\" : "/";
 }
 
+export function formatDisplayPath(path: string): string {
+  const text = typeof path === "string" ? path : "";
+  if (text.startsWith("\\\\?\\UNC\\") || text.startsWith("\\\\?\\unc\\")) {
+    return `\\\\${text.slice(8)}`;
+  }
+  if (text.startsWith("\\\\?\\")) {
+    return text.slice(4);
+  }
+  return text;
+}
+
 export function parentPath(path: string): string {
   const text = typeof path === "string" ? path : "";
   const cut = Math.max(text.lastIndexOf("/"), text.lastIndexOf("\\"));
@@ -148,7 +159,7 @@ export function parentPath(path: string): string {
 }
 
 export function previewPath(path: string, maxWidth: number): string {
-  const text = typeof path === "string" ? path : "";
+  const text = formatDisplayPath(path);
   if (!Number.isFinite(maxWidth)) return "";
   const width = Math.floor(maxWidth);
   if (width <= 0) return "";
@@ -436,9 +447,11 @@ export function rowSubtitle(
 ): string {
   const parent = parentPath(row?.path ?? "");
   if (ambiguous) {
-    return parent === "" ? (row?.subtitle ?? "") : previewPath(parent, maxWidth);
+    return parent === ""
+      ? formatDisplayPath(row?.subtitle ?? "")
+      : previewPath(parent, maxWidth);
   }
-  const given = typeof row?.subtitle === "string" ? row.subtitle : "";
+  const given = formatDisplayPath(typeof row?.subtitle === "string" ? row.subtitle : "");
   if (given !== "") return given;
   return parent === "" ? "" : previewPath(parent, maxWidth);
 }

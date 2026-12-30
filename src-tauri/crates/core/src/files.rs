@@ -338,8 +338,23 @@ impl FileEntry {
         if parent.is_empty() {
             return String::new();
         }
-        shorten_path(&parent, max_width)
+        shorten_path(&display_path(&parent), max_width)
     }
+}
+
+/// Strips Windows extended-length verbatim prefixes (`\\?\` and `\\?\UNC\`)
+/// for user-facing display without changing stored canonical paths.
+pub fn display_path(path: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(rest) = path
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| path.strip_prefix(r"\\?\unc\"))
+    {
+        return std::borrow::Cow::Owned(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        return std::borrow::Cow::Borrowed(rest);
+    }
+    std::borrow::Cow::Borrowed(path)
 }
 
 /// What a scan walks and how far.
@@ -5514,5 +5529,33 @@ mod security_tests {
 
         index.apply_incremental(&[PathBuf::from("/root/Report.PDF")], &[], false);
         assert!(!index.has_file_extension("pdf"));
+    }
+
+    #[test]
+    fn display_path_strips_windows_verbatim_prefixes_only() {
+        assert_eq!(
+            display_path(r"\\?\D:\Docs\report.pdf"),
+            r"D:\Docs\report.pdf"
+        );
+        assert_eq!(
+            display_path(r"\\?\UNC\server\share\team\plan.md"),
+            r"\\server\share\team\plan.md"
+        );
+        assert_eq!(
+            display_path(r"\\?\unc\server\share\team\plan.md"),
+            r"\\server\share\team\plan.md"
+        );
+        assert_eq!(display_path(r"D:\Docs\report.pdf"), r"D:\Docs\report.pdf");
+        assert_eq!(
+            display_path(r"\\server\share\a.txt"),
+            r"\\server\share\a.txt"
+        );
+        assert_eq!(display_path("/Users/jerry/a.txt"), "/Users/jerry/a.txt");
+        #[cfg(target_os = "windows")]
+        {
+            let entry = entry(r"\\?\D:\Docs\Projects\report.pdf", "report.pdf", 1);
+            assert!(!entry.subtitle(40).starts_with(r"\\?\"));
+            assert_eq!(entry.subtitle(40), r"D:\Docs\Projects");
+        }
     }
 }

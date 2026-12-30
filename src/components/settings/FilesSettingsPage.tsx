@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useI18n } from "../../i18n/i18n";
 import { fileRootsPick } from "../../ipc";
+import { formatDisplayPath } from "../../lib/fileSearchLogic";
 import { CommandListCard, type CommandRowData } from "./CommandListCard";
 import {
   SettingsAddRow,
@@ -120,7 +121,7 @@ export function FilesSettingsPage({
             leading={
               <SettingsArtTile name="files" size={24} />
             }
-            label={root}
+            label={formatDisplayPath(root)}
             removeLabel={t("common.remove")}
             onRemove={() => onRevokeRoot(root)}
           />

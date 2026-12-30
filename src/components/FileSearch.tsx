@@ -26,6 +26,7 @@ import {
   kindLabel,
   nameOf,
   needsDisambiguation,
+  formatDisplayPath,
   onScreenVideoPaths,
   parentPath,
   partitionRows,
@@ -748,7 +749,7 @@ export function FileSearch({
                       </dt>
                       <dd
                         className="truncate text-right text-muted-foreground"
-                        title={current.path}
+                        title={formatDisplayPath(current.path)}
                       >
                         {previewPath(parentDirOf(current.path), PREVIEW_WIDTH)}
                       </dd>

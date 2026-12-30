@@ -2,6 +2,7 @@ import { useMemo, type RefObject } from "react";
 import { useVirtualRows } from "../hooks/useVirtualRows";
 import { useI18n } from "../i18n/i18n";
 import { DESKTOP_SEARCH_VIEWS, type DesktopEntry, type DesktopSearchMode } from "../launcher/desktopSearch";
+import { formatDisplayPath } from "../lib/fileSearchLogic";
 import { BuiltinIcon, builtinIconName } from "./icons/BuiltinIcons";
 import { EmptyState } from "./ui/EmptyState";
 import { LoadingState } from "./ui/LoadingState";
@@ -78,7 +79,7 @@ export function DesktopSearchView({
             ? `${row.appName} · ${screen}`
             : row.appName
           : row.kind === "workspace" ? t("desktop.workspaces.windowCount", { count: row.windowCount })
-          : row.matchText || row.path;
+          : row.matchText || formatDisplayPath(row.path);
         return (
           <div
             id={`desktop-search-row-${item.index}`}

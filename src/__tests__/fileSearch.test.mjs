@@ -24,6 +24,7 @@ const i18nMock = await import("../i18n/i18n.ts");
 const dateGroupMock = await import("../lib/dateGroup.ts");
 await i18nMock.loadLocale("zh-CN");
 const fileSearchLogicMock = loadTsx("./lib/fileSearchLogic.ts", { "../i18n/i18n": i18nMock });
+const { formatDisplayPath } = fileSearchLogicMock;
 const filePagingMock = loadTsx("./lib/filePaging.ts", {
   "./fileSearchLogic": fileSearchLogicMock,
 });
@@ -215,6 +216,32 @@ test("Windows and UNC paths keep their own separator", () => {
   const unc = "\\\\server\\share\\team\\file.txt";
   assert.equal(previewPath(unc, 20), "\\\\server\\…m\\file.txt");
   assert.equal(previewPath(unc, 60), unc);
+  assert.equal(formatDisplayPath("\\\\?\\D:\\Docs\\report.pdf"), "D:\\Docs\\report.pdf");
+  assert.equal(
+    formatDisplayPath("\\\\?\\UNC\\server\\share\\team\\file.txt"),
+    "\\\\server\\share\\team\\file.txt",
+  );
+  assert.equal(
+    formatDisplayPath("\\\\?\\unc\\server\\share\\team\\file.txt"),
+    "\\\\server\\share\\team\\file.txt",
+  );
+  assert.equal(formatDisplayPath("/Users/jerry/report.pdf"), "/Users/jerry/report.pdf");
+  assert.equal(previewPath("\\\\?\\D:\\Docs\\report.pdf", 60), "D:\\Docs\\report.pdf");
+  assert.equal(
+    rowSubtitle(
+      { name: "report.pdf", path: "\\\\?\\D:\\Docs\\report.pdf", subtitle: "\\\\?\\D:\\Docs" },
+      false,
+    ),
+    "D:\\Docs",
+  );
+  assert.equal(
+    rowSubtitle(
+      { name: "report.pdf", path: "\\\\?\\D:\\Docs\\report.pdf", subtitle: "" },
+      true,
+      40,
+    ),
+    "D:\\Docs",
+  );
   const rows = [
     row("quarterly-summary.md", WIN_PATH, false, ""),
     row("file.txt", unc, false, ""),
