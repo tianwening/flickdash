@@ -1107,6 +1107,10 @@ pub fn run() {
                     if let Ok(pointer) = window.ns_window() {
                         flickdash_platform::drag_guides_update(pointer);
                     }
+                    #[cfg(target_os = "windows")]
+                    if let Ok(hwnd) = window.hwnd() {
+                        flickdash_platform::drag_guides_update(hwnd.0);
+                    }
                 }
                 WindowEvent::Focused(false) => {
                     let state = app.state::<AppState>();

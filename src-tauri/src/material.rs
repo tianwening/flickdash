@@ -150,11 +150,11 @@ pub fn apply_to_window(
             reason: Some(format!("the system material could not be applied: {error}")),
         };
     }
-    if requested == Material::Solid && (is_settings || !cfg!(target_os = "macos")) {
+    if requested == Material::Solid && is_settings {
         set_solid_background(window, solid_color);
     } else {
-        // Keep the launcher window transparent on macOS so the rounded CSS
-        // corners are never framed by an opaque square window background.
+        // Keep the launcher window transparent so the rounded CSS corners are
+        // never framed by an opaque square window background.
         let _ = window.set_background_color(None);
     }
     MaterialStatus {
