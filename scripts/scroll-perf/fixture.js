@@ -144,7 +144,26 @@
         case "search":
           return window.fetchRows(args);
         case "file_search":
-          return window.searchFilesFixture(args);
+        {
+          const list = window.searchFilesFixture(args);
+          if (!Array.isArray(list)) return list;
+          if (args?.home === "preview") {
+            return { rows: list.slice(0, 8), total: null, nextCursor: null, revision: 1, stale: false };
+          }
+          const offset =
+            typeof args?.cursor === "string" && args.cursor.startsWith("v1.1.")
+              ? Number(args.cursor.slice(5)) || 0
+              : 0;
+          const limit = Math.max(1, Math.min(200, Number(args?.limit) || 100));
+          const end = Math.min(list.length, offset + limit);
+          return {
+            rows: list.slice(offset, end),
+            total: list.length,
+            nextCursor: end < list.length ? `v1.1.${end}` : null,
+            revision: 1,
+            stale: false,
+          };
+        }
         case "file_preview_image":
         case "file_preview_text":
         case "file_preview_document":

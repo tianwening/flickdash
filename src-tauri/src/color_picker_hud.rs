@@ -22,8 +22,9 @@ pub fn build(state: &PickerState, grid: &ColorGrid, strings: &NativeStrings) -> 
     let reading = state.reading()?;
     let color = state.selected_color().unwrap_or(reading.color);
     let has_recent = !state.recent().is_empty();
-    let hint_top = if has_recent { 308 } else { 274 };
-    let height = hint_top + 4 * 24 + 33;
+    let hint_top = if has_recent { 258 } else { 226 };
+    let hint_step = 23;
+    let height = hint_top + 3 * hint_step + 19 + 15;
     let mut scene = Scene::new(WIDTH, height);
     scene.fill(Rect::new(0, 0, WIDTH, height), 18, PANEL);
 
@@ -83,7 +84,7 @@ pub fn build(state: &PickerState, grid: &ColorGrid, strings: &NativeStrings) -> 
     }
 
     scene.text(
-        Rect::new(18, 132, 336, 36),
+        Rect::new(18, 128, 336, 36),
         format_color(color, state.format()),
         25,
         FontWeight::Strong,
@@ -97,7 +98,7 @@ pub fn build(state: &PickerState, grid: &ColorGrid, strings: &NativeStrings) -> 
         .filter(|format| *format != state.format())
         .collect();
     for (row, format) in secondary.into_iter().enumerate() {
-        let y = 174 + row as i32 * 28;
+        let y = 168 + row as i32 * 26;
         scene.text(
             Rect::new(18, y, 48, 22),
             format.label(),
@@ -118,23 +119,9 @@ pub fn build(state: &PickerState, grid: &ColorGrid, strings: &NativeStrings) -> 
         );
     }
 
-    scene.fill(Rect::new(18, 232, 336, 32), 9, SUNKEN);
-    scene.text(
-        Rect::new(28, 232, 316, 32),
-        format!(
-            "X {:04}   Y {:04}",
-            reading.coordinate.x, reading.coordinate.y
-        ),
-        12,
-        FontWeight::Medium,
-        MUTED,
-        true,
-        TextAlignment::Left,
-    );
-
     if has_recent {
         scene.text(
-            Rect::new(18, 272, 48, 24),
+            Rect::new(18, 224, 48, 24),
             &strings.recent,
             11,
             FontWeight::Medium,
@@ -148,10 +135,10 @@ pub fn build(state: &PickerState, grid: &ColorGrid, strings: &NativeStrings) -> 
                 break;
             }
             if state.history_index() == Some(index) {
-                scene.fill(Rect::new(x - 2, 270, 34, 28), 8, TEXT);
+                scene.fill(Rect::new(x - 2, 222, 34, 28), 8, TEXT);
             }
             scene.fill(
-                Rect::new(x, 272, 30, 24),
+                Rect::new(x, 224, 30, 24),
                 6,
                 Rgb(recent.r, recent.g, recent.b),
             );
@@ -168,48 +155,32 @@ pub fn build(state: &PickerState, grid: &ColorGrid, strings: &NativeStrings) -> 
             Hint::Key("C"),
             Hint::Key("Enter"),
             Hint::Label(&strings.copy),
+            Hint::Key("1"),
+            Hint::Key("2"),
+            Hint::Key("3"),
+            Hint::Label(&strings.format),
         ],
         hint,
     );
     hint_row(
         &mut scene,
-        hint_top + 24,
+        hint_top + hint_step,
         &[
             Hint::Key(&strings.right_click),
             Hint::Key("Esc"),
             Hint::Label(&strings.cancel),
-            Hint::Key("Shift"),
-            Hint::Label(&strings.cycle_format),
         ],
         hint,
     );
     hint_row(
         &mut scene,
-        hint_top + 48,
+        hint_top + hint_step * 2,
         &[
-            Hint::Key("W"),
-            Hint::Key("A"),
-            Hint::Key("S"),
-            Hint::Key("D"),
-            Hint::Label("/"),
             Hint::Key("↑"),
             Hint::Key("←"),
             Hint::Key("↓"),
             Hint::Key("→"),
             Hint::Label(&strings.move_pixel),
-        ],
-        hint,
-    );
-    hint_row(
-        &mut scene,
-        hint_top + 72,
-        &[
-            Hint::Key("1"),
-            Hint::Label("HEX"),
-            Hint::Key("2"),
-            Hint::Label("RGB"),
-            Hint::Key("3"),
-            Hint::Label("HSL"),
         ],
         hint,
     );
@@ -220,8 +191,10 @@ pub fn build(state: &PickerState, grid: &ColorGrid, strings: &NativeStrings) -> 
     };
     hint_row(
         &mut scene,
-        hint_top + 96,
+        hint_top + hint_step * 3,
         &[
+            Hint::Key("Shift"),
+            Hint::Label(&strings.cycle_format),
             Hint::Key("Space"),
             Hint::Label(freeze_label),
             Hint::Key("Tab"),
@@ -315,6 +288,7 @@ mod tests {
             left_click: "Left click".to_string(),
             right_click: "Right click".to_string(),
             cycle_format: "Cycle format".to_string(),
+            format: "Format".to_string(),
             move_pixel: "Move 1 px".to_string(),
             freeze: "Freeze".to_string(),
             unfreeze: "Unfreeze".to_string(),
@@ -337,14 +311,40 @@ mod tests {
             item,
             SceneItem::Text { text, .. } if text == "#123456"
         )));
-        assert!(scene.items.iter().any(|item| matches!(
+        assert!(!scene.items.iter().any(|item| matches!(
             item,
             SceneItem::Text { text, .. } if text == "X 0012   Y 0034"
+        )));
+        assert!(!scene.items.iter().any(|item| matches!(
+            item,
+            SceneItem::Text { text, .. } if matches!(text.as_str(), "W" | "A" | "S" | "D")
+        )));
+        assert!(scene.items.iter().any(|item| matches!(
+            item,
+            SceneItem::Text { text, .. } if text == "↑"
         )));
         assert!(scene.items.iter().any(|item| matches!(
             item,
             SceneItem::Text { text, .. } if text == "Freeze"
         )));
+        for label in [
+            "Copy",
+            "Format",
+            "Cancel",
+            "Move 1 px",
+            "Cycle format",
+            "Freeze",
+            "Recent",
+        ] {
+            assert!(
+                scene
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, SceneItem::Text { text, .. } if text == label)),
+                "missing hint label: {label}"
+            );
+        }
+        assert!(scene.height <= 330);
     }
 
     #[test]
@@ -385,7 +385,8 @@ mod tests {
         assert!(scene.items.iter().any(|item| matches!(
             item,
             SceneItem::Fill { rect, color, .. }
-                if *color == TEXT && rect.x == 70 && rect.y == 270 && rect.width == 34
+                if *color == TEXT && rect.x == 70 && rect.y == 222 && rect.width == 34
         )));
+        assert!(scene.height <= 365);
     }
 }

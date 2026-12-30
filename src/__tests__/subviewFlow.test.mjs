@@ -42,6 +42,7 @@ function loadComponent(path, names, i18nMock) {
       if (id === "../lib/dateGroup") return dateGroupMock;
       if (id === "../lib/clipboardLogic") return clipboardLogicMock;
       if (id === "../lib/fileSearchLogic") return fileSearchLogicMock;
+      if (id === "../lib/filePaging") return filePagingMock;
       if (id === "../lib/videoPreview") return videoPreviewMock;
       if (id === "../interaction/contract") return contractMock;
       if (id === "../ipc") return {};
@@ -79,6 +80,9 @@ const fileKindIconMod = loadTsx("./components/icons/FileKindIcon.tsx");
 await i18nMock.loadLocale("zh-CN");
 const clipboardLogicMock = loadTsx("./lib/clipboardLogic.ts", { "../i18n/i18n": i18nMock });
 const fileSearchLogicMock = loadTsx("./lib/fileSearchLogic.ts", { "../i18n/i18n": i18nMock });
+const filePagingMock = loadTsx("./lib/filePaging.ts", {
+  "./fileSearchLogic": fileSearchLogicMock,
+});
 const { clipRows, clampSelection } = loadComponent("../components/ClipboardHistory.tsx", [
   "clipRows",
   "clampSelection",

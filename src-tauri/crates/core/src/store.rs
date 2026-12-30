@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::borrow::Borrow;
+use std::path::{Path, PathBuf};
 
 use rusqlite::ffi::ErrorCode;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -339,6 +340,7 @@ pub enum OpenOutcome {
 
 pub struct Store {
     connection: Connection,
+    path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -396,6 +398,27 @@ pub(crate) fn stable_id(prefix: &str, parts: &[&str]) -> String {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{prefix}:{hash:016x}")
+}
+
+fn bump_file_index_generation(tx: &rusqlite::Transaction<'_>) -> Result<u64, StoreError> {
+    let current: Option<String> = tx
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params!["file.index_generation"],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let next = current
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(|| StoreError::InvalidInput("file index generation overflow".into()))?;
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params!["file.index_generation", next.to_string()],
+    )?;
+    Ok(next)
 }
 
 impl Store {
@@ -564,7 +587,9 @@ impl Store {
 
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         let connection = Connection::open(path).map_err(classify)?;
-        Self::prepare(connection)
+        let mut store = Self::prepare(connection)?;
+        store.path = Some(path.to_path_buf());
+        Ok(store)
     }
 
     pub fn open_in_memory() -> Result<Self, StoreError> {
@@ -587,7 +612,10 @@ impl Store {
         // A failed migration leaves the file as it was. It is not
         // corruption, so it must never trigger a recovery.
         migrate(&connection, version)?;
-        Ok(Store { connection })
+        Ok(Store {
+            connection,
+            path: None,
+        })
     }
 
     /// The schema version the open database carries.
@@ -619,6 +647,39 @@ impl Store {
         Ok(())
     }
 
+    pub fn file_index_snapshot_path(&self) -> Option<PathBuf> {
+        self.path
+            .as_ref()
+            .map(|path| path.with_file_name("file_index_snapshot.bin"))
+    }
+
+    pub fn file_index_generation(&self) -> Result<u64, StoreError> {
+        let value: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params!["file.index_generation"],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value.and_then(|value| value.parse().ok()).unwrap_or(0))
+    }
+
+    pub fn save_cached_file_index(&self, generation: u64, index: &crate::files::FileIndex) {
+        if let Some(path) = self.file_index_snapshot_path() {
+            let _ = crate::files::save_index_snapshot(&path, index, generation);
+        }
+    }
+
+    pub fn load_cached_file_index(&self) -> Option<crate::files::FileIndex> {
+        let generation = self.file_index_generation().ok()?;
+        if generation == 0 {
+            return None;
+        }
+        let path = self.file_index_snapshot_path()?;
+        crate::files::load_index_snapshot(&path, generation)
+    }
+
     fn ensure_file_index_table(&self) -> Result<(), StoreError> {
         self.connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS file_index (
@@ -628,6 +689,10 @@ impl Store {
                 size INTEGER,
                 modified INTEGER,
                 depth INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS file_dir_ids (
+                frn INTEGER PRIMARY KEY,
+                path TEXT NOT NULL
             );",
         )?;
         Ok(())
@@ -642,18 +707,47 @@ impl Store {
         entries: &[crate::files::FileEntry],
         settings: &[(&str, &str)],
     ) -> Result<(), StoreError> {
+        self.save_file_snapshot_with_dir_ids(entries, &std::collections::HashMap::new(), settings)
+    }
+
+    pub fn save_file_snapshot_with_dir_ids<I, E>(
+        &self,
+        entries: I,
+        dir_ids: &std::collections::HashMap<u64, std::path::PathBuf>,
+        settings: &[(&str, &str)],
+    ) -> Result<(), StoreError>
+    where
+        I: IntoIterator<Item = E>,
+        E: Borrow<crate::files::FileEntry>,
+    {
+        self.save_file_snapshot_with_dir_ids_and_generation(entries, dir_ids, settings)
+            .map(|_| ())
+    }
+
+    pub fn save_file_snapshot_with_dir_ids_and_generation<I, E>(
+        &self,
+        entries: I,
+        dir_ids: &std::collections::HashMap<u64, std::path::PathBuf>,
+        settings: &[(&str, &str)],
+    ) -> Result<u64, StoreError>
+    where
+        I: IntoIterator<Item = E>,
+        E: Borrow<crate::files::FileEntry>,
+    {
         self.ensure_file_index_table()?;
         let tx = self.connection.unchecked_transaction()?;
         for (key, value) in settings {
             self.set_setting(key, value)?;
         }
         tx.execute("DELETE FROM file_index", [])?;
+        tx.execute("DELETE FROM file_dir_ids", [])?;
         {
             let mut stmt = tx.prepare(
                 "INSERT OR REPLACE INTO file_index (path, name, is_dir, size, modified, depth)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             for entry in entries {
+                let entry = entry.borrow();
                 stmt.execute(params![
                     entry.path.to_string_lossy().as_ref(),
                     entry.name,
@@ -664,8 +758,109 @@ impl Store {
                 ])?;
             }
         }
+        if !dir_ids.is_empty() {
+            let mut stmt =
+                tx.prepare("INSERT OR REPLACE INTO file_dir_ids (frn, path) VALUES (?1, ?2)")?;
+            for (&frn, path) in dir_ids {
+                stmt.execute(params![frn as i64, path.to_string_lossy().as_ref()])?;
+            }
+        }
+        let generation = bump_file_index_generation(&tx)?;
         tx.commit()?;
-        Ok(())
+        Ok(generation)
+    }
+
+    /// Applies a directory-level incremental diff to `file_index`, `file_dir_ids`,
+    /// and accompanying settings in a single SQLite transaction.
+    pub fn apply_file_index_diff(
+        &self,
+        removed_paths: &[std::path::PathBuf],
+        upserted_entries: &[crate::files::FileEntry],
+        removed_dir_frns: &[u64],
+        upserted_dir_ids: &[(u64, std::path::PathBuf)],
+        settings: &[(&str, &str)],
+    ) -> Result<(), StoreError> {
+        self.apply_file_index_diff_with_generation(
+            removed_paths,
+            upserted_entries,
+            removed_dir_frns,
+            upserted_dir_ids,
+            settings,
+        )
+        .map(|_| ())
+    }
+
+    pub fn apply_file_index_diff_with_generation(
+        &self,
+        removed_paths: &[std::path::PathBuf],
+        upserted_entries: &[crate::files::FileEntry],
+        removed_dir_frns: &[u64],
+        upserted_dir_ids: &[(u64, std::path::PathBuf)],
+        settings: &[(&str, &str)],
+    ) -> Result<u64, StoreError> {
+        self.ensure_file_index_table()?;
+        let tx = self.connection.unchecked_transaction()?;
+        for (key, value) in settings {
+            self.set_setting(key, value)?;
+        }
+        if !removed_paths.is_empty() {
+            let mut stmt = tx.prepare("DELETE FROM file_index WHERE path = ?1")?;
+            for path in removed_paths {
+                stmt.execute(params![path.to_string_lossy().as_ref()])?;
+            }
+        }
+        if !upserted_entries.is_empty() {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO file_index (path, name, is_dir, size, modified, depth)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for entry in upserted_entries {
+                stmt.execute(params![
+                    entry.path.to_string_lossy().as_ref(),
+                    entry.name,
+                    i64::from(entry.is_dir),
+                    entry.size.map(|v| v as i64),
+                    entry.modified,
+                    entry.depth as i64,
+                ])?;
+            }
+        }
+        if !removed_dir_frns.is_empty() {
+            let mut stmt = tx.prepare("DELETE FROM file_dir_ids WHERE frn = ?1")?;
+            for &frn in removed_dir_frns {
+                stmt.execute(params![frn as i64])?;
+            }
+        }
+        if !upserted_dir_ids.is_empty() {
+            let mut stmt =
+                tx.prepare("INSERT OR REPLACE INTO file_dir_ids (frn, path) VALUES (?1, ?2)")?;
+            for (frn, path) in upserted_dir_ids {
+                stmt.execute(params![*frn as i64, path.to_string_lossy().as_ref()])?;
+            }
+        }
+        let generation = bump_file_index_generation(&tx)?;
+        tx.commit()?;
+        Ok(generation)
+    }
+
+    pub fn load_file_dir_ids(
+        &self,
+    ) -> Result<std::collections::HashMap<u64, std::path::PathBuf>, StoreError> {
+        self.ensure_file_index_table()?;
+        let mut stmt = self
+            .connection
+            .prepare("SELECT frn, path FROM file_dir_ids")?;
+        let rows = stmt.query_map([], |row| {
+            let frn: i64 = row.get(0)?;
+            let path_str: String = row.get(1)?;
+            Ok((frn as u64, std::path::PathBuf::from(path_str)))
+        })?;
+        let mut dir_ids = std::collections::HashMap::new();
+        for row in rows {
+            let (frn, path) = row?;
+            dir_ids.insert(frn, path);
+        }
+        Ok(dir_ids)
     }
 
     pub fn load_file_index(&self) -> Result<Vec<crate::files::FileEntry>, StoreError> {
@@ -2605,6 +2800,59 @@ mod tests {
     }
 
     #[test]
+    fn file_index_snapshot_cache_is_generation_checked() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("flickdash.sqlite3");
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.file_index_generation().unwrap(), 0);
+        assert!(store.load_cached_file_index().is_none());
+
+        let entries = vec![crate::files::FileEntry {
+            name: "report.md".into(),
+            path: std::path::PathBuf::from("/demo/report.md"),
+            is_dir: false,
+            size: Some(12),
+            modified: Some(1_700_000_000),
+            depth: 1,
+        }];
+        let generation = store
+            .save_file_snapshot_with_dir_ids_and_generation(
+                entries.iter(),
+                &std::collections::HashMap::new(),
+                &[],
+            )
+            .unwrap();
+        assert_eq!(generation, 1);
+        assert_eq!(store.file_index_generation().unwrap(), 1);
+
+        let index = crate::files::FileIndex::new(entries.clone());
+        store.save_cached_file_index(generation, &index);
+        assert_eq!(store.load_cached_file_index().unwrap(), index);
+
+        let next_generation = store
+            .apply_file_index_diff_with_generation(
+                &[],
+                &[crate::files::FileEntry {
+                    name: "notes.md".into(),
+                    path: std::path::PathBuf::from("/demo/notes.md"),
+                    is_dir: false,
+                    size: Some(3),
+                    modified: Some(1_700_000_001),
+                    depth: 1,
+                }],
+                &[],
+                &[],
+                &[],
+            )
+            .unwrap();
+        assert_eq!(next_generation, 2);
+        assert!(
+            store.load_cached_file_index().is_none(),
+            "a stale generation must fall back to SQLite"
+        );
+    }
+
+    #[test]
     fn plugin_permission_grants_are_preserved_and_new_ones_require_confirmation() {
         let store = Store::open_in_memory().expect("store");
         store
@@ -2675,6 +2923,73 @@ mod tests {
         assert_eq!(
             store.remove_plugin_permissions("native-fixture").unwrap(),
             1
+        );
+    }
+
+    #[test]
+    fn file_index_incremental_diff_and_dir_ids_round_trip() {
+        let store = Store::open_in_memory().expect("open");
+        let keep = crate::files::FileEntry {
+            name: "keep.txt".into(),
+            path: std::path::PathBuf::from("/root/keep.txt"),
+            is_dir: false,
+            size: Some(12),
+            modified: Some(100),
+            depth: 1,
+        };
+        let old = crate::files::FileEntry {
+            name: "old.txt".into(),
+            path: std::path::PathBuf::from("/root/old/old.txt"),
+            is_dir: false,
+            size: Some(5),
+            modified: Some(90),
+            depth: 2,
+        };
+        let mut dir_ids = std::collections::HashMap::new();
+        dir_ids.insert(10u64, std::path::PathBuf::from("/root"));
+        dir_ids.insert(11u64, std::path::PathBuf::from("/root/old"));
+        store
+            .save_file_snapshot_with_dir_ids(
+                &[keep.clone(), old.clone()],
+                &dir_ids,
+                &[("file.usn_cursors.v1", "{\"a\":1}")],
+            )
+            .expect("save snapshot");
+        assert_eq!(store.load_file_dir_ids().unwrap().len(), 2);
+
+        let added = crate::files::FileEntry {
+            name: "new.md".into(),
+            path: std::path::PathBuf::from("/root/new/new.md"),
+            is_dir: false,
+            size: Some(42),
+            modified: Some(200),
+            depth: 2,
+        };
+        store
+            .apply_file_index_diff(
+                std::slice::from_ref(&old.path),
+                std::slice::from_ref(&added),
+                &[11u64],
+                &[(12u64, std::path::PathBuf::from("/root/new"))],
+                &[("file.usn_cursors.v1", "{\"a\":2}")],
+            )
+            .expect("apply diff");
+
+        let loaded_entries = store.load_file_index().unwrap();
+        assert_eq!(loaded_entries, vec![keep, added]);
+        let loaded_dirs = store.load_file_dir_ids().unwrap();
+        assert_eq!(
+            loaded_dirs.get(&10),
+            Some(&std::path::PathBuf::from("/root"))
+        );
+        assert_eq!(loaded_dirs.get(&11), None);
+        assert_eq!(
+            loaded_dirs.get(&12),
+            Some(&std::path::PathBuf::from("/root/new"))
+        );
+        assert_eq!(
+            store.get_setting("file.usn_cursors.v1").unwrap().as_deref(),
+            Some("{\"a\":2}")
         );
     }
 }

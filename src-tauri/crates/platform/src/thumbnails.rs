@@ -1,10 +1,50 @@
 //! Native video cover frames.
 //!
-//! The cover is decoded by the operating system's media stack, so the web
-//! view can paint a thumbnail before the video element has loaded the stream.
-//! Callers own the caching; this module only decodes one frame.
+//! Decoding runs inside an isolated helper subprocess
+//! (`--flickdash-thumbnail-helper`) so malformed media files, codec bugs,
+//! third-party Windows shell extensions, or decoder caches never crash or bloat
+//! the main launcher process. Callers own caching; this module only decodes one
+//! frame.
 
 use std::path::Path;
+
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+use std::io::{self, Read, Write};
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+use std::path::PathBuf;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::process::{Command, Stdio};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::sync::mpsc;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::time::{Duration, Instant};
+
+pub const THUMBNAIL_HELPER_ARG: &str = "--flickdash-thumbnail-helper";
+
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+const PROTOCOL_VERSION: u8 = 1;
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+const STATUS_EMPTY: u8 = 0;
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+const STATUS_RGBA: u8 = 1;
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+const MAX_THUMBNAIL_EDGE: u32 = 1024;
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+const MAX_PATH_BYTES: usize = 32 * 1024;
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+const MAX_RGBA_BYTES: usize = (MAX_THUMBNAIL_EDGE as usize) * (MAX_THUMBNAIL_EDGE as usize) * 4;
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const HELPER_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const POLL_SLICE: Duration = Duration::from_millis(20);
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+static ACTIVE_HELPER_PID: AtomicU32 = AtomicU32::new(0);
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 /// A decoded cover frame, scaled to fit a square of the requested edge.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,8 +73,290 @@ pub fn fit_within(width: u32, height: u32, max_edge: u32) -> Option<(u32, u32)> 
     Some((scaled_width, scaled_height))
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn write_request(writer: &mut impl Write, path: &Path, max_edge: u32) -> io::Result<()> {
+    let path_text = path
+        .to_str()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "non-utf8 path"))?;
+    let path_bytes = path_text.as_bytes();
+    if path_bytes.is_empty() || path_bytes.len() > MAX_PATH_BYTES || max_edge == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid thumbnail request",
+        ));
+    }
+    let capped_edge = max_edge.min(MAX_THUMBNAIL_EDGE);
+    let path_len = path_bytes.len() as u32;
+    writer.write_all(&[PROTOCOL_VERSION])?;
+    writer.write_all(&capped_edge.to_le_bytes())?;
+    writer.write_all(&path_len.to_le_bytes())?;
+    writer.write_all(path_bytes)?;
+    writer.flush()
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn read_request(reader: &mut impl Read) -> io::Result<(PathBuf, u32)> {
+    let mut header = [0u8; 9];
+    reader.read_exact(&mut header)?;
+    if header[0] != PROTOCOL_VERSION {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unsupported thumbnail protocol version",
+        ));
+    }
+    let max_edge = u32::from_le_bytes([header[1], header[2], header[3], header[4]]);
+    let path_len = u32::from_le_bytes([header[5], header[6], header[7], header[8]]) as usize;
+    if max_edge == 0 || max_edge > MAX_THUMBNAIL_EDGE || path_len == 0 || path_len > MAX_PATH_BYTES
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid thumbnail request parameters",
+        ));
+    }
+    let mut path_bytes = vec![0u8; path_len];
+    reader.read_exact(&mut path_bytes)?;
+    let path_text = String::from_utf8(path_bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid utf8 path"))?;
+    Ok((PathBuf::from(path_text), max_edge))
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn write_response(writer: &mut impl Write, thumbnail: Option<&Thumbnail>) -> io::Result<()> {
+    match thumbnail {
+        None => {
+            writer.write_all(&[PROTOCOL_VERSION, STATUS_EMPTY])?;
+        }
+        Some(frame) => {
+            let expected_len = (frame.width as usize)
+                .checked_mul(frame.height as usize)
+                .and_then(|pixels| pixels.checked_mul(4))
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "size overflow"))?;
+            if frame.width == 0
+                || frame.height == 0
+                || frame.width > MAX_THUMBNAIL_EDGE
+                || frame.height > MAX_THUMBNAIL_EDGE
+                || expected_len > MAX_RGBA_BYTES
+                || frame.rgba.len() != expected_len
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid thumbnail frame",
+                ));
+            }
+            writer.write_all(&[PROTOCOL_VERSION, STATUS_RGBA])?;
+            writer.write_all(&frame.width.to_le_bytes())?;
+            writer.write_all(&frame.height.to_le_bytes())?;
+            writer.write_all(&frame.rgba)?;
+        }
+    }
+    writer.flush()
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn read_response(reader: &mut impl Read, max_edge: u32) -> io::Result<Option<Thumbnail>> {
+    let mut header = [0u8; 2];
+    reader.read_exact(&mut header)?;
+    if header[0] != PROTOCOL_VERSION {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unsupported thumbnail response version",
+        ));
+    }
+    match header[1] {
+        STATUS_EMPTY => Ok(None),
+        STATUS_RGBA => {
+            let mut dims = [0u8; 8];
+            reader.read_exact(&mut dims)?;
+            let width = u32::from_le_bytes([dims[0], dims[1], dims[2], dims[3]]);
+            let height = u32::from_le_bytes([dims[4], dims[5], dims[6], dims[7]]);
+            let cap = max_edge.min(MAX_THUMBNAIL_EDGE);
+            if width == 0 || height == 0 || width > cap || height > cap {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "thumbnail dimensions out of bounds",
+                ));
+            }
+            let byte_len = (width as usize)
+                .checked_mul(height as usize)
+                .and_then(|pixels| pixels.checked_mul(4))
+                .filter(|len| *len <= MAX_RGBA_BYTES)
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "thumbnail size out of bounds")
+                })?;
+            let mut rgba = vec![0u8; byte_len];
+            reader.read_exact(&mut rgba)?;
+            Ok(Some(Thumbnail {
+                width,
+                height,
+                rgba,
+            }))
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unknown thumbnail response status",
+        )),
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn run_helper_once(
+    reader: &mut impl Read,
+    writer: &mut impl Write,
+    decode: impl FnOnce(&Path, u32) -> Option<Thumbnail>,
+) -> io::Result<()> {
+    let (path, max_edge) = read_request(reader)?;
+    let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode(&path, max_edge)))
+        .ok()
+        .flatten();
+    if let Err(err) = write_response(writer, frame.as_ref()) {
+        if err.kind() == io::ErrorKind::BrokenPipe {
+            return Ok(());
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Runs the isolated native video thumbnail helper when spawned with
+/// [`THUMBNAIL_HELPER_ARG`]. Must be checked before Tauri starts.
+pub fn run_thumbnail_helper_if_requested() -> Option<i32> {
+    if !std::env::args()
+        .skip(1)
+        .any(|arg| arg == THUMBNAIL_HELPER_ARG)
+    {
+        return None;
+    }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        let outcome = std::panic::catch_unwind(|| {
+            let stdin = io::stdin();
+            let stdout = io::stdout();
+            let mut reader = io::BufReader::new(stdin.lock());
+            let mut writer = io::BufWriter::new(stdout.lock());
+            run_helper_once(&mut reader, &mut writer, imp::video_thumbnail_in_process)
+        });
+        Some(match outcome {
+            Ok(Ok(())) => 0,
+            Ok(Err(_)) | Err(_) => 1,
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Some(1)
+    }
+}
+
+/// Stops any running video thumbnail helper subprocess when the launcher exits.
+pub fn shutdown_thumbnail_helper() {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        SHUTTING_DOWN.store(true, Ordering::SeqCst);
+        let pid = ACTIVE_HELPER_PID.swap(0, Ordering::SeqCst);
+        if pid != 0 {
+            let _ = crate::processes::kill_process(pid, true);
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn run_thumbnail_command(
+    mut command: Command,
+    path: &Path,
+    max_edge: u32,
+    timeout: Duration,
+) -> Option<Thumbnail> {
+    let capped_edge = max_edge.min(MAX_THUMBNAIL_EDGE);
+    if capped_edge == 0 || SHUTTING_DOWN.load(Ordering::Acquire) {
+        return None;
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    let pid = child.id();
+    ACTIVE_HELPER_PID.store(pid, Ordering::SeqCst);
+    let write_ok = write_request(&mut stdin, path, capped_edge).is_ok();
+    drop(stdin);
+    if !write_ok {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = ACTIVE_HELPER_PID.compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst);
+        return None;
+    }
+    let (sender, receiver) = mpsc::sync_channel::<io::Result<Option<Thumbnail>>>(1);
+    let reader = std::thread::Builder::new()
+        .name("flickdash-thumbnail-reader".into())
+        .spawn(move || {
+            let mut buffered = io::BufReader::new(stdout);
+            let _ = sender.send(read_response(&mut buffered, capped_edge));
+        })
+        .ok();
+    let Some(reader) = reader else {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = ACTIVE_HELPER_PID.compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst);
+        return None;
+    };
+    let deadline = Instant::now() + timeout;
+    let outcome = loop {
+        if SHUTTING_DOWN.load(Ordering::Acquire) || Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        let slice = POLL_SLICE.min(deadline.saturating_duration_since(Instant::now()));
+        match receiver.recv_timeout(slice) {
+            Ok(Ok(frame)) => {
+                let status = child.wait().ok();
+                break if status.is_some_and(|code| code.success()) {
+                    frame
+                } else {
+                    None
+                };
+            }
+            Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+        }
+    };
+    let _ = ACTIVE_HELPER_PID.compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst);
+    drop(receiver);
+    let _ = reader.join();
+    outcome
+}
+
 pub fn video_thumbnail(path: &Path, max_edge: u32) -> Option<Thumbnail> {
-    imp::video_thumbnail(path, max_edge)
+    if max_edge == 0 || !path.is_file() {
+        return None;
+    }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        let executable = std::env::current_exe().ok()?;
+        let mut command = Command::new(executable);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+            command.creation_flags(CREATE_NO_WINDOW.0);
+        }
+        command.arg(THUMBNAIL_HELPER_ARG);
+        run_thumbnail_command(command, path, max_edge, HELPER_TIMEOUT)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -52,7 +374,7 @@ mod imp {
     use objc2_core_media::CMTime;
     use objc2_foundation::{NSString, NSURL};
 
-    pub fn video_thumbnail(path: &Path, max_edge: u32) -> Option<Thumbnail> {
+    pub(super) fn video_thumbnail_in_process(path: &Path, max_edge: u32) -> Option<Thumbnail> {
         let path = path.to_str()?;
         if max_edge == 0 {
             return None;
@@ -133,7 +455,7 @@ mod imp {
         IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_THUMBNAILONLY,
     };
 
-    pub fn video_thumbnail(path: &Path, max_edge: u32) -> Option<Thumbnail> {
+    pub(super) fn video_thumbnail_in_process(path: &Path, max_edge: u32) -> Option<Thumbnail> {
         let path = path.to_str()?;
         if max_edge == 0 {
             return None;
@@ -228,16 +550,6 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-mod imp {
-    use super::Thumbnail;
-    use std::path::Path;
-
-    pub fn video_thumbnail(_path: &Path, _max_edge: u32) -> Option<Thumbnail> {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,5 +569,85 @@ mod tests {
     #[test]
     fn missing_or_unsupported_paths_yield_no_thumbnail() {
         assert!(video_thumbnail(Path::new("/definitely/not/a/video.mp4"), 480).is_none());
+    }
+
+    #[test]
+    fn protocol_round_trips_rgba_and_rejects_malformed_frames() {
+        let mut req_wire = Vec::new();
+        write_request(&mut req_wire, Path::new("/tmp/clip.mp4"), 480).unwrap();
+        let expected = Thumbnail {
+            width: 2,
+            height: 2,
+            rgba: vec![255; 16],
+        };
+        let mut resp_wire = Vec::new();
+        run_helper_once(
+            &mut io::Cursor::new(req_wire),
+            &mut resp_wire,
+            |path, edge| {
+                assert_eq!(path, Path::new("/tmp/clip.mp4"));
+                assert_eq!(edge, 480);
+                Some(expected.clone())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            read_response(&mut io::Cursor::new(resp_wire), 480).unwrap(),
+            Some(expected)
+        );
+
+        assert!(read_response(&mut io::Cursor::new(vec![99, STATUS_EMPTY]), 480).is_err());
+        assert!(read_response(&mut io::Cursor::new(vec![PROTOCOL_VERSION, 7]), 480).is_err());
+        let mut oversized = vec![PROTOCOL_VERSION, STATUS_RGBA];
+        oversized.extend_from_slice(&500u32.to_le_bytes());
+        oversized.extend_from_slice(&10u32.to_le_bytes());
+        assert!(read_response(&mut io::Cursor::new(oversized), 480).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn crashing_hanging_and_malformed_thumbnail_helpers_degrade_safely() {
+        let mut crash = Command::new("/bin/sh");
+        crash.args(["-c", "kill -BUS $$"]);
+        assert!(
+            run_thumbnail_command(crash, Path::new("/tmp/a.mp4"), 480, Duration::from_secs(2))
+                .is_none()
+        );
+
+        let mut hang = Command::new("/bin/sleep");
+        hang.arg("10");
+        let started = Instant::now();
+        assert!(run_thumbnail_command(
+            hang,
+            Path::new("/tmp/a.mp4"),
+            480,
+            Duration::from_millis(120)
+        )
+        .is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        let mut garbage = Command::new("/bin/sh");
+        garbage.args(["-c", "cat >/dev/null; printf '\\377\\377'"]);
+        assert!(run_thumbnail_command(
+            garbage,
+            Path::new("/tmp/a.mp4"),
+            480,
+            Duration::from_secs(2)
+        )
+        .is_none());
+
+        let mut ok_cmd = Command::new("/bin/sh");
+        ok_cmd.args([
+            "-c",
+            "cat >/dev/null; printf '\\001\\001\\001\\000\\000\\000\\001\\000\\000\\000\\012\\024\\036\\377'",
+        ]);
+        assert_eq!(
+            run_thumbnail_command(ok_cmd, Path::new("/tmp/a.mp4"), 480, Duration::from_secs(2)),
+            Some(Thumbnail {
+                width: 1,
+                height: 1,
+                rgba: vec![10, 20, 30, 255],
+            })
+        );
     }
 }

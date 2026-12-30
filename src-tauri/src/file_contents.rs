@@ -1,6 +1,7 @@
 //! Searches only the authorized folders with the operating system's local
 //! document index. This command returns paths, never indexed document text.
 
+use crate::state::AppState;
 use crate::tools::{FileRow, Tools};
 use flickdash_core::files::{
     authorized_document_hits, document_hit_matches_current_text, AuthorizedRoots,
@@ -10,7 +11,14 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use tauri::Manager;
 use tauri::State;
+#[cfg(target_os = "macos")]
+use {
+    crate::file_content_index::CONTENT_INDEX_DB,
+    flickdash_core::content_index::{self, ContentStore},
+    std::collections::HashMap,
+};
 
 const MAX_QUERY_BYTES: usize = 2048;
 const RECHECK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -30,7 +38,7 @@ fn prepare_query(query: &str) -> Result<String, &'static str> {
 
 /// A descendant is already covered by the nearest searched root. It still
 /// participates separately in result authorization and ignore rules below.
-fn search_scopes(roots: &AuthorizedRoots) -> Vec<PathBuf> {
+pub(crate) fn search_scopes(roots: &AuthorizedRoots) -> Vec<PathBuf> {
     let roots = roots.roots();
     roots
         .iter()
@@ -44,8 +52,60 @@ fn search_scopes(roots: &AuthorizedRoots) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Serves a content query from the local FTS index when it is complete for
+/// the current roots. Returns `None` when the index is unavailable or not yet
+/// built, so the caller falls back to the operating system search.
+#[cfg(target_os = "macos")]
+fn local_content_hits(
+    data_dir: &std::path::Path,
+    roots: &AuthorizedRoots,
+    rules: &flickdash_core::files::IgnoreRules,
+    query: &str,
+    cancelled: &impl Fn() -> bool,
+) -> Option<Vec<FileRow>> {
+    const MAX_LOCAL_HITS: usize = 20_000;
+    if !crate::file_content_index::content_index_enabled() {
+        return None;
+    }
+    let store = ContentStore::open(&data_dir.join(CONTENT_INDEX_DB)).ok()?;
+    let state = store.state().ok()?;
+    let scopes = search_scopes(roots);
+    let signature = content_index::scope_signature(&scopes);
+    if !state.complete || state.signature != signature {
+        return None;
+    }
+    let hits = store.query(query, MAX_LOCAL_HITS).ok()?;
+    let metadata: HashMap<PathBuf, (i64, i64)> = hits
+        .iter()
+        .map(|hit| (PathBuf::from(&hit.path), (hit.mtime, hit.size)))
+        .collect();
+    let paths: Vec<PathBuf> = hits
+        .into_iter()
+        .map(|hit| PathBuf::from(hit.path))
+        .collect();
+    let candidates = authorized_document_hits(roots, rules, paths, cancelled);
+    let mut rows = Vec::with_capacity(candidates.len());
+    for entry in candidates {
+        if cancelled() {
+            return Some(Vec::new());
+        }
+        let Some(&(mtime, size)) = metadata.get(&entry.path) else {
+            continue;
+        };
+        // If the file index observed a newer mtime or size than the indexed
+        // body, the delta reindex is still pending; skip the stale hit until
+        // it catches up.
+        if entry.modified != Some(mtime) || entry.size != Some(size.max(0) as u64) {
+            continue;
+        }
+        rows.push(FileRow::from_entry(entry));
+    }
+    Some(rows)
+}
+
 #[tauri::command]
 pub async fn file_content_search(
+    app: tauri::AppHandle,
     tools: State<'_, Tools>,
     query: String,
 ) -> Result<Vec<FileRow>, String> {
@@ -60,6 +120,7 @@ pub async fn file_content_search(
     }
     let snapshot = roots.clone();
     let rules = tools.file_ignore_rules()?;
+    let data_dir = app.state::<AppState>().data_dir.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         // The newest request stops the old subprocess. Waiting callers can
         // also skip starting their process after a newer request arrives.
@@ -73,6 +134,12 @@ pub async fn file_content_search(
         if cancelled() {
             return Ok(Vec::new());
         }
+        #[cfg(target_os = "macos")]
+        if let Some(rows) = local_content_hits(&data_dir, &snapshot, &rules, &query, &cancelled) {
+            return Ok(rows);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = &data_dir;
         let paths = match file_contents::search(&search_scopes(&snapshot), &query, cancelled) {
             Ok(paths) => paths,
             Err(SearchError::Cancelled) => return Ok(Vec::new()),
@@ -129,5 +196,80 @@ mod tests {
         roots.add_canonical_root(&other);
         roots.add_canonical_root("relative");
         assert_eq!(search_scopes(&roots), [docs, other]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn local_content_index_serves_fresh_hits_and_falls_back_when_incomplete() {
+        use flickdash_core::content_index::{
+            normalize_body, scope_signature, ContentDocument, ContentState,
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let file = root.join("notes.txt");
+        std::fs::write(&file, "Quarterly revenue needle").unwrap();
+        let metadata = std::fs::metadata(&file).unwrap();
+        let modified = metadata
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+
+        let mut roots = AuthorizedRoots::new();
+        roots.add_root(&root).unwrap();
+        let rules = flickdash_core::files::IgnoreRules::default_rules();
+        let store = ContentStore::open(&temp.path().join(CONTENT_INDEX_DB)).unwrap();
+        store
+            .upsert_batch(&[ContentDocument {
+                path: file.to_string_lossy().into_owned(),
+                mtime: modified,
+                size: metadata.len() as i64,
+                body: normalize_body("Quarterly revenue needle"),
+            }])
+            .unwrap();
+        let signature = scope_signature(&search_scopes(&roots));
+        store
+            .set_state(&ContentState {
+                signature: signature.clone(),
+                complete: true,
+            })
+            .unwrap();
+
+        let rows = local_content_hits(temp.path(), &roots, &rules, "needle", &|| false)
+            .expect("complete index should serve the query");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "notes.txt");
+        assert_eq!(
+            local_content_hits(temp.path(), &roots, &rules, "missing", &|| false)
+                .unwrap()
+                .len(),
+            0
+        );
+
+        // A stale stored metadata entry is skipped rather than returned.
+        store
+            .upsert_batch(&[ContentDocument {
+                path: file.to_string_lossy().into_owned(),
+                mtime: modified - 10,
+                size: metadata.len() as i64,
+                body: normalize_body("Quarterly revenue needle"),
+            }])
+            .unwrap();
+        assert_eq!(
+            local_content_hits(temp.path(), &roots, &rules, "needle", &|| false)
+                .unwrap()
+                .len(),
+            0
+        );
+
+        // Incomplete or signature-mismatched state falls back to the caller.
+        store
+            .set_state(&ContentState {
+                signature,
+                complete: false,
+            })
+            .unwrap();
+        assert!(local_content_hits(temp.path(), &roots, &rules, "needle", &|| false).is_none());
     }
 }

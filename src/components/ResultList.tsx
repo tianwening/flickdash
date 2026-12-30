@@ -19,6 +19,10 @@ import {
 } from "../lib/calculatorDisplay";
 import { homeRows } from "../launcher/home";
 import { useVirtualRows } from "../hooks/useVirtualRows";
+import {
+  shouldPrefetchFilePage,
+  viewportBottomGap,
+} from "../lib/filePaging";
 import type { SearchResult } from "../types";
 
 interface ResultListProps {
@@ -42,6 +46,11 @@ interface ResultListProps {
   onFillCalcExpression?: (expression: string) => void;
   onRemoveCalcHistory?: (expression: string) => void;
   onClearCalcHistory?: () => void;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  loadMoreError?: string | null;
+  onLoadMore?: () => void;
+  onRetryLoadMore?: () => void;
 }
 
 /**
@@ -70,6 +79,11 @@ export function ResultList({
   onFillCalcExpression,
   onRemoveCalcHistory,
   onClearCalcHistory,
+  hasMore = false,
+  loadingMore = false,
+  loadMoreError = null,
+  onLoadMore,
+  onRetryLoadMore,
 }: ResultListProps) {
   const { t, locale } = useI18n();
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -117,6 +131,42 @@ export function ResultList({
     gap: 1,
     start: 4,
   });
+  const virtualEnd = visible.length > 0 ? visible[visible.length - 1].end : 0;
+  const maybePrefetch = useCallback(() => {
+    if (results.length === 0) return;
+    if (
+      !shouldPrefetchFilePage({
+        hasMore,
+        loadingMore,
+        error: loadMoreError,
+        selected,
+        visibleCount: results.length,
+        bottomGap: viewportBottomGap(viewport.current, height),
+      })
+    ) {
+      return;
+    }
+    onLoadMore?.();
+  }, [
+    hasMore,
+    height,
+    loadMoreError,
+    loadingMore,
+    onLoadMore,
+    results.length,
+    selected,
+    viewport,
+  ]);
+  useEffect(() => {
+    if (virtualEnd === 0) return;
+    maybePrefetch();
+  }, [maybePrefetch, virtualEnd]);
+  useEffect(() => {
+    const scroller = viewport.current;
+    if (!scroller || !hasMore) return;
+    scroller.addEventListener("scroll", maybePrefetch, { passive: true });
+    return () => scroller.removeEventListener("scroll", maybePrefetch);
+  }, [hasMore, maybePrefetch, viewport]);
   const entered = useRef(new Map<string, number>());
   useEffect(() => {
     const near: SearchResult[] = [];
@@ -222,14 +272,15 @@ export function ResultList({
     calculator: t("calculator.sectionTitle"),
   };
   return (
-    <div
-      id="home-results"
-      role="listbox"
-      aria-busy={stale}
-      className={`relative m-0 shrink-0 animate-[panel-enter_120ms_ease-out] [overflow-anchor:none] motion-reduce:animate-none${stale ? " opacity-60 transition-opacity" : ""}${frozen ? " pointer-events-none" : ""}`}
-      style={{ height }}
-    >
-      {visible.map((item) => {
+    <>
+      <div
+        id="home-results"
+        role="listbox"
+        aria-busy={stale}
+        className={`relative m-0 shrink-0 animate-[panel-enter_120ms_ease-out] [overflow-anchor:none] motion-reduce:animate-none${stale ? " opacity-60 transition-opacity" : ""}${frozen ? " pointer-events-none" : ""}`}
+        style={{ height }}
+      >
+        {visible.map((item) => {
         const row = rows[item.index];
         const geometry = {
           "data-virtual-index": item.index,
@@ -366,7 +417,26 @@ export function ResultList({
             )}
           </ul>
         );
-      })}
-    </div>
+        })}
+      </div>
+      {(hasMore || loadingMore) && (loadingMore || loadMoreError) ? (
+        <div className="flex min-h-10 shrink-0 items-center justify-center gap-2 px-3 pb-2 text-[11px] text-faint-foreground">
+          {loadMoreError ? (
+            <>
+              <span role="alert">{loadMoreError}</span>
+              <button
+                type="button"
+                className="cursor-pointer rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
+                onClick={() => onRetryLoadMore?.()}
+              >
+                {t("files.page.retry")}
+              </button>
+            </>
+          ) : (
+            <span role="status">{t("files.page.loading")}</span>
+          )}
+        </div>
+      ) : null}
+    </>
   );
 }

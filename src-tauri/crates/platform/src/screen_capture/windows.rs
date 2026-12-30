@@ -20,9 +20,8 @@ use super::{crop_frozen, FrozenFrame, ScreenError, ScreenPoint, ScreenSample};
 pub(crate) fn ensure_dpi_awareness() {
     static INITIALIZED: Once = Once::new();
     INITIALIZED.call_once(|| {
-        let _ = unsafe {
-            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
-        };
+        let _ =
+            unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     });
 }
 

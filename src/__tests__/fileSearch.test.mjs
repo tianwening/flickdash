@@ -24,6 +24,9 @@ const i18nMock = await import("../i18n/i18n.ts");
 const dateGroupMock = await import("../lib/dateGroup.ts");
 await i18nMock.loadLocale("zh-CN");
 const fileSearchLogicMock = loadTsx("./lib/fileSearchLogic.ts", { "../i18n/i18n": i18nMock });
+const filePagingMock = loadTsx("./lib/filePaging.ts", {
+  "./fileSearchLogic": fileSearchLogicMock,
+});
 const useVirtualRowsMod = loadTsx("./hooks/useVirtualRows.ts");
 const fileKindIconMod = loadTsx("./components/icons/FileKindIcon.tsx");
 const videoPreviewMock = loadTsx("./lib/videoPreview.ts");
@@ -34,6 +37,7 @@ new Function("require", "exports", outputText)(
     if (id === "../hooks/useVirtualRows") return useVirtualRowsMod;
     if (id === "../lib/dateGroup") return dateGroupMock;
     if (id === "../lib/fileSearchLogic") return fileSearchLogicMock;
+    if (id === "../lib/filePaging") return filePagingMock;
     if (id === "../lib/videoPreview") return videoPreviewMock;
     if (id === "./icons/FileKindIcon") return fileKindIconMod;
     if (id === "../ipc") {
@@ -378,6 +382,47 @@ test("an error replaces the list and the loading state dims it", () => {
   assert.ok(loading.includes("a.txt"));
   const idle = render({ rows: [row("a.txt", "/demo/a.txt")] }).html;
   assert.match(idle, /class="results(?:\s|")/, idle);
+});
+
+test("a paged list keeps the backend order and only checks display safety", () => {
+  const rows = [
+    row("report.pdf", "/demo/report.pdf"),
+    row("report.pdf", "/demo/report.pdf"),
+    row("../escape", "/demo/../escape"),
+    row("notes.md", "/demo/notes.md"),
+  ];
+  const { html } = render({ rows, query: "zzz-no-match", paged: true, total: 57 });
+  assert.ok(html.includes("report.pdf"));
+  assert.ok(html.includes("notes.md"));
+  assert.ok(!html.includes("../escape"));
+  assert.equal(html.match(/data-index=/g).length, 2);
+  assert.match(html, /aria-setsize="57"/);
+  assert.ok(!html.includes("没有匹配的文件"));
+});
+
+test("a paged list shows loading and retry states without dropping loaded rows", () => {
+  const rows = [row("a.txt", "/demo/a.txt")];
+  const loading = render({
+    rows,
+    paged: true,
+    hasMore: true,
+    loadingMore: true,
+    total: 250,
+  }).html;
+  assert.ok(loading.includes("正在加载更多…"), loading);
+  assert.ok(loading.includes("a.txt"));
+  assert.equal(loading.match(/role="option"/g).length, 1);
+  const failed = render({
+    rows,
+    paged: true,
+    hasMore: true,
+    loadMoreError: "文件索引不可用",
+    total: 250,
+  }).html;
+  assert.ok(failed.includes("文件索引不可用"), failed);
+  assert.ok(failed.includes("重试"));
+  assert.match(failed, /<button[^>]*type="button"/);
+  assert.ok(failed.includes("a.txt"));
 });
 
 test("a subtitle from the backend is used when the name is unique", () => {

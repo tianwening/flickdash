@@ -32,11 +32,24 @@ fn add_authorized_root(app: &tauri::AppHandle, root: String) -> Result<Vec<Strin
     roots
         .add_root(root)
         .map_err(|_| "files.error.permissionDenied")?;
-    let rebuilt =
-        scan_real_if_authorized(&roots, &tools.file_ignore_rules()?, &ScanOptions::default());
+    let watch_cursors = tools.capture_watch_cursors(&roots);
+    let content_scopes = crate::file_contents::search_scopes(&roots);
+    let (scan_result, cursors) =
+        scan_real_with_platform(&roots, &tools.file_ignore_rules()?, &ScanOptions::default());
     let store = Store::open(&state.data_dir.join("flickdash.sqlite3"))
         .map_err(|_| "error.database.unavailable")?;
-    tools.publish_roots(&store, roots, rebuilt)
+    let published = tools.publish_roots_with_state(
+        &store,
+        roots,
+        scan_result.index,
+        scan_result.dir_ids,
+        cursors,
+        watch_cursors,
+    )?;
+    tools
+        .content_indexer
+        .schedule_full(state.data_dir.clone(), content_scopes);
+    Ok(published)
 }
 
 /// The directories the user authorized.
@@ -65,6 +78,9 @@ fn remove_authorized_root(app: &tauri::AppHandle, root: String) -> Result<Vec<St
     use tauri::Manager;
     let state = app.state::<AppState>();
     let tools = app.state::<Tools>();
+    let _use = tools.file_index.begin_use();
+    tools.file_index.cancel_doze();
+    tools.ensure_file_index_awake(&state.data_dir)?;
     let _commit = tools
         .file_commit
         .lock()
@@ -85,22 +101,55 @@ fn remove_authorized_root(app: &tauri::AppHandle, root: String) -> Result<Vec<St
     // A watcher scan that already started is rejected by the epoch check.
     let rebuilt = {
         let index = tools
-            .incremental_files
+            .file_index
+            .index
             .lock()
             .map_err(|_| "error.files.index_unavailable")?;
         FileIndex::with_truncated(
             index
-                .entries()
                 .iter()
                 .filter(|entry| next.validate_lexical(&entry.path).is_ok())
-                .cloned()
                 .collect(),
             !next.is_empty() && index.is_truncated(),
         )
     };
+    let kept_dir_ids = {
+        let ids = tools
+            .dir_ids
+            .lock()
+            .map_err(|_| "error.files.index_unavailable")?;
+        ids.iter()
+            .filter(|(_, path)| next.validate_lexical(path).is_ok())
+            .map(|(&frn, path)| (frn, path.clone()))
+            .collect()
+    };
+    let kept_cursors = {
+        let cursors = tools
+            .usn_cursors
+            .lock()
+            .map_err(|_| "error.files.index_unavailable")?;
+        cursors
+            .iter()
+            .filter(|(root, _)| next.roots().contains(root))
+            .map(|(root, &cursor)| (root.clone(), cursor))
+            .collect()
+    };
+    let watch_cursors = tools.capture_watch_cursors(&next);
+    let content_scopes = crate::file_contents::search_scopes(&next);
     let store = Store::open(&state.data_dir.join("flickdash.sqlite3"))
         .map_err(|_| "error.database.unavailable")?;
-    tools.publish_roots(&store, next, rebuilt)
+    let published = tools.publish_roots_with_state(
+        &store,
+        next,
+        rebuilt,
+        kept_dir_ids,
+        kept_cursors,
+        watch_cursors,
+    )?;
+    tools
+        .content_indexer
+        .schedule_full(state.data_dir.clone(), content_scopes);
+    Ok(published)
 }
 
 /// Opens a native folder picker dialog for authorizing a search root.
@@ -328,11 +377,21 @@ pub fn file_apply_changes_simulated(
         .ignore_rules
         .lock()
         .map_err(|_| "error.privacy.rules_unavailable")?;
-    let mut index = tools
-        .incremental_files
-        .lock()
-        .map_err(|_| "error.files.index_unavailable")?;
-    *index = merge_authorized_changes(&roots, &rules, &index, &changes);
+    let _use = tools.file_index.begin_use();
+    tools.file_index.cancel_doze();
+    if tools.file_index.is_dozed() {
+        return Ok(tools.file_index.count());
+    }
+    let merged = {
+        let index = tools
+            .file_index
+            .index
+            .lock()
+            .map_err(|_| "error.files.index_unavailable")?;
+        merge_authorized_changes(&roots, &rules, &index, &changes)
+    };
+    let len = merged.len();
+    tools.file_index.replace(merged)?;
     tools.file_index_revision.fetch_add(1, Ordering::Release);
-    Ok(index.len())
+    Ok(len)
 }

@@ -11,15 +11,18 @@ use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::runtime::ProtocolObject;
-use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
-    NSApplicationDidResignActiveNotification, NSBackingStoreType, NSBezierPath, NSColor, NSEvent,
-    NSEventModifierFlags, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
-    NSGraphicsContext, NSRunningApplication, NSScreen, NSStringDrawing, NSView, NSWindow,
+    NSApplicationDidResignActiveNotification, NSBackingStoreType, NSBezierPath, NSColor, NSCursor,
+    NSEvent, NSEventModifierFlags, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
+    NSGraphicsContext, NSImage, NSRunningApplication, NSScreen, NSStringDrawing, NSView, NSWindow,
     NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
-use objc2_core_graphics::CGContext;
+use objc2_core_graphics::{
+    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImageAlphaInfo,
+    CGLineCap,
+};
 use objc2_foundation::{
     NSAttributedStringKey, NSDictionary, NSNotification, NSNotificationCenter, NSOperationQueue,
     NSPoint, NSRect, NSSize, NSString,
@@ -41,6 +44,8 @@ thread_local! {
     static WINDOWS: RefCell<Vec<(Retained<ShieldWindow>, Retained<ShieldView>)>> = const { RefCell::new(Vec::new()) };
     static CARD: RefCell<Option<CardWindowState>> = const { RefCell::new(None) };
     static PREVIOUS_APP: RefCell<Option<Retained<NSRunningApplication>>> = const { RefCell::new(None) };
+    static PREVIOUS_CURSOR: RefCell<Option<Retained<NSCursor>>> = const { RefCell::new(None) };
+    static CUSTOM_CURSOR: RefCell<Option<Retained<NSCursor>>> = const { RefCell::new(None) };
     static FOCUS_OBSERVER: RefCell<Option<Retained<ProtocolObject<dyn objc2::runtime::NSObjectProtocol>>>> = const { RefCell::new(None) };
 }
 
@@ -90,6 +95,7 @@ define_class!(
 struct ShieldViewIvars {
     content: RefCell<Option<(Scene, NSPoint)>>,
     shift_down: Cell<bool>,
+    crosshair_cursor: Cell<bool>,
 }
 
 define_class!(
@@ -107,6 +113,16 @@ define_class!(
         #[unsafe(method(acceptsFirstMouse:))]
         fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
             true
+        }
+
+        #[unsafe(method(resetCursorRects))]
+        fn reset_cursor_rects(&self) {
+            if self.ivars().crosshair_cursor.get() {
+                let cursor = CUSTOM_CURSOR.with(|slot| slot.borrow().clone());
+                if let Some(cursor) = cursor {
+                    self.addCursorRect_cursor(self.bounds(), &cursor);
+                }
+            }
         }
 
         #[unsafe(method(drawRect:))]
@@ -218,6 +234,116 @@ fn color(rgb: Rgb) -> Retained<NSColor> {
     )
 }
 
+fn draw_hotspot_crosshair(
+    cg: &CGContext,
+    origin: NSPoint,
+    scene_height: i32,
+    rect: Rect,
+    cell: i32,
+    column: usize,
+    row: usize,
+) {
+    let center_x = rect.x + column as i32 * cell + cell / 2;
+    let center_y = rect.y + row as i32 * cell + cell / 2;
+    let gap = cell / 2 + 2;
+    let extent = (cell * 5).max(gap + 6);
+    let left = (center_x - extent).max(rect.x + 2);
+    let right = (center_x + extent).min(rect.x + rect.width - 2);
+    let top = (center_y - extent).max(rect.y + 2);
+    let bottom = (center_y + extent).min(rect.y + rect.height - 2);
+    for (thickness, color) in [(3, Rgb(18, 20, 24)), (1, Rgb(255, 255, 255))] {
+        CGContext::set_rgb_fill_color(
+            Some(cg),
+            f64::from(color.0) / 255.0,
+            f64::from(color.1) / 255.0,
+            f64::from(color.2) / 255.0,
+            1.0,
+        );
+        let fill = |line: Rect| {
+            CGContext::fill_rect(Some(cg), appkit_rect(origin, scene_height, line));
+        };
+        if center_x - gap > left {
+            fill(Rect::new(
+                left,
+                center_y - thickness / 2,
+                center_x - gap - left,
+                thickness,
+            ));
+        }
+        if right > center_x + gap {
+            fill(Rect::new(
+                center_x + gap,
+                center_y - thickness / 2,
+                right - center_x - gap,
+                thickness,
+            ));
+        }
+        if center_y - gap > top {
+            fill(Rect::new(
+                center_x - thickness / 2,
+                top,
+                thickness,
+                center_y - gap - top,
+            ));
+        }
+        if bottom > center_y + gap {
+            fill(Rect::new(
+                center_x - thickness / 2,
+                center_y + gap,
+                thickness,
+                bottom - center_y - gap,
+            ));
+        }
+    }
+}
+
+fn crosshair_cursor() -> Option<Retained<NSCursor>> {
+    const SIZE: usize = 56;
+    let color_space = CGColorSpace::new_device_rgb()?;
+    let context = unsafe {
+        CGBitmapContextCreate(
+            std::ptr::null_mut(),
+            SIZE,
+            SIZE,
+            8,
+            SIZE * 4,
+            Some(&color_space),
+            CGImageAlphaInfo::PremultipliedLast.0,
+        )
+    }?;
+    let center = SIZE as f64 / 2.0;
+    let gap = 7.5;
+    let extent = 20.0;
+    let arms = [
+        (center - extent, center, center - gap, center),
+        (center + gap, center, center + extent, center),
+        (center, center - extent, center, center - gap),
+        (center, center + gap, center, center + extent),
+    ];
+    for (line_width, red, green, blue) in [(5.0, 0.06, 0.07, 0.09), (1.75, 1.0, 1.0, 1.0)] {
+        CGContext::begin_path(Some(&context));
+        for (x1, y1, x2, y2) in arms {
+            CGContext::move_to_point(Some(&context), x1, y1);
+            CGContext::add_line_to_point(Some(&context), x2, y2);
+        }
+        CGContext::set_rgb_stroke_color(Some(&context), red, green, blue, 1.0);
+        CGContext::set_line_width(Some(&context), line_width);
+        CGContext::set_line_cap(Some(&context), CGLineCap::Round);
+        CGContext::stroke_path(Some(&context));
+    }
+    let image = CGBitmapContextCreateImage(Some(&context))?;
+    let image = NSImage::initWithCGImage_size(
+        NSImage::alloc(),
+        &image,
+        NSSize::new(SIZE as f64 / 2.0, SIZE as f64 / 2.0),
+    );
+    Some(NSCursor::initWithImage_hotSpot(
+        NSCursor::alloc(),
+        &image,
+        NSPoint::new(center / 2.0, center / 2.0),
+    ))
+}
+
 fn draw_scene(scene: &Scene, origin: NSPoint) {
     let Some(context) = NSGraphicsContext::currentContext() else {
         return;
@@ -282,22 +408,15 @@ fn draw_scene(scene: &Scene, origin: NSPoint) {
                 }
                 if let Some((column, row)) = hotspot {
                     if *column < *columns && *row < *rows {
-                        let x = rect.x + *column as i32 * *cell;
-                        let y = rect.y + *row as i32 * *cell;
-                        let width = *cell;
-                        let thickness = 2;
-                        for border in [
-                            Rect::new(x, y, width, thickness),
-                            Rect::new(x, y + width - thickness, width, thickness),
-                            Rect::new(x, y, thickness, width),
-                            Rect::new(x + width - thickness, y, thickness, width),
-                        ] {
-                            CGContext::set_rgb_fill_color(Some(&cg), 1.0, 1.0, 1.0, 1.0);
-                            CGContext::fill_rect(
-                                Some(&cg),
-                                appkit_rect(origin, scene.height, border),
-                            );
-                        }
+                        draw_hotspot_crosshair(
+                            &cg,
+                            origin,
+                            scene.height,
+                            *rect,
+                            *cell,
+                            *column,
+                            *row,
+                        );
                     }
                 }
             }
@@ -360,10 +479,11 @@ fn draw_scene(scene: &Scene, origin: NSPoint) {
 }
 
 impl ShieldView {
-    fn new(thread: MainThreadMarker, frame: NSRect) -> Retained<Self> {
+    fn new(thread: MainThreadMarker, frame: NSRect, crosshair_cursor: bool) -> Retained<Self> {
         let view = Self::alloc(thread).set_ivars(ShieldViewIvars {
             content: RefCell::new(None),
             shift_down: Cell::new(false),
+            crosshair_cursor: Cell::new(crosshair_cursor),
         });
         unsafe { msg_send![super(view), initWithFrame: frame] }
     }
@@ -490,6 +610,10 @@ impl Overlay {
         }
         install_focus_observer();
         let screens = NSScreen::screens(thread);
+        let cursor = crosshair_cursor().unwrap_or_else(NSCursor::crosshairCursor);
+        CUSTOM_CURSOR.with(|slot| {
+            *slot.borrow_mut() = Some(cursor);
+        });
         let mut windows = Vec::new();
         for screen in screens.iter() {
             let frame = screen.frame();
@@ -520,14 +644,26 @@ impl Overlay {
             // The full-screen window is input-only. Keeping the visual card in
             // a separate small window prevents each pointer update from
             // invalidating a display-sized Retina backing store.
-            let view = ShieldView::new(thread, frame);
+            let view = ShieldView::new(thread, frame, true);
             window.setContentView(Some(&view));
+            window.invalidateCursorRectsForView(&view);
             window.setInitialFirstResponder(Some(&view));
             window.orderFrontRegardless();
             windows.push((window, view));
         }
         if windows.is_empty() {
+            CUSTOM_CURSOR.with(|slot| {
+                slot.borrow_mut().take();
+            });
             return Err(ScreenError::CaptureFailed);
+        }
+        PREVIOUS_CURSOR.with(|slot| {
+            if slot.borrow().is_none() {
+                *slot.borrow_mut() = Some(NSCursor::currentCursor());
+            }
+        });
+        if let Some(cursor) = CUSTOM_CURSOR.with(|slot| slot.borrow().clone()) {
+            cursor.set();
         }
         WINDOWS.with(|slot| *slot.borrow_mut() = windows);
         let card_frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
@@ -555,7 +691,7 @@ impl Overlay {
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
         card.setLevel(CARD_LEVEL);
-        let card_view = ShieldView::new(thread, card_frame);
+        let card_view = ShieldView::new(thread, card_frame, false);
         card.setContentView(Some(&card_view));
         card.orderOut(None);
         CARD.with(|slot| {
@@ -602,6 +738,14 @@ impl Overlay {
                     card.visible = false;
                     card.view.set_content(None);
                 }
+            });
+            PREVIOUS_CURSOR.with(|slot| {
+                if let Some(cursor) = slot.borrow_mut().take() {
+                    cursor.set();
+                }
+            });
+            CUSTOM_CURSOR.with(|slot| {
+                slot.borrow_mut().take();
             });
             restore_previous_app();
         });
@@ -776,5 +920,14 @@ mod tests {
             card_origin(NSPoint::new(700.0, 500.0), frame, 2000.0, 1200.0),
             NSPoint::new(0.0, 0.0)
         );
+    }
+
+    #[test]
+    fn custom_crosshair_cursor_has_a_centered_hotspot() {
+        let cursor = crosshair_cursor().expect("custom crosshair cursor");
+        let hotspot = cursor.hotSpot();
+        assert_eq!((hotspot.x, hotspot.y), (14.0, 14.0));
+        let size = cursor.image().size();
+        assert_eq!((size.width, size.height), (28.0, 28.0));
     }
 }

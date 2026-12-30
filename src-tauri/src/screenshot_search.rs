@@ -341,11 +341,16 @@ impl Drop for ReleaseWorker<'_> {
     }
 }
 
-fn refresh_index(tools: &Tools, roots: &AuthorizedRoots, refresh: Refresh) -> Result<(), String> {
+fn refresh_index(
+    tools: &Tools,
+    roots: &AuthorizedRoots,
+    refresh: Refresh,
+    data_dir: std::path::PathBuf,
+) -> Result<(), String> {
     let _release = ReleaseWorker(&tools.screenshots.0);
     let engine = screenshot_ocr::Engine::detect();
     if refresh.discover {
-        let (revision, entries) = tools.screenshot_index_candidates()?;
+        let (revision, entries) = tools.screenshot_index_candidates(&data_dir)?;
         let rows = discover_rows(entries, roots);
         let mut index = tools.screenshots.0.lock().map_err(|_| INDEX_ERROR)?;
         if !index.still_requested(refresh) {
@@ -407,6 +412,7 @@ pub async fn screenshots_search(
     tools: State<'_, Tools>,
     query: String,
 ) -> Result<ScreenshotSearchResult, String> {
+    let data_dir = state.data_dir.clone();
     let roots = tools.authorized_file_roots()?;
     let _ = tools.schedule_refresh_if_changed(state.data_dir.clone());
     let file_index_refreshing = tools.is_file_index_refreshing();
@@ -415,7 +421,7 @@ pub async fn screenshots_search(
         if std::thread::Builder::new()
             .name("flickdash-screenshot-ocr".into())
             .spawn(move || {
-                let _ = refresh_index(&app.state::<Tools>(), &roots, refresh);
+                let _ = refresh_index(&app.state::<Tools>(), &roots, refresh, data_dir);
             })
             .is_err()
         {

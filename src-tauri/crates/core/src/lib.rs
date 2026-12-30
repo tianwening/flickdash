@@ -4,6 +4,7 @@ pub mod capabilities;
 pub mod clipboard;
 pub mod color_picker;
 pub mod command_hotkey;
+pub mod content_index;
 pub mod document_preview;
 pub mod files;
 pub mod fuzzy;

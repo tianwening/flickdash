@@ -22,7 +22,7 @@ fn normalize_tag(tag: &str) -> String {
     }
 }
 
-fn catalog_for(preference: &str) -> Option<&'static [&'static str; 12]> {
+fn catalog_for(preference: &str) -> Option<&'static [&'static str; 13]> {
     let system = flickdash_platform::locale::system_locale();
     let requested = if preference == "system" || preference.trim().is_empty() {
         system.as_str()
@@ -59,6 +59,7 @@ pub fn localized(preference: &str) -> NativeStrings {
         "复制",
         "正在复制…",
         "切换格式",
+        "格式",
         "冻结画面",
         "已冻结",
         "左键",
@@ -73,13 +74,14 @@ pub fn localized(preference: &str) -> NativeStrings {
         copy: values[2].to_string(),
         copying: values[3].to_string(),
         cycle_format: values[4].to_string(),
-        freeze: values[5].to_string(),
-        frozen: values[6].to_string(),
-        left_click: values[7].to_string(),
-        move_pixel: values[8].to_string(),
-        recent: values[9].to_string(),
-        right_click: values[10].to_string(),
-        unfreeze: values[11].to_string(),
+        format: values[5].to_string(),
+        freeze: values[6].to_string(),
+        frozen: values[7].to_string(),
+        left_click: values[8].to_string(),
+        move_pixel: values[9].to_string(),
+        recent: values[10].to_string(),
+        right_click: values[11].to_string(),
+        unfreeze: values[12].to_string(),
     }
 }
 
@@ -99,6 +101,7 @@ mod tests {
                 strings.left_click,
                 strings.right_click,
                 strings.cycle_format,
+                strings.format,
                 strings.move_pixel,
                 strings.freeze,
                 strings.unfreeze,

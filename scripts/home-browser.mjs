@@ -125,8 +125,38 @@ async function fixture(n, dark = false, platform = "macos", holdCatalog) {
             case "search":
               return fetchRows(args);
             case "file_search":
-              if (window.searchFilesFixture) return window.searchFilesFixture(args);
-              return window.files || [];
+            {
+              const raw = window.searchFilesFixture
+                ? window.searchFilesFixture(args)
+                : window.files || [];
+              const wrapPage = (value) => {
+                if (!Array.isArray(value)) return value;
+                if (args?.home === "preview") {
+                  return {
+                    rows: value.slice(0, 8),
+                    total: null,
+                    nextCursor: null,
+                    revision: 1,
+                    stale: false,
+                  };
+                }
+                const offset =
+                  typeof args?.cursor === "string" && args.cursor.startsWith("v1.1.")
+                    ? Number(args.cursor.slice(5)) || 0
+                    : 0;
+                const limit = Math.max(1, Math.min(200, Number(args?.limit) || 100));
+                const end = Math.min(value.length, offset + limit);
+                return {
+                  rows: value.slice(offset, end),
+                  total: value.length,
+                  nextCursor: end < value.length ? `v1.1.${end}` : null,
+                  revision: 1,
+                  stale: false,
+                };
+              };
+              if (raw && typeof raw.then === "function") return raw.then(wrapPage);
+              return wrapPage(raw);
+            }
             case "file_preview_image":
               return window.previewFileFixture?.(args.path) ?? null;
             case "file_preview_text":
@@ -798,14 +828,18 @@ async function checkRecentFileTypes(page, mod) {
     const all = [...reports, image];
     window.fileCount = all.length;
     window.searchFilesFixture = ({ query, recentFilter }) => {
-      if (query) return all.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()));
+      let list = all;
       if (recentFilter?.kind === "extensions") {
-        return all.filter((item) =>
+        list = list.filter((item) =>
           recentFilter.extensions.some((ext) => item.name.toLowerCase().endsWith("." + ext)),
         );
+      } else if (recentFilter?.kind === "directories") {
+        list = list.filter((item) => item.isDir);
       }
-      if (recentFilter?.kind === "directories") return all.filter((item) => item.isDir);
-      return all;
+      if (query) {
+        list = list.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()));
+      }
+      return list;
     };
     window.previewFileFixture = (path) => path === image.path
       ? "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNMcAAAAASUVORK5CYII="
@@ -865,19 +899,30 @@ async function checkRecentFileTypes(page, mod) {
   assert.ok(imageRequest.recentFilter.extensions.includes("png"));
   await input.fill("new");
   await page.waitForFunction(() => window.pendingFileSearches.length === 2);
-  assert.equal(await page.evaluate(() => window.pendingFileSearches[1].args.recentFilter), undefined);
+  assert.equal(
+    await page.evaluate(() => window.pendingFileSearches[1].args.recentFilter?.kind),
+    "extensions",
+  );
   await page.evaluate(() => {
-    window.pendingFileSearches[0].resolve([
-      { name: "stale.png", path: "/fixture/stale.png", isDir: false, size: 68, modified: 1 },
-    ]);
+    window.pendingFileSearches[0].resolve({
+      rows: [{ name: "stale.png", path: "/fixture/stale.png", isDir: false, size: 68, modified: 1 }],
+      total: 1,
+      nextCursor: null,
+      revision: 1,
+      stale: false,
+    });
   });
   await page.evaluate(() => new Promise((resolve) =>
     requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await results.getByText("stale.png", { exact: true }).count(), 0);
   await page.evaluate(() => {
-    window.pendingFileSearches[1].resolve([
-      { name: "new.png", path: "/fixture/new.png", isDir: false, size: 68, modified: 2 },
-    ]);
+    window.pendingFileSearches[1].resolve({
+      rows: [{ name: "new.png", path: "/fixture/new.png", isDir: false, size: 68, modified: 2 }],
+      total: 1,
+      nextCursor: null,
+      revision: 1,
+      stale: false,
+    });
   });
   await selected.getByText("new.png", { exact: true }).waitFor();
   assert.equal(await results.getByText("stale.png", { exact: true }).count(), 0);
@@ -922,14 +967,16 @@ async function checkLargeFileList(page) {
   assert.equal(await selected.getAttribute("aria-posinset"), "1");
   const top = await results.count();
   assert.ok(top > 0 && top < 140, `expected a bounded top slice, got ${top}`);
+  const countStatus = await page.locator('footer [role="status"], [role="status"]').first().textContent();
+  assert.ok(countStatus && /100/.test(countStatus) && /10000/.test(countStatus), `expected loaded count in footer, got ${countStatus}`);
   const scrollHeight = await scroller.evaluate((el) => el.scrollHeight);
-  assert.ok(scrollHeight > 200000, `expected the full listing height, got ${scrollHeight}`);
+  assert.ok(scrollHeight > 2000, `expected paged listing height, got ${scrollHeight}`);
 
   await input.focus();
   await page.keyboard.press("ArrowUp");
-  await selected.getByText("report-09999.txt", { exact: true }).waitFor();
-  assert.equal(await selected.getAttribute("data-index"), "9999");
-  assert.equal(await selected.getAttribute("aria-posinset"), "10000");
+  await selected.getByText("report-00099.txt", { exact: true }).waitFor();
+  assert.equal(await selected.getAttribute("data-index"), "99");
+  assert.equal(await selected.getAttribute("aria-posinset"), "100");
   const bottom = await results.count();
   assert.ok(bottom > 0 && bottom < 140, `expected a bounded bottom slice, got ${bottom}`);
   const lastVisible = await selected.evaluate((el) => {
@@ -940,16 +987,15 @@ async function checkLargeFileList(page) {
   assert.ok(lastVisible, "the selected last row should be scrolled into view");
 
   await page.keyboard.press("ArrowDown");
-  await selected.getByText("report-00000.txt", { exact: true }).waitFor();
-  assert.equal(await selected.getAttribute("data-index"), "0");
-  await page.waitForFunction(() => {
-    const scroller = document.querySelector(".file-search div[data-scrollbar-inset-bottom]");
-    return scroller.scrollTop === 0;
-  });
-
+  await selected.getByText("report-00100.txt", { exact: true }).waitFor();
+  assert.equal(await selected.getAttribute("data-index"), "100");
+  const pageTwoCount = await page.locator('footer [role="status"], [role="status"]').first().textContent();
+  assert.ok(pageTwoCount && /200/.test(pageTwoCount) && /10000/.test(pageTwoCount), `expected 200 loaded count after prefetch, got ${pageTwoCount}`);
+  await scroller.evaluate((el) => { el.scrollTop = 0; });
+  await input.focus();
   for (let i = 0; i < 55; i++) await page.keyboard.press("ArrowDown");
-  await selected.getByText("report-00055.txt", { exact: true }).waitFor();
-  assert.equal(await selected.getAttribute("data-index"), "55");
+  await selected.getByText("report-00155.txt", { exact: true }).waitFor();
+  assert.equal(await selected.getAttribute("data-index"), "155");
   const fromEdge = await selected.evaluate((el) => {
     const row = el.getBoundingClientRect();
     const frame = el.closest('div[data-scrollbar-inset-bottom]').getBoundingClientRect();
@@ -975,18 +1021,24 @@ async function checkLargeFileList(page) {
   await page.locator("input").first().press("Enter");
   await page.waitForFunction(() => window.calls.length > 0);
   assert.deepEqual(await page.evaluate(() => window.calls.splice(0)), [
-    { cmd: "file_open", args: { path: "/fixture/reports/report-00055.txt" } },
+    { cmd: "file_open", args: { path: "/fixture/reports/report-00155.txt" } },
   ]);
 
-  await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight * 0.5; });
+  // Crossing the first page prefetch threshold pulls subsequent pages cleanly.
+  await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await page.waitForFunction(() => {
-    const rows = [...document.querySelectorAll('.file-search [role="option"]')];
-    return rows.some((row) => Number(row.dataset.index) > 4500 && Number(row.dataset.index) < 5500);
+    const match = (document.querySelector('[role="status"]')?.textContent || "").match(/\d+/);
+    return match && Number(match[0]) >= 300;
   });
+  await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await results.getByText("report-00299.txt", { exact: true }).waitFor();
   const middle = await results.count();
   assert.ok(middle > 0 && middle < 140, `expected a bounded middle slice, got ${middle}`);
-  await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await results.getByText("report-09999.txt", { exact: true }).waitFor();
+  const loadedAfterScroll = await page.evaluate(() => {
+    const match = (document.querySelector('[role="status"]')?.textContent || "").match(/\d+/);
+    return match ? Number(match[0]) : 0;
+  });
+  assert.ok(loadedAfterScroll >= 300, `expected at least 300 loaded rows, got ${loadedAfterScroll}`);
   const atEnd = await results.count();
   assert.ok(atEnd > 0 && atEnd < 140, `expected a bounded final slice, got ${atEnd}`);
   return { mounted: { top, middle, bottom, atEnd }, scrollHeight };

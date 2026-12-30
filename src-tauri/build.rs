@@ -2,12 +2,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-const PICKER_KEYS: [&str; 12] = [
+const PICKER_KEYS: [&str; 13] = [
     "colorPicker.hud.cancel",
     "colorPicker.hud.copied",
     "colorPicker.hud.copy",
     "colorPicker.hud.copying",
     "colorPicker.hud.cycleFormat",
+    "colorPicker.hud.format",
     "colorPicker.hud.freeze",
     "colorPicker.hud.frozen",
     "colorPicker.hud.leftClick",
@@ -51,7 +52,7 @@ fn native_overlay_catalog() {
 
     let mut output = String::from(
         "// Generated from src/locales by build.rs. Do not edit.\n\
-         static NATIVE_CATALOG: &[(&str, [&str; 12])] = &[\n",
+         static NATIVE_CATALOG: &[(&str, [&str; 13])] = &[\n",
     );
     for (code, values) in catalog {
         output.push_str(&format!("    ({code:?}, [\n"));

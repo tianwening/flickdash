@@ -6,7 +6,9 @@ pub mod browser_host;
 pub mod clipboard;
 pub mod drag_guides;
 pub mod file_contents;
+pub mod file_text;
 mod focus;
+pub mod fs_scan;
 pub mod fs_watch;
 mod icon;
 pub mod keyring;
@@ -34,6 +36,7 @@ mod windows_logic;
 #[cfg(any(target_os = "windows", test))]
 mod windows_spawn_logic;
 pub mod windows_uninstall;
+pub mod windows_usn;
 
 #[cfg(target_os = "windows")]
 pub(crate) mod windows_sandbox;

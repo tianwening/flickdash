@@ -309,11 +309,28 @@ export const snippetExpand = (keyword: string, copy: boolean, now = new Date()) 
     date: now.toLocaleDateString(getLocale()),
     time: now.toLocaleTimeString(getLocale()),
   });
+export interface FileSearchPage {
+  rows: FileRow[];
+  total: number | null;
+  nextCursor: string | null;
+  revision: number;
+  stale: boolean;
+}
+
 export const fileSearch = (
   query: string,
   home?: "preview" | "all",
   recentFilter?: RecentFileFilter,
-) => invoke<FileRow[]>("file_search", { query, home, recentFilter });
+  cursor?: string,
+  limit?: number,
+) =>
+  invoke<FileSearchPage>("file_search", {
+    query,
+    home,
+    recentFilter,
+    cursor,
+    limit,
+  });
 
 export const fileContentSearch = (query: string) =>
   invoke<FileRow[]>("file_content_search", { query });

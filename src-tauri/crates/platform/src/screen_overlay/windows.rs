@@ -23,21 +23,22 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::Ime::ImmDisableIME;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, VK_1, VK_2, VK_3, VK_A, VK_C, VK_CONTROL, VK_D,
     VK_DOWN, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_S, VK_SHIFT,
     VK_SPACE, VK_TAB, VK_UP, VK_W,
 };
-use windows::Win32::UI::Input::Ime::ImmDisableIME;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, LoadCursorW, PostMessageW,
-    PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes,
-    SetWindowDisplayAffinity, SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
-    HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LWA_COLORKEY, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOW,
-    SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WM_ACTIVATE, WM_APP, WM_DESTROY, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST, WM_PAINT,
+    AllowSetForegroundWindow, CreateCursor, CreateWindowExW, DefWindowProcW, DestroyCursor,
+    DestroyWindow, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW,
+    GetSystemMetrics, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
+    SetCursor, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowDisplayAffinity,
+    SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HCURSOR, HWND_TOPMOST,
+    IDC_ARROW, IDC_CROSS, LWA_ALPHA, LWA_COLORKEY, MSG, SM_CXCURSOR, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+    SW_SHOW, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WM_ACTIVATE, WM_APP, WM_DESTROY,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST, WM_PAINT,
     WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -58,6 +59,71 @@ struct Shared {
     shield: AtomicIsize,
     card: AtomicIsize,
     previous: AtomicIsize,
+}
+
+struct OwnedCursor(HCURSOR);
+
+impl Drop for OwnedCursor {
+    fn drop(&mut self) {
+        let _ = unsafe { DestroyCursor(self.0) };
+    }
+}
+
+fn crosshair_masks(size: i32) -> (Vec<u8>, Vec<u8>) {
+    let width = size.max(1) as usize;
+    let stride = width.div_ceil(16) * 2;
+    let mut and = vec![0xFF; stride * width];
+    let mut xor = vec![0_u8; stride * width];
+    let scale = width as f32 / 32.0;
+    let center = width as f32 / 2.0;
+    let gap = 4.5 * scale;
+    let extent = 13.5 * scale;
+    let dark_radius = 1.6 * scale;
+    let light_radius = 0.55 * scale;
+    let dark_squared = dark_radius * dark_radius;
+    let light_squared = light_radius * light_radius;
+    for y in 0..width {
+        for x in 0..width {
+            let dx = x as f32 + 0.5 - center;
+            let dy = y as f32 + 0.5 - center;
+            let horizontal = dx.abs().clamp(gap, extent) - dx.abs();
+            let vertical = dy.abs().clamp(gap, extent) - dy.abs();
+            let distance_squared =
+                (horizontal * horizontal + dy * dy).min(dx * dx + vertical * vertical);
+            if distance_squared <= dark_squared {
+                let index = y * stride + x / 8;
+                let bit = 0x80_u8 >> (x % 8);
+                and[index] &= !bit;
+                if distance_squared <= light_squared {
+                    xor[index] |= bit;
+                }
+            }
+        }
+    }
+    (and, xor)
+}
+
+fn create_crosshair_cursor() -> Option<OwnedCursor> {
+    let reported = unsafe { GetSystemMetrics(SM_CXCURSOR) };
+    let preferred = if reported >= 32 { reported.min(96) } else { 32 };
+    for size in [preferred, 32] {
+        let (and, xor) = crosshair_masks(size);
+        let hotspot = size / 2;
+        if let Ok(cursor) = unsafe {
+            CreateCursor(
+                None,
+                hotspot,
+                hotspot,
+                size,
+                size,
+                and.as_ptr().cast(),
+                xor.as_ptr().cast(),
+            )
+        } {
+            return Some(OwnedCursor(cursor));
+        }
+    }
+    None
 }
 
 fn shared() -> &'static Arc<Shared> {
@@ -167,16 +233,23 @@ fn overlay_thread() {
         };
         let shield_class = w!("FlickdashScreenShield");
         let card_class = w!("FlickdashScreenCard");
+        let custom_cursor = create_crosshair_cursor();
+        let crosshair = custom_cursor
+            .as_ref()
+            .map(|cursor| cursor.0)
+            .or_else(|| LoadCursorW(None, IDC_CROSS).ok())
+            .unwrap_or_default();
         let class = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(window_proc),
             hInstance: HINSTANCE(instance.0),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hCursor: crosshair,
             lpszClassName: shield_class,
             ..WNDCLASSW::default()
         };
         RegisterClassW(&class);
         let card_class_info = WNDCLASSW {
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: card_class,
             ..class
         };
@@ -209,6 +282,9 @@ fn overlay_thread() {
         let _ = SetWindowDisplayAffinity(shield, WDA_EXCLUDEFROMCAPTURE);
         let _ = SetLayeredWindowAttributes(shield, COLORREF(0), 1, LWA_ALPHA);
         let _ = ShowWindow(shield, SW_SHOW);
+        if !crosshair.0.is_null() {
+            SetCursor(Some(crosshair));
+        }
         let _ = SetForegroundWindow(shield);
 
         let Ok(card) = CreateWindowExW(
@@ -344,6 +420,9 @@ unsafe extern "system" fn window_proc(
             let card = handle(&shared().card);
             if !card.0.is_null() {
                 let _ = DestroyWindow(card);
+            }
+            if let Ok(cursor) = LoadCursorW(None, IDC_ARROW) {
+                SetCursor(Some(cursor));
             }
             let previous = HWND(shared().previous.load(Ordering::SeqCst) as *mut c_void);
             if GetForegroundWindow() == window && !previous.0.is_null() {
@@ -511,19 +590,55 @@ unsafe fn paint_card(window: HWND) {
                 );
                 if let Some((column, row)) = hotspot {
                     if *column < *columns && *row < *rows {
-                        let x = rect.x + *column as i32 * *cell;
-                        let y = rect.y + *row as i32 * *cell;
-                        let white = brush(Rgb(255, 255, 255));
-                        for border in [
-                            Rect::new(x, y, *cell, 2),
-                            Rect::new(x, y + *cell - 2, *cell, 2),
-                            Rect::new(x, y, 2, *cell),
-                            Rect::new(x + *cell - 2, y, 2, *cell),
-                        ] {
-                            let area = scaled_rect(border, factor);
-                            FillRect(dc, &area, white);
+                        let center_x = rect.x + *column as i32 * *cell + *cell / 2;
+                        let center_y = rect.y + *row as i32 * *cell + *cell / 2;
+                        let gap = *cell / 2 + 2;
+                        let extent = (*cell * 5).max(gap + 6);
+                        let left = (center_x - extent).max(rect.x + 2);
+                        let right = (center_x + extent).min(rect.x + rect.width - 2);
+                        let top = (center_y - extent).max(rect.y + 2);
+                        let bottom = (center_y + extent).min(rect.y + rect.height - 2);
+                        for (thickness, color) in [(3, Rgb(18, 20, 24)), (1, Rgb(255, 255, 255))] {
+                            let line_brush = brush(color);
+                            let mut lines = Vec::with_capacity(4);
+                            if center_x - gap > left {
+                                lines.push(Rect::new(
+                                    left,
+                                    center_y - thickness / 2,
+                                    center_x - gap - left,
+                                    thickness,
+                                ));
+                            }
+                            if right > center_x + gap {
+                                lines.push(Rect::new(
+                                    center_x + gap,
+                                    center_y - thickness / 2,
+                                    right - center_x - gap,
+                                    thickness,
+                                ));
+                            }
+                            if center_y - gap > top {
+                                lines.push(Rect::new(
+                                    center_x - thickness / 2,
+                                    top,
+                                    thickness,
+                                    center_y - gap - top,
+                                ));
+                            }
+                            if bottom > center_y + gap {
+                                lines.push(Rect::new(
+                                    center_x - thickness / 2,
+                                    center_y + gap,
+                                    thickness,
+                                    bottom - center_y - gap,
+                                ));
+                            }
+                            for line in lines {
+                                let area = scaled_rect(line, factor);
+                                FillRect(dc, &area, line_brush);
+                            }
+                            let _ = DeleteObject(line_brush.into());
                         }
-                        let _ = DeleteObject(white.into());
                     }
                 }
             }
@@ -597,5 +712,33 @@ fn scaled_rect(rect: Rect, factor: f32) -> RECT {
         top: (rect.y as f32 * factor).round() as i32,
         right: ((rect.x + rect.width) as f32 * factor).round() as i32,
         bottom: ((rect.y + rect.height) as f32 * factor).round() as i32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bit(mask: &[u8], stride: usize, x: usize, y: usize) -> u8 {
+        (mask[y * stride + x / 8] >> (7 - (x % 8))) & 1
+    }
+
+    #[test]
+    fn crosshair_masks_are_transparent_in_the_center_and_two_tone_on_the_arms() {
+        let size: usize = 32;
+        let stride = size.div_ceil(16) * 2;
+        let (and, xor) = crosshair_masks(size as i32);
+        assert_eq!((and.len(), xor.len()), (stride * size, stride * size));
+        assert_eq!(bit(&and, stride, 15, 15), 1);
+        assert_eq!(bit(&xor, stride, 15, 15), 0);
+        assert_eq!(bit(&and, stride, 24, 15), 0);
+        assert_eq!(bit(&xor, stride, 24, 15), 1);
+        // Win32 CreateCursor bitmaps are MSB-first within each byte (x = 24 is bit 7 of byte 3).
+        assert_eq!(and[15 * stride + 3] & 0x80, 0);
+        assert_eq!(xor[15 * stride + 3] & 0x80, 0x80);
+        assert_eq!(bit(&and, stride, 24, 14), 0);
+        assert_eq!(bit(&xor, stride, 24, 14), 0);
+        assert_eq!(bit(&and, stride, 2, 2), 1);
+        assert_eq!(bit(&xor, stride, 2, 2), 0);
     }
 }

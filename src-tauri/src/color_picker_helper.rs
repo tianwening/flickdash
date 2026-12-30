@@ -394,16 +394,10 @@ fn gesture(event: OverlayEvent) -> Option<PickerGesture> {
             modifiers,
         } if modifiers.none() => Some(PickerGesture::NextRecent),
         OverlayEvent::KeyPressed { key, modifiers, .. } if modifiers.none() => match key {
-            PhysicalKey::W | PhysicalKey::ArrowUp => Some(PickerGesture::Move(PickerDirection::Up)),
-            PhysicalKey::A | PhysicalKey::ArrowLeft => {
-                Some(PickerGesture::Move(PickerDirection::Left))
-            }
-            PhysicalKey::S | PhysicalKey::ArrowDown => {
-                Some(PickerGesture::Move(PickerDirection::Down))
-            }
-            PhysicalKey::D | PhysicalKey::ArrowRight => {
-                Some(PickerGesture::Move(PickerDirection::Right))
-            }
+            PhysicalKey::ArrowUp => Some(PickerGesture::Move(PickerDirection::Up)),
+            PhysicalKey::ArrowLeft => Some(PickerGesture::Move(PickerDirection::Left)),
+            PhysicalKey::ArrowDown => Some(PickerGesture::Move(PickerDirection::Down)),
+            PhysicalKey::ArrowRight => Some(PickerGesture::Move(PickerDirection::Right)),
             _ => None,
         },
         _ => None,
@@ -529,10 +523,10 @@ mod tests {
     }
 
     #[test]
-    fn movement_allows_held_key_repeat_but_exact_modifiers_still_apply() {
+    fn only_arrow_keys_move_and_allow_key_repeat() {
         assert_eq!(
-            gesture(key(PhysicalKey::W, Modifiers::default(), true)),
-            Some(PickerGesture::Move(PickerDirection::Up))
+            gesture(key(PhysicalKey::W, Modifiers::default(), false)),
+            None
         );
         assert_eq!(
             gesture(key(PhysicalKey::ArrowLeft, Modifiers::default(), true)),

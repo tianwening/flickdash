@@ -9,7 +9,9 @@ mod color_picker_protocol;
 mod command_hotkey;
 mod commands;
 mod favicon;
+mod file_content_index;
 mod file_contents;
+mod file_paging;
 mod high_refresh;
 mod hotkey;
 mod icons;
@@ -87,6 +89,7 @@ pub fn show_window(app: &AppHandle) {
         return;
     }
     stop_outside_dismiss_monitor(app);
+    app.state::<tools::Tools>().cancel_file_doze();
     let state = app.state::<AppState>();
     // The generation is the show number: it lets a measurement run pair every
     // report with the show it belongs to.
@@ -470,6 +473,7 @@ pub fn hide_window(app: &AppHandle, restore_focus: bool, stop_session: bool) {
     }
     let _ = app.emit("launcher://hidden", ());
     webview_suspend::on_hide(app);
+    app.state::<tools::Tools>().schedule_file_doze();
 }
 
 fn persist_panel_positions(_app: &AppHandle) {
@@ -743,6 +747,19 @@ pub fn run() {
     if let Some(code) = color_picker_helper::run_if_requested() {
         std::process::exit(code);
     }
+    if let Some(code) = flickdash_platform::file_contents::run_windows_search_helper_if_requested()
+    {
+        std::process::exit(code);
+    }
+    if let Some(code) = flickdash_platform::file_text::run_pdf_text_helper_if_requested() {
+        std::process::exit(code);
+    }
+    if let Some(code) = flickdash_platform::screenshot_ocr::run_ocr_helper_if_requested() {
+        std::process::exit(code);
+    }
+    if let Some(code) = flickdash_platform::thumbnails::run_thumbnail_helper_if_requested() {
+        std::process::exit(code);
+    }
     // macOS may silently kill an idle app that has no visible windows, which
     // would leave the launcher dead but its global shortcut registered.
     flickdash_platform::keep_alive_when_idle();
@@ -891,6 +908,7 @@ pub fn run() {
                 show_window(&handle);
             } else {
                 webview_suspend::on_hide(&handle);
+                handle.state::<tools::Tools>().schedule_file_doze();
             }
             Ok(())
         })
@@ -1161,6 +1179,9 @@ pub fn run() {
             }
             if let tauri::RunEvent::Exit = event {
                 color_picker::shutdown();
+                flickdash_platform::file_text::shutdown_pdf_text_helper();
+                flickdash_platform::screenshot_ocr::shutdown_ocr_helper();
+                flickdash_platform::thumbnails::shutdown_thumbnail_helper();
                 // Stop the plugin runtime before the process goes away so a
                 // Node child is never left orphaned.
                 handle.state::<AppState>().plugin_host.shutdown();

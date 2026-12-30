@@ -1,3 +1,4 @@
+use crate::file_paging;
 use crate::state::{now_seconds, AppState};
 use flickdash_core::clipboard::{CaptureDecision, ClipboardLimits};
 use flickdash_core::{
@@ -6,8 +7,8 @@ use flickdash_core::{
         ClipboardPrivacy, PushOutcome, SourceApp,
     },
     files::{
-        self, AuthorizedRoots, DirectoryListings, FileChange, FileIndex, IgnoreRules, ListedChild,
-        ScanOptions,
+        self, AuthorizedRoots, DirectoryListings, FileChange, FileEntry, FileIndex, IgnoreRules,
+        ListedChild, ScanOptions,
     },
     fuzzy::Sensitivity,
     snippet::{Expansion, ExpansionContext, Snippet, SnippetOutcome},
@@ -15,31 +16,566 @@ use flickdash_core::{
     window_layout::{layout_on, Insets, LayoutCommand, Rect, Screen},
 };
 use flickdash_platform::clipboard::{ClipboardBackend, ClipboardPayload};
-use flickdash_platform::fs_watch::{FsWatcher, DEFAULT_WATCH_INTERVAL};
+use flickdash_platform::fs_scan::{self, BackgroundPriorityGuard};
+use flickdash_platform::fs_watch::{
+    current_watch_cursor, FsWatcher, WatchCursor, DEFAULT_WATCH_INTERVAL,
+};
+use flickdash_platform::windows_usn::{self, UsnCursor, UsnGap};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 use tauri::{Manager, State};
 pub const PRIVACY_KEY: &str = "clipboard.policy.v1";
 
 pub const AUTHORIZED_ROOTS_KEY: &str = "file.authorized_roots";
 const FILE_INDEX_VERSION_KEY: &str = "file.index_version";
 const FILE_INDEX_VERSION: &str = "3";
+const FILE_USN_CURSORS_KEY: &str = "file.usn_cursors.v1";
+const FILE_FSEVENT_CURSORS_KEY: &str = "file.fsevent_cursors";
+const MAX_USN_CHANGED_FOLDERS: usize = 200_000;
+const MAX_INCREMENTAL_REFRESH_DIRS: usize = 256;
+const DEFAULT_FILE_INDEX_DOZE_MS: u64 = 5 * 60 * 1_000;
+
+struct FileIndexUse(Arc<FileIndexMemory>);
+
+impl Drop for FileIndexUse {
+    fn drop(&mut self) {
+        self.0.active_uses.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+struct FileIndexMemory {
+    index: Mutex<Arc<FileIndex>>,
+    dozed: AtomicBool,
+    count: AtomicUsize,
+    truncated: AtomicBool,
+    active_uses: AtomicUsize,
+    doze_generation: AtomicU64,
+}
+
+struct FileIndexSnapshotRequest {
+    db_path: PathBuf,
+    file_index: Arc<FileIndexMemory>,
+    file_commit: Arc<Mutex<()>>,
+}
+
+#[derive(Default)]
+struct DozeTimerState {
+    deadline: Option<std::time::Instant>,
+    generation: u64,
+    started: bool,
+    stopped: bool,
+}
+
+#[derive(Default)]
+struct FileIndexDozeTimer {
+    state: Mutex<DozeTimerState>,
+    notify: std::sync::Condvar,
+}
+
+impl FileIndexDozeTimer {
+    fn schedule(
+        self: &Arc<Self>,
+        delay: Duration,
+        generation: u64,
+        file_index: Arc<FileIndexMemory>,
+        file_pages: Arc<Mutex<file_paging::FilePageRegistry>>,
+        commit: Arc<Mutex<()>>,
+        rescanning: Arc<AtomicBool>,
+    ) -> bool {
+        let Ok(mut state) = self.state.lock() else {
+            return false;
+        };
+        if state.stopped {
+            return false;
+        }
+        state.deadline = Some(std::time::Instant::now() + delay);
+        state.generation = generation;
+        if !state.started {
+            let timer = Arc::clone(self);
+            let spawned = std::thread::Builder::new()
+                .name("flickdash-file-doze".into())
+                .spawn(move || {
+                    doze_timer_loop(timer, file_index, file_pages, commit, rescanning);
+                });
+            if spawned.is_err() {
+                state.deadline = None;
+                return false;
+            }
+            state.started = true;
+        }
+        self.notify.notify_one();
+        true
+    }
+
+    fn cancel(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.deadline = None;
+            self.notify.notify_one();
+        }
+    }
+
+    fn stop(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.stopped = true;
+            state.deadline = None;
+            self.notify.notify_all();
+        }
+    }
+}
+
+fn doze_timer_loop(
+    timer: Arc<FileIndexDozeTimer>,
+    file_index: Arc<FileIndexMemory>,
+    file_pages: Arc<Mutex<file_paging::FilePageRegistry>>,
+    commit: Arc<Mutex<()>>,
+    rescanning: Arc<AtomicBool>,
+) {
+    let retry_delay = Duration::from_secs(30);
+    loop {
+        let generation = {
+            let Ok(mut state) = timer.state.lock() else {
+                return;
+            };
+            loop {
+                if state.stopped {
+                    return;
+                }
+                let Some(deadline) = state.deadline else {
+                    let Ok(next) = timer.notify.wait(state) else {
+                        return;
+                    };
+                    state = next;
+                    continue;
+                };
+                let now = std::time::Instant::now();
+                if now < deadline {
+                    let Ok((next, _)) = timer.notify.wait_timeout(state, deadline - now) else {
+                        return;
+                    };
+                    state = next;
+                    continue;
+                }
+                let generation = state.generation;
+                state.deadline = None;
+                break generation;
+            }
+        };
+
+        if file_index.doze_generation.load(Ordering::Acquire) != generation {
+            continue;
+        }
+        let should_retry = if rescanning.load(Ordering::Acquire) {
+            true
+        } else {
+            let Ok(_commit) = commit.lock() else {
+                return;
+            };
+            if file_index.doze_generation.load(Ordering::Acquire) != generation {
+                false
+            } else {
+                match file_index.doze_with_pages(generation, &file_pages) {
+                    Ok(true) => false,
+                    Ok(false) => file_index.doze_generation.load(Ordering::Acquire) == generation,
+                    Err(_) => return,
+                }
+            }
+        };
+        if should_retry {
+            if let Ok(mut state) = timer.state.lock() {
+                if !state.stopped
+                    && state.deadline.is_none()
+                    && file_index.doze_generation.load(Ordering::Acquire) == generation
+                {
+                    state.deadline = Some(std::time::Instant::now() + retry_delay);
+                    state.generation = generation;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct FileIndexSnapshotWriter {
+    sender: Mutex<Option<std::sync::mpsc::Sender<FileIndexSnapshotRequest>>>,
+}
+
+impl FileIndexSnapshotWriter {
+    fn schedule(
+        &self,
+        db_path: PathBuf,
+        file_index: Arc<FileIndexMemory>,
+        file_commit: Arc<Mutex<()>>,
+    ) {
+        let Ok(mut sender) = self.sender.lock() else {
+            return;
+        };
+        if sender.is_none() {
+            let (next_sender, receiver) = std::sync::mpsc::channel();
+            let spawned = std::thread::Builder::new()
+                .name("flickdash-file-snapshot".into())
+                .spawn(move || snapshot_writer_loop(receiver));
+            if spawned.is_ok() {
+                *sender = Some(next_sender);
+            }
+        }
+        if let Some(sender) = sender.as_ref() {
+            let _ = sender.send(FileIndexSnapshotRequest {
+                db_path,
+                file_index,
+                file_commit,
+            });
+        }
+    }
+}
+
+fn snapshot_writer_loop(receiver: std::sync::mpsc::Receiver<FileIndexSnapshotRequest>) {
+    loop {
+        let Ok(mut latest) = receiver.recv() else {
+            return;
+        };
+        let mut disconnected = false;
+        loop {
+            match receiver.recv_timeout(Duration::from_millis(250)) {
+                Ok(next) => latest = next,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
+        let Ok(store) = Store::open(&latest.db_path) else {
+            if disconnected {
+                return;
+            }
+            continue;
+        };
+        let captured = latest.file_commit.lock().ok().and_then(|_commit| {
+            if latest.file_index.is_dozed() {
+                return None;
+            }
+            let generation = store.file_index_generation().ok()?;
+            let index = latest.file_index.snapshot_arc().ok()?;
+            Some((generation, index))
+        });
+        if let Some((generation, index)) = captured {
+            store.save_cached_file_index(generation, &index);
+        }
+        if disconnected {
+            return;
+        }
+    }
+}
+
+impl Default for FileIndexMemory {
+    fn default() -> Self {
+        Self {
+            index: Mutex::new(Arc::new(FileIndex::default())),
+            dozed: AtomicBool::new(false),
+            count: AtomicUsize::new(0),
+            truncated: AtomicBool::new(false),
+            active_uses: AtomicUsize::new(0),
+            doze_generation: AtomicU64::new(0),
+        }
+    }
+}
+
+impl FileIndexMemory {
+    fn begin_use(self: &Arc<Self>) -> FileIndexUse {
+        self.active_uses.fetch_add(1, Ordering::AcqRel);
+        FileIndexUse(Arc::clone(self))
+    }
+
+    fn replace(&self, index: FileIndex) -> Result<(), String> {
+        self.replace_arc(Arc::new(index))
+    }
+
+    fn replace_arc(&self, index: Arc<FileIndex>) -> Result<(), String> {
+        let count = index.len();
+        let truncated = index.is_truncated();
+        *self
+            .index
+            .lock()
+            .map_err(|_| "error.files.index_unavailable")? = index;
+        self.count.store(count, Ordering::Release);
+        self.truncated.store(truncated, Ordering::Release);
+        self.dozed.store(false, Ordering::Release);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn snapshot(&self) -> Result<FileIndex, String> {
+        self.index
+            .lock()
+            .map(|index| index.as_ref().clone())
+            .map_err(|_| "error.files.index_unavailable".into())
+    }
+
+    fn snapshot_arc(&self) -> Result<Arc<FileIndex>, String> {
+        self.index
+            .lock()
+            .map(|index| Arc::clone(&index))
+            .map_err(|_| "error.files.index_unavailable".into())
+    }
+
+    /// Applies a planned incremental diff to the shared index. `Arc::make_mut`
+    /// keeps the mutation in place when no reader currently holds a snapshot.
+    fn apply_diff(
+        &self,
+        removed: &[PathBuf],
+        upserted: &[FileEntry],
+        truncated: bool,
+    ) -> Result<(), String> {
+        let mut guard = self
+            .index
+            .lock()
+            .map_err(|_| "error.files.index_unavailable")?;
+        let index = Arc::make_mut(&mut guard);
+        index.apply_incremental(removed, upserted, truncated);
+        self.count.store(index.len(), Ordering::Release);
+        self.truncated
+            .store(index.is_truncated(), Ordering::Release);
+        self.dozed.store(false, Ordering::Release);
+        Ok(())
+    }
+
+    fn cancel_doze(&self) -> u64 {
+        self.doze_generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn is_dozed(&self) -> bool {
+        self.dozed.load(Ordering::Acquire)
+    }
+
+    fn count(&self) -> usize {
+        self.count.load(Ordering::Acquire)
+    }
+
+    fn is_truncated(&self) -> bool {
+        self.truncated.load(Ordering::Acquire)
+    }
+
+    fn doze(&self, generation: u64) -> Result<bool, String> {
+        if self.active_uses.load(Ordering::Acquire) != 0 {
+            return Ok(false);
+        }
+        let mut index = self
+            .index
+            .lock()
+            .map_err(|_| "error.files.index_unavailable")?;
+        if self.doze_generation.load(Ordering::Acquire) != generation {
+            return Ok(false);
+        }
+        if self.active_uses.load(Ordering::Acquire) != 0 {
+            return Ok(false);
+        }
+        *index = Arc::new(FileIndex::default());
+        self.dozed.store(true, Ordering::Release);
+        Ok(true)
+    }
+
+    fn doze_with_pages(
+        &self,
+        generation: u64,
+        file_pages: &Mutex<file_paging::FilePageRegistry>,
+    ) -> Result<bool, String> {
+        if !self.doze(generation)? {
+            return Ok(false);
+        }
+        if let Ok(mut pages) = file_pages.lock() {
+            pages.clear();
+        }
+        Ok(true)
+    }
+}
+
+fn file_index_doze_delay() -> Option<Duration> {
+    let ms = std::env::var_os("FLICKDASH_FILE_INDEX_DOZE_MS")
+        .and_then(|value| value.to_string_lossy().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_FILE_INDEX_DOZE_MS);
+    (ms > 0).then(|| Duration::from_millis(ms))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct SavedUsnCursor {
+    journal_id: u64,
+    next_usn: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct SavedWatchCursor {
+    event_id: u64,
+    history_id: String,
+}
+
+struct PlatformDirLister;
+
+impl files::DirLister for PlatformDirLister {
+    fn list_dir(&self, dir: &Path) -> Option<Vec<files::NativeDirEntry>> {
+        fs_scan::list_dir_fast(dir).map(|entries| {
+            entries
+                .into_iter()
+                .map(|entry| files::NativeDirEntry {
+                    name: entry.name,
+                    is_dir: entry.is_dir,
+                    is_symlink: entry.is_symlink,
+                    is_hidden: entry.is_hidden,
+                    size: entry.size,
+                    modified: entry.modified,
+                    file_id: entry.file_id,
+                })
+                .collect()
+        })
+    }
+
+    fn dir_file_id(&self, dir: &Path) -> Option<u64> {
+        fs_scan::directory_file_id(dir)
+    }
+}
+
+fn capture_usn_cursors(roots: &AuthorizedRoots) -> HashMap<PathBuf, UsnCursor> {
+    let mut cursors = HashMap::new();
+    for root in roots.roots() {
+        if let Some(info) = windows_usn::query_journal(root) {
+            cursors.insert(
+                root.clone(),
+                UsnCursor {
+                    journal_id: info.journal_id,
+                    next_usn: info.next_usn,
+                },
+            );
+        }
+    }
+    cursors
+}
+
+fn serialize_usn_cursors(cursors: &HashMap<PathBuf, UsnCursor>) -> String {
+    let encoded: HashMap<String, SavedUsnCursor> = cursors
+        .iter()
+        .map(|(root, cursor)| {
+            (
+                root.to_string_lossy().into_owned(),
+                SavedUsnCursor {
+                    journal_id: cursor.journal_id,
+                    next_usn: cursor.next_usn,
+                },
+            )
+        })
+        .collect();
+    serde_json::to_string(&encoded).unwrap_or_else(|_| "{}".into())
+}
+
+fn deserialize_usn_cursors(raw: &str) -> HashMap<PathBuf, UsnCursor> {
+    let Ok(parsed) = serde_json::from_str::<HashMap<String, SavedUsnCursor>>(raw) else {
+        return HashMap::new();
+    };
+    parsed
+        .into_iter()
+        .map(|(path, saved)| {
+            (
+                files::normalize(PathBuf::from(path)),
+                UsnCursor {
+                    journal_id: saved.journal_id,
+                    next_usn: saved.next_usn,
+                },
+            )
+        })
+        .collect()
+}
+
+fn serialize_watch_cursors(cursors: &HashMap<PathBuf, WatchCursor>) -> String {
+    let encoded: HashMap<String, SavedWatchCursor> = cursors
+        .iter()
+        .map(|(root, cursor)| {
+            (
+                root.to_string_lossy().into_owned(),
+                SavedWatchCursor {
+                    event_id: cursor.event_id,
+                    history_id: cursor.history_id.clone(),
+                },
+            )
+        })
+        .collect();
+    serde_json::to_string(&encoded).unwrap_or_else(|_| "{}".into())
+}
+
+fn deserialize_watch_cursors(raw: &str) -> HashMap<PathBuf, WatchCursor> {
+    let Ok(parsed) = serde_json::from_str::<HashMap<String, SavedWatchCursor>>(raw) else {
+        return HashMap::new();
+    };
+    parsed
+        .into_iter()
+        .map(|(path, saved)| {
+            (
+                files::normalize(PathBuf::from(path)),
+                WatchCursor {
+                    event_id: saved.event_id,
+                    history_id: saved.history_id,
+                },
+            )
+        })
+        .collect()
+}
+
+fn any_root_has_seek_penalty(roots: &AuthorizedRoots) -> bool {
+    roots
+        .roots()
+        .iter()
+        .any(|root| fs_scan::incurs_seek_penalty(root) == Some(true))
+}
+
+pub(crate) fn scan_real_with_platform(
+    roots: &AuthorizedRoots,
+    rules: &IgnoreRules,
+    options: &ScanOptions,
+) -> (files::ScanResult, HashMap<PathBuf, UsnCursor>) {
+    if roots.is_empty() {
+        return (files::ScanResult::default(), HashMap::new());
+    }
+    let cursors = capture_usn_cursors(roots);
+    let _priority = BackgroundPriorityGuard::enter(any_root_has_seek_penalty(roots));
+    let result = files::scan_authorized_dirs_with(roots, rules, options, &PlatformDirLister);
+    (result, cursors)
+}
+
+fn load_file_index_for_wake(store: &Store) -> Option<FileIndex> {
+    if let Some(index) = store.load_cached_file_index() {
+        return Some(index);
+    }
+    let entries = store.load_file_index().ok()?;
+    let index = FileIndex::new(entries);
+    if let Ok(generation) = store.file_index_generation() {
+        store.save_cached_file_index(generation, &index);
+    }
+    Some(index)
+}
 
 pub struct Tools {
     history: Mutex<ClipboardHistory>,
     privacy: Mutex<ClipboardPrivacy>,
     privacy_epoch: AtomicU64,
     capture_baseline: AtomicU64,
-    files: FileIndex,
+    files: Arc<FileIndex>,
     authorized_roots: Mutex<AuthorizedRoots>,
     file_commit: Arc<Mutex<()>>,
     roots_epoch: Arc<AtomicU64>,
     ignore_rules: Mutex<IgnoreRules>,
-    incremental_files: Arc<Mutex<FileIndex>>,
+    file_index: Arc<FileIndexMemory>,
+    file_pages: Arc<Mutex<file_paging::FilePageRegistry>>,
+    dir_ids: Arc<Mutex<HashMap<u64, PathBuf>>>,
+    usn_cursors: Arc<Mutex<HashMap<PathBuf, UsnCursor>>>,
+    fsevent_cursors: Arc<Mutex<HashMap<PathBuf, WatchCursor>>>,
     file_index_revision: Arc<AtomicU64>,
+    file_search_generation: AtomicU64,
+    doze_timer: Arc<FileIndexDozeTimer>,
+    snapshot_writer: Arc<FileIndexSnapshotWriter>,
+    pub(crate) content_indexer: Arc<crate::file_content_index::ContentIndexer>,
     pub(crate) screenshots: crate::screenshot_search::ScreenshotIndex,
     watcher: Mutex<Option<FsWatcher>>,
     rescanning: Arc<AtomicBool>,
@@ -53,18 +589,32 @@ impl Default for Tools {
             privacy: Mutex::new(ClipboardPrivacy::default()),
             privacy_epoch: AtomicU64::new(0),
             capture_baseline: AtomicU64::new(u64::MAX),
-            files: FileIndex::default(),
+            files: Arc::new(FileIndex::default()),
             authorized_roots: Mutex::new(AuthorizedRoots::default()),
             file_commit: Default::default(),
             roots_epoch: Default::default(),
             ignore_rules: Mutex::new(IgnoreRules::default_rules()),
-            incremental_files: Arc::new(Mutex::new(FileIndex::default())),
+            file_index: Arc::new(FileIndexMemory::default()),
+            file_pages: Arc::new(Mutex::new(file_paging::FilePageRegistry::default())),
+            dir_ids: Arc::new(Mutex::new(HashMap::new())),
+            usn_cursors: Arc::new(Mutex::new(HashMap::new())),
+            fsevent_cursors: Arc::new(Mutex::new(HashMap::new())),
             file_index_revision: Arc::new(AtomicU64::new(0)),
+            file_search_generation: AtomicU64::new(0),
+            doze_timer: Arc::new(FileIndexDozeTimer::default()),
+            snapshot_writer: Arc::new(FileIndexSnapshotWriter::default()),
+            content_indexer: Arc::new(crate::file_content_index::ContentIndexer::default()),
             screenshots: Default::default(),
             watcher: Mutex::new(None),
             rescanning: Arc::new(AtomicBool::new(false)),
             preview: false,
         }
+    }
+}
+
+impl Drop for Tools {
+    fn drop(&mut self) {
+        self.doze_timer.stop();
     }
 }
 
@@ -110,18 +660,6 @@ pub fn admit_simulated(
         return Err("error.clipboard.limit_exceeded".into());
     }
     Ok(privacy.admit(history, ClipboardEntry::text(mirror, now), now, source))
-}
-
-/// Returns an empty [`FileIndex`] without touching disk when `roots` is empty.
-pub fn scan_real_if_authorized(
-    roots: &AuthorizedRoots,
-    rules: &IgnoreRules,
-    options: &ScanOptions,
-) -> FileIndex {
-    if roots.is_empty() {
-        return FileIndex::default();
-    }
-    files::scan_authorized_dirs(roots, rules, options)
 }
 
 /// Applies retention rules to the in-memory clipboard history.
@@ -219,29 +757,94 @@ impl Tools {
         self.rescanning.load(Ordering::Acquire)
     }
 
+    pub fn cancel_file_doze(&self) {
+        self.file_index.cancel_doze();
+        self.doze_timer.cancel();
+    }
+
+    /// Starts the hidden-window idle timer. The timer can be cancelled by a
+    /// show or any file search; zero disables it for diagnostics.
+    pub fn schedule_file_doze(&self) {
+        let Some(delay) = file_index_doze_delay() else {
+            return;
+        };
+        if self.file_index.is_dozed() {
+            return;
+        }
+        let generation = self.file_index.cancel_doze();
+        if !self.doze_timer.schedule(
+            delay,
+            generation,
+            Arc::clone(&self.file_index),
+            Arc::clone(&self.file_pages),
+            Arc::clone(&self.file_commit),
+            Arc::clone(&self.rescanning),
+        ) {
+            self.file_index.cancel_doze();
+        }
+    }
+
+    fn wake_file_index(&self, store: &Store, expected_epoch: u64) -> Result<bool, String> {
+        let _use = self.file_index.begin_use();
+        let _commit = self
+            .file_commit
+            .lock()
+            .map_err(|_| "error.files.index_unavailable")?;
+        if !self.file_index.is_dozed() || self.roots_epoch.load(Ordering::Acquire) != expected_epoch
+        {
+            return Ok(false);
+        }
+        let index = load_file_index_for_wake(store)
+            .ok_or_else(|| "error.files.index_unavailable".to_string())?;
+        self.file_index.replace(index)?;
+        Ok(true)
+    }
+
+    /// Rehydrates a dozed index from its SQLite snapshot before file-backed
+    /// work. The caller is already on a blocking worker; no main-thread work
+    /// happens here.
+    pub fn ensure_file_index_awake(&self, data_dir: &Path) -> Result<(), String> {
+        if !self.file_index.is_dozed() {
+            return Ok(());
+        }
+        let _use = self.file_index.begin_use();
+        self.file_index.cancel_doze();
+        if !self.file_index.is_dozed() {
+            return Ok(());
+        }
+        let store = Store::open(&data_dir.join("flickdash.sqlite3"))
+            .map_err(|_| "error.database.unavailable")?;
+        let epoch = self.roots_epoch.load(Ordering::Acquire);
+        self.wake_file_index(&store, epoch)?;
+        Ok(())
+    }
+
     pub(crate) fn screenshot_index_candidates(
         &self,
+        data_dir: &Path,
     ) -> Result<(u64, Vec<files::FileEntry>), String> {
+        let _use = self.file_index.begin_use();
+        self.file_index.cancel_doze();
+        self.ensure_file_index_awake(data_dir)?;
         let index = self
-            .incremental_files
+            .file_index
+            .index
             .lock()
             .map_err(|_| "error.files.index_unavailable")?;
         Ok((
             self.file_index_revision(),
             index
-                .entries()
                 .iter()
                 .filter(|entry| {
                     !entry.is_dir && crate::screenshot_search::is_supported_image(&entry.path)
                 })
-                .cloned()
                 .collect(),
         ))
     }
 
     /// The injected listing, so a caller outside this module can search it.
     pub fn files(&self) -> &FileIndex {
-        &self.files
+        self.files.as_ref()
     }
 
     fn restart_watcher(&self, roots: &AuthorizedRoots) {
@@ -249,7 +852,24 @@ impl Tools {
             .iter()
             .map(|name| (*name).to_string())
             .collect();
-        let next = FsWatcher::start(roots.roots().to_vec(), ignored, DEFAULT_WATCH_INTERVAL);
+        let cursors = self
+            .fsevent_cursors
+            .lock()
+            .ok()
+            .map(|cursors| {
+                cursors
+                    .iter()
+                    .filter(|(root, _)| roots.roots().contains(root))
+                    .map(|(root, cursor)| (root.clone(), cursor.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let next = FsWatcher::start_with_cursors(
+            roots.roots().to_vec(),
+            ignored,
+            DEFAULT_WATCH_INTERVAL,
+            cursors,
+        );
         if let Ok(mut guard) = self.watcher.lock() {
             *guard = Some(next);
         }
@@ -313,33 +933,112 @@ impl Tools {
             if current && roots.is_empty() {
                 return;
             }
-            let cached = if current {
-                store.load_file_index().ok().filter(|entries| {
-                    !entries.is_empty()
-                        && entries
-                            .iter()
-                            .all(|e| roots.validate_lexical(&e.path).is_ok())
-                })
+            let (mut cached, loaded_from_snapshot) = if current {
+                match store.load_cached_file_index() {
+                    Some(index) => (Some(index), true),
+                    None => (store.load_file_index().ok().map(FileIndex::new), false),
+                }
             } else {
-                None
+                (None, false)
             };
-            let warm = cached.is_some();
-            let index = cached.map(FileIndex::new).unwrap_or_else(|| {
-                scan_real_if_authorized(&roots, &rules, &ScanOptions::default())
+            cached = cached.filter(|index| {
+                !index.is_empty()
+                    && index
+                        .iter()
+                        .all(|entry| roots.validate_lexical(&entry.path).is_ok())
             });
+            if cached.is_some() {
+                let roots_list = roots.roots();
+                let has_saved = store
+                    .get_setting(FILE_FSEVENT_CURSORS_KEY)
+                    .ok()
+                    .flatten()
+                    .map(|raw| deserialize_watch_cursors(&raw))
+                    .unwrap_or_default();
+                let missing_trackable_cursor = roots_list.iter().any(|root| {
+                    !has_saved.contains_key(root) && current_watch_cursor(root).is_some()
+                });
+                if missing_trackable_cursor {
+                    cached = None;
+                }
+            }
+            if let Some(index) = cached.as_ref() {
+                if !loaded_from_snapshot {
+                    if let Ok(generation) = store.file_index_generation() {
+                        store.save_cached_file_index(generation, index);
+                    }
+                }
+            }
+            let warm = cached.is_some();
+            let (scan_result, cursors, watch_cursors) = if let Some(index) = cached {
+                let dir_ids = store
+                    .load_file_dir_ids()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|(_, path)| roots.validate_lexical(path).is_ok())
+                    .collect();
+                let cursors = store
+                    .get_setting(FILE_USN_CURSORS_KEY)
+                    .ok()
+                    .flatten()
+                    .map(|raw| deserialize_usn_cursors(&raw))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|(root, _)| roots.roots().contains(root))
+                    .collect();
+                let watch_cursors = store
+                    .get_setting(FILE_FSEVENT_CURSORS_KEY)
+                    .ok()
+                    .flatten()
+                    .map(|raw| deserialize_watch_cursors(&raw))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|(root, _)| roots.roots().contains(root))
+                    .collect();
+                (files::ScanResult { index, dir_ids }, cursors, watch_cursors)
+            } else {
+                let watch_cursors = tools.capture_watch_cursors(&roots);
+                let (scan_result, cursors) =
+                    scan_real_with_platform(&roots, &rules, &ScanOptions::default());
+                (scan_result, cursors, watch_cursors)
+            };
+            let has_usn_catch_up = warm && !cursors.is_empty();
+            let has_fsevent_catch_up = warm && !watch_cursors.is_empty();
+            let content_scopes = crate::file_contents::search_scopes(&roots);
             let result = publish_scan(&tools.file_commit, &tools.roots_epoch, epoch, || {
                 if warm {
+                    tools.file_index.replace(scan_result.index)?;
                     *tools
-                        .incremental_files
+                        .dir_ids
                         .lock()
-                        .map_err(|_| "error.files.index_unavailable")? = index;
+                        .map_err(|_| "error.files.index_unavailable")? = scan_result.dir_ids;
+                    *tools
+                        .usn_cursors
+                        .lock()
+                        .map_err(|_| "error.files.index_unavailable")? = cursors;
+                    *tools
+                        .fsevent_cursors
+                        .lock()
+                        .map_err(|_| "error.files.index_unavailable")? = watch_cursors;
                     tools.file_index_revision.fetch_add(1, Ordering::Release);
                     tools.restart_watcher(&roots);
                 } else {
-                    tools.publish_roots(&store, roots, index)?;
+                    tools.publish_roots_with_state(
+                        &store,
+                        roots,
+                        scan_result.index,
+                        scan_result.dir_ids,
+                        cursors,
+                        watch_cursors,
+                    )?;
                 }
                 Ok(())
             });
+            if result.is_ok() {
+                tools
+                    .content_indexer
+                    .schedule_full(state.data_dir.clone(), content_scopes);
+            }
             if result.is_err() {
                 use tauri::Emitter;
                 let _ = app.emit(
@@ -349,16 +1048,81 @@ impl Tools {
                         detail: String::new(),
                     },
                 );
+            } else if has_usn_catch_up {
+                let _ = tools.schedule_refresh_worker(
+                    state.data_dir.clone(),
+                    Vec::new(),
+                    false,
+                    HashMap::new(),
+                    true,
+                );
+            } else if has_fsevent_catch_up {
+                let app = app.clone();
+                let _ = std::thread::Builder::new()
+                    .name("flickdash-fsevents-catchup".into())
+                    .spawn(move || {
+                        std::thread::sleep(Duration::from_millis(1_000));
+                        let tools = app.state::<Tools>();
+                        let state = app.state::<AppState>();
+                        let _ = tools.schedule_refresh_if_changed(state.data_dir.clone());
+                    });
             }
         });
     }
 
     // Called with file_commit held, never with the application's database lock.
+    #[cfg(test)]
     fn publish_roots(
         &self,
         store: &Store,
         roots: AuthorizedRoots,
         index: FileIndex,
+    ) -> Result<Vec<String>, String> {
+        self.publish_roots_with_state(
+            store,
+            roots,
+            index,
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        )
+    }
+
+    /// Captures current FSEvents positions for roots that do not have a saved
+    /// cursor yet, keeping existing cursors untouched. Call before scanning so
+    /// changes that happen during the scan replay afterwards.
+    fn capture_watch_cursors(&self, roots: &AuthorizedRoots) -> HashMap<PathBuf, WatchCursor> {
+        let mut cursors: HashMap<PathBuf, WatchCursor> = self
+            .fsevent_cursors
+            .lock()
+            .map(|guard| {
+                guard
+                    .iter()
+                    .filter(|(root, _)| roots.roots().contains(root))
+                    .map(|(root, cursor)| (root.clone(), cursor.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for root in roots.roots() {
+            if cursors.contains_key(root) {
+                continue;
+            }
+            if let Some(cursor) = current_watch_cursor(root) {
+                cursors.insert(root.clone(), cursor);
+            }
+        }
+        cursors
+    }
+
+    // Called with file_commit held, never with the application's database lock.
+    fn publish_roots_with_state(
+        &self,
+        store: &Store,
+        roots: AuthorizedRoots,
+        index: FileIndex,
+        dir_ids: HashMap<u64, PathBuf>,
+        usn_cursors: HashMap<PathBuf, UsnCursor>,
+        watch_cursors: HashMap<PathBuf, WatchCursor>,
     ) -> Result<Vec<String>, String> {
         let list = roots
             .roots()
@@ -366,26 +1130,47 @@ impl Tools {
             .map(|p| p.to_string_lossy().into_owned())
             .collect::<Vec<_>>();
         let json = serde_json::to_string(&list).map_err(|_| "error.save_failed")?;
-        store
-            .save_file_snapshot(
-                index.entries(),
+        let cursors_json = serialize_usn_cursors(&usn_cursors);
+        let watch_cursors: HashMap<PathBuf, WatchCursor> = watch_cursors
+            .into_iter()
+            .filter(|(root, _)| roots.roots().contains(root))
+            .collect();
+        let watch_json = serialize_watch_cursors(&watch_cursors);
+        let generation = store
+            .save_file_snapshot_with_dir_ids_and_generation(
+                index.iter(),
+                &dir_ids,
                 &[
                     (AUTHORIZED_ROOTS_KEY, &json),
                     (FILE_INDEX_VERSION_KEY, FILE_INDEX_VERSION),
+                    (FILE_USN_CURSORS_KEY, &cursors_json),
+                    (FILE_FSEVENT_CURSORS_KEY, &watch_json),
                 ],
             )
             .map_err(|_| "error.save_failed")?;
+        store.save_cached_file_index(generation, &index);
         {
             let mut current = self
                 .authorized_roots
                 .lock()
                 .map_err(|_| "error.listing.allowlist_unavailable")?;
-            let mut slot = self
-                .incremental_files
+            let mut ids_slot = self
+                .dir_ids
+                .lock()
+                .map_err(|_| "error.files.index_unavailable")?;
+            let mut cursors_slot = self
+                .usn_cursors
+                .lock()
+                .map_err(|_| "error.files.index_unavailable")?;
+            let mut watch_slot = self
+                .fsevent_cursors
                 .lock()
                 .map_err(|_| "error.files.index_unavailable")?;
             *current = roots.clone();
-            *slot = index;
+            self.file_index.replace(index)?;
+            *ids_slot = dir_ids;
+            *cursors_slot = usn_cursors;
+            *watch_slot = watch_cursors;
             self.roots_epoch.fetch_add(1, Ordering::Release);
             self.file_index_revision.fetch_add(1, Ordering::Release);
         }
@@ -396,18 +1181,6 @@ impl Tools {
     /// Schedules a non-blocking background rescan when the watcher reports
     /// changes so `file_search` never stalls a keystroke.
     pub fn schedule_refresh_if_changed(&self, data_dir: std::path::PathBuf) -> bool {
-        if self.rescanning.load(Ordering::Acquire) {
-            return false;
-        }
-        let dirty = self
-            .watcher
-            .lock()
-            .ok()
-            .and_then(|guard| guard.as_ref().map(FsWatcher::take_dirty))
-            .unwrap_or(false);
-        if !dirty {
-            return false;
-        }
         if self
             .rescanning
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -415,6 +1188,57 @@ impl Tools {
         {
             return false;
         }
+        let (dirty, changed_dirs, needs_rescan, watch_cursors) = self
+            .watcher
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(FsWatcher::take_snapshot))
+            .unwrap_or((false, Vec::new(), false, HashMap::new()));
+        if !dirty {
+            self.rescanning.store(false, Ordering::Release);
+            return false;
+        }
+        self.schedule_refresh_worker_claimed(
+            data_dir,
+            changed_dirs,
+            needs_rescan,
+            watch_cursors,
+            false,
+        )
+    }
+
+    fn schedule_refresh_worker(
+        &self,
+        data_dir: std::path::PathBuf,
+        mtime_changed_dirs: Vec<PathBuf>,
+        needs_rescan: bool,
+        watch_cursors: HashMap<PathBuf, WatchCursor>,
+        usn_catch_up_only: bool,
+    ) -> bool {
+        if self
+            .rescanning
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        self.schedule_refresh_worker_claimed(
+            data_dir,
+            mtime_changed_dirs,
+            needs_rescan,
+            watch_cursors,
+            usn_catch_up_only,
+        )
+    }
+
+    fn schedule_refresh_worker_claimed(
+        &self,
+        data_dir: std::path::PathBuf,
+        mtime_changed_dirs: Vec<PathBuf>,
+        needs_rescan: bool,
+        watch_cursors: HashMap<PathBuf, WatchCursor>,
+        usn_catch_up_only: bool,
+    ) -> bool {
         let epoch = Arc::clone(&self.roots_epoch);
         let expected = epoch.load(Ordering::Acquire);
         let commit = Arc::clone(&self.file_commit);
@@ -436,30 +1260,266 @@ impl Tools {
                 return false;
             }
         };
-        let index_slot = Arc::clone(&self.incremental_files);
+        let file_index = Arc::clone(&self.file_index);
+        let file_pages = Arc::clone(&self.file_pages);
+        let dir_ids_slot = Arc::clone(&self.dir_ids);
+        let cursors_slot = Arc::clone(&self.usn_cursors);
+        let fsevent_cursors_slot = Arc::clone(&self.fsevent_cursors);
         let revision = Arc::clone(&self.file_index_revision);
         let flag = Arc::clone(&self.rescanning);
+        let content_indexer = Arc::clone(&self.content_indexer);
+        let snapshot_writer = Arc::clone(&self.snapshot_writer);
         let worker = std::thread::Builder::new()
             .name("flickdash-file-rescan".into())
             .spawn(move || {
-                let rebuilt = files::scan_authorized_dirs(
-                    &roots_snapshot,
-                    &rules_snapshot,
-                    &ScanOptions::default(),
-                );
+                let _use = file_index.begin_use();
+                file_index.cancel_doze();
                 let db_path = data_dir.join("flickdash.sqlite3");
-                let _ = publish_scan(&commit, &epoch, expected, || {
-                    let store = Store::open(&db_path).map_err(|_| "error.database.unavailable")?;
-                    store
-                        .save_file_index(rebuilt.entries())
-                        .map_err(|_| "error.save_failed")?;
-                    let mut guard = index_slot
-                        .lock()
-                        .map_err(|_| "error.files.index_unavailable")?;
-                    *guard = rebuilt;
-                    revision.fetch_add(1, Ordering::Release);
-                    Ok(())
-                });
+                let mut need_full_rescan = needs_rescan;
+                if file_index.is_dozed() {
+                    let restored = Store::open(&db_path)
+                        .ok()
+                        .and_then(|store| load_file_index_for_wake(&store));
+                    if let Some(index) = restored {
+                        if epoch.load(Ordering::Acquire) != expected {
+                            flag.store(false, Ordering::Release);
+                            return;
+                        }
+                        if file_index.replace(index).is_err() {
+                            flag.store(false, Ordering::Release);
+                            return;
+                        }
+                    } else {
+                        need_full_rescan = true;
+                    }
+                }
+                let existing_index = file_index.snapshot_arc().unwrap_or_default();
+                let existing_dir_ids = dir_ids_slot
+                    .lock()
+                    .ok()
+                    .map(|guard| guard.clone())
+                    .unwrap_or_default();
+                let existing_cursors = cursors_slot
+                    .lock()
+                    .ok()
+                    .map(|guard| guard.clone())
+                    .unwrap_or_default();
+                let existing_fsevent_cursors: HashMap<PathBuf, WatchCursor> = fsevent_cursors_slot
+                    .lock()
+                    .ok()
+                    .map(|guard| {
+                        guard
+                            .iter()
+                            .filter(|(root, _)| roots_snapshot.roots().contains(root))
+                            .map(|(root, cursor)| (root.clone(), cursor.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                let mut changed_dirs = mtime_changed_dirs;
+                let mut updated_cursors = existing_cursors.clone();
+                let mut cursor_advanced = false;
+                let effective_diff_watch_cursors = if !watch_cursors.is_empty() {
+                    watch_cursors.clone()
+                } else {
+                    existing_fsevent_cursors.clone()
+                };
+                let watch_json = serialize_watch_cursors(&effective_diff_watch_cursors);
+
+                for root in roots_snapshot.roots() {
+                    let Some(&saved_cursor) = existing_cursors.get(root) else {
+                        continue;
+                    };
+                    match windows_usn::changed_parent_frns(
+                        root,
+                        saved_cursor,
+                        MAX_USN_CHANGED_FOLDERS,
+                    ) {
+                        Ok(catch_up) => {
+                            if catch_up.next_cursor != saved_cursor {
+                                updated_cursors.insert(root.clone(), catch_up.next_cursor);
+                                cursor_advanced = true;
+                            }
+                            for parent_frn in catch_up.changed_parent_frns {
+                                if let Some(dir_path) = existing_dir_ids.get(&parent_frn) {
+                                    changed_dirs.push(dir_path.clone());
+                                }
+                            }
+                        }
+                        Err(UsnGap::Lost) => {
+                            need_full_rescan = true;
+                            break;
+                        }
+                        Err(UsnGap::Unreadable) => {
+                            if windows_usn::query_journal(root).is_some() {
+                                need_full_rescan = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                let has_native_cursors = !existing_cursors.is_empty() || !watch_cursors.is_empty();
+                if changed_dirs.len() > MAX_INCREMENTAL_REFRESH_DIRS
+                    || (!usn_catch_up_only && !has_native_cursors && changed_dirs.is_empty())
+                {
+                    need_full_rescan = true;
+                }
+
+                if need_full_rescan {
+                    let full_watch_cursors = if !watch_cursors.is_empty() {
+                        watch_cursors.clone()
+                    } else {
+                        let mut captured = HashMap::new();
+                        for root in roots_snapshot.roots() {
+                            if let Some(cursor) = current_watch_cursor(root) {
+                                captured.insert(root.clone(), cursor);
+                            }
+                        }
+                        if captured.is_empty() {
+                            existing_fsevent_cursors.clone()
+                        } else {
+                            captured
+                        }
+                    };
+                    let full_watch_json = serialize_watch_cursors(&full_watch_cursors);
+                    let (scan_result, fresh_cursors) = scan_real_with_platform(
+                        &roots_snapshot,
+                        &rules_snapshot,
+                        &ScanOptions::default(),
+                    );
+                    let cursors_json = serialize_usn_cursors(&fresh_cursors);
+                    let published = publish_scan(&commit, &epoch, expected, || {
+                        let store =
+                            Store::open(&db_path).map_err(|_| "error.database.unavailable")?;
+                        let generation = store
+                            .save_file_snapshot_with_dir_ids_and_generation(
+                                scan_result.index.iter(),
+                                &scan_result.dir_ids,
+                                &[
+                                    (FILE_USN_CURSORS_KEY, &cursors_json),
+                                    (FILE_FSEVENT_CURSORS_KEY, &full_watch_json),
+                                ],
+                            )
+                            .map_err(|_| "error.save_failed")?;
+                        store.save_cached_file_index(generation, &scan_result.index);
+                        file_index.replace(scan_result.index)?;
+                        *dir_ids_slot
+                            .lock()
+                            .map_err(|_| "error.files.index_unavailable")? = scan_result.dir_ids;
+                        *cursors_slot
+                            .lock()
+                            .map_err(|_| "error.files.index_unavailable")? = fresh_cursors;
+                        *fsevent_cursors_slot
+                            .lock()
+                            .map_err(|_| "error.files.index_unavailable")? =
+                            full_watch_cursors.clone();
+                        revision.fetch_add(1, Ordering::Release);
+                        Ok(())
+                    });
+                    if published.is_ok() {
+                        content_indexer.schedule_full(
+                            data_dir.clone(),
+                            crate::file_contents::search_scopes(&roots_snapshot),
+                        );
+                    }
+                } else if !changed_dirs.is_empty() {
+                    let _priority =
+                        BackgroundPriorityGuard::enter(any_root_has_seek_penalty(&roots_snapshot));
+                    let (outcome, truncated_after) = files::plan_authorized_dirs_refresh(
+                        &existing_index,
+                        &existing_dir_ids,
+                        &roots_snapshot,
+                        &rules_snapshot,
+                        &ScanOptions::default(),
+                        &changed_dirs,
+                        &PlatformDirLister,
+                    );
+                    // Release the worker's own snapshot so the commit can
+                    // mutate the shared index in place via `Arc::make_mut`.
+                    drop(existing_index);
+                    let cursors_json = serialize_usn_cursors(&updated_cursors);
+                    let published = publish_scan(&commit, &epoch, expected, || {
+                        if outcome.changed {
+                            let store =
+                                Store::open(&db_path).map_err(|_| "error.database.unavailable")?;
+                            store
+                                .apply_file_index_diff(
+                                    &outcome.removed_paths,
+                                    &outcome.upserted_entries,
+                                    &outcome.removed_dir_frns,
+                                    &outcome.upserted_dir_ids,
+                                    &[
+                                        (FILE_USN_CURSORS_KEY, &cursors_json),
+                                        (FILE_FSEVENT_CURSORS_KEY, &watch_json),
+                                    ],
+                                )
+                                .map_err(|_| "error.save_failed")?;
+                            if let Ok(mut pages) = file_pages.lock() {
+                                pages.expire(std::time::Instant::now());
+                            }
+                            file_index.apply_diff(
+                                &outcome.removed_paths,
+                                &outcome.upserted_entries,
+                                truncated_after,
+                            )?;
+                            snapshot_writer.schedule(
+                                db_path.clone(),
+                                Arc::clone(&file_index),
+                                Arc::clone(&commit),
+                            );
+                            *dir_ids_slot
+                                .lock()
+                                .map_err(|_| "error.files.index_unavailable")? = outcome.dir_ids;
+                            *cursors_slot
+                                .lock()
+                                .map_err(|_| "error.files.index_unavailable")? = updated_cursors;
+                            *fsevent_cursors_slot
+                                .lock()
+                                .map_err(|_| "error.files.index_unavailable")? =
+                                watch_cursors.clone();
+                            revision.fetch_add(1, Ordering::Release);
+                        } else if cursor_advanced {
+                            *cursors_slot
+                                .lock()
+                                .map_err(|_| "error.files.index_unavailable")? = updated_cursors;
+                            *fsevent_cursors_slot
+                                .lock()
+                                .map_err(|_| "error.files.index_unavailable")? =
+                                watch_cursors.clone();
+                        } else if !watch_cursors.is_empty() {
+                            *fsevent_cursors_slot
+                                .lock()
+                                .map_err(|_| "error.files.index_unavailable")? =
+                                watch_cursors.clone();
+                        }
+                        Ok(())
+                    });
+                    if published.is_ok() && outcome.changed {
+                        content_indexer.schedule_delta(
+                            data_dir.clone(),
+                            &outcome.removed_paths,
+                            &outcome.upserted_entries,
+                        );
+                    }
+                } else if cursor_advanced {
+                    let _ = publish_scan(&commit, &epoch, expected, || {
+                        *cursors_slot
+                            .lock()
+                            .map_err(|_| "error.files.index_unavailable")? = updated_cursors;
+                        *fsevent_cursors_slot
+                            .lock()
+                            .map_err(|_| "error.files.index_unavailable")? = watch_cursors.clone();
+                        Ok(())
+                    });
+                } else if !watch_cursors.is_empty() {
+                    let _ = publish_scan(&commit, &epoch, expected, || {
+                        *fsevent_cursors_slot
+                            .lock()
+                            .map_err(|_| "error.files.index_unavailable")? = watch_cursors.clone();
+                        Ok(())
+                    });
+                }
                 flag.store(false, Ordering::Release);
             });
         if worker.is_err() {
@@ -469,22 +1529,23 @@ impl Tools {
     }
 
     pub fn from_env() -> Self {
-        Self {
-            files: std::env::var("FLICKDASH_FILE_LISTINGS")
+        let mut tools = Self::default();
+        tools.files = Arc::new(
+            std::env::var("FLICKDASH_FILE_LISTINGS")
                 .ok()
                 .and_then(|raw| injected(&raw).ok())
                 .unwrap_or_default(),
-            preview: !matches!(
-                std::env::var("FLICKDASH_WINDOW_LAYOUT")
-                    .ok()
-                    .as_deref()
-                    .map(str::trim)
-                    .map(str::to_ascii_lowercase)
-                    .as_deref(),
-                Some("0" | "false" | "off")
-            ),
-            ..Self::default()
-        }
+        );
+        tools.preview = !matches!(
+            std::env::var("FLICKDASH_WINDOW_LAYOUT")
+                .ok()
+                .as_deref()
+                .map(str::trim)
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
+            Some("0" | "false" | "off")
+        );
+        tools
     }
 }
 
@@ -510,11 +1571,8 @@ impl Status {
 }
 
 fn build_status(state: &AppState, tools: &Tools) -> Status {
-    let (indexed_files, truncated) = tools
-        .incremental_files
-        .lock()
-        .map(|index| (index.len(), index.is_truncated()))
-        .unwrap_or((0, false));
+    let indexed_files = tools.file_index.count();
+    let truncated = tools.file_index.is_truncated();
     let authorized_roots = tools
         .authorized_roots
         .lock()
@@ -695,19 +1753,30 @@ fn limited_rows(
     limit: usize,
     recent_filter: Option<&RecentFileFilter>,
 ) -> Vec<FileRow> {
+    limited_rows_cancellable(index, query, sensitivity, limit, recent_filter, || false)
+}
+
+fn limited_rows_cancellable<F: Fn() -> bool>(
+    index: &FileIndex,
+    query: &str,
+    sensitivity: Sensitivity,
+    limit: usize,
+    recent_filter: Option<&RecentFileFilter>,
+    cancelled: F,
+) -> Vec<FileRow> {
     if query.trim().is_empty() {
         let entries = match recent_filter {
-            Some(filter) => index.recent_matching(limit, |entry| filter.matches(entry)),
-            None => index.recent(limit),
+            Some(filter) => index.recent_matching_cancellable(
+                limit,
+                |name, _, is_dir| filter.matches(name, is_dir),
+                &cancelled,
+            ),
+            None => index.recent_matching_cancellable(limit, |_, _, _| true, &cancelled),
         };
-        return entries
-            .into_iter()
-            .cloned()
-            .map(FileRow::from_entry)
-            .collect();
+        return entries.into_iter().map(FileRow::from_entry).collect();
     }
     index
-        .search(query, sensitivity, limit)
+        .search_cancellable(query, sensitivity, limit, cancelled)
         .into_iter()
         .map(|hit| FileRow::from_entry(hit.entry))
         .collect()
@@ -720,7 +1789,7 @@ pub enum HomeFiles {
     All,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum RecentFileFilter {
     Directories,
@@ -729,21 +1798,47 @@ pub enum RecentFileFilter {
 }
 
 impl RecentFileFilter {
-    fn matches(&self, entry: &files::FileEntry) -> bool {
+    fn matches(&self, name: &str, is_dir: bool) -> bool {
         let (listed_extensions, exclude) = match self {
-            Self::Directories => return entry.is_dir,
+            Self::Directories => return is_dir,
             Self::Extensions { extensions } => (extensions, false),
             Self::Other { excluded } => (excluded, true),
         };
-        let extension = std::path::Path::new(&entry.name)
+        let extension = std::path::Path::new(name)
             .extension()
             .and_then(|part| part.to_str())
             .unwrap_or_default();
         let listed = listed_extensions
             .iter()
             .any(|candidate| extension.eq_ignore_ascii_case(candidate));
-        !entry.is_dir && listed != exclude
+        !is_dir && listed != exclude
     }
+
+    fn key(&self) -> String {
+        match self {
+            Self::Directories => "directories".into(),
+            Self::Extensions { extensions } => {
+                format!("extensions:{}", canonical_extensions(extensions))
+            }
+            Self::Other { excluded } => format!("other:{}", canonical_extensions(excluded)),
+        }
+    }
+}
+
+fn canonical_extensions(values: &[String]) -> String {
+    let mut list: Vec<String> = values
+        .iter()
+        .map(|value| value.to_ascii_lowercase())
+        .collect();
+    list.sort_unstable();
+    list.dedup();
+    list.join(",")
+}
+
+fn recent_filter_key(filter: Option<&RecentFileFilter>) -> String {
+    filter
+        .map(RecentFileFilter::key)
+        .unwrap_or_else(|| "all".into())
 }
 
 /// The row budget of a file search. The home preview keeps its short sample;
@@ -755,49 +1850,242 @@ fn file_search_limit(home: Option<&HomeFiles>) -> usize {
     }
 }
 
+fn file_page_limit(limit: Option<usize>) -> usize {
+    limit
+        .unwrap_or(file_paging::DEFAULT_PAGE_LIMIT)
+        .clamp(1, file_paging::MAX_PAGE_LIMIT)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileSearchPage {
+    pub rows: Vec<FileRow>,
+    pub total: Option<usize>,
+    pub next_cursor: Option<String>,
+    pub revision: u64,
+    pub stale: bool,
+}
+
+impl FileSearchPage {
+    fn empty(revision: u64) -> Self {
+        Self {
+            rows: Vec::new(),
+            total: Some(0),
+            next_cursor: None,
+            revision,
+            stale: false,
+        }
+    }
+
+    fn preview(rows: Vec<FileRow>, revision: u64) -> Self {
+        Self {
+            rows,
+            total: None,
+            next_cursor: None,
+            revision,
+            stale: false,
+        }
+    }
+
+    fn direct(rows: Vec<FileRow>, revision: u64) -> Self {
+        let total = Some(rows.len());
+        Self {
+            rows,
+            total,
+            next_cursor: None,
+            revision,
+            stale: false,
+        }
+    }
+
+    fn stale(revision: u64) -> Self {
+        Self {
+            rows: Vec::new(),
+            total: Some(0),
+            next_cursor: None,
+            revision,
+            stale: true,
+        }
+    }
+}
+
+fn current_file_index(tools: &Tools) -> Arc<FileIndex> {
+    tools
+        .file_index
+        .snapshot_arc()
+        .ok()
+        .filter(|index| !index.is_empty())
+        .unwrap_or_else(|| Arc::clone(&tools.files))
+}
+
+fn paged_file_slots<F: Fn() -> bool + Sync>(
+    index: &FileIndex,
+    query: &str,
+    sensitivity: Sensitivity,
+    recent_filter: Option<&RecentFileFilter>,
+    cancelled: F,
+) -> Vec<u32> {
+    if query.trim().is_empty() {
+        return match recent_filter {
+            Some(filter) => index.recent_slots_cancellable(
+                |name, _, is_dir| filter.matches(name, is_dir),
+                cancelled,
+            ),
+            None => index.recent_slots_cancellable(|_, _, _| true, cancelled),
+        };
+    }
+    match recent_filter {
+        Some(filter) => index.search_slots_cancellable(
+            query,
+            sensitivity,
+            |name, _, is_dir| filter.matches(name, is_dir),
+            cancelled,
+        ),
+        None => index.search_slots_cancellable(query, sensitivity, |_, _, _| true, cancelled),
+    }
+}
+
+fn complete_file_page(lookup: file_paging::PageLookup) -> FileSearchPage {
+    match lookup {
+        file_paging::PageLookup::Page(plan) => {
+            let rows = plan
+                .slots
+                .iter()
+                .filter_map(|slot| plan.index.entry_at_slot(*slot as usize))
+                .map(FileRow::from_entry)
+                .collect();
+            FileSearchPage {
+                rows,
+                total: Some(plan.total),
+                next_cursor: plan.next_cursor,
+                revision: plan.revision,
+                stale: false,
+            }
+        }
+        file_paging::PageLookup::Stale { revision } => FileSearchPage::stale(revision),
+    }
+}
+
 #[tauri::command]
 pub async fn file_search(
     app: tauri::AppHandle,
     query: String,
     home: Option<HomeFiles>,
     recent_filter: Option<RecentFileFilter>,
-) -> Result<Vec<FileRow>, String> {
+    cursor: Option<String>,
+    limit: Option<usize>,
+) -> Result<FileSearchPage, String> {
+    let search_generation = app
+        .state::<Tools>()
+        .file_search_generation
+        .fetch_add(1, Ordering::AcqRel)
+        + 1;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let tools = app.state::<Tools>();
+        let cancelled =
+            || tools.file_search_generation.load(Ordering::Acquire) != search_generation;
+        if cancelled() {
+            return Ok(FileSearchPage::empty(tools.file_index_revision()));
+        }
         let epoch = tools.roots_epoch.load(Ordering::Acquire);
         let sensitivity = *state
             .sensitivity
             .read()
             .map_err(|_| "error.search.unavailable")?;
-        let limit = file_search_limit(home.as_ref());
         if home.is_some() && query.trim().is_empty() {
-            return Ok(Vec::new());
+            let revision = tools.file_index_revision();
+            return Ok(if matches!(home.as_ref(), Some(HomeFiles::Preview)) {
+                FileSearchPage::preview(Vec::new(), revision)
+            } else {
+                FileSearchPage::empty(revision)
+            });
         }
-        if let Some(direct) =
-            files::resolve_direct_path(&query, limit, &tools.authorized_file_roots()?)
-        {
+        let revision = tools.file_index_revision();
+        if let Some(direct) = files::resolve_direct_path(
+            &query,
+            file_search_limit(home.as_ref()),
+            &tools.authorized_file_roots()?,
+        ) {
             if tools.roots_epoch.load(Ordering::Acquire) != epoch {
                 return Err("error.files.access_changed".into());
             }
-            return Ok(direct.into_iter().map(FileRow::from_entry).collect());
+            let rows = direct.into_iter().map(FileRow::from_entry).collect();
+            return Ok(FileSearchPage::direct(rows, revision));
         }
-        let rows = |index: &FileIndex| {
-            limited_rows(
-                index,
+        let _use = tools.file_index.begin_use();
+        tools.file_index.cancel_doze();
+        if matches!(home.as_ref(), Some(HomeFiles::Preview)) {
+            tools.ensure_file_index_awake(&state.data_dir)?;
+            let _ = tools.schedule_refresh_if_changed(state.data_dir.clone());
+            let revision = tools.file_index_revision();
+            let index = current_file_index(&tools);
+            let rows = limited_rows_cancellable(
+                &index,
                 &query,
                 sensitivity,
-                limit.min(index.len()),
+                8,
                 recent_filter.as_ref(),
+                cancelled,
+            );
+            return Ok(FileSearchPage::preview(rows, revision));
+        }
+        let scope = match home.as_ref() {
+            Some(HomeFiles::All) => file_paging::PageScope::HomeAll,
+            _ => file_paging::PageScope::Files,
+        };
+        let spec = file_paging::PageSpec {
+            query: query.trim().to_string(),
+            sensitivity,
+            scope,
+            filter_key: recent_filter_key(recent_filter.as_ref()),
+        };
+        let page_limit = file_page_limit(limit);
+        if let Some(cursor) = cursor.as_deref() {
+            let lookup = {
+                let mut pages = tools
+                    .file_pages
+                    .lock()
+                    .map_err(|_| "error.files.index_unavailable")?;
+                pages.continue_page(
+                    cursor,
+                    &spec,
+                    tools.file_index_revision(),
+                    page_limit,
+                    std::time::Instant::now(),
+                )
+            };
+            return Ok(complete_file_page(lookup));
+        }
+        tools.ensure_file_index_awake(&state.data_dir)?;
+        let _ = tools.schedule_refresh_if_changed(state.data_dir.clone());
+        let revision = tools.file_index_revision();
+        let index = current_file_index(&tools);
+        let slots = paged_file_slots(
+            &index,
+            &query,
+            sensitivity,
+            recent_filter.as_ref(),
+            cancelled,
+        );
+        if cancelled() {
+            return Ok(FileSearchPage::empty(tools.file_index_revision()));
+        }
+        let lookup = {
+            let mut pages = tools
+                .file_pages
+                .lock()
+                .map_err(|_| "error.files.index_unavailable")?;
+            pages.first_page(
+                spec,
+                index,
+                revision,
+                slots,
+                page_limit,
+                std::time::Instant::now(),
             )
         };
-        let _ = tools.schedule_refresh_if_changed(state.data_dir.clone());
-        if let Ok(indexed) = tools.incremental_files.lock() {
-            if !indexed.is_empty() {
-                return Ok(rows(&indexed));
-            }
-        }
-        Ok(rows(&tools.files))
+        Ok(complete_file_page(lookup))
     })
     .await
     .map_err(|_| "error.files.index_unavailable".to_string())?
@@ -839,7 +2127,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(index.len(), 1);
-        assert_eq!(index.entries()[0].name, "report");
+        assert_eq!(index.entry_at(0).unwrap().name, "report");
     }
     #[test]
     fn preview_requires_explicit_opt_in() {
@@ -892,6 +2180,120 @@ mod tests {
         assert_eq!(file_search_limit(Some(&HomeFiles::All)), usize::MAX);
         assert_eq!(file_search_limit(Some(&HomeFiles::Preview)), 8);
         assert!(file_search_limit(None) > 50);
+    }
+
+    #[test]
+    fn file_page_limit_defaults_and_clamps() {
+        assert_eq!(file_page_limit(None), 100);
+        assert_eq!(file_page_limit(Some(0)), 1);
+        assert_eq!(file_page_limit(Some(1)), 1);
+        assert_eq!(file_page_limit(Some(200)), 200);
+        assert_eq!(file_page_limit(Some(999)), 200);
+    }
+
+    #[test]
+    fn recent_filter_keys_are_canonical() {
+        let images: RecentFileFilter = serde_json::from_value(serde_json::json!({
+            "kind": "extensions", "extensions": ["PNG", "jpg", "png"]
+        }))
+        .unwrap();
+        let same: RecentFileFilter = serde_json::from_value(serde_json::json!({
+            "kind": "extensions", "extensions": ["jpg", "png"]
+        }))
+        .unwrap();
+        assert_eq!(images.key(), same.key());
+        assert_eq!(recent_filter_key(None), "all");
+        assert_eq!(RecentFileFilter::Directories.key(), "directories");
+        let other: RecentFileFilter = serde_json::from_value(serde_json::json!({
+            "kind": "other", "excluded": ["TXT", "png"]
+        }))
+        .unwrap();
+        assert_eq!(other.key(), "other:png,txt");
+    }
+
+    #[test]
+    fn paged_slots_match_and_page_through_the_complete_filtered_listing() {
+        let mut entries: Vec<_> = (0..30)
+            .map(|i| ListedChild::file(format!("report-{i:02}.txt"), 5, i + 10))
+            .collect();
+        entries.extend([
+            ListedChild::file("photo.PNG", 68, 2),
+            ListedChild::file("archive.jpg", 68, 1),
+            ListedChild::directory("folder.png", 5),
+            ListedChild::file("tool.bin", 4, 7),
+        ]);
+        let index = Arc::new(injected(&serde_json::json!({"demo": entries}).to_string()).unwrap());
+        let images: RecentFileFilter = serde_json::from_value(serde_json::json!({
+            "kind": "extensions", "extensions": ["png", "jpg"]
+        }))
+        .unwrap();
+        let other: RecentFileFilter = serde_json::from_value(serde_json::json!({
+            "kind": "other", "excluded": ["txt", "png", "jpg"]
+        }))
+        .unwrap();
+        let directories = RecentFileFilter::Directories;
+        let filters = [None, Some(&images), Some(&other), Some(&directories)];
+        for query in ["", "report", "photo", "txt", "bin"] {
+            for filter in filters {
+                let expected: Vec<String> = limited_rows_cancellable(
+                    &index,
+                    query,
+                    Sensitivity::Medium,
+                    index.len(),
+                    None,
+                    || false,
+                )
+                .into_iter()
+                .filter(|row| filter.map_or(true, |value| value.matches(&row.name, row.is_dir)))
+                .map(|row| row.path)
+                .collect();
+                let slots = paged_file_slots(&index, query, Sensitivity::Medium, filter, || false);
+                let actual: Vec<String> = slots
+                    .into_iter()
+                    .filter_map(|slot| index.entry_at_slot(slot as usize))
+                    .map(|entry| entry.path.to_string_lossy().into_owned())
+                    .collect();
+                assert_eq!(actual, expected, "query {query:?} filter {filter:?}");
+            }
+        }
+
+        let spec = file_paging::PageSpec {
+            query: "report".into(),
+            sensitivity: Sensitivity::Medium,
+            scope: file_paging::PageScope::Files,
+            filter_key: "all".into(),
+        };
+        let slots = paged_file_slots(&index, &spec.query, Sensitivity::Medium, None, || false);
+        let expected: Vec<String> = slots
+            .iter()
+            .filter_map(|slot| index.entry_at_slot(*slot as usize))
+            .map(|entry| entry.path.to_string_lossy().into_owned())
+            .collect();
+        let mut registry = file_paging::FilePageRegistry::default();
+        let now = std::time::Instant::now();
+        let mut lookup = registry.first_page(spec.clone(), Arc::clone(&index), 3, slots, 7, now);
+        let mut collected = Vec::new();
+        loop {
+            match lookup {
+                file_paging::PageLookup::Page(plan) => {
+                    assert!(plan.slots.len() <= 7);
+                    collected.extend(
+                        plan.slots
+                            .iter()
+                            .filter_map(|slot| plan.index.entry_at_slot(*slot as usize))
+                            .map(|entry| entry.path.to_string_lossy().into_owned()),
+                    );
+                    match plan.next_cursor {
+                        Some(cursor) => {
+                            lookup = registry.continue_page(&cursor, &spec, 99, 7, now);
+                        }
+                        None => break,
+                    }
+                }
+                file_paging::PageLookup::Stale { .. } => panic!("unexpected stale page"),
+            }
+        }
+        assert_eq!(collected, expected);
     }
 
     #[test]
@@ -1028,9 +2430,9 @@ mod tests {
                 publish_scan(&tools.file_commit, &tools.roots_epoch, old_epoch, || {
                     Store::open(&path)
                         .unwrap()
-                        .save_file_index(stale.entries())
+                        .save_file_snapshot_with_dir_ids(stale.iter(), &HashMap::new(), &[])
                         .unwrap();
-                    *tools.incremental_files.lock().unwrap() = stale;
+                    tools.file_index.replace(stale).unwrap();
                     Ok(())
                 })
                 .unwrap()
@@ -1045,13 +2447,294 @@ mod tests {
             barrier.wait();
             assert!(!late.join().unwrap());
         });
-        assert!(tools.incremental_files.lock().unwrap().is_empty());
+        assert_eq!(tools.file_index.count(), 0);
+        assert!(tools.file_index.snapshot().unwrap().is_empty());
         drop(store);
         let store = Store::open(&path).unwrap();
         let next = Tools::default();
         next.load_persisted_roots(&store).unwrap();
         assert!(next.authorized_file_roots().unwrap().is_empty());
         assert!(store.load_file_index().unwrap().is_empty());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn publishing_roots_persists_initial_fsevent_cursors() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("synthetic");
+        std::fs::create_dir_all(&root).unwrap();
+        let cursor = current_watch_cursor(&root).expect("FSEvents history cursor");
+        let mut roots = AuthorizedRoots::new();
+        roots.add_canonical_root(root.clone());
+        let mut cursors = HashMap::new();
+        cursors.insert(root.clone(), cursor.clone());
+
+        let store = Store::open_in_memory().unwrap();
+        let tools = Tools::default();
+        tools
+            .publish_roots_with_state(
+                &store,
+                roots,
+                FileIndex::default(),
+                HashMap::new(),
+                HashMap::new(),
+                cursors,
+            )
+            .unwrap();
+
+        let raw = store
+            .get_setting(FILE_FSEVENT_CURSORS_KEY)
+            .unwrap()
+            .expect("persisted cursors");
+        let persisted = deserialize_watch_cursors(&raw);
+        assert_eq!(persisted.get(&root), Some(&cursor));
+        assert_eq!(
+            tools.fsevent_cursors.lock().unwrap().get(&root).cloned(),
+            Some(cursor)
+        );
+    }
+
+    #[test]
+    fn dozed_file_index_wakes_from_sqlite_and_keeps_counts() {
+        let dir = tempfile::Builder::new()
+            .disable_cleanup(true)
+            .tempdir()
+            .unwrap();
+        let db = dir.path().join("flickdash.sqlite3");
+        let store = Store::open(&db).unwrap();
+        let entry = FileEntry {
+            name: "notes.md".into(),
+            path: dir.path().join("notes.md"),
+            is_dir: false,
+            size: Some(12),
+            modified: Some(99),
+            depth: 1,
+        };
+        let expected = FileIndex::new(vec![entry]);
+        store
+            .save_file_snapshot_with_dir_ids(expected.iter(), &HashMap::new(), &[])
+            .unwrap();
+        let tools = Tools::default();
+        tools.file_index.replace(expected.clone()).unwrap();
+
+        let generation = tools.file_index.cancel_doze();
+        let active = tools.file_index.begin_use();
+        assert!(!tools.file_index.doze(generation).unwrap());
+        drop(active);
+        assert!(tools.file_index.doze(generation).unwrap());
+        assert!(tools.file_index.is_dozed());
+        assert_eq!(tools.file_index.count(), 1);
+        assert!(tools.file_index.snapshot().unwrap().is_empty());
+
+        tools.ensure_file_index_awake(dir.path()).unwrap();
+        assert!(!tools.file_index.is_dozed());
+        assert_eq!(tools.file_index.count(), 1);
+        assert_eq!(tools.file_index.snapshot().unwrap(), expected);
+    }
+
+    #[test]
+    fn background_snapshot_writer_persists_the_current_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("flickdash.sqlite3");
+        let store = Store::open(&db).unwrap();
+        let entry = FileEntry {
+            name: "notes.md".into(),
+            path: dir.path().join("notes.md"),
+            is_dir: false,
+            size: Some(12),
+            modified: Some(99),
+            depth: 1,
+        };
+        let expected = FileIndex::new(vec![entry]);
+        let generation = store
+            .save_file_snapshot_with_dir_ids_and_generation(expected.iter(), &HashMap::new(), &[])
+            .unwrap();
+        assert_eq!(store.file_index_generation().unwrap(), generation);
+
+        let memory = Arc::new(FileIndexMemory::default());
+        memory.replace(expected.clone()).unwrap();
+        let commit = Arc::new(Mutex::new(()));
+        let writer = FileIndexSnapshotWriter::default();
+        writer.schedule(db.clone(), Arc::clone(&memory), Arc::clone(&commit));
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(loaded) = store.load_cached_file_index() {
+                assert_eq!(loaded, expected);
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "snapshot writer did not persist a readable snapshot"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        store.save_file_index(&[]).unwrap();
+        assert!(store.load_cached_file_index().is_none());
+        drop(writer);
+    }
+
+    #[test]
+    fn cancelled_file_doze_generation_cannot_reach_sleep() {
+        let tools = Tools::default();
+        let generation = tools.file_index.cancel_doze();
+        tools
+            .file_index
+            .replace(FileIndex::new(vec![FileEntry {
+                name: "notes.md".into(),
+                path: "C:\\synthetic\\notes.md".into(),
+                is_dir: false,
+                size: Some(12),
+                modified: Some(99),
+                depth: 1,
+            }]))
+            .unwrap();
+
+        tools.file_index.cancel_doze();
+        assert!(!tools.file_index.doze(generation).unwrap());
+        assert!(!tools.file_index.is_dozed());
+        assert_eq!(tools.file_index.snapshot().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn doze_clears_paging_leases_so_the_index_snapshot_is_released() {
+        let tools = Tools::default();
+        let entry = FileEntry {
+            name: "notes.md".into(),
+            path: PathBuf::from("/synthetic/notes.md"),
+            is_dir: false,
+            size: Some(12),
+            modified: Some(99),
+            depth: 1,
+        };
+        let index = Arc::new(FileIndex::new(vec![entry]));
+        let weak = Arc::downgrade(&index);
+        tools.file_index.replace_arc(Arc::clone(&index)).unwrap();
+        let spec = file_paging::PageSpec {
+            query: String::new(),
+            sensitivity: Sensitivity::Medium,
+            scope: file_paging::PageScope::Files,
+            filter_key: "all".into(),
+        };
+        {
+            let mut pages = tools.file_pages.lock().unwrap();
+            let _ = pages.first_page(
+                spec,
+                Arc::clone(&index),
+                1,
+                vec![0, 0, 0],
+                1,
+                std::time::Instant::now(),
+            );
+        }
+        drop(index);
+        assert!(weak.strong_count() >= 2);
+
+        let generation = tools.file_index.cancel_doze();
+        assert!(tools
+            .file_index
+            .doze_with_pages(generation, &tools.file_pages)
+            .unwrap());
+        assert_eq!(weak.strong_count(), 0);
+    }
+
+    #[test]
+    fn snapshot_writer_skips_writing_an_empty_dozed_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("flickdash.sqlite3");
+        let store = Store::open(&db).unwrap();
+        let expected = FileIndex::new(vec![FileEntry {
+            name: "notes.md".into(),
+            path: dir.path().join("notes.md"),
+            is_dir: false,
+            size: Some(12),
+            modified: Some(99),
+            depth: 1,
+        }]);
+        let generation = store
+            .save_file_snapshot_with_dir_ids_and_generation(expected.iter(), &HashMap::new(), &[])
+            .unwrap();
+        store.save_cached_file_index(generation, &expected);
+
+        let memory = Arc::new(FileIndexMemory::default());
+        memory.replace(expected.clone()).unwrap();
+        let doze_gen = memory.cancel_doze();
+        assert!(memory.doze(doze_gen).unwrap());
+        assert!(memory.is_dozed());
+
+        let commit = Arc::new(Mutex::new(()));
+        let writer = FileIndexSnapshotWriter::default();
+        writer.schedule(db, Arc::clone(&memory), Arc::clone(&commit));
+        drop(writer);
+        std::thread::sleep(Duration::from_millis(320));
+
+        let loaded = store
+            .load_cached_file_index()
+            .expect("original valid snapshot must remain intact");
+        assert_eq!(loaded, expected);
+    }
+
+    #[test]
+    fn doze_timer_reuses_one_thread_and_clears_pages_on_expiry() {
+        let tools = Tools::default();
+        let index = Arc::new(FileIndex::new(vec![FileEntry {
+            name: "notes.md".into(),
+            path: PathBuf::from("/synthetic/notes.md"),
+            is_dir: false,
+            size: Some(12),
+            modified: Some(99),
+            depth: 1,
+        }]));
+        let weak = Arc::downgrade(&index);
+        tools.file_index.replace_arc(Arc::clone(&index)).unwrap();
+        {
+            let mut pages = tools.file_pages.lock().unwrap();
+            let _ = pages.first_page(
+                file_paging::PageSpec {
+                    query: String::new(),
+                    sensitivity: Sensitivity::Medium,
+                    scope: file_paging::PageScope::Files,
+                    filter_key: "all".into(),
+                },
+                Arc::clone(&index),
+                1,
+                vec![0, 0],
+                1,
+                std::time::Instant::now(),
+            );
+        }
+        drop(index);
+
+        let first_gen = tools.file_index.cancel_doze();
+        assert!(tools.doze_timer.schedule(
+            Duration::from_millis(200),
+            first_gen,
+            Arc::clone(&tools.file_index),
+            Arc::clone(&tools.file_pages),
+            Arc::clone(&tools.file_commit),
+            Arc::clone(&tools.rescanning),
+        ));
+        tools.cancel_file_doze();
+        let second_gen = tools.file_index.cancel_doze();
+        assert!(tools.doze_timer.schedule(
+            Duration::from_millis(40),
+            second_gen,
+            Arc::clone(&tools.file_index),
+            Arc::clone(&tools.file_pages),
+            Arc::clone(&tools.file_commit),
+            Arc::clone(&tools.rescanning),
+        ));
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !tools.file_index.is_dozed() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "doze timer did not fire"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(weak.strong_count(), 0);
     }
 
     #[test]
@@ -1138,7 +2821,7 @@ mod tests {
             ],
         );
         assert_eq!(merged.len(), 1);
-        assert_eq!(merged.entries()[0].name, "notes.md");
+        assert_eq!(merged.entry_at(0).unwrap().name, "notes.md");
 
         let after_delete = merge_authorized_changes(
             &roots,
@@ -1229,6 +2912,48 @@ mod tests {
             file_preview_document_blocking(missing.to_string_lossy().into_owned())
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn usn_cursor_json_round_trip() {
+        let mut cursors = HashMap::new();
+        cursors.insert(
+            PathBuf::from(r"C:\Users\Demo\Documents"),
+            UsnCursor {
+                journal_id: 0x01DB_0000_0000_1234,
+                next_usn: 9_876_543_210,
+            },
+        );
+        let raw = serialize_usn_cursors(&cursors);
+        let restored = deserialize_usn_cursors(&raw);
+        assert_eq!(
+            restored.get(&files::normalize(PathBuf::from(r"C:\Users\Demo\Documents"))),
+            Some(&UsnCursor {
+                journal_id: 0x01DB_0000_0000_1234,
+                next_usn: 9_876_543_210,
+            })
+        );
+    }
+
+    #[test]
+    fn watch_cursor_json_round_trip() {
+        let mut cursors = HashMap::new();
+        cursors.insert(
+            PathBuf::from("/Users/Demo/Documents"),
+            WatchCursor {
+                event_id: 9_876_543_210,
+                history_id: "9D8F2B31-4A11-4FE0-8C17-6D2B8A1E4C90".into(),
+            },
+        );
+        let raw = serialize_watch_cursors(&cursors);
+        let restored = deserialize_watch_cursors(&raw);
+        assert_eq!(
+            restored.get(&files::normalize(PathBuf::from("/Users/Demo/Documents"))),
+            Some(&WatchCursor {
+                event_id: 9_876_543_210,
+                history_id: "9D8F2B31-4A11-4FE0-8C17-6D2B8A1E4C90".into(),
+            })
         );
     }
 }

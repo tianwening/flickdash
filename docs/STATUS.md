@@ -1,13 +1,15 @@
 # 开发进度
 
-最后更新于 2026-12-29。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
+最后更新于 2026-12-30。最新结论见首条迭代记录，历史包体和实机测量仅适用于对应旧版本。
 
 ## 下一步 TODO（新窗口可直接续接）
 
 ### 当前状态与环境约束
 
-- **双端同步基线**：macOS `/Users/jerry/Project/flickdash` 与 Windows `D:\Project\flickdash` 工作树源码、测试一致（上一基线 `b9deb64`，文档以本仓为准）；全局取色器第一、二期已于 2026-12-29 完成双端实窗验收（macOS 内建屏、Windows 3840×2160@200% 主屏）。Windows 侧临时计划任务与测试进程已清理，最终 6 个修复文件已同步；原未提交内容备份在 `D:\Project\flickdash\.git\picker-acceptance-backup\pre-picker.patch`。Windows 仍保留历史临时诊断文件 `src-tauri/crates/platform/examples/icon_probe.rs`（勿提交）。
-- **已通过的自动化基线**：两端 `npm run check:all`（554/554 前端、162/162 IPC、1911 键国际化、330/350 CSS、对比度、SDK 10/10、CLI 10/10、native-safety）、`npm run build`、插件运行时 111/111 + smoke、`plugin-compat.mjs`（0 异常/0 残留）、`verify-windows-parity --static-only`（72/72）、`raycast-import-e2e.mjs`（21/21）、`home_bench --release`（万条匹配 P95 ≤ 20 ms）；macOS Rust 工作区 958 通过 + 1 ignored（含本轮新增的 Retina 逐设备像素与冻结帧裁剪测试，`recognizes_synthetic_image_with_apple_vision` 通过），Clippy `-D warnings` 与 Release `cargo check` 通过。Windows 侧此前除 4 项 SSH 下报 Win32 1312 的原生 `windows_keyring` 用例外全绿，该 4 项已在交互桌面复跑（20/20）；本轮 Windows 主机完成最终 debug build 与取色实窗矩阵，最终修改后的完整 `cargo test` 尚待复跑。Mac Chromium 161 合成回归全项通过（含 `file-scroll` P95 16.7–16.8 ms、0 空白）。2026-12-29 双端商店真实链路（`live_signed_registry` 单测 debug/release profile + 隐藏自检 `FLICKDASH_SELFTEST_STORE=1`）通过。
+- **双端同步基线**：macOS `/Users/jerry/Project/flickdash` 与 Windows `D:\Project\flickdash` 已同步文件索引阶段 1–4 源码与测试（上一提交基线 `b9deb64`，文档以本仓为准）。Windows 侧临时计划任务与测试进程已清理；原未提交内容备份在 `D:\Project\flickdash\.git\picker-acceptance-backup\pre-picker.patch`。Windows 仍保留历史临时诊断文件 `src-tauri/crates/platform/examples/icon_probe.rs`（勿提交）。
+- **已通过的自动化基线**：macOS `npm run check:all`（2026-12-30 评审修整与原生解析隔离收口：560/560 前端、162/162 IPC、1915 键国际化、330/350 CSS、对比度、SDK 10/10、CLI 10/10、threads/native-safety）、`npm run build`、插件运行时 111/111 + smoke、`plugin-compat.mjs`（0 异常/0 残留）、`verify-windows-parity --static-only`（72/72）、`raycast-import-e2e.mjs`（21/21）、`home_bench --release`（万条匹配 P95 ≤ 20 ms）。macOS Rust 工作区 1040 通过 + 1 ignored（2026-12-30 评审修整与原生解析隔离收口：`flickdash` 203 + 1、`browser-bridge` 19、`core` 519 + 集成 7/5/3、`geom` 10、`packages` 10、`platform` 264），Clippy `-D warnings`、`cargo fmt --check` 与 `check-native-safety` 通过。Windows（`windows-pc`，2026-12-30 已同步 59 文件，备份于 `D:\Project\flickdash\.git\sync-backup-20261230\`）已通过 `npm run check:all`、`npm run build`、`cargo clippy --workspace --all-targets -- -D warnings`；Rust 工作区：`flickdash` 199 + 1 ignored、`browser-bridge` 18、`core` 515 + 集成 7/5/3、`geom` 10、`packages` 10、`platform` 238 + 9 ignored（另有 4 项既有 SSH 会话 `windows_keyring` 用例报 Win32 1312，此前已在交互桌面复跑 20/20）；Windows 独有临时探针 `screen_freeze_probe.rs` 有 `rustfmt` 差异；**随后新增的 OCR / 缩略图 helper 隔离改动待同步到 Windows 复跑**。Mac 无头 Chrome `159.0.8154.113` 合成回归（`dist/`，`file-types` / `file-large` / `file-scroll` / `check` 双端主题）全项通过（`file-scroll` 热开 19.6 ms、跨页键盘 `110`、3×601 帧 P95 `16.7–16.8 ms`、`slowFrames: 0`、`blank: 0`）。2026-12-29 双端商店真实链路（`live_signed_registry` 单测 debug/release profile + 隐藏自检 `FLICKDASH_SELFTEST_STORE=1`）通过。
+- **文件搜索性能（2026-12-30 优化收口）**：macOS 三项补齐（`getattrlistbulk` / FSEvents / `NSMetadataQuery`）+ 增量索引重建原地化（30,165 项单叶刷新 1.03–1.16 ms）+ 自建正文索引 v3（独立 `content_index.sqlite3`，FTS5 trigram + **`content_short` 全字符短词倒排**，`fn` 从 6.5–7.2 ms LIKE 降至 **0.043–0.045 ms P50 / 0.046–0.050 ms P95**；新增 **EPUB / RTF** 提取；256 MiB 正文预算、最新文件优先、批间自适应 5–50 ms 休眠、取消旧全量、`FLICKDASH_CONTENT_INDEX` / `FLICKDASH_CONTENT_INDEX_MAX_MB` 开关）+ 名称查询路径（字符 Bloom 预筛 / score-only + ASCII 栈上 DP / top-k / 1,024 候选粒度取消，100k 预览 P95 0.12–17.80 ms）+ 冷唤醒二进制快照（100k 32.7–33.9 ms）。验证见 `docs/FILE_SEARCH_QUERY_COLD_WAKE_VERIFY.md` 与 `docs/CONTENT_INDEX_AND_INCREMENTAL_VERIFY.md`。
+- **文件搜索分页与扩容评估（2026-12-30 收口）**：核心新增 `search_slots_cancellable` / `recent_slots_cancellable` / 公开 `entry_at_slot` 及 **16,384+ 候选多线程并行槽位排名**（最多 8 线程 + `AtomicBool` 协作取消）；`file_paging.rs` 快照租约（页大小 100、上限 200、TTL 30s、最多 2 个 LRU 租约、游标 `v1.<id>.<offset>`）；`Footer` 已展示 `files.page.count`（已加载/总数）。100k 无干扰 Release 基准（R3/R4）：`report` 首屏 **7.66–8.23 / 9.18–9.43 ms**、`worker` **2.25–2.44 / 2.70–3.01 ms**、`a`（58,750 命中）**12.55–16.06 / 14.30–43.41 ms**（较并行前提速 2.5–4×），空查询 `12.78–12.83 / 12.98–13.24 ms`，续页 `0.03 / 0.03–0.04 ms`，载荷约 19 KB。**100k / 200k / 300k 扩容评估已完成**：维持 `DEFAULT_MAX_ENTRIES = 100_000`（200k 起空查询 60.3 ms / `a` 198.3 ms 超 50 ms，300k 冷唤醒 P50 159.5 ms / 快照 59.6 MB / RSS 325 MiB）。详情见 `docs/design/FILE_SEARCH_PAGINATION.md`。**待验**：真实 WKWebView/WebView2 端到端、Windows 主机构建与回归、真实 10 万目录与租约固定快照的真实应用 RSS、外置/网络/iCloud/FSEvents 风暴边界。
 - **双机屏幕分工（全局约束）**：Mac 与 Windows 同时在线时，Dell U2720QM 外屏留给 Windows HDMI 直连，Mac 使用内建屏（`-1512,0,1512,982`，启动 Dev 必须加 `FLICKDASH_WINDOW_BUILTIN=1` 并通过 Ghostty 运行）。未从 Dell 实体菜单确认当前显示 Windows HDMI 前，不执行依赖外屏的 Windows 桌面操作；不擅自切换显示器输入、KVM、主屏或镜像设置。
 - **环境与安全约束**：Windows 原生 SSH 别名为 `windows-pc`，PowerShell 用 `win-ps`（禁止走 WSL）；Scoop Git 需解析 `C:\Users\Jerry\scoop\apps\git\current` 的实际目标并 `.Trim()` 后运行 `cmd\git.exe`。禁止批量/递归/通配符删除（白名单构建缓存目录除外）。只使用合成数据与隔离配置（`FLICKDASH_CLIPBOARD=memory`、`FLICKDASH_SECRET_STORE=memory`），不放宽插件隔离或商店签名校验。
 
@@ -33,20 +35,242 @@
    - 真实窗口移动与多显示器工作区、全部内置功能逐项实窗确认、开机自启与托盘生命周期。
 7. **第 10 批性能与稳定性**
    - 物理热键呼出到可输入延迟（目标 P95 ≤ 50 ms）、长期运行内存与句柄稳定性。
+   - 文件搜索分页真机验收：macOS WKWebView / Windows WebView2 的滚动与键盘跨页、stale 自动重放、后台增量并发（旧列表不跳行、新查询取新快照）、页尾计数展示；真实 10 万目录与租约固定旧快照的长期 RSS；扩容基准已完成，结论为维持 `DEFAULT_MAX_ENTRIES = 100_000`。
 8. **第 11 批授权真实服务与原生凭证**
    - 获授权后验证真实 OAuth／外部服务与系统凭证库读写及按扩展清理。
    - ✅ 2026-12-29 已在 Windows 交互式桌面会话复跑 `windows_keyring` 原生用例（20/20 通过，含此前 SSH 下报 1312 的 4 项）；真实凭证库 UI 授权流程仍待用户在场。
-10. **全局取色器（功能实窗通过，macOS 性能二次修复待复测）**
+10. **全局取色器（功能实窗通过，性能复核已做，十字准星待实窗复测）**
    - 已拆成可复用底层：`screen_capture`（按半径局部采样、设备像素坐标、跨屏切换、逐像素移动，以及 `freeze` / `resume` / `is_frozen` 与 `FrozenFrame` / `crop_frozen`）、`screen_overlay`（全屏透明事件层、视觉卡片、数据驱动场景、焦点交还）、`flickdash-core::color_picker`（格式、提交与最近颜色状态机）；helper 只组合这些能力，后续放大镜可直接复用底层。
-   - 已完成隔离 helper、版本化 JSON 协议（v2）、重做 HUD、全屏键鼠接管（左键 / C / Enter 复制，右键 / Esc 取消，Shift 循环，1 / 2 / 3 直选，WASD / 方向键移动 1 px）、上次格式持久化、复制回执与成功态、zh-CN / en-US 原生文案；第二期新增 `Space` 冻结 / 恢复当前显示器画面（冻结帧上继续用鼠标与 WASD / 方向键逐设备像素微调）、`Tab` 循环预览最近颜色、HUD 冻结徽标与最多 8 个最近颜色色块；仅在剪贴板真实写入成功后保存 `color_picker.recent`。父进程仍只做启动、超时、协议校验、写剪贴板 / 设置与错误恢复，冻结帧内存不跨进程。
+   - 已完成隔离 helper、版本化 JSON 协议（v2）、重做 HUD、全屏键鼠接管（左键 / C / Enter 复制，右键 / Esc 取消，Shift 循环，1 / 2 / 3 直选，方向键移动 1 px）、上次格式持久化、复制回执与成功态、zh-CN / en-US 原生文案；第二期新增 `Space` 冻结 / 恢复当前显示器画面（冻结帧上继续用鼠标与方向键逐设备像素微调）、`Tab` 循环预览最近颜色、HUD 冻结徽标与最多 8 个最近颜色色块；仅在剪贴板真实写入成功后保存 `color_picker.recent`。父进程仍只做启动、超时、协议校验、写剪贴板 / 设置与错误恢复，冻结帧内存不跨进程。
    - 已实窗通过（2026-12-29，详见首条迭代记录）：macOS 内建 Retina 屏上的实时采样、冻结 / 恢复、逐设备像素移动、格式切换、复制成功态、Tab 历史预览、右键 / Esc / 失焦取消、helper 被 `SIGKILL` 后父进程存活并恢复面板、格式与最近颜色跨会话持久化、下层窗口零事件穿透；Windows 3840×2160@200% 主屏上的同一组交互（含中文输入法与物理像素移动修复）以及临时移除 WDA 截图后的 HUD 视觉复核。
    - 2026-12-29 用户反馈 macOS 日常取色明显卡顿；已修复覆盖层整屏重绘、主线程每 16 ms 同步检查、HUD 无条件重建、持续移动时采样坐标必须完全相等导致的更新饥饿，以及冻结整屏的逐像素拷贝；自动化与 Clippy 通过，仍需重启 Dev 后在 Mac 实窗复测手感、helper 与 WindowServer 占用。
+   - 2026-12-30 复核：Release 采集探针 5.30 秒得到 137 帧，helper 进程 CPU 仅 0.08 秒（user 0.05 + sys 0.03，约单核 1.5%）、峰值 RSS 15.4 MB；Windows 侧仍只在轮询时 `BitBlt` 15×15 到复用 DIB。剩余主要空间是 macOS 实时阶段仍按 30 fps 输出整屏 SCK 帧：可在冻结期间暂停采集，或把实时流改为指针周边局部 `sourceRect`；后者需实测配置更新延迟与冻结切整屏的边界。
+   - 2026-12-30 外观收口：HUD 删除坐标条、WASD 与斜杠键帽，快捷提示从 5 行压到 4 行（面板高度 403→329 / 有最近色 437→361），移动只保留方向键并移除 WASD 绑定；准星改为深色描边 + 白色内芯的圆头十字，系统光标和放大镜热点均使用同一双色语言。待双端实窗确认光标大小、焦点切换与退出恢复。
    - 仍需：真实系统剪贴板路径、屏幕录制权限拒绝 / 撤权、跨显示器与混合 DPI 组合、Windows 最终修改后的主机 `cargo test`、Release 安装包实测；第二期之后可再评估最近颜色管理（清空 / 收藏 / 搜索）与更大放大镜的复用 API 边界。
 9. **第 12 批最终打包与交付**
    - 基于最新代码重打双端 Release 安装包（Mac 本地 DMG、Windows NSIS/MSI），完成干净安装、覆盖升级、卸载与磁盘占用测量。
    - 确认推送后让 Windows 仓库对齐提交 SHA，并清理临时诊断文件（若不再需要）。
 
 ## 迭代记录
+
+### 2026-12-30 · 近期收口验收启动：无头 Chrome 159 分页验收与 2 个滚动/预取 Bug 修复
+
+- **Windows 主机同步与无头回归（`windows-pc`）**：
+  - 备份旧工作区到 `D:\Project\flickdash\.git\sync-backup-20261230\`（`head.txt` / `status.txt` / `working.patch`），同步本轮 59 个修改与新增文件（`COPYFILE_DISABLE=1`）。
+  - 修复同步后暴露的 2 处 Windows 编译/Clippy 问题并回传复验通过：`src-tauri/crates/platform/src/screen_overlay/windows.rs`（`div_ceil(16) * 2` 修复 `clippy::manual_div_ceil`，测试 `size: usize` 修复 11 处类型不匹配）与 `src-tauri/src/file_content_index.rs`（按 `cfg(target_os = "macos")` / `cfg(any(target_os = "macos", test))` 收敛非 macOS `dead_code` 与 `full_and_delta_passes_keep_the_content_index_in_sync` 门禁）。
+  - Windows 验证通过：`npm run check:all`、`npm run build`（313 ms）、`cargo clippy --workspace --all-targets -- -D warnings`（0 警告）；`cargo test --workspace -- --test-threads=1`：`flickdash` 199 + 1 ignored、`browser-bridge` 18、`core` 515 + 集成 7/5/3、`geom` 10、`packages` 10、`platform` 238 + 9 ignored（含 MSB-first 准星掩码、`file_text` 协议、`windows_usn`、`fs_scan`、`fs_watch`、`file_contents`、`file_paging`、`content_index` 全过；仅余 4 项既有 SSH `windows_keyring` Win32 1312）。
+  - Mac 复验通过：`cargo fmt --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`flickdash::file_content_index` 3/3。
+  - Mac 内建屏隔离 Dev 会话已在 Ghostty 启动（`.git/acceptance-files/mac/dev-paging/`，含 260 篇合成 `.txt`、`notes-alpha.md`、`memo-sample.rtf`、`book-sample.epub`、`pixel.png`），日志确认落点为 `Built-in Retina Display` `(-1116, 341) 720x461`。
+- **待验**：Mac 实窗交互验收（文件分页、页尾计数、滚动预取、EPUB/RTF/短词正文搜索、冷唤醒首搜、预览窗 A→B、取色器十字准星）；确认 Dell U2720QM 实体输入为 Windows HDMI 后再推进 Windows 实窗/WebView2 与准星复核。
+
+- **浏览器脚本对齐分页协议（`scripts/home-browser.mjs`、`scripts/scroll-perf/fixture.js`）**：将 `file_search` mock 升级为 `FileSearchPage`（按 `cursor`/`limit` 分片，`home=preview` 限 8 条），`file-types` 对齐后端非空查询过滤语义，`file-large` 校验页尾计数 `files.page.count`、键盘跨页（`99 -> 100`）与滚动预取。
+- **修复 2 个真实分页 UX Bug**：
+  - `src/components/FileSearch.tsx`、`src/components/ResultList.tsx`：`overscan = 44` 提前包含页尾行导致滚到底不改变 `virtualEnd`、`useEffect` 漏触发预取；已抽出 `maybePrefetch`，分别挂在 `FileSearch` 滚动容器 `onScroll` 与 `ResultList` 的 passive `scroll` 监听上（仅 `hasMore` 时启用）。
+  - `src/App.tsx`：通用 `scrollIntoView` effect 依赖 `launcher.fileEntries`，追加新页时会把列表拉回选中行（`selected === 0` 时拉回顶部）；已在 `mode === "files"` 时跳过该 effect，交由 `useVirtualRows` 管理滚动。
+- **实测（macOS / 无头 Chrome `159.0.8154.113` 对 `dist/`）**：
+  - `file-types`、`check`（macOS 浅色与 Windows 深色双端）全部通过。
+  - `file-large`（双端）通过：macOS 挂载 `top 51 / middle 99 / bottom 52 / atEnd 99`，Windows 挂载 `top 51 / middle 99 / bottom 98 / atEnd 99`，`scrollHeight 5026`。
+  - `file-scroll` 通过：`openMs 343.1`、`warmOpenMs 19.6`、`navMs [33.3, 34.1]`、`selectedAfterKeys 110`、`peak 99`、3×601 帧 P95 `16.7 / 16.7 / 16.8 ms`、`slowFrames: 0`、`blank: 0`、`scrollHeight 14826`。
+- **待验**：真实 WKWebView / WebView2 端到端交互与滚动不跳行、Windows 准星位序实窗复核。未提交、未推送。
+
+### 2026-12-30 · 代码评审修整与原生解析 helper 进程隔离（PDFKit / Vision OCR / 视频缩略图）
+
+- **稳定性与正确性修复**：
+  - `src-tauri/crates/core/src/files.rs`：修复 `FileEntries`（`ExactSizeIterator`）含墓碑时 `size_hint()` 错报总槽位数而非剩余存活项数的问题，补充 `file_entries_exact_size_stays_accurate_across_tombstones`。
+  - `src-tauri/crates/platform/src/screen_overlay/windows.rs`：修复 Win32 `CreateCursor` 单色 AND/XOR 掩码字节内位序从 LSB-first 改为规范 MSB-first（`0x80 >> (x % 8)`），同步更新掩码位测试与直接字节断言（Windows 主机实测待验）。
+  - `src-tauri/crates/core/src/content_index.rs`：`ContentStore::open` 的首次建表与版本迁移改用快路径检查 + `BEGIN IMMEDIATE` 事务内双检，修复后台建索引线程与查询线程并发首开 `content_index.sqlite3` 报 `table content_docs already exists` 的竞态，补充 `concurrent_first_open_does_not_race_on_schema_init`。
+- **休眠内存、租约生命周期与增量刷新竞态（`src-tauri/src/tools.rs`、`src-tauri/src/file_paging.rs`）**：
+  - `snapshot_writer_loop` 发现索引已进入 `dozed` 时跳过落盘，防止空索引快照覆盖有效磁盘快照。
+  - `FileIndexMemory::doze_with_pages` 在休眠时主动清空 `file_pages` 租约释放旧 `Arc<FileIndex>`；增量 `apply_diff` 前先 `pages.expire(Instant::now())`，避免过期租约触发 `Arc::make_mut` 深拷贝。
+  - 休眠计时器改为单线程可复用 `FileIndexDozeTimer`（`Mutex + Condvar`，`Drop for Tools` 时 `stop()`），不再每次隐藏面板新建 5 分钟休眠线程。
+  - `schedule_refresh_if_changed` 提前执行 `rescanning` CAS 再取 watcher 快照，并在空 `watch_cursors` 时保留已有 / 新采样的 FSEvents 游标，避免清空 `file.fsevent_cursors`。
+  - 新增 `doze_clears_paging_leases_so_the_index_snapshot_is_released`、`snapshot_writer_skips_writing_an_empty_dozed_index`、`doze_timer_reuses_one_thread_and_clears_pages_on_expiry`。
+- **原生解析 helper 隔离（`file_text.rs`、`screenshot_ocr.rs`、`thumbnails.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/file_content_index.rs`、`scripts/check-native-safety.mjs`、`docs/NATIVE_SAFETY.md`）**：
+  - **PDFKit 正文提取（macOS）**：移除进程内公开 `extract_pdf_text`，改为 `--flickdash-pdf-text-helper` 独立子进程 + 版本化二进制帧协议（v1）+ `PdfTextSession`（惰性拉起、单篇 10 秒超时、取消立杀、每 64 篇自动回收、连续 3 次异常熔断、退出清理）。
+  - **Apple Vision OCR（macOS）**：移除主进程对 `Vision` / `CoreML` 的静态链接，改为 `--flickdash-ocr-helper` 子进程内按需 `NSBundle` 动态加载 + 版本化帧协议（v1）+ 独立读写线程防管道死锁 + 单图 20 秒超时 + 每 32 张自动回收 + 连续 3 次异常熔断 + 退出清理（Windows 侧保持独立 `tesseract.exe` 子进程）。
+  - **视频封面抽帧（macOS AVFoundation / Windows COM `IShellItemImageFactory`）**：改为 `--flickdash-thumbnail-helper` 一次性隔离进程 + 版本化 RGBA 帧协议（v1，≤ 1024×1024 上限）+ 10 秒硬超时 + 退出清理，单次解码完立即归还内存且隔离第三方 Windows Shell 扩展崩溃。
+  - 三类 helper 均在 `tauri::generate_context!` 之前早期退出并用 `scripts/check-native-safety.mjs` 自动守卫；新增协议往返、`SIGBUS` 崩溃熔断、超时/取消立杀与畸形帧拒绝共 9 项单测；真实 `flickdash` 二进制 `otool -L` 确认零静态链接 `PDFKit`/`Vision`/`CoreML` 且三类 helper 早期退出冒烟通过。
+- **验证**：macOS `cargo fmt --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`cargo test --workspace --offline -- --test-threads=1`（1040 通过 + 1 ignored）、`npm run check:all && npm run build` 全部通过。Windows 主机同步复跑缩略图/OCR helper 改动与准星实窗复核标为**待验**。未提交、未推送。
+
+### 2026-12-30 · 文件搜索优化收口（并行排名、正文短词倒排 v3、EPUB/RTF、构建预算与扩容基准）
+
+- **极宽短查询首屏并行排名（`src-tauri/crates/core/src/files.rs`、`src-tauri/src/tools.rs`）**：`Hit` 改为 `Copy` 并缓存 `depth: u32`；`search_slots_cancellable` 与 `paged_file_slots` 的回调增加 `+ Sync`；候选 `>= 16_384` 时按 `std::thread::scope`（最多 8 线程）分片扫描、局部排序并 `merge_sorted_hit_chunks` 归并，支持 `AtomicBool` 协作取消；扫描内先判 Bloom `char_filter` 再判 `is_live`，取消检查用 `is_multiple_of(1024)`。新增 `parallel_slot_ranking_matches_single_pass_search`。
+- **正文索引 v3 短词倒排、格式扩展与构建控制（`src-tauri/crates/core/src/content_index.rs`、`src-tauri/src/file_content_index.rs`、`src-tauri/src/file_contents.rs`）**：`SCHEMA_VERSION` 升至 `"3"`，以 `content_short`（`ShortTokenScratch` 全字符 1–2 字字母数字 token）取代 `content_bigram` 与 ASCII 1–2 字符 `LIKE` 回退；`content_docs` 新增 `body_bytes` 与 `ContentStore::total_body_bytes()`；扩展 **EPUB**（ZIP `.xhtml/.html/.htm`）与 **RTF**（`parse_rtf_text`，含 cp1252 / `\uN` / 元信息过滤）；`ContentIndexPolicy` 默认 256 MiB 预算、批间 5 ms（>30 ms 加倍、>100 ms 拉到 50 ms）、`modified` 倒序优先、`full_generation` 取消旧全量、环境变量 `FLICKDASH_CONTENT_INDEX` / `FLICKDASH_CONTENT_INDEX_MAX_MB` 开关。
+- **分页页尾计数（`src/App.tsx`、`src/locales/zh-CN.json`、`src/locales/en-US.json`）**：新增 `files.page.count`，文件子页非加载/非错误且 `total > 0` 时在 `Footer` 左下角展示「已加载 {loaded} / {total} 条」。
+- **基准实测（Apple M1 Pro / macOS 27.3 / Release）**：
+  - `file_paging_bench`（100k 无干扰 R3/R4）：`report` `7.66–8.23 / 9.18–9.43 ms`（并行前 `27.12–34.27 / 29.05–43.45`）、`worker` `2.25–2.44 / 2.70–3.01 ms`（并行前 `7.32–8.32 / 7.53–12.27`）、`a` `12.55–16.06 / 14.30–43.41 ms`（并行前 `31.46–47.21 / 39.44–90.25`），空查询 `12.78–12.83 / 12.98–13.24 ms`，续页 `0.03 / 0.03–0.04 ms`。
+  - `content_index_bench`（2,000 篇无干扰 R3/R4）：库大小 `19.21 MB`（2.69×，旧 16.34 MB / 2.29×），构建 `508.4 / 610.7 ms`，**`fn` P50 `0.043–0.045 ms` / P95 `0.046–0.050 ms`**（旧 `LIKE` 回退 `6.52–7.21 / 7.23–27.43 ms`，约 150× 提速），中文 2 字 `0.042–0.044 ms`，trigram `0.071–0.992 ms`。
+  - **100k / 200k / 300k 扩容基准**（详见 `docs/design/FILE_SEARCH_PAGINATION.md`）：100k RSS `89.4 MiB` / 快照 `19.82 MB` / 冷唤醒 `35.3 ms` / 首屏全项 ≤ 15 ms P95；200k RSS `190.0 MiB` / 冷唤醒 `73.6 ms` / 空查询 `60.3 ms` P95 / `a` `198.3 ms` P95；300k RSS `324.6 MiB` / 快照 `59.65 MB` / 冷唤醒 `159.5 ms` / 空查询 `85.5 ms` P95 / `a` `87.0 ms` P95；续页全程 `0.03–0.05 ms`。结论：**维持 `DEFAULT_MAX_ENTRIES = 100_000`**。
+- **门禁**：`cargo test --workspace --offline -- --test-threads=1`（`flickdash` 200 + 1 ignored、`browser-bridge` 19、`core` 517 + 集成 7/5/3、`geom` 10、`packages` 10、`platform` 256）、`cargo fmt --check`、`cargo clippy --workspace --all-targets --offline -- -D warnings`、`check-native-safety`、`npm run check:all && npm run build`（560 前端、162 IPC、1915 i18n、330/350 CSS）全部通过。
+- **待验**：真实 WKWebView / WebView2 分页交互与冷启动/休眠首搜、Windows 主机编译与回归、真实 10 万目录与租约固定快照 RSS、外置/网络卷/iCloud/FSEvents 风暴、未覆盖格式（旧 `.doc`、`.pages/.numbers/.key`、扫描 PDF、Live Text）取舍。未提交、未推送。
+
+### 2026-12-30 · 文件搜索分页落地（槽位排名、快照租约与双入口接入）
+
+- **核心槽位排名（`src-tauri/crates/core/src/files.rs`）**：
+  - 公开 `FileIndex::entry_at_slot`；新增 `search_slots_cancellable`（完整过滤后按既有评分/排序规则排名，只返回 `Vec<u32>` 槽位，保留非连续模糊命中，不允许落入 `limit < total` 的 trigram 预览截断）与 `recent_slots_cancellable`（完整最近排序槽位）；两者沿用每 1,024 候选取消检查。
+  - 新增回归锁定：槽位结果与旧完整搜索/最近排序逐项一致（空查询、查询词、各类型筛选）、非连续模糊命中、取消；`entry_at_slot` 只在单页物化时调用。
+- **分页租约与 IPC（新增 `src-tauri/src/file_paging.rs`、`src-tauri/src/tools.rs`、`src/ipc.ts`）**：
+  - 常量：`DEFAULT_PAGE_LIMIT = 100`、`MAX_PAGE_LIMIT = 200`、`MAX_ACTIVE_LEASES = 2`、`LEASE_TTL = 30s`；游标 `v1.<lease_id>.<offset>` 不透明；租约固定 `Arc<FileIndex>`、revision、`PageSpec`（query / sensitivity / scope / filter_key）与完整槽位；LRU 淘汰、TTL 过期、格式非法或条件不匹配统一返回 `stale`，释放租约即释放旧快照引用。
+  - `file_search` 改为返回 `FileSearchPage { rows, total, nextCursor, revision, stale }`，新增 `cursor` / `limit`；`home=preview` 保持 8 条、`total=null`、不建租约；`home` 空查询返回空页；文件子页与 `home=all` 走分页；首屏一次排名后只建一份租约、续页仅切片并物化当前页。
+  - 空查询与查询词两条路径都先应用 `RecentFileFilter` 再排名，`total` 为完整过滤后数量；保留 `file_search_generation` 取消与 `begin_use` / `cancel_doze`；直路径保留 `resolve_direct_path` 既有语义（文件/前缀/目录子项），返回解析结果、`total = rows.len()`、无游标且不建租约。
+- **前端分页（新增 `src/lib/filePaging.ts`、`src/hooks/useLauncher.ts`、`src/components/FileSearch.tsx`、`src/components/ResultList.tsx`、`src/App.tsx`、`src/locales/*.json`）**：
+  - `FILE_PAGE_SIZE = 100`、`FILE_PREFETCH_ROWS = 40`、`FILE_PREFETCH_PX = 480`；`acceptFileRows` 只接受可显示且未出现过的路径；`isStalePage` 兼容 `stale` 标记与 revision 变化；`shouldPrefetchFilePage` 统一按键位与距底距离预取。
+  - 文件子页改为累积分页（`fileNextCursor` / `fileTotal` / `fileLoadingMore` / `fileLoadMoreError`），查询、筛选或视图切换废弃旧会话与旧页；`stale` 自动从第一页重试一次；续页失败保留已加载行并用同一游标重试；分页行跳过前端二次模糊匹配，只做 `partitionRows` / 安全路径 / 去重；筛选统一下发后端，切换保留查询词并回到首项。
+  - 主页「查看全部文件」复用同一协议与预取规则；首次展开显示加载提示，失败保留已有行并可重试；追加页不重置滚动。新增双语文案 `files.page.loading` / `files.page.retry`，分页列表 `aria-setsize` 使用 `total`。
+- **实测（Apple M1 Pro / macOS 27.3 / Release，100k 合成索引，`file_paging_bench` 三轮；不含 IPC/WebView，详见 `docs/design/FILE_SEARCH_PAGINATION.md`「实施结果」）**：
+  - 100k 索引估算 `18,603,686 B`，槽位 `400,000 B`；单页 100 行序列化载荷 `19,440–19,762 B`（约 19 KB）。
+  - 首屏 P50/P95（三轮）：空查询最近 `13.46/14.48`、`11.82/12.38`、`11.88/12.66 ms`；`report`（6,250 命中）`32.30/38.55`、`34.27/43.45`、`27.12/29.05 ms`；`worker`（6,250 命中）`8.32/12.27`、`8.28/11.05`、`7.32/7.53 ms`；`a`（58,750 命中）`38.87/42.43`、`47.21/90.25`、`31.46/39.44 ms`（极宽单字符完整排名仍有波动，一轮 P95 超 50 ms）。
+  - 续页（槽位切片 + 100 行物化 + 序列化）P50/P95 均为 `0.03–0.04 ms`；连续 20 页（2,000 行）总计 `0.58–0.63 ms`，单页 P50/P95 均 `0.03 ms`。
+- **已通过门禁**：`cargo test --manifest-path src-tauri/Cargo.toml --workspace --offline -- --test-threads=1`（`flickdash` 199 + 1 ignored、`browser-bridge` 19、`core` 514 + 集成 7/5/3、`geom` 10、`packages` 10、`platform` 256；首轮 `oauth_host` 一处偶发失败，单测与全量复跑均通过）；`cargo clippy --workspace --all-targets --offline -- -D warnings`；`cargo fmt --all -- --check`；`node scripts/check-native-safety.mjs`；`npm run check:all && npm run build`（前端 560、IPC 162、i18n 1914、CSS 330/350、lint/typecheck/contrast/SDK/CLI 全通过）。新增 `filePaging` 单测、分页渲染/失败重试回归、后端槽位等价/租约/筛选分页测试。
+- **文档**：`docs/design/FILE_SEARCH_PAGINATION.md` 更新为已实现，记录实际参数、实现差异（直路径保留既有语义、主页展开同批交付、首展加载提示）与实测/待验。
+- **待验**：真实 WKWebView / Windows WebView2 端到端（滚动/键盘跨页、快速键入取消、stale 重放、增量刷新期间旧列表稳定性）；Windows 主机复跑构建与测试；真实 10 万目录、外置/网络卷/iCloud、租约固定旧索引的 RSS 观测；10 万 / 20 万 / 30 万扩容评估仍待执行，`DEFAULT_MAX_ENTRIES` 保持 100,000。未提交、未推送。
+
+### 2026-12-30 · 名称查询路径优化、启动与冷唤醒快照收口
+
+- **查询路径（`src-tauri/crates/core/src/fuzzy.rs`、`files.rs`、`src-tauri/src/tools.rs`）**：
+  - `CompactEntry` 新增覆盖路径 + 名称的 64 位字符 Bloom 预筛，查询先做子集判断；`matches_prepared_score` 保持完整 `matches_prepared` 的分数 / exact / 敏感度语义，改用线程局部复用缓冲、ASCII 栈上 DP 与单字符边界最优先路径，扫描阶段不再逐候选分配字符表；`Hit` 去掉 `positions`，只对最终 top-N 回算高亮位置。
+  - 预览用 `select_nth_unstable_by` 取前 `limit`；最近列表以 `(modified, slot)` 预收主排序键并按小结果集 select、近全量排序选择路径，结果物化前预留容量；初始 trigram 构建复用每线程 gram 缓冲。
+  - `Tools.file_search_generation` 每次请求递增，阻塞线程内每 1,024 个候选检查取消，被新键入覆盖时停止扫描并返回空结果，由前端既有 requestId / sequence 丢弃；未引入 debounce，避免人为增加键入延迟。
+- **启动与冷唤醒（`files.rs`、`store.rs`、`tools.rs`）**：
+  - 新增 `FDIX` v1 二进制快照（32 字节头：magic / version / generation / payload 长度 / FNV-1a 校验 + 紧凑条目 / arena / trigram / delta / 状态），解码校验偏移、字符边界、槽位范围；SQLite 设置 `file.index_generation` 在全量或差分事务内递增，快照 generation 匹配才采用。
+  - `bootstrap_files`、`wake_file_index` 与 worker 休眠恢复统一快照优先，缺失/损坏/旧版本/generation 不匹配回退 `load_file_index + FileIndex::new` 并重写快照；完整扫描后同步写快照，增量 diff 后由单后台线程 250 ms 防抖异步写（100k 快照 19,823,970 B / 写入约 39 ms，不占增量刷新延迟）。
+- **实测（Apple M1 Pro / macOS 27.3 / Release，两轮；详见 `docs/FILE_SEARCH_QUERY_COLD_WAKE_VERIFY.md`）**：
+  - 100k 查询预览 P50/P95：`a` 11.52/11.89、11.50/11.66 ms（上一轮基线 69.04/69.66）；`fn` 1.27/1.42、1.26/1.40 ms；`report` 5.21/5.62、5.17/5.51 ms；`doc` 17.05/17.80、17.09/17.25 ms（基线 36.51/36.81）；`search-worker` 0.10/0.12、0.10/0.14 ms。完整召回 P50 30.98–45.92 ms，仍会物化 6,250–58,750 条，作为分页输入依据；最近预览 3.32/3.41、3.33/3.45 ms；100k 索引估算 18,603,686 B。
+  - 100k 冷唤醒（open + load）：SQLite 回退总耗时 250.5/258.0、249.2/254.0 ms；快照路径 **32.7/33.2、32.9/33.9 ms**（相对同轮 SQLite 约 7.6×，相对上一轮记录的 207.6/212.5 ms 约 6.3×）；快照读取本体 32.4–32.5 ms P50。增量 30,165 项单叶刷新 1.16 / 1.03 ms，100k 单条更新 0.019 ms；正文 2,000 篇构建 462.9/460.0 ms、查询 0.06–0.86 ms P50，无回归。
+- **自动化门禁**：`cargo test --workspace --offline -- --test-threads=1`（`flickdash` 191 + 1 ignored、`browser-bridge` 19、`core` 511 + 集成 7/5/3、`geom` 10、`packages` 10、`platform` 256）；`cargo clippy --workspace --all-targets --offline -- -D warnings`；`node scripts/check-native-safety.mjs`；`npm run check:all`（554 前端、162 IPC、1912 键国际化、330/350 CSS、threads/native-safety/contrast/SDK 10/10/CLI 10/10）；`npm run build` 全部通过。新增 `fuzzy` 评分等价/单字符边界、快照往返/损坏/版本/代次、最近列表取消、后台快照写入与 generation 相关测试。
+- **分页评估**：仍建议作为下一批优先项，目标限定在文件子页与主页「查看全部文件」的完整结果路径；核心需先补“只排名不物化”的槽位 API，沿用取消与快照租约，先文件子页再主页展开，维持 10 万上限，分页后再测 10 万/20 万/30 万。详见 `docs/design/FILE_SEARCH_PAGINATION.md`「实施前评估」。
+- **待验**：真实 UI 端到端（冷启动、休眠后首搜、快速键入取消）、真实 10 万目录与快照磁盘/后台写入长期影响、Windows 编译与真机回归、外置/网络卷、iCloud 占位、FSEvents 风暴、快照损坏/只读数据目录实机恢复；应用在增量 diff 后 250 ms 内退出会回退 SQLite（预期取舍）。未提交、未推送。
+
+### 2026-12-30 · 增量索引重建原地化与 macOS 自建正文索引
+
+- **增量索引重建（`src-tauri/crates/core/src/files.rs`、`src-tauri/src/tools.rs`）**：`FileIndex` 改为墓碑槽位 + 追加写入，新槽位 trigram 进入 `delta_trigrams`，路径序 `order` 懒构建（墓碑 ≥2,048 且 ≥25% 槽位时 compaction）；`refresh_authorized_dirs` 改为 `RefreshView` 差分规划，不再克隆全量 `HashMap<PathBuf, FileEntry>` 或重建整库；`FileIndexMemory` 改存 `Arc<FileIndex>`，worker 用 `snapshot_arc` + 规划后释放快照 + `Arc::make_mut` 原地 `apply_incremental`。旧实现保留为 `refresh_authorized_dirs_reference` 做差分测试。
+- **自建正文索引（新增 `src-tauri/crates/core/src/content_index.rs`、`src-tauri/crates/platform/src/file_text.rs`、`src-tauri/src/file_content_index.rs`）**：独立 `content_index.sqlite3`（WAL）：`content_docs` + `content_fts`（FTS5 `trigram`，≥3 字符子串）+ `content_bigram`（CJK 单字/二元组 token，1–2 字中文查询）+ `content_state`（范围指纹 / complete / schema 版本，版本变化自动清空重建）。`normalize_body` 统一空白折叠 + Unicode 小写 + 256 KiB 字符边界截断。提取覆盖纯文本/代码/配置（≤1 MiB，UTF-8 / UTF-16 BOM）、zip 容器的 `docx/xlsx/pptx/odt`（≤32 MiB，自实现 stored/deflate ZIP 读取与 XML 文本节点抽取）、macOS `pdf`（运行时 `NSBundle.load` PDFKit + `PDFDocument.string`，新增 `objc2-foundation` `NSBundle` feature，无新 crate）。`ContentIndexer` 单后台线程队列：启动/改权后全量对账（只重提取 `mtime/size` 变化者，删除陈旧行，64 文件/8 MiB 分批 + 2 ms 让出），文件索引增量提交后投递 removed/upserted delta；Windows 不调度本地索引，保留 Windows Search COM。
+- **查询接入（`src-tauri/src/file_contents.rs`）**：`file_content_search` 仅 macOS，在 `state.complete && signature 匹配` 时走本地 FTS → `authorized_document_hits` → 与 `FileEntry.modified/size` 一致性守卫（变更未重索引的条目不返回，不回退整文件二次读取）；否则回退原 Spotlight / `mdfind` 路径。新增后台数据目录 `content_index.sqlite3`。
+- **实测（Apple M1 Pro / macOS 27.3 / Release，两轮；详见 `docs/CONTENT_INDEX_AND_INCREMENTAL_VERIFY.md`）**：
+  - 增量：30,165 项目录单叶新增 1 文件后的增量刷新 **71.2–72.9 → 1.03 / 1.03 ms**（约 69×；克隆包装 1.66 / 1.94 ms）；100k 纯内存索引单条 `apply_incremental` 0.019–0.020 ms，构建 92.9 / 98.6 ms。
+  - 正文（2,000 篇 / 7.14 MB 合成文本）：提取+规范化+FTS 写入 484.8 / 464.1 ms（4,126–4,309 篇/s），索引库 16.34 MB（约 2.29× 源文本），全量元数据差集扫描 0.96–1.01 ms，重开库+查询 P50 0.48–0.59 / P95 0.68–0.80 ms；单次查询 P50/P95：ASCII 子串 0.26–0.27 / 0.29–0.31 ms、中文 3 字 0.072 / 0.09–0.13 ms、中文 2 字 0.062–0.063 / 0.07–0.11 ms、代码标识符 0.76–0.79 / 0.87–0.95 ms、跨词短语 0.88–0.89 / 1.07–1.08 ms、ASCII 1–2 字符 LIKE 回退 6.5–7.2 / 7.2–27.4 ms。
+- **已通过**：`cargo test --workspace --offline -- --test-threads=1`（flickdash 190 + 1 ignored、browser-bridge 19、core 506 + 集成 7+5+3、geom 10、packages 10、platform 256）；`cargo clippy --workspace --all-targets --offline -- -D warnings`；`node scripts/check-native-safety.mjs`；`npm run check:all` 与 `npm run build`（无前端改动）。
+- **待验 / 取舍**：本文件数据为合成语料下 FTS 查询本体与后台吞吐，**真实 UI 端到端延迟未测**；本地索引 complete 后不再调用 Spotlight，v1 未覆盖的格式（旧 `.doc`、`.rtf`、`.pages/.numbers/.key`、扫描版 PDF、Live Text 图片等）会失去正文命中能力，需产品确认或补提取器；Windows 真机构建/回归待跑；真实目录权限、Spotlight 关闭、iCloud 占位、同秒同尺寸改写的过期窗口、10 万级首次全量正文构建耗时与 CPU/IO 影响待实测。未提交、未推送。
+
+### 2026-12-30 · 文件搜索分页与索引扩容设计文档
+
+- **新增设计稿**：[docs/design/FILE_SEARCH_PAGINATION.md](design/FILE_SEARCH_PAGINATION.md)，并在 [docs/design/LARGE_LISTS.md](design/LARGE_LISTS.md) 第 5 节加入入口。范围是文件子页与主页「查看全部文件」的完整结果分页，以及分页落地后的 10 万上限评估；主页 8 条预览、正文搜索与截图搜索不改。
+- **关键决策**：
+  - `file_search` 改为带不透明 `cursor` 的分页协议，返回 `rows / total / nextCursor / revision / stale`；保留预览单次 8 条与直路径单行语义。
+  - 同一轮浏览固定一份不可变 `Arc<FileIndex>` 快照，首次请求做完整过滤排名（等价旧 `limit = len` 的全量模糊召回，避免误用 trigram 预览路径），只缓存排序下标 `Vec<u32>`，后续页按 offset 切片；租约上限 2 个、TTL 30 秒，LRU 淘汰与过期即返回 `stale`，前端丢弃旧页并自动从第一页重试一次。
+  - 类型筛选统一放后端并先于分页；分页行不再由前端二次模糊匹配，前端只做安全/可显示校验与去重；筛选切换保留查询词并回到首项，逻辑序列与动作共用已加载行。
+  - 10 万上限在分页验收前不变；分页完成后再测 10 万 / 20 万 / 30 万合成目录的内存、冷唤醒、首屏与翻页耗时，再单独决定是否上调。
+- **实测与验证**：本次仅文档，无代码改动；未运行构建/测试门禁。
+- **待办顺序**：① 核心完整过滤排名拆分与等价性测试；② `Arc` 快照 + 租约/游标注册表 + `file_search` 分页协议与调用方迁移；③ 文件子页前端累积分页、后端筛选、单一匹配源、跨页键盘/滚动与 stale 重试；④ 主页「查看全部文件」接入与双端实测；⑤ 按实测决定 10 万上限。未提交、未推送。
+
+### 2026-12-30 · macOS 文件搜索三项补齐（getattrlistbulk / FSEvents / NSMetadataQuery）
+
+- **目录枚举**：`src-tauri/crates/platform/src/fs_scan.rs` 的 macOS 分支改用 `getattrlistbulk`：64 KiB 线程局部缓冲、RAII `open(O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)`、一次请求 name / objtype / modtime / error / datalength；解析畸形或 syscall 错误逐目录回退 `read_dir + symlink_metadata`；新增文件/目录/符号链接/隐藏/中文条目测试。Windows 与其他 Unix 分支不变。
+- **FSEvents 增量监听**：新增 `src-tauri/crates/platform/src/fs_watch/macos.rs`，每个授权根一条 `FSEventStreamCreate`（目录粒度、`NoDefer | WatchRoot`、0.2 s latency、独立 dispatch queue），CoreServices/CoreFoundation 薄 FFI 读取 volume history UUID 与 event ID 游标；`MustScanSubDirs` / `UserDropped` / `KernelDropped` / `IdsWrapped` / `RootChanged`、history UUID 变化或 event ID 倒退触发全量重扫；普通事件按 ignored 组件过滤映射回原授权根并去重（上限 256 目录，超限走全量重扫）；流启动失败的根自动回退 mtime 轮询。`FsWatcher` 保留原 API，新增 `start_with_cursors` / `take_snapshot`（dirty、changed_dirs、needs_rescan、cursors）。
+- **游标持久化与闭环**：`src-tauri/src/tools.rs` 新增 `file.fsevent_cursors`（`SavedWatchCursor { event_id, history_id }`）；在扫描前捕获缺失根的当前游标并随快照写入 SQLite（避免扫描/新增授权后关闭期间的变化丢失）；暖缓存恢复把保存游标交给 watcher 重放，发现可追踪根缺游标则触发一次全量重扫；全量/增量/cursor-only worker 路径均同步游标；修正 macOS 无 USN 游标时误触发全量重扫的条件。
+- **正文搜索**：新增 `src-tauri/crates/platform/src/file_contents/macos.rs`，进程内 `NSMetadataQuery` 在独立 `NSOperationQueue` 上配置/启动并监听 `NSMetadataQueryDidFinishGatheringNotification`；使用参数化 `NSPredicate`（`kMDItemTextContent CONTAINS[cd] %@`）不拼接用户输入；读取 `NSMetadataItemPathKey`（回退 `NSMetadataItemURLKey`）；保持 12 秒 deadline、约 15 ms 取消检查、24 MB 输出上限与 `TimedOut` / `Cancelled` / `TooBroad` 语义；仅构造或启动失败返回 `Unavailable` 时回退 `/usr/bin/mdfind`（兜底表达式改为可工作的 `kMDItemTextContent == "*lowercased-escaped*"`）。`objc2-foundation` 启用 `NSMetadata` / `NSMetadataAttributes` / `NSPredicate` / `NSDate`，无新增 crate，主进程无新增 unsafe。
+- **顺带发现并修正**：本机 macOS 27.3 上原 `kMDItemTextContent ==[cd] "*query*"` 在 `mdfind` 与 `NSMetadataQuery` 字符串解析器下都返回 0 结果（`mdfind` 的 `[c]` 还会出现与查询词无关的固定结果）；`CONTAINS[cd] %@` 实测正确（workspace 查询 `the` 4592 条、`文档` 32 条，大小写/重音由谓词处理）。兜底 `mdfind` 保持可用的无修饰通配表达式并转小写。
+- **实测（Apple M1 Pro / macOS 27.3 / Release）**：同一 workspace 查询 `flickdash`：native `NSMetadataQuery` 1.50–1.61 s（2199 条），`mdfind` 1.50–1.65 s（2136 条）；小目录/空结果 native 1.48–1.61 s vs `mdfind` 1.41–1.47 s。回调内收集 2199 条路径约 45–90 ms（debug 构建，warm 约 47 ms），耗时由 Spotlight/mds 查询本体主导（本测试会话中 content 查询约 1.4 s 固定延迟，即使 0 结果）。因此本轮去进程化未复现先前 0.31–0.52 s 的绝对数值，且当前环境下进程启动开销消除不足以量化收益；需在空闲且具备真实权限的桌面环境复测。
+- **改造前后复测（`docs/MACOS_FILE_SEARCH_PERF_VERIFICATION.md`，Release，两轮）**：新增可复现基准 `src-tauri/crates/platform/examples/search_improvement_bench.rs`。30,165 项合成树：目录枚举 71.4–72.2 → 33.8–34.1 ms（**2.1×**），全量扫描/建索引 156.9–159.8 → 117.1–117.3 ms（**1.34–1.36×**），单叶增量 72.6–73.6 → 71.2–72.9 ms（基本持平，索引重建主导）；4,096 目录监听：6 s 本进程 CPU 348.7–358.0 → 0.1 ms，最坏变更延迟 2,102–2,117 → 199.2–200.6 ms（**10.5–10.6×**）；workspace 正文查询 1,532.5–1,566.5 vs `mdfind` 1,515.2–1,539.7 ms（持平，mds 固定延迟主导），空目录查询 0.6–0.7 vs 50.5–50.6 ms（**70–79×**），且旧 `==[cd]` 表达式只返回 3 条（错误）。完整口径、结论、原始 JSON 与复现命令见该文档。
+- **已通过**：`cargo test --manifest-path src-tauri/Cargo.toml --workspace --offline -- --test-threads=1`（993 通过 + 1 ignored：flickdash 187、browser-bridge 19、core 512、geom 10、packages 10、platform 255）；`cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --offline -- -D warnings`；`node scripts/check-native-safety.mjs`；`npm run check:all && npm run build`（前端 554、IPC 162、i18n 1912、CSS 330/350、SDK / CLI / threads / contrast 全通过）。回归覆盖 `getattrlistbulk` 类型/隐藏/中文、FSEvents 路径变更/保存游标重放/history UUID、游标 JSON 往返、`NSMetadataQuery` 完成/取消入口/过期 deadline/谓词格式与 `mdfind` 兜底。
+- **待验/边界**：Windows 真机编译与运行（本轮仅 macOS 本机，Windows 分支未改）；真实大目录（>10 万条目）、中文/长路径/非 UTF-8 路径、外置卷/APFS 压缩/网络卷、Full Disk Access/TCC 弹窗与拒绝、FSEvents 丢事件全量重扫、Spotlight 关闭/未索引目录、真实 UI 端到端延迟与长期内存/流稳定性。未改 UI 文案、无新增 Rust 用户文案；未提交、未推送。
+
+### 2026-12-30 · 文件索引阶段 4：紧凑内存结构、空闲休眠与 SQLite 冷唤醒
+
+- **紧凑内存索引**：`FileIndex` 从分散的 `String` / `Vec` 改为连续 `CompactEntry` 元数据数组 + 路径、文件名与折叠文件名单块字符串池，trigram posting 改为单块内存的 delta-varint 压缩表示；保留稳定排序、筛选与既有查询语义，并新增 `iter()` / `entry_at()` / `entry_name()` / `estimated_memory_bytes()`。
+- **空闲休眠与按需唤醒**：窗口隐藏 5 分钟后释放内存索引（`FLICKDASH_FILE_INDEX_DOZE_MS` 可调，`0` 禁用），只保留 SQLite 快照、条目数与截断标志；窗口显示、文件搜索、截图搜索、改权及后台 USN 追更都会取消计时或先从 SQLite 重建索引再继续，后台刷新在休眠状态下也能增量追平。计时器与搜索并发时由索引锁内 generation 复核兜底，并新增 `cancelled_file_doze_generation_cannot_reach_sleep` 回归。
+- **10 万条上限决策**：仍保留 `DEFAULT_MAX_ENTRIES = 100_000`。空查询会返回全量行，直接提高上限可能让 WebView 一次接收约 19 MB IPC 数据；应先完成文件搜索 UI 分页/游标，再评估提高上限，本次不以内存优化掩盖该传输瓶颈。
+- **Windows 实测（Release，100,000 条合成索引）**：建索引中位数 **91.4 ms**；紧凑结构估算 **27,150,403 B（约 25.9 MiB）**，旧结构估算 **78,109,792 B**，内存下降 **65.2% / 2.88×**；普通预览查询 P95 **1.32 ms**；每次冷唤醒总计中位数 **255.5 ms**、P95 **272.9 ms**（SQLite 读取中位数 101.0 ms，重建中位数 154.5 ms）。30,000 条建索引 **29.2 ms**，估算 **7.79 MiB**（旧结构约 21.0 MiB）。
+- **macOS 实测（Release，同规模合成索引）**：100,000 条建索引 **159.8 ms**；紧凑结构估算同为 **27,150,403 B**，旧结构 **77,309,792 B**，内存下降 **64.9% / 2.85×**；普通预览查询 P95 **3.93 ms**；冷唤醒中位数 **214.9 ms**、P95 **250.4 ms**。
+- **口径说明**：以上为索引结构自身的堆内存估算，不含分配器元数据与整个进程 RSS；属于合成目录、暖缓存结果，不应替代真实用户目录的长期内存观测。
+- **已通过**：macOS `cargo test --workspace --offline -- --test-threads=1`（980 通过 + 1 ignored）、`cargo clippy --workspace --offline -- -D warnings`、`npm run check:all && npm run build`；Windows Clippy、`npm run check:all && npm run build`、`cargo test --workspace --offline -- --test-threads=1`（上述 4 项既有 SSH `windows_keyring` 环境限制除外，分 crate 数量见顶部基线）；Windows 同步后针对新增休眠 generation 回归与根 crate Clippy 复跑通过。
+- **待验/边界**：本轮未操作双端 GUI 做休眠后唤醒的实窗计时；Windows 非 NTFS 卷仍退回目录变更轮询；临时基准示例与并行任务改动未纳入本次提交。未提交、未推送。
+
+### 2026-12-30 · macOS 文件搜索/索引性能评估（对照 Windows 新方案）
+
+- **环境与口径**：Apple M1 Pro（8 核 / 16 GB）、macOS 27.3、APFS、Release 构建、暖缓存；合成目录 30,000 个短名 `.txt` + 165 个目录（15 组 × 10 叶 × 200 文件，深度 3），全量扫描/枚举 3 轮、增量 5 轮取中位数。Windows 数字沿用同日 `windows-pc` 同规模基线（新扫描 159.9 ms、增量 79.9 ms、旧扫描 3420.9 ms）。未触碰真实用户目录。
+- **全量扫描/建索引（含 trigram，`scan_authorized_dirs_with`）**：macOS 当前实现中位数 **171.7 ms**（三次 171.7 / 175.7 / 168.3），与 Windows 新方案 **159.9 ms** 同一档（约慢 7%，硬件/文件系统不同，不据此推断严格比值；Windows 旧方案 3420.9 ms 的 21× 收益来自共享 core 改造，macOS 已同样受益：普通文件不再逐个 `canonicalize`、只对符号链接解析、trigram 并行构建）。
+- **目录枚举单独耗时**：macOS 当前 `read_dir + 每项 symlink_metadata` 约 **69 ms**；`getattrlistbulk` 原型约 **34 ms**（约 **2.0×**），整条扫描/建索引 **137.0 ms**（三次 124.7 / 137.0 / 142.7，约 **1.25×**），且 `FileIndex` 与当前实现逐项相等（`same_entries=true`）。原型位于 `src-tauri/crates/core/examples/macos_file_index_bench.rs`，仅示例进程使用 FFI，未进产品代码。
+- **单目录增量刷新**：macOS 当前 **80.1 ms**（77.1 / 88.1 / 80.1），与 Windows 新 USN 方案 **79.9 ms** 基本持平；macOS 没有 FRN/USN，靠 `FsWatcher` 每 2 秒递归 `lstat` 最多 4096 个目录找变化——4096 目录合成树单次 snapshot **120.4 ms**，即最坏约每 2 秒 6% 单核（`src-tauri/crates/platform/examples/watch_poll_bench.rs`）；Windows 新 USN 读取约 0.1 ms。
+- **内存查询**：共享 core 的 10k Release 用例中位 **2.78 ms** / P95 **3.05 ms**（预算 20 ms）。30k 唯一文件名查询约 12.8 ms（trigram 候选不足 limit 时回落全量扫描的共享逻辑），宽前缀 1–2 字符查询 P95 可到 ~88 ms；此成本双端相同，非 macOS 专属瓶颈。
+- **100k 紧凑索引同口径对照（当前代码）**：macOS `compact_bytes=27,150,403`（**27.15 MB**，与 Windows 复测的 27.15 MB 完全一致）、预览检索 P50 **1.683 ms** / P95 **1.790 ms**、冷唤醒（SQLite load + `FileIndex` rebuild）P50 184.3 ms / P95 **196.9 ms**。Windows 复测为预览 P95 **1.32 ms**、冷唤醒 P95 **273 ms**：Windows 只在预览检索一项快约 1.36×（少 0.47 ms，且跨机 CPU 未控制），紧凑索引内存相同，冷唤醒反而是 macOS 快约 28%。因此截图“Windows 比 macOS 更快”只成立在预览检索单项，不成立为整体“远远更高”；真正差距大的仍是平台专属的 USN 轮询（0.1 ms vs macOS 每 2 秒 120 ms 扫 4096 目录）与正文搜索（COM helper 24.9 ms vs `mdfind` 0.31–0.52 s）。
+- **正文搜索（独立于名称搜索）**：macOS 目前每次查询为每个授权根启动 `/usr/bin/mdfind`；本机暖 Spotlight 实测空结果 **0.31–0.36 s**、5757 条结果 **0.46–0.52 s**（进程启动与查询固定成本占主导），对比 Windows 新原生 COM helper **24.9 ms** 差距约 13–20×。名称搜索不应改用 Spotlight；正文搜索若在意延迟，应改为常驻 helper 内的 `NSMetadataQuery`/MDQuery，或保留 `mdfind` 兜底。
+- **结论与优先级**：macOS 名称搜索/索引当前已与 Windows 新方案同档，不需要重写索引；平台层优先补两项——① `fs_scan` 的 macOS 分支改用 `getattrlistbulk`（失败回退 `read_dir`），可再降约 20–30% 全量扫描；② `fs_watch` 的 macOS 分支用 FSEvents 事件流替换 2 秒 mtime 轮询（持久化 event ID 追更，`MustScanSubDirs`/丢事件时全量重扫），消除 4096 目录轮询的固定 CPU 并接近实时。正文搜索再考虑去 `mdfind` 进程。
+- **GitHub 参考（已核对 README/许可证）**：`noahdunnagan/fsearch`（MIT，Rust；`getattrlistbulk` + rayon 并行目录遍历 + FSEvents 持久 event ID，名称查询约 0.05–0.1 ms；最贴近本需求的架构参考）；`seedds/EverythingMac`（MIT，Rust 引擎 + Swift UI；5.83M 条目全盘扫描 13.2 s、`report` 查询 7.4 ms，并行文件系统遍历 + FSEvents，派生自 `cardisoft/cardinal`）；`WangWLab/mfind`（Rust，FST 索引 + FSEvents，MIT/Apache 声明，适合索引结构参考）；`PierrunoYT/Anything` 与 `FuzzyIdeas/Cling` 为 GPL-3.0，只可参考产品行为、勿复制代码；`Zeevstern/sift-file-search`（MIT）尚早期、无持久化快照，不宜作性能参考。
+- **三项补齐方案的成熟度与可借点**：① `getattrlistbulk` 自 macOS 10.10 起公开稳定，本项目 `libc` 已导出；`fsearch/src/walk.rs` 可借 256 KB 缓冲、`RETURNED_ATTRS`/`ERROR`/`OBJTYPE`/`MODTIME`/`FLAGS`/`DATALENGTH` 解析、`openat` 相对遍历、挂载点跳过、空目录预判、按目录精确预分配与约 8 线程后内核不扩展的结论；② FSEvents 自 10.5 起稳定；`notify` 9.0.1 的 FSEvents 后端已成熟（`MustScanSubDirs`/`UserDropped`/`KernelDropped`/`IdsWrapped` 与流重启续接），但公开配置没有跨进程启动的 `sinceWhen`；要像 USN 一样跨重启追更需要直接用 `FSEventStreamCreate`（`objc2-core-services` 0.3.2 或薄 FFI，参考 `fsearch/src/fsevents.rs` 的 0.5 s latency + NoDefer + event ID 重放，及 `EverythingMac` 的按卷 history UUID + event ID 校验、历史被替换/事件丢失时全量重扫）；③ `NSMetadataQuery` 在 Foundation 内；在独立 runloop 工作线程发查询并监听 `NSMetadataQueryDidFinishGatheringNotification`，在 platform 的 `objc2-foundation` features 中启用 `NSMetadata`、`NSPredicate`、`NSRunLoop` 即可（0.3.2 均已提供，无需新 crate）；`mdfind` 保留兜底。三者都不需要 Full Disk Access 才能用于用户主动授权目录，但受保护目录仍会触发 TCC 提示。
+- **后续**：三项补齐（`getattrlistbulk` / FSEvents / `NSMetadataQuery`）已于同日落地并通过自动化测试，详见首条迭代记录；100k+ 真实目录、外置卷、权限弹窗等仍需实机验收。
+
+### 2026-12-30 · 取色 HUD 减重与双色十字准星
+
+- **HUD 减重**：`color_picker_hud.rs` 移除设备像素坐标行与 WASD / 斜杠键帽；复制、格式、取消、方向键移动、Shift / Space / Tab 四行紧凑排布。卡片高度从无最近色 403pt / 有最近色 437pt 降到 329pt / 361pt（约 -18% / -17%），英文最宽提示行仍完整落在卡片内。内部仍保留像素坐标用于逐像素移动、历史预览退出与协议校验，只是不再展示。
+- **移动键收口**：`color_picker_helper.rs` 只把方向键映射为像素移动，保留按住重复；W / A / S / D 不再触发移动，与 HUD 提示一致。
+- **双色十字准星**：macOS 用 CoreGraphics 生成 28pt（2x 56px）圆头准星图，深色描边 + 白色内芯并保持中心留空；Windows 按 `SM_CXCURSOR`（32–96px）生成同构 AND/XOR 光标，隐藏时恢复箭头。放大镜热点从纯白中心框改为同款双色十字线，在纯白或纯黑背景上都可见。
+- **原生文案**：`zh-CN` / `en-US` 新增 `colorPicker.hud.format`（格式 / Format），`build.rs`、`NativeStrings` 与 `color_picker_hud` 测试同步扩容至 13 项；`check:i18n` 通过（1912 键对齐）。
+- **已通过（macOS）**：`cargo check -p flickdash-platform -p flickdash --offline`、`color_picker` 10/10、`screen_overlay` 4/4（含自定义准星热点与尺寸）、`flickdash-platform` / `flickdash` Clippy `-D warnings`、`npm run check:i18n`、`npm run check:native-safety`。
+- **待验**：Windows 主机编译与 `crosshair_masks` 单测；双端实窗确认准星视觉与 200% DPI、HUD 行距与中英文换行、WASD 禁用后的操作手感。双机屏幕分工约束下本轮未弹出真实覆盖层。
+
+### 2026-12-30 · 取色性能复核与系统十字准星光标
+
+- **性能复核（macOS，Release，采集路径）**：直接运行 `color_picker_probe`，进程 5.30 秒内完成 5 秒采样并取得 137 帧（约 27 fps，30 fps 目标下的调度实测）；进程 CPU 为 `0.05 s user + 0.03 s sys`，峰值 RSS 15.4 MB。探针只覆盖 ScreenCaptureKit 采集与 15×15 裁剪，不含 HUD 绘制与 WindowServer 合成；结合上一轮已修复的覆盖层整屏重绘和主线程同步检查，当前正常使用性能已不再是 helper 的 CPU 瓶颈。
+- **Windows 路径**：没有常驻全屏流；每次轮询仅 `BitBlt` 指针周围 15×15 到复用 DIB，冻结后改从内存帧裁剪，成本和复杂度都低。
+- **仍可优化的空间（未在缺少实窗时贸然改动）**：
+  1. macOS 实时阶段仍以 30 fps 持续输出整屏设备分辨率帧，建议下一轮优先在 `Space` 冻结后暂停 SCK 流、恢复时重启，直接省掉冻结微调期间的采集与合成成本。
+  2. 实时模式把 `SCStreamConfiguration.sourceRect` 收到指针周边并在移动时更新，可把每帧传输从整屏降到十余像素量级；但要实测 `updateConfiguration` 延迟、跨屏以及冻结时切回整屏的等待，避免用卡顿换带宽。
+  3. 不建议在未量化前盲目降帧率或停流等鼠标静止；这会牺牲手感，收益也不一定超过局部裁剪。
+- **十字准星**：`screen_overlay` macOS 的输入 shield 增加 cursor rect 与 `NSCursor::crosshairCursor()`，展示时记录并切换光标、隐藏时恢复上一个光标；卡片窗口不启用准星。Windows shield 窗口类改用 `IDC_CROSS` 并在显示时立即 `SetCursor`，隐藏时恢复 `IDC_ARROW`，卡片仍为 `IDC_ARROW`。使用系统光标，不增加全屏视觉窗或逐帧绘制开销。
+- **已通过（macOS）**：`cargo check -p flickdash-platform --offline`、`screen_overlay` 3/3、`flickdash` 的 `color_picker` 10/10、`flickdash-platform` 与 `flickdash` Clippy `-D warnings`、`npm run check:native-safety`；Release 探针 137 帧 / 5.30 秒 / 15.4 MB RSS。
+- **待验**：本机未安装 `x86_64-pc-windows-msvc` 交叉 target，Windows 光标改动需在 Windows 主机编译；双端均需实窗确认十字光标外观、冻结 / 恢复期间的保持、跨屏与退出后光标恢复，以及 macOS helper / WindowServer 的完整取色占用。双机屏幕分工约束下本轮未弹出真实覆盖层。
+
+### 2026-12-30 · Windows 搜索与文件索引迁移前后性能实测（基准）
+
+- **测试环境与方法**
+  - 主机：`windows-pc`（Windows 本机，release 构建，`cargo run --release`），OS 文件缓存未清空（无管理员权限清缓存，双方同等条件，属暖缓存结果）。
+  - 合成目录：`30,000` 个短文件名 `.txt` 文件 + `165` 个目录（150 个叶子目录 × 200 文件 + 15 个分组目录，深度 3），位于 NTFS 临时目录；创建耗时约 5.1–5.6 s。
+  - 扫描/索引基准 3 轮取中位数；Windows Search 先各跑 1 轮预热，再测 5 轮取中位数。
+- **实测结果（30,000 文件，release 暖缓存）**
+  - **目录扫描 / 内存索引构建**：旧实现（`std::fs::read_dir` + 每文件 `std::fs::canonicalize`）**3420.9 ms** → 新实现（`GetFileInformationByHandleEx(FileIdExtdDirectoryInfo)` 批量枚举 + 免普通文件 `canonicalize` + 并行 trigram 构建）**159.9 ms**，**21.39× 加速**。
+  - **单文件变更后的索引刷新**：
+    - 原版行为（旧慢速全量扫描 3420.9 ms + 全量 SQLite 重写约 91.8 ms）≈ **3512.7 ms**；
+    - 新行为（NTFS 非提权 USN 读取 + 目录级增量刷新 + SQLite 差量写入）**79.9 ms**，相对原版约 **44× 加速**；其中 USN 读取仅 **0.1 ms**，SQLite 差量写入 **0.2 ms**，其余约 76.3 ms 为内存 `FileIndex` 重建。
+    - 对比“新高速扫描 + 仍全量重扫/全表重写”的 **251.7 ms**，USN 增量仍是 **3.15× 加速**。
+  - **Windows 内容搜索（同一 SQL，暖搜索索引）**：
+    - 旧方案：`powershell.exe` + `ADODB.Connection`（`Search.CollatorDSO` 脚本），5 次样本 `186.3 / 189.9 / 182.0 / 211.2 / 181.7 ms`，中位数 **186.3 ms**；
+    - 新方案：`flickdash.exe --flickdash-wsearch-helper`（stdin 传入 SQL，COM/OLE DB 直查），5 次样本 `27.5 / 24.2 / 24.9 / 25.1 / 24.6 ms`，中位数 **24.9 ms**，**7.48× 加速**，且 stderr 为空、退出码 0、stdout 输出真实路径。
+    - 额外实测（中文 Windows）：旧 SQL 的 `System.ItemPathDisplay` 返回本地化显示路径 `C:\用户\Jerry\文档\...`（磁盘上不存在），改为 `System.ItemUrl` 后返回真实路径 `C:\Users\Jerry\Documents\...`，修复了旧实现的实际不可用问题。
+- **基准中发现并顺带修复的增量瓶颈**
+  - 初版增量刷新实测为 349.7–353.2 ms（仅 1.15–1.16×），拆解确认 `usn_read=0.1 ms`、`sqlite_diff=0.2 ms`，几乎全部耗在 `refresh_authorized_dirs_with` 对全量条目的排序（约 126–139 ms）和 `build_trigram_index` 重建（约 171–173 ms）。
+  - 已在 `src-tauri/crates/core/src/files.rs` 优化：增量刷新保留既有条目顺序、只排序新增条目（去掉全量排序）；`build_trigram_index` 增加 ASCII 快路径（避免逐路径 `Vec<char>` 分配）并在 `paths.len() >= 4096` 时按 CPU 分块并行构建后按 doc_id 顺序合并（保持原有排序与匹配语义不变）。优化后 `FileIndex` 30k 重建从 173.2 ms 降至 **41.9 ms**，增量刷新从约 350 ms 降至 **79.9 ms**。
+- **结论与边界**
+  - 本次迁移的收益明确且显著：首次/全量建索引 **~21×**、文件变更后的增量刷新相对原版 **~44×**（相对新扫描全量重建 **3.15×**）、Windows 内容搜索 **~7.5×** 并修复中文 Windows 本地化路径错误；这些是移除了 PowerShell 进程启动、逐文件 `canonicalize`、全量重扫+全表重写、全量排序与单线程 trigram 重建等确定性 O(N) 开销的结果。
+  - 未覆盖项：应用内 `tools.rs` 后台 worker 锁内 `FileIndex::clone()` 的少量开销未计入本次基准；仅测了短文件名 30k 合成目录（真实路径更长或含大量中文时 trigram 构建耗时可能上升）；未做 UI 交互端到端延迟测量；非 NTFS 卷仍退化为 mtime 轮询。
+- **本轮验证**：macOS `flickdash` 183/183（1 ignored）、`flickdash-core` 496/496（另集成测试 7+5+3 全通过）、子 crate Clippy `-D warnings` 通过；Windows `flickdash` 181/181（1 ignored）、`flickdash-core` 492/492（另集成测试 7+5+3 全通过）、`flickdash-core`/`flickdash-platform`/`flickdash` Clippy `-D warnings` 通过。
+
+### 2026-12-30 · Windows 搜索与双端文件索引三阶段优化（原生 COM Helper / 高速目录列举 / 非提权 USN 增量追更）
+
+- **阶段 1（Windows 内容搜索去 PowerShell + 修复非英文路径）**
+  - `src-tauri/crates/platform/src/file_contents.rs` + `src-tauri/src/lib.rs`：启用 `windows` crate 的 `Win32_System_Search` feature；在 `tauri::generate_context!()` 之前注册早期 helper 入口 `--flickdash-wsearch-helper`（`run_windows_search_helper_if_requested()`），由隔离轻量子进程通过 stdin 接收 SQL、直接调用 COM/OLE DB（`CLSID_COLLATOR_DSO` / `IDBInitialize` / `ICommandText` / `IRowset`）并以 `\0` 分隔流式输出真实路径，彻底替换每次启动 `powershell.exe` + `ADODB.Connection` 的旧实现，并保留按键防抖立即 `kill()`、12 秒硬超时与 24 MB 输出上限；helper 外层包 `catch_unwind`，崩溃或异常退出统一降级为 `SearchError::Unavailable`（`error.file_content.unavailable`），主进程零新增 `unsafe`。
+  - 查询列由 `System.ItemPathDisplay` 改为 `System.ItemUrl`，新增纯函数 `path_of_item_url` 还原真实本地/UNC 路径，修复中文及非英文 Windows 因系统本地化显示目录名导致路径校验或打开失败的隐患。
+  - `scripts/check-native-safety.mjs` 新增校验，确保 `file_contents::run_windows_search_helper_if_requested()` 始终位于 `tauri::generate_context!()` 之前。
+- **阶段 2（高速平台目录列举 + 消除普通文件逐个 `canonicalize` + Windows 避坑）**
+  - 新增 `src-tauri/crates/platform/src/fs_scan.rs`：Windows 优先调用 `GetFileInformationByHandleEx(FileIdExtdDirectoryInfo)` + 64 KB 线程局部缓冲一次批量拿到文件名、大小、修改时间、属性、ReparseTag 与 NTFS 64 位 File Reference Number（FRN），不支持的卷（如部分 FAT/SMB）自动回退 `FindFirstFileExW(FindExInfoBasic | FIND_FIRST_EX_LARGE_FETCH)`；新增 `directory_file_id`（`FileIdInfo` 获取根目录 FRN）、`incurs_seek_penalty`（`IOCTL_STORAGE_QUERY_PROPERTY` 检测机械硬盘）与 `BackgroundPriorityGuard`（SSD 降为 `THREAD_PRIORITY_BELOW_NORMAL`，机械硬盘降为 `THREAD_MODE_BACKGROUND_BEGIN`）。
+  - 补齐 Windows 目录扫描防坑规则：精确识别 Cloud Files 占位符重解析点（`0x9000_001A` 族，允许遍历 OneDrive 等云盘目录）并排除 Windows Sandbox 镜像 tag（`0x9000_1018`）与普通 symlink/junction；跳过 `%ProgramData%\Microsoft\Windows\Containers` 防止 `wcifs.sys` 内核句柄泄漏。
+  - `src-tauri/crates/core/src/files.rs` 引入可注入 `DirLister` 与 `scan_authorized_dirs_with`，普通非符号链接条目免除逐文件 `std::fs::canonicalize`（仅 symlink / 非云盘重解析点执行 `canonicalize` 越界校验），并仅在目录项存在 `.flickignore` 时才打开读取忽略文件。
+- **阶段 3（双端目录级增量刷新 + Windows 非提权 USN Journal 增量追更 + SQLite 差量持久化）**
+  - 新增 `src-tauri/crates/platform/src/windows_usn.rs`：使用无需管理员权限的 `FSCTL_QUERY_USN_JOURNAL` 与 `FSCTL_READ_UNPRIVILEGED_USN_JOURNAL`（Windows 10 1709+）读取变更目录的 `ParentFileReferenceNumber`，内置纯函数 `validate_journal_window` 与 `parse_usn_v2_buffer`（含 20 万目录阈值上限与日志回绕 `UsnGap::Lost` 降级）。
+  - `src-tauri/crates/platform/src/fs_watch.rs`：Windows NTFS 授权根改走轻量 USN 游标轮询（不再每 2 秒遍历 4096 个目录 mtime），非 NTFS 卷与 macOS 保留 mtime 目录变更收集，新增原子读取 `take_dirty_and_changed_dirs()`。
+  - `src-tauri/crates/core/src/files.rs` 新增 `refresh_authorized_dirs_with`：只重列变更目录，未变更且 FRN 一致的既有子目录整棵子树原样保留，仅遍历新增或被替换（FRN 变化）的子目录；`src-tauri/crates/core/src/store.rs` 新增 `file_dir_ids` 表与事务化差量写入 `apply_file_index_diff`；`src-tauri/src/tools.rs` 与 `src-tauri/src/tools/file_access.rs` 接入冷启动秒载缓存后后台 USN 追平、运行期增量刷新及目录增删同步。
+- **主线程非阻塞复核**：`file_content_search`、`file_search`、`file_roots_add_canonical`、`file_roots_remove` 均保持 `pub async fn` + `spawn_blocking`；冷启动与脏刷新（含 USN 读取、目录重列与 SQLite diff）全在独立后台线程 `flickdash-file-rescan` 执行，不阻塞主线程与搜索键入；`npm run check:threads` 通过。
+- **已通过（macOS，2026-12-30）**
+  - Rust 工作区单测：`flickdash` 183/183（1 ignored）、`flickdash-browser-bridge` 19/19、`flickdash-core` 496/496（含新增目录级增量刷新与 SQLite diff 回归）、`flickdash-geom` 10/10、`flickdash-packages` 10/10、`flickdash-platform` 244/244（单线程，含新增 `file_contents`、`fs_scan`、`windows_usn` 回归）。
+  - `cargo clippy -p flickdash-core -p flickdash-platform -p flickdash-browser-bridge -p flickdash-geom -p flickdash-packages --all-targets --offline -- -D warnings` 0 警告通过（注：`flickdash` 根 crate 有一条既有无关生成代码警告 `MAGNIFIER_NATIVE_CATALOG` 未使用，未改动）。
+  - `npm run check:all` 全项通过（554/554 前端、162/162 IPC、1911 键国际化、330/350 CSS、`check:threads`、`check:native-safety`、`check:contrast`、`check:sdk`、`test:cli`）与 `npm run build` 通过。
+- **已通过（Windows，2026-12-30，`windows-pc` SSH 无界面命令行）**
+  - 源码同步到 `D:\Project\flickdash` 后，原生 `cargo test --workspace --offline -- --test-threads=1`：`flickdash` 181/181（1 ignored）、`flickdash-browser-bridge` 18/18、`flickdash-core` 492/492、`flickdash-geom` 10/10、`flickdash-packages` 10/10、`flickdash-platform` 236/236 通过（另 9 项忽略；4 项既有 SSH 会话 `windows_keyring` 用例报 Win32 1312，与本次改动无关，此前已在交互桌面复跑 20/20）。
+  - Windows 原生 Clippy：`cargo clippy -p flickdash-core -p flickdash-platform -p flickdash-browser-bridge -p flickdash-geom -p flickdash-packages --all-targets --offline -- -D warnings` 与根 crate `cargo clippy -p flickdash --all-targets --offline -- -D warnings` 均零警告通过。
+  - **Windows Search 真机验证**：`WSearch` 服务运行中；在 `C:\Users\Jerry\Documents` 写入唯一标记探测文本后，实测确认 `System.ItemPathDisplay` 返回本地化显示路径 `C:\用户\Jerry\文档\...`（不可打开），而 `System.ItemUrl` 返回真实路径 `file:C:/Users/Jerry/Documents/...`；随后构建 `flickdash.exe` 并直接用 stdin SQL 调用 `flickdash.exe --flickdash-wsearch-helper`，返回退出码 0、stderr 为空、stdout 输出 NUL 结尾的真实路径 `C:\Users\Jerry\Documents\flickdash-wsearch-probe-20261230.txt`（探测文件已删除）。
+  - **高速目录列举/FRN 真机验证**：新增真机集成测试 `fs_scan::tests::fast_listing_directory_frn_matches_directory_file_id` 通过，确认 `FileIdExtdDirectoryInfo` 批量枚举得到的子目录 FRN 与 `FileIdInfo` 一致。
+  - **非提权 USN Journal 真机验证**：新增真机集成测试 `windows_usn::tests::live_unprivileged_journal_reports_changed_parent_frn` 通过，确认普通权限 `FSCTL_QUERY_USN_JOURNAL` + `FSCTL_READ_UNPRIVILEGED_USN_JOURNAL` 能检测新建文件的父目录 FRN。
+  - **未做/待验**：本次 Windows 验证仅走 SSH 无界面命令行，未操作外接屏 GUI；`npm run check:all` / `npm run build` 未在 Windows 重复执行（前端文件未变，已在 macOS 通过）。后续可在 Windows 交互桌面运行 `npm run app:dev` 做 UI 实窗抽验。
 
 ### 2026-12-29 · 取色隐患复核：移动采样饥饿、冻结拷贝与剩余性能边界
 

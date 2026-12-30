@@ -220,10 +220,14 @@ import {
   type ClipboardTypeFilter,
 } from "../lib/clipboardLogic";
 import {
+  acceptFileRows,
+  FILE_PAGE_SIZE,
+  isStalePage,
+} from "../lib/filePaging";
+import {
   activation as fileActivation,
-  fileRows,
   isDirectPathQuery,
-  kindKeyOf as fileKindKeyOf,
+  partitionRows,
   recentFileFilter,
   type FileKindFilter,
   type FileRow,
@@ -385,6 +389,17 @@ export interface LauncherController {
   fileEntries: FileRow[];
   fileKindFilter: FileKindFilter;
   setFileKindFilter: (value: FileKindFilter) => void;
+  fileHasMore: boolean;
+  fileLoadingMore: boolean;
+  fileTotal: number | null;
+  fileLoadMoreError: string | null;
+  loadMoreFiles: () => void;
+  retryLoadMoreFiles: () => void;
+  homeFilesHasMore: boolean;
+  homeFilesLoadingMore: boolean;
+  homeFilesError: string | null;
+  loadMoreHomeFiles: () => void;
+  retryLoadMoreHomeFiles: () => void;
   clipTypeFilter: ClipboardTypeFilter;
   setClipTypeFilter: (value: ClipboardTypeFilter) => void;
   /** The request the file page is waiting for, so a late answer is dropped. */
@@ -552,6 +567,15 @@ export interface LauncherController {
   placeholder: string;
 }
 
+interface HomeFilesSession {
+  sequence: number;
+  query: string;
+  cursor: string | null;
+  revision: number | null;
+  loading: boolean;
+  retried: boolean;
+}
+
 export function useLauncher(): LauncherController {
   const [query, setQuery] = useState("");
   const [desktopVisit, setDesktopVisit] = useState(0);
@@ -642,6 +666,14 @@ export function useLauncher(): LauncherController {
   const [clipTypeFilter, setClipTypeFilter] = useState<ClipboardTypeFilter>("all");
   const [fileEntries, setFileEntries] = useState<FileRow[]>([]);
   const [fileKindFilter, setFileKindFilter] = useState<FileKindFilter>("all");
+  const [fileNextCursor, setFileNextCursor] = useState<string | null>(null);
+  const [fileTotal, setFileTotal] = useState<number | null>(null);
+  const [fileLoadingMore, setFileLoadingMore] = useState(false);
+  const [fileLoadMoreError, setFileLoadMoreError] = useState<string | null>(null);
+  const [fileReloadToken, setFileReloadToken] = useState(0);
+  const [homeFilesHasMore, setHomeFilesHasMore] = useState(false);
+  const [homeFilesLoadingMore, setHomeFilesLoadingMore] = useState(false);
+  const [homeFilesError, setHomeFilesError] = useState<string | null>(null);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [noteEntries, setNoteEntries] = useState<import("../types").Note[]>([]);
   const [noteFilter, setNoteFilter] = useState<NoteFilter>("all");
@@ -699,7 +731,25 @@ export function useLauncher(): LauncherController {
   // screen the moment the key lands, so these refs mirror the derived lists
   // instead of a value a callback closed over.
   const clipListRef = useRef<ReturnType<typeof clipRows>>([]);
-  const fileVisibleRef = useRef<ReturnType<typeof fileRows>>([]);
+  const fileVisibleRef = useRef<FileRow[]>([]);
+  const fileSessionRef = useRef<{
+    requestId: number;
+    visit: number;
+    query: string;
+    filter: ReturnType<typeof recentFileFilter>;
+  } | null>(null);
+  const fileSessionKeyRef = useRef<string | null>(null);
+  const fileNextCursorRef = useRef<string | null>(null);
+  const fileRevisionRef = useRef<number | null>(null);
+  const fileLoadingMoreRef = useRef(false);
+  const fileLoadMoreErrorRef = useRef<string | null>(null);
+  const fileSeenRef = useRef<Set<string>>(new Set());
+  const fileStaleRetryRef = useRef(1);
+  const homeFilesRef = useRef<HomeFilesSession | null>(null);
+  const homeFilesRequestRef = useRef<(state: HomeFilesSession, append: boolean) => void>(
+    () => {},
+  );
+  const homeFilesErrorRef = useRef<string | null>(null);
   const snippetListRef = useRef<ReturnType<typeof snippetRows>>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const quickLinkInputRef = useRef<HTMLInputElement | null>(null);
@@ -889,6 +939,27 @@ export function useLauncher(): LauncherController {
     current.onConfirm();
   }, []);
 
+  const clearFilePaging = useCallback(() => {
+    fileSessionRef.current = null;
+    fileSessionKeyRef.current = null;
+    fileNextCursorRef.current = null;
+    fileRevisionRef.current = null;
+    fileLoadingMoreRef.current = false;
+    fileLoadMoreErrorRef.current = null;
+    fileSeenRef.current = new Set();
+    fileStaleRetryRef.current = 1;
+    setFileEntries([]);
+    setFileNextCursor(null);
+    setFileTotal(null);
+    setFileLoadingMore(false);
+    setFileLoadMoreError(null);
+  }, []);
+
+  const changeFileKindFilter = useCallback((value: FileKindFilter) => {
+    setFileKindFilter(value);
+    setSubviewSelected(0);
+  }, []);
+
   const backToRoot = useCallback(() => {
     if (confirmRef.current) {
       const pending = confirmRef.current;
@@ -918,11 +989,11 @@ export function useLauncher(): LauncherController {
     subviewRequest.current += 1;
     landedSearchId.current = Number.MAX_SAFE_INTEGER;
     setClips([]);
-    setFileEntries([]);
+    clearFilePaging();
     setSnippets([]);
     setSubviewBusy(false);
     setSubviewError(null);
-  }, [applyMode, clearQuickLink, pluginSearch, retireSession]);
+  }, [applyMode, clearFilePaging, clearQuickLink, pluginSearch, retireSession]);
 
   const openSettings = useCallback(
     (section: SettingsSection = "general", extensionId?: string) => {
@@ -1534,6 +1605,11 @@ export function useLauncher(): LauncherController {
     const sequence = searchSequence.next();
     const generation = generationRef.current;
     setSearching(true);
+    homeFilesRef.current = null;
+    homeFilesErrorRef.current = null;
+    setHomeFilesHasMore(false);
+    setHomeFilesLoadingMore(false);
+    setHomeFilesError(null);
     // Keep both sources in this request only. Files may finish first or last.
     let files: SearchResult[] = [];
     const land = (response: SearchResponse<SearchResult>) => {
@@ -1559,10 +1635,10 @@ export function useLauncher(): LauncherController {
       error => land({ sequence, generation, ok: false, error: errorMessage(error) }),
     );
     if (isDirectPathQuery(query) || query.trim().length >= 2) {
-      void fileSearch(query, "preview").then(rows => {
+      void fileSearch(query, "preview").then(page => {
         if (modeRef.current !== "root" || !isVisible() || sequence !== searchSequence.current()
-          || generationRef.current !== generation || !rows.length) return;
-        files = fileResults(rows, true);
+          || generationRef.current !== generation || page.stale || !page.rows.length) return;
+        files = fileResults(page.rows, true);
         setSnapshot(current => current?.sequence === sequence ? { ...current, files } : current);
       }).catch(() => undefined);
     }
@@ -1573,18 +1649,125 @@ export function useLauncher(): LauncherController {
   const stale = mode === "root" && (!snapshot || snapshot.query !== query ||
     snapshot.version !== indexVersion);
   const searchError = !stale && !searching ? snapshot?.error : undefined;
+  homeFilesRequestRef.current = (state, append) => {
+    const { sequence, query: term } = state;
+    void fileSearch(term, "all", undefined, state.cursor ?? undefined, FILE_PAGE_SIZE)
+      .then((page) => {
+        if (modeRef.current !== "root" || sequence !== searchSequence.current() ||
+            homeFilesRef.current !== state) return;
+        if (isStalePage(page, state.revision)) {
+          if (!state.retried) {
+            state.retried = true;
+            state.cursor = null;
+            state.revision = null;
+            state.loading = true;
+            setSnapshot((current) =>
+              current?.sequence === sequence
+                ? { ...current, files: [], filesExpanded: false }
+                : current,
+            );
+            setHomeFilesHasMore(false);
+            setHomeFilesLoadingMore(true);
+            homeFilesErrorRef.current = null;
+            setHomeFilesError(null);
+            homeFilesRequestRef.current(state, false);
+            return;
+          }
+          const message = errorMessage("error.files.index_unavailable");
+          state.loading = false;
+          homeFilesRef.current = null;
+          setHomeFilesLoadingMore(false);
+          setHomeFilesHasMore(false);
+          homeFilesErrorRef.current = null;
+          setHomeFilesError(null);
+          notify(message, "error");
+          return;
+        }
+        state.cursor = page.nextCursor;
+        state.revision = page.revision;
+        state.loading = false;
+        if (append) {
+          setSnapshot((current) => {
+            if (!current || current.sequence !== sequence) return current;
+            const seen = new Set(current.files.map((item) => item.id));
+            const incoming = fileResults(page.rows, false).filter((item) => {
+              if (seen.has(item.id)) return false;
+              seen.add(item.id);
+              return true;
+            });
+            return { ...current, files: [...current.files, ...incoming] };
+          });
+        } else {
+          setSnapshot((current) =>
+            current?.sequence === sequence
+              ? { ...current, files: fileResults(page.rows, false), filesExpanded: true }
+              : current,
+          );
+        }
+        setHomeFilesHasMore(page.nextCursor !== null);
+        setHomeFilesLoadingMore(false);
+        homeFilesErrorRef.current = null;
+        setHomeFilesError(null);
+      })
+      .catch((error: unknown) => {
+        if (modeRef.current !== "root" || sequence !== searchSequence.current() ||
+            homeFilesRef.current !== state) return;
+        const message = errorMessage(error);
+        state.loading = false;
+        setHomeFilesLoadingMore(false);
+        if (append) {
+          homeFilesErrorRef.current = message;
+          setHomeFilesError(message);
+        } else {
+          homeFilesRef.current = null;
+          homeFilesErrorRef.current = null;
+          setHomeFilesHasMore(false);
+          setHomeFilesError(null);
+          notify(message, "error");
+        }
+      });
+  };
   // Expanding a preview belongs to this query only. Keep other matches and the selected ID.
   const continueFiles = !stale && snapshot?.files.length && !snapshot.filesExpanded ? () => {
-    const { sequence } = snapshot;
-    void fileSearch(snapshot.query, "all").then(rows => {
-      if (sequence !== searchSequence.current()) return;
-      const files = fileResults(rows, false);
-      setSnapshot(current => current?.sequence === sequence
-        ? { ...current, files, filesExpanded: true } : current);
-    }).catch(error => {
-      if (sequence === searchSequence.current()) notify(errorMessage(error), "error");
-    });
+    const { sequence, query: term } = snapshot;
+    const existing = homeFilesRef.current;
+    if (existing && existing.sequence === sequence && existing.loading) return;
+    const state: HomeFilesSession = {
+      sequence,
+      query: term,
+      cursor: null,
+      revision: null,
+      loading: true,
+      retried: false,
+    };
+    homeFilesRef.current = state;
+    homeFilesErrorRef.current = null;
+    setHomeFilesLoadingMore(true);
+    setHomeFilesError(null);
+    homeFilesRequestRef.current(state, false);
   } : undefined;
+  const requestMoreHomeFiles = useCallback((retry = false) => {
+    if (modeRef.current !== "root") return;
+    const state = homeFilesRef.current;
+    if (!state || !state.cursor || state.loading) return;
+    if (state.sequence !== searchSequence.current()) return;
+    if (homeFilesErrorRef.current && !retry) return;
+    state.loading = true;
+    setHomeFilesLoadingMore(true);
+    if (retry) {
+      homeFilesErrorRef.current = null;
+      setHomeFilesError(null);
+    }
+    homeFilesRequestRef.current(state, true);
+  }, [searchSequence]);
+  const loadMoreHomeFiles = useCallback(
+    () => requestMoreHomeFiles(false),
+    [requestMoreHomeFiles],
+  );
+  const retryLoadMoreHomeFiles = useCallback(
+    () => requestMoreHomeFiles(true),
+    [requestMoreHomeFiles],
+  );
   const results = useMemo<SearchResult[]>(() => {
     if (!snapshot || snapshot.error !== undefined) return [];
     const { commands, files, query: term } = snapshot;
@@ -1732,15 +1915,42 @@ export function useLauncher(): LauncherController {
   // The file page searches on every keystroke. Only the newest request may
   // land: a late answer of an earlier keystroke would replace what the user
   // already reads, and an Enter right after it would run a row of a query
-  // that is no longer in the field.
-  const recentFileKind = query.trim() === "" ? fileKindFilter : "all";
+  // that is no longer in the field. Pages after the first stay on the same
+  // snapshot lease and append to the accumulated rows.
   useEffect(() => {
     if (mode !== "files") return;
     if (!isVisible()) return;
+    const filter = recentFileFilter(fileKindFilter);
+    const sessionKey = `${subviewRequest.current}\u0000${query}\u0000${JSON.stringify(filter ?? null)}`;
+    if (fileSessionKeyRef.current !== sessionKey) {
+      fileSessionKeyRef.current = sessionKey;
+      fileStaleRetryRef.current = 1;
+      fileNextCursorRef.current = null;
+      fileRevisionRef.current = null;
+      fileLoadingMoreRef.current = false;
+      fileLoadMoreErrorRef.current = null;
+      fileSeenRef.current = new Set();
+      setFileEntries([]);
+      setFileNextCursor(null);
+      setFileTotal(null);
+      setFileLoadingMore(false);
+      setFileLoadMoreError(null);
+    }
     const requestId = ++subviewSearchId.current;
     const visit = subviewRequest.current;
+    fileSessionRef.current = { requestId, visit, query, filter };
     setSubviewBusy(true);
-    const land = (rows: FileRow[] | null, error: string | null) => {
+    setSubviewError(null);
+    const land = (
+      page: {
+        rows: FileRow[];
+        total: number | null;
+        nextCursor: string | null;
+        revision: number;
+        stale: boolean;
+      } | null,
+      error: string | null,
+    ) => {
       // A page that is gone, or a request that has been overtaken by a newer
       // keystroke, drops the answer.
       if (modeRef.current !== "files" || subviewRequest.current !== visit ||
@@ -1748,22 +1958,110 @@ export function useLauncher(): LauncherController {
       if (!acceptRows(landedSearchId.current, requestId)) {
         return;
       }
-      landedSearchId.current = requestId;
-      setSubviewBusy(false);
-      if (rows === null) {
+      if (error !== null || page === null) {
+        landedSearchId.current = requestId;
+        setSubviewBusy(false);
         setSubviewError(error);
         return;
       }
+      if (isStalePage(page, null)) {
+        if (fileStaleRetryRef.current > 0) {
+          fileStaleRetryRef.current -= 1;
+          setFileReloadToken((value) => value + 1);
+          return;
+        }
+        landedSearchId.current = requestId;
+        setSubviewBusy(false);
+        setSubviewError(errorMessage("error.files.index_unavailable"));
+        return;
+      }
+      landedSearchId.current = requestId;
+      setSubviewBusy(false);
       setSubviewError(null);
-      setFileEntries(rows);
-      setSubviewSelected((current) => clampClipSelection(current, rows.length));
+      const fresh = acceptFileRows(fileSeenRef.current, page.rows);
+      fileRevisionRef.current = page.revision;
+      fileNextCursorRef.current = page.nextCursor;
+      fileLoadingMoreRef.current = false;
+      fileLoadMoreErrorRef.current = null;
+      setFileEntries(fresh);
+      setFileNextCursor(page.nextCursor);
+      setFileTotal(page.total);
+      setFileLoadingMore(false);
+      setFileLoadMoreError(null);
+      setSubviewSelected((current) => clampClipSelection(current, fresh.length));
     };
-    fileSearch(query, undefined, recentFileFilter(recentFileKind))
-      .then((rows) => {
-        land(rows, null);
-      })
+    void fileSearch(query, undefined, filter, undefined, FILE_PAGE_SIZE)
+      .then((page) => land(page, null))
       .catch((error: unknown) => land(null, errorMessage(error)));
-  }, [isVisible, mode, query, recentFileKind]);
+  }, [fileKindFilter, fileReloadToken, isVisible, mode, query]);
+
+  const requestMoreFiles = useCallback((retry = false) => {
+    if (modeRef.current !== "files") return;
+    if (fileLoadingMoreRef.current) return;
+    if (fileLoadMoreErrorRef.current && !retry) return;
+    const session = fileSessionRef.current;
+    const cursor = fileNextCursorRef.current;
+    if (!session || !cursor) return;
+    if (subviewRequest.current !== session.visit ||
+        subviewSearchId.current !== session.requestId ||
+        fileRevisionRef.current === null) return;
+    fileLoadingMoreRef.current = true;
+    setFileLoadingMore(true);
+    if (retry) {
+      fileLoadMoreErrorRef.current = null;
+      setFileLoadMoreError(null);
+    }
+    const expectedRevision = fileRevisionRef.current;
+    void fileSearch(session.query, undefined, session.filter, cursor, FILE_PAGE_SIZE)
+      .then((page) => {
+        if (modeRef.current !== "files" ||
+            subviewRequest.current !== session.visit ||
+            subviewSearchId.current !== session.requestId) return;
+        if (isStalePage(page, expectedRevision)) {
+          if (fileStaleRetryRef.current > 0) {
+            fileStaleRetryRef.current -= 1;
+            fileSeenRef.current = new Set();
+            fileNextCursorRef.current = null;
+            fileRevisionRef.current = null;
+            fileLoadingMoreRef.current = false;
+            fileLoadMoreErrorRef.current = null;
+            setFileEntries([]);
+            setFileNextCursor(null);
+            setFileTotal(null);
+            setFileLoadingMore(false);
+            setFileLoadMoreError(null);
+            setFileReloadToken((value) => value + 1);
+            return;
+          }
+          fileLoadingMoreRef.current = false;
+          setFileLoadingMore(false);
+          setSubviewError(errorMessage("error.files.index_unavailable"));
+          return;
+        }
+        const fresh = acceptFileRows(fileSeenRef.current, page.rows);
+        fileRevisionRef.current = page.revision;
+        fileNextCursorRef.current = page.nextCursor;
+        fileLoadingMoreRef.current = false;
+        fileLoadMoreErrorRef.current = null;
+        setFileEntries((current) => (fresh.length ? [...current, ...fresh] : current));
+        setFileNextCursor(page.nextCursor);
+        setFileTotal(page.total);
+        setFileLoadingMore(false);
+        setFileLoadMoreError(null);
+      })
+      .catch((error: unknown) => {
+        if (modeRef.current !== "files" ||
+            subviewRequest.current !== session.visit ||
+            subviewSearchId.current !== session.requestId) return;
+        fileLoadingMoreRef.current = false;
+        const message = errorMessage(error);
+        fileLoadMoreErrorRef.current = message;
+        setFileLoadingMore(false);
+        setFileLoadMoreError(message);
+      });
+  }, []);
+  const loadMoreFiles = useCallback(() => requestMoreFiles(false), [requestMoreFiles]);
+  const retryLoadMoreFiles = useCallback(() => requestMoreFiles(true), [requestMoreFiles]);
 
   const screen = tree ? activeScreen(tree) : null;
   const root = rootComponent(screen);
@@ -1780,17 +2078,7 @@ export function useLauncher(): LauncherController {
     () => clipRows(clips, query, clipTypeFilter),
     [clips, query, clipTypeFilter],
   );
-  const filteredFileEntries = useMemo(
-    () =>
-      fileKindFilter === "all"
-        ? fileEntries
-        : fileEntries.filter((row) => fileKindKeyOf(row) === fileKindFilter),
-    [fileEntries, fileKindFilter],
-  );
-  const fileVisible = useMemo(
-    () => fileRows(filteredFileEntries, query),
-    [filteredFileEntries, query],
-  );
+  const fileVisible = useMemo(() => partitionRows(fileEntries).displayable, [fileEntries]);
   const snippetVisible = useMemo(() => snippetRows(snippets, query), [snippets, query]);
   const noteVisible = useMemo(
     () => noteRows(noteEntries, query, noteFilter),
@@ -2012,7 +2300,7 @@ export function useLauncher(): LauncherController {
       setQuery("");
       setSubviewSelected(0);
       setSubviewError(null);
-      setFileEntries([]);
+      clearFilePaging();
       setStatus("");
       setClips([]);
       setSnippets([]);
@@ -2219,7 +2507,7 @@ export function useLauncher(): LauncherController {
         .catch(() => setTools(null));
       focusInput();
     },
-    [applyMode, focusInput, runClip],
+    [applyMode, clearFilePaging, focusInput, runClip],
   );
 
   /** Leaves a subview and drops everything it held. */
@@ -2229,7 +2517,7 @@ export function useLauncher(): LauncherController {
     landedSearchId.current = Number.MAX_SAFE_INTEGER;
     applyMode("root");
     setClips([]);
-    setFileEntries([]);
+    clearFilePaging();
     setSnippets([]);
     setStoreRowCount(0);
     storePrimaryRef.current = null;
@@ -2240,7 +2528,7 @@ export function useLauncher(): LauncherController {
     setStatus("");
     focusInput();
     void refreshHistory();
-  }, [applyMode, focusInput, refreshHistory]);
+  }, [applyMode, clearFilePaging, focusInput, refreshHistory]);
 
   /**
    * The clipboard actions. Each one reads the row that is on screen the moment
@@ -3637,9 +3925,20 @@ export function useLauncher(): LauncherController {
     clipEntries: clips,
     clipTypeFilter,
     setClipTypeFilter,
-    fileEntries: filteredFileEntries,
+    fileEntries: fileVisible,
     fileKindFilter,
-    setFileKindFilter,
+    setFileKindFilter: changeFileKindFilter,
+    fileHasMore: fileNextCursor !== null,
+    fileLoadingMore,
+    fileTotal,
+    fileLoadMoreError,
+    loadMoreFiles,
+    retryLoadMoreFiles,
+    homeFilesHasMore,
+    homeFilesLoadingMore,
+    homeFilesError,
+    loadMoreHomeFiles,
+    retryLoadMoreHomeFiles,
     snippetEntries: snippets,
     noteEntries,
     noteVisible,

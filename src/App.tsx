@@ -382,7 +382,7 @@ export default function App() {
 
   // Keep the selected row visible when the keyboard walks past the fold.
   useEffect(() => {
-    if (mode === "root" || isDesktopSearchMode(mode)) return;
+    if (mode === "root" || mode === "files" || isDesktopSearchMode(mode)) return;
     const list = listRef.current;
     if (!list) return;
     if (selected === 0) {
@@ -590,6 +590,17 @@ export default function App() {
     <span className="min-w-0 truncate" role="status">
       {t(desktop.indexing ? "desktop.screenshots.indexing" : platformLabel === "windows"
         ? "desktop.screenshots.ocrUnavailableWindows" : "desktop.screenshots.ocrUnavailable")}
+    </span>
+  ) : mode === "files" &&
+    !launcher.subviewBusy &&
+    !launcher.subviewError &&
+    typeof launcher.fileTotal === "number" &&
+    launcher.fileTotal > 0 ? (
+    <span className="min-w-0 truncate tabular-nums text-faint-foreground" role="status">
+      {t("files.page.count", {
+        loaded: launcher.fileEntries.length,
+        total: launcher.fileTotal,
+      })}
     </span>
   ) : null;
   // The keys of the panel are handled on the window, not on the panel
@@ -1522,15 +1533,23 @@ export default function App() {
                 query={query}
                 selected={selected}
                 navigation={launcher.navigation}
+                listKey={`${query}\u0000${launcher.fileKindFilter}`}
                 indexed={launcher.subviewIndexed}
                 authorizedRoots={launcher.fileAuthorizedRoots}
                 loading={launcher.subviewBusy}
+                paged
+                hasMore={launcher.fileHasMore}
+                loadingMore={launcher.fileLoadingMore}
+                total={launcher.fileTotal}
+                loadMoreError={launcher.fileLoadMoreError}
                 requestId={launcher.fileRequestId}
                 error={launcher.subviewError}
                 onSelect={launcher.setSelected}
                 onRun={(_row, index) => {
                   launcher.openFileAt(index);
                 }}
+                onLoadMore={launcher.loadMoreFiles}
+                onRetryLoadMore={launcher.retryLoadMoreFiles}
               />
             ) : mode === "snippets" ? (
               <SnippetsView
@@ -1744,6 +1763,11 @@ export default function App() {
                   onFillCalcExpression={launcher.setQueryValue}
                   onRemoveCalcHistory={launcher.removeCalcHistoryEntry}
                   onClearCalcHistory={launcher.clearCalcHistoryEntries}
+                  hasMore={launcher.homeFilesHasMore}
+                  loadingMore={launcher.homeFilesLoadingMore}
+                  loadMoreError={launcher.homeFilesError}
+                  onLoadMore={launcher.loadMoreHomeFiles}
+                  onRetryLoadMore={launcher.retryLoadMoreHomeFiles}
                 />
               )
             ) : (

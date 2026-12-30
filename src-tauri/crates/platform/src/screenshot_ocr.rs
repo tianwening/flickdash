@@ -5,6 +5,186 @@ use std::path::Path;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 const MAX_IMAGE_PIXELS: u64 = 30_000_000;
+#[cfg(any(target_os = "macos", test))]
+const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+
+pub const OCR_HELPER_ARG: &str = "--flickdash-ocr-helper";
+
+#[cfg(any(target_os = "macos", test))]
+mod protocol {
+    use std::io::{self, Read, Write};
+
+    use super::MAX_IMAGE_BYTES;
+
+    pub(super) const PROTOCOL_VERSION: u8 = 1;
+    pub(super) const STATUS_EMPTY: u8 = 0;
+    pub(super) const STATUS_TEXT: u8 = 1;
+    pub(super) const MAX_RESPONSE_TEXT_BYTES: usize = 16 * 1024;
+
+    pub(super) fn write_request(writer: &mut impl Write, image_bytes: &[u8]) -> io::Result<()> {
+        if image_bytes.is_empty() || image_bytes.len() > MAX_IMAGE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid image byte length",
+            ));
+        }
+        let len = image_bytes.len() as u32;
+        writer.write_all(&[PROTOCOL_VERSION])?;
+        writer.write_all(&len.to_le_bytes())?;
+        writer.write_all(image_bytes)?;
+        writer.flush()
+    }
+
+    pub(super) fn read_request(reader: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
+        let mut version = [0u8; 1];
+        match reader.read(&mut version)? {
+            0 => return Ok(None),
+            1 => {}
+            _ => unreachable!(),
+        }
+        if version[0] != PROTOCOL_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unsupported ocr protocol version",
+            ));
+        }
+        let mut len_bytes = [0u8; 4];
+        reader.read_exact(&mut len_bytes)?;
+        let len = u32::from_le_bytes(len_bytes) as usize;
+        if len == 0 || len > MAX_IMAGE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid ocr request length",
+            ));
+        }
+        let mut bytes = vec![0u8; len];
+        reader.read_exact(&mut bytes)?;
+        Ok(Some(bytes))
+    }
+
+    pub(super) fn write_response(writer: &mut impl Write, text: Option<&str>) -> io::Result<()> {
+        match text {
+            None => {
+                writer.write_all(&[PROTOCOL_VERSION, STATUS_EMPTY])?;
+            }
+            Some(body) => {
+                let bytes = body.as_bytes();
+                if bytes.len() > MAX_RESPONSE_TEXT_BYTES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "ocr response exceeds cap",
+                    ));
+                }
+                let len = bytes.len() as u32;
+                writer.write_all(&[PROTOCOL_VERSION, STATUS_TEXT])?;
+                writer.write_all(&len.to_le_bytes())?;
+                writer.write_all(bytes)?;
+            }
+        }
+        writer.flush()
+    }
+
+    pub(super) fn read_response(reader: &mut impl Read) -> io::Result<Option<String>> {
+        let mut header = [0u8; 2];
+        reader.read_exact(&mut header)?;
+        if header[0] != PROTOCOL_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unsupported ocr response version",
+            ));
+        }
+        match header[1] {
+            STATUS_EMPTY => Ok(None),
+            STATUS_TEXT => {
+                let mut len_bytes = [0u8; 4];
+                reader.read_exact(&mut len_bytes)?;
+                let len = u32::from_le_bytes(len_bytes) as usize;
+                if len > MAX_RESPONSE_TEXT_BYTES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "ocr response exceeds cap",
+                    ));
+                }
+                let mut bytes = vec![0u8; len];
+                reader.read_exact(&mut bytes)?;
+                let text = String::from_utf8(bytes).map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, "invalid utf8 ocr text")
+                })?;
+                Ok(Some(text))
+            }
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unknown ocr response status",
+            )),
+        }
+    }
+
+    pub(super) fn run_helper_loop(
+        reader: &mut impl Read,
+        writer: &mut impl Write,
+        mut recognize: impl FnMut(Vec<u8>) -> Option<String>,
+    ) -> io::Result<()> {
+        while let Some(bytes) = read_request(reader)? {
+            let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| recognize(bytes)))
+                .ok()
+                .flatten();
+            if let Err(err) = write_response(writer, text.as_deref()) {
+                if err.kind() == io::ErrorKind::BrokenPipe {
+                    return Ok(());
+                }
+                return Err(err);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Runs the isolated macOS Vision OCR helper when spawned with
+/// [`OCR_HELPER_ARG`]. Must be checked before Tauri starts.
+pub fn run_ocr_helper_if_requested() -> Option<i32> {
+    if !std::env::args().skip(1).any(|arg| arg == OCR_HELPER_ARG) {
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let outcome = std::panic::catch_unwind(|| {
+            let Some(vision) = imp::VisionEngine::load() else {
+                return Err(std::io::Error::other("vision unavailable"));
+            };
+            let stdin = std::io::stdin();
+            let stdout = std::io::stdout();
+            let mut reader = std::io::BufReader::new(stdin.lock());
+            let mut writer = std::io::BufWriter::new(stdout.lock());
+            protocol::run_helper_loop(&mut reader, &mut writer, |bytes| {
+                if !valid_image_dimensions(&bytes) {
+                    return None;
+                }
+                vision.recognize(bytes)
+            })
+        });
+        Some(match outcome {
+            Ok(Ok(())) => 0,
+            Ok(Err(_)) | Err(_) => 1,
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some(1)
+    }
+}
+
+/// Stops any running OCR helper subprocess when the launcher exits.
+pub fn shutdown_ocr_helper() {
+    #[cfg(target_os = "macos")]
+    imp::shutdown_helper();
+}
+
+fn valid_image_dimensions(bytes: &[u8]) -> bool {
+    let Some((width, height)) = crate::png_size(bytes).or_else(|| jpeg_dimensions(bytes)) else {
+        return false;
+    };
+    width > 0 && height > 0 && u64::from(width) * u64::from(height) <= MAX_IMAGE_PIXELS
+}
 
 pub struct Engine(imp::Engine);
 
@@ -14,8 +194,7 @@ impl Engine {
     }
 
     pub fn recognize(&self, bytes: Vec<u8>) -> Option<String> {
-        let (width, height) = crate::png_size(&bytes).or_else(|| jpeg_dimensions(&bytes))?;
-        if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
+        if !valid_image_dimensions(&bytes) {
             return None;
         }
         self.0.recognize(bytes)
@@ -59,35 +238,335 @@ fn jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::MAX_TEXT_BYTES;
+    use super::protocol::{read_response, write_request};
+    use super::{MAX_IMAGE_BYTES, MAX_TEXT_BYTES, OCR_HELPER_ARG};
     use objc2::rc::{autoreleasepool, Allocated, Retained};
     use objc2::runtime::{AnyClass, AnyObject, Bool};
     use objc2::{msg_send, sel};
-    use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSString};
+    use objc2_foundation::{NSArray, NSBundle, NSData, NSDictionary, NSError, NSString};
     use std::ffi::CString;
+    use std::io;
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
+    use std::process::{Child, Command, Stdio};
     use std::ptr;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::{mpsc, Mutex, Once};
+    use std::thread::JoinHandle;
+    use std::time::{Duration, Instant};
 
-    #[link(name = "Vision", kind = "framework")]
-    extern "C" {}
-    #[link(name = "CoreML", kind = "framework")]
-    extern "C" {}
+    const VISION_FRAMEWORK_PATH: &str = "/System/Library/Frameworks/Vision.framework";
+    const COREML_FRAMEWORK_PATH: &str = "/System/Library/Frameworks/CoreML.framework";
+    const PER_IMAGE_TIMEOUT: Duration = Duration::from_secs(20);
+    const POLL_SLICE: Duration = Duration::from_millis(20);
+    const SHUTDOWN_GRACE: Duration = Duration::from_millis(200);
+    const MAX_IMAGES_PER_HELPER: usize = 32;
+    const MAX_CONSECUTIVE_FAILURES: u32 = 3;
+
+    static ACTIVE_HELPER_PID: AtomicU32 = AtomicU32::new(0);
+    static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+    pub(super) fn shutdown_helper() {
+        SHUTTING_DOWN.store(true, Ordering::SeqCst);
+        let pid = ACTIVE_HELPER_PID.swap(0, Ordering::SeqCst);
+        if pid != 0 {
+            let _ = crate::processes::kill_process(pid, true);
+        }
+    }
+
+    struct OcrHelperWorker {
+        child: Child,
+        requests: Option<mpsc::SyncSender<Vec<u8>>>,
+        responses: Option<mpsc::Receiver<Result<Option<String>, ()>>>,
+        writer: Option<JoinHandle<()>>,
+        reader: Option<JoinHandle<()>>,
+        processed: usize,
+        reaped: bool,
+    }
+
+    impl OcrHelperWorker {
+        fn spawn(mut command: Command) -> Option<Self> {
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok()?;
+            let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            };
+            let pid = child.id();
+            ACTIVE_HELPER_PID.store(pid, Ordering::SeqCst);
+            let (req_tx, req_rx) = mpsc::sync_channel::<Vec<u8>>(1);
+            let (resp_tx, resp_rx) = mpsc::sync_channel::<Result<Option<String>, ()>>(1);
+            let writer = std::thread::Builder::new()
+                .name("flickdash-ocr-helper-writer".into())
+                .spawn(move || {
+                    let mut buffered = io::BufWriter::new(stdin);
+                    while let Ok(bytes) = req_rx.recv() {
+                        if write_request(&mut buffered, &bytes).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .ok();
+            let reader = std::thread::Builder::new()
+                .name("flickdash-ocr-helper-reader".into())
+                .spawn(move || {
+                    let mut buffered = io::BufReader::new(stdout);
+                    loop {
+                        match read_response(&mut buffered) {
+                            Ok(text) => {
+                                if resp_tx.send(Ok(text)).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => {
+                                break;
+                            }
+                            Err(_) => {
+                                let _ = resp_tx.send(Err(()));
+                                break;
+                            }
+                        }
+                    }
+                })
+                .ok();
+            let (Some(writer), Some(reader)) = (writer, reader) else {
+                drop(req_tx);
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ =
+                    ACTIVE_HELPER_PID.compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst);
+                return None;
+            };
+            Some(Self {
+                child,
+                requests: Some(req_tx),
+                responses: Some(resp_rx),
+                writer: Some(writer),
+                reader: Some(reader),
+                processed: 0,
+                reaped: false,
+            })
+        }
+
+        fn finish(&mut self, graceful: bool) {
+            if self.reaped {
+                return;
+            }
+            self.reaped = true;
+            let pid = self.child.id();
+            drop(self.requests.take());
+            if graceful {
+                if let Some(writer) = self.writer.take() {
+                    let _ = writer.join();
+                }
+                let deadline = Instant::now() + SHUTDOWN_GRACE;
+                loop {
+                    match self.child.try_wait() {
+                        Ok(Some(_)) => break,
+                        Ok(None) if Instant::now() < deadline => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        _ => {
+                            let _ = self.child.kill();
+                            let _ = self.child.wait();
+                            break;
+                        }
+                    }
+                }
+            } else {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                if let Some(writer) = self.writer.take() {
+                    let _ = writer.join();
+                }
+            }
+            let _ = ACTIVE_HELPER_PID.compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst);
+            drop(self.responses.take());
+            if let Some(reader) = self.reader.take() {
+                let _ = reader.join();
+            }
+        }
+    }
+
+    impl Drop for OcrHelperWorker {
+        fn drop(&mut self) {
+            self.finish(true);
+        }
+    }
+
+    pub(super) struct OcrHelperSession {
+        worker: Option<OcrHelperWorker>,
+        pub(super) consecutive_failures: u32,
+        pub(super) disabled: bool,
+        pub(super) timeout: Duration,
+        pub(super) max_images_per_helper: usize,
+        #[cfg(test)]
+        pub(super) command_builder: Option<Box<dyn FnMut() -> Command + Send>>,
+    }
+
+    impl OcrHelperSession {
+        pub(super) fn new() -> Self {
+            Self {
+                worker: None,
+                consecutive_failures: 0,
+                disabled: false,
+                timeout: PER_IMAGE_TIMEOUT,
+                max_images_per_helper: MAX_IMAGES_PER_HELPER,
+                #[cfg(test)]
+                command_builder: None,
+            }
+        }
+
+        fn build_command(&mut self) -> Option<Command> {
+            #[cfg(test)]
+            if let Some(builder) = self.command_builder.as_mut() {
+                return Some(builder());
+            }
+            let executable = std::env::current_exe().ok()?;
+            let mut command = Command::new(executable);
+            command.arg(OCR_HELPER_ARG);
+            Some(command)
+        }
+
+        fn reset_worker(&mut self, graceful: bool) {
+            if let Some(mut worker) = self.worker.take() {
+                worker.finish(graceful);
+            }
+        }
+
+        fn record_failure(&mut self) {
+            self.reset_worker(false);
+            self.consecutive_failures += 1;
+            if self.consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
+                self.disabled = true;
+            }
+        }
+
+        pub(super) fn recognize(&mut self, bytes: Vec<u8>) -> Option<String> {
+            if self.disabled
+                || SHUTTING_DOWN.load(Ordering::Acquire)
+                || bytes.is_empty()
+                || bytes.len() > MAX_IMAGE_BYTES
+            {
+                return None;
+            }
+            if self.worker.is_none() {
+                let Some(command) = self.build_command() else {
+                    self.disabled = true;
+                    return None;
+                };
+                let Some(worker) = OcrHelperWorker::spawn(command) else {
+                    self.disabled = true;
+                    return None;
+                };
+                self.worker = Some(worker);
+            }
+            let sent = self
+                .worker
+                .as_ref()
+                .and_then(|worker| worker.requests.as_ref())
+                .is_some_and(|sender| sender.send(bytes).is_ok());
+            if !sent {
+                self.record_failure();
+                return None;
+            }
+            let deadline = Instant::now() + self.timeout;
+            loop {
+                if SHUTTING_DOWN.load(Ordering::Acquire) {
+                    self.reset_worker(false);
+                    return None;
+                }
+                let now = Instant::now();
+                if now >= deadline {
+                    self.record_failure();
+                    return None;
+                }
+                let slice = POLL_SLICE.min(deadline.saturating_duration_since(now));
+                let received = self
+                    .worker
+                    .as_ref()
+                    .and_then(|worker| worker.responses.as_ref())
+                    .map(|receiver| receiver.recv_timeout(slice));
+                match received {
+                    Some(Ok(Ok(maybe_text))) => {
+                        self.consecutive_failures = 0;
+                        let should_recycle = self.worker.as_mut().is_some_and(|worker| {
+                            worker.processed += 1;
+                            worker.processed >= self.max_images_per_helper
+                        });
+                        if should_recycle {
+                            self.reset_worker(true);
+                        }
+                        return maybe_text;
+                    }
+                    Some(Ok(Err(()))) | Some(Err(mpsc::RecvTimeoutError::Disconnected)) | None => {
+                        self.record_failure();
+                        return None;
+                    }
+                    Some(Err(mpsc::RecvTimeoutError::Timeout)) => continue,
+                }
+            }
+        }
+    }
 
     pub struct Engine {
-        request_class: &'static AnyClass,
-        handler_class: &'static AnyClass,
+        session: Mutex<OcrHelperSession>,
     }
 
     impl Engine {
         pub fn detect() -> Option<Self> {
+            if !Path::new(VISION_FRAMEWORK_PATH).exists() {
+                return None;
+            }
+            Some(Self {
+                session: Mutex::new(OcrHelperSession::new()),
+            })
+        }
+
+        pub fn recognize(&self, bytes: Vec<u8>) -> Option<String> {
+            self.session.lock().ok()?.recognize(bytes)
+        }
+    }
+
+    pub(super) struct VisionEngine {
+        request_class: &'static AnyClass,
+        handler_class: &'static AnyClass,
+    }
+
+    impl VisionEngine {
+        pub(super) fn load() -> Option<Self> {
+            static LOAD_VISION: Once = Once::new();
+            static VISION_LOADED: AtomicBool = AtomicBool::new(false);
+            LOAD_VISION.call_once(|| {
+                // SAFETY: `bundleWithPath:` and `load` are standard Foundation
+                // calls against constant system framework paths inside the
+                // isolated OCR helper process.
+                let loaded = unsafe {
+                    let vision =
+                        NSBundle::bundleWithPath(&NSString::from_str(VISION_FRAMEWORK_PATH))
+                            .map(|bundle| bundle.load())
+                            .unwrap_or(false);
+                    let _ = NSBundle::bundleWithPath(&NSString::from_str(COREML_FRAMEWORK_PATH))
+                        .map(|bundle| bundle.load());
+                    vision
+                };
+                VISION_LOADED.store(loaded, Ordering::Release);
+            });
+            if !VISION_LOADED.load(Ordering::Acquire) {
+                return None;
+            }
             Some(Self {
                 request_class: AnyClass::get(c"VNRecognizeTextRequest")?,
                 handler_class: AnyClass::get(c"VNImageRequestHandler")?,
             })
         }
 
-        pub fn recognize(&self, bytes: Vec<u8>) -> Option<String> {
+        pub(super) fn recognize(&self, bytes: Vec<u8>) -> Option<String> {
             autoreleasepool(|_| self.recognize_in_pool(bytes))
         }
 
@@ -386,7 +865,11 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::jpeg_dimensions;
+    use super::protocol::{
+        read_response, run_helper_loop, write_request, PROTOCOL_VERSION, STATUS_EMPTY, STATUS_TEXT,
+    };
+    use super::*;
+    use std::io;
 
     #[test]
     fn reads_dimensions_before_decoding_a_jpeg() {
@@ -396,6 +879,34 @@ mod tests {
             assert_eq!(jpeg_dimensions(&jpeg_header[..len]), None);
         }
         assert_eq!(jpeg_dimensions(&[0xff, 0xd8, 0xff, 0xda, 0, 50]), None);
+    }
+
+    #[test]
+    fn protocol_round_trips_and_rejects_malformed_ocr_frames() {
+        let mut wire = Vec::new();
+        write_request(&mut wire, b"img1").unwrap();
+        write_request(&mut wire, b"img2").unwrap();
+
+        let mut out = Vec::new();
+        run_helper_loop(&mut io::Cursor::new(wire), &mut out, |bytes| {
+            if bytes == b"img1" {
+                Some("HELLO".into())
+            } else {
+                None
+            }
+        })
+        .unwrap();
+
+        let mut reader = io::Cursor::new(out);
+        assert_eq!(read_response(&mut reader).unwrap(), Some("HELLO".into()));
+        assert_eq!(read_response(&mut reader).unwrap(), None);
+
+        assert!(read_response(&mut io::Cursor::new(vec![99, STATUS_EMPTY])).is_err());
+        assert!(read_response(&mut io::Cursor::new(vec![PROTOCOL_VERSION, 7])).is_err());
+        let mut bad_utf8 = vec![PROTOCOL_VERSION, STATUS_TEXT];
+        bad_utf8.extend_from_slice(&2u32.to_le_bytes());
+        bad_utf8.extend_from_slice(&[0xff, 0xfe]);
+        assert!(read_response(&mut io::Cursor::new(bad_utf8)).is_err());
     }
 
     #[cfg(target_os = "macos")]
@@ -429,8 +940,58 @@ mod tests {
             }
         }
         let image = crate::encode_rgba(&pixels, width as u32, height as u32).unwrap();
-        let engine = super::Engine::detect().expect("Visual text recognition");
-        let text = engine.recognize(image).expect("Readable synthetic PNG");
+        let engine = imp::VisionEngine::load().expect("Visual text recognition");
+        let text = engine
+            .recognize(image.clone())
+            .expect("Readable synthetic PNG");
         assert!(text.to_uppercase().contains("HELLO"), "{text:?}");
+
+        let mut req_wire = Vec::new();
+        write_request(&mut req_wire, &image).unwrap();
+        let mut resp_wire = Vec::new();
+        run_helper_loop(&mut io::Cursor::new(req_wire), &mut resp_wire, |bytes| {
+            engine.recognize(bytes)
+        })
+        .unwrap();
+        let framed = read_response(&mut io::Cursor::new(resp_wire))
+            .unwrap()
+            .expect("framed ocr text");
+        assert!(framed.to_uppercase().contains("HELLO"), "{framed:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn crashing_and_hanging_ocr_helpers_degrade_safely() {
+        use std::process::Command;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        let spawns = Arc::new(AtomicUsize::new(0));
+        let spawns_for_builder = Arc::clone(&spawns);
+        let mut crash_session = imp::OcrHelperSession::new();
+        crash_session.command_builder = Some(Box::new(move || {
+            spawns_for_builder.fetch_add(1, Ordering::SeqCst);
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args(["-c", "kill -BUS $$"]);
+            cmd
+        }));
+        for _ in 0..5 {
+            assert!(crash_session.recognize(b"fake-image".to_vec()).is_none());
+        }
+        assert_eq!(spawns.load(Ordering::SeqCst), 3);
+        assert!(crash_session.disabled);
+
+        let mut hang_session = imp::OcrHelperSession::new();
+        hang_session.timeout = Duration::from_millis(120);
+        hang_session.command_builder = Some(Box::new(|| {
+            let mut cmd = Command::new("/bin/sleep");
+            cmd.arg("10");
+            cmd
+        }));
+        let started = Instant::now();
+        assert!(hang_session.recognize(b"fake-image".to_vec()).is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(hang_session.consecutive_failures, 1);
     }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n";
 import { useVirtualRows, type VirtualRow } from "../hooks/useVirtualRows";
 import {
@@ -37,6 +37,10 @@ import {
   type FileKindId,
   type FilePreviewKind,
 } from "../lib/fileSearchLogic";
+import {
+  shouldPrefetchFilePage,
+  viewportBottomGap,
+} from "../lib/filePaging";
 import { FileKindIcon } from "./icons/FileKindIcon";
 import { EmptyState } from "./ui/EmptyState";
 import { LoadingState } from "./ui/LoadingState";
@@ -86,17 +90,31 @@ export interface FileSearchProps {
   query: string;
   selected: number;
   navigation?: number;
+  /** Changes only when a new query or filter needs the list to restart at the top. */
+  listKey?: string;
   /** The entries the file index (or injected listing) produced. Zero means empty. */
   indexed: number;
   /** Number of authorized root directories, if reported by the backend. */
   authorizedRoots?: number;
   loading: boolean;
+  /** True when the backend already filtered, matched and ordered `rows`. */
+  paged?: boolean;
+  /** True when another backend page can be requested. */
+  hasMore?: boolean;
+  /** True while a page after the first is in flight. */
+  loadingMore?: boolean;
+  /** Complete matching row count, when the backend reports it. */
+  total?: number | null;
+  /** Error of the last page request; loaded rows stay visible. */
+  loadMoreError?: string | null;
   /** Counts the search requests, so a late answer can be dropped. */
   requestId: number;
   error: string | null;
   onSelect: (index: number) => void;
   /** Enter. The controller decides what happens; today it previews the path. */
   onRun: (row: FileRow, index: number) => void;
+  onLoadMore?: () => void;
+  onRetryLoadMore?: () => void;
 }
 
 function formatFileSize(size: number | null): string | null {
@@ -297,17 +315,31 @@ export function FileSearch({
   query,
   selected,
   navigation = 0,
+  listKey,
   indexed,
   authorizedRoots,
   loading,
+  paged = false,
+  hasMore = false,
+  loadingMore = false,
+  total = null,
+  loadMoreError = null,
   requestId,
   error,
   onSelect,
   onRun,
+  onLoadMore,
+  onRetryLoadMore,
 }: FileSearchProps) {
   const { t, locale } = useI18n();
   const leftScrollRef = useRef<HTMLDivElement | null>(null);
-  const { visible, refused } = useMemo(() => visibleRows(rows, query), [rows, query]);
+  const { visible, refused } = useMemo(() => {
+    if (paged) {
+      const { displayable, refused } = partitionRows(rows);
+      return { visible: displayable, refused };
+    }
+    return visibleRows(rows, query);
+  }, [paged, rows, query]);
   const ambiguous = useMemo(() => needsDisambiguation(visible), [visible]);
   const active = clampSelection(selected, visible.length);
   const layout = useMemo(() => {
@@ -354,13 +386,44 @@ export function FileSearch({
     retain,
     active: active === 0 ? 0 : activeRow,
     navigation,
-    resetKey: query,
+    resetKey: listKey ?? query,
     locale,
     footer: 56,
     gap: 1,
     start: 2,
     initialHeight: 460,
   });
+  const virtualEnd =
+    virtualItems.length > 0 ? virtualItems[virtualItems.length - 1].end : 0;
+  const maybePrefetch = useCallback(() => {
+    if (!paged || visible.length === 0) return;
+    if (
+      !shouldPrefetchFilePage({
+        hasMore,
+        loadingMore,
+        error: loadMoreError,
+        selected: active,
+        visibleCount: visible.length,
+        bottomGap: viewportBottomGap(leftScrollRef.current, height),
+      })
+    ) {
+      return;
+    }
+    onLoadMore?.();
+  }, [
+    active,
+    hasMore,
+    height,
+    loadMoreError,
+    loadingMore,
+    onLoadMore,
+    paged,
+    visible.length,
+  ]);
+  useEffect(() => {
+    if (!paged || virtualEnd === 0) return;
+    maybePrefetch();
+  }, [maybePrefetch, paged, virtualEnd]);
   // The preview belongs to the list on screen: a failure or a missing listing
   // shows its notice and nothing else, so no stale row may be previewed.
   const listed = indexed > 0 && !error && visible.length > 0;
@@ -502,6 +565,8 @@ export function FileSearch({
       : authorizedRoots !== undefined && authorizedRoots > 0
         ? t("files.empty.emptyIndexHint")
         : t("files.empty.notIndexedHint");
+  const setSize =
+    paged && typeof total === "number" ? Math.max(total, visible.length) : visible.length;
 
   return (
     <section className="file-search flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -530,6 +595,7 @@ export function FileSearch({
             ref={leftScrollRef}
             data-scrollbar-inset-top="4"
             data-scrollbar-inset-bottom="52"
+            onScroll={paged && hasMore ? maybePrefetch : undefined}
             className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto pr-3.5 pb-[52px] [mask-image:linear-gradient(to_bottom,black_0%,black_calc(100%-48px),rgba(0,0,0,0.45)_calc(100%-20px),transparent_100%)]"
           >
             <div className="shrink-0">
@@ -590,7 +656,7 @@ export function FileSearch({
                   role="option"
                   aria-selected={index === active}
                   aria-posinset={index + 1}
-                  aria-setsize={visible.length}
+                  aria-setsize={setSize}
                   className={index === active ? "row selected" : "row"}
                   data-index={index}
                   data-kind={kindLabel(row)}
@@ -625,6 +691,24 @@ export function FileSearch({
             })}
             </div>
             </div>
+            {paged && (loadingMore || loadMoreError) ? (
+              <div className="flex min-h-10 shrink-0 items-center justify-center gap-2 px-3 pb-2 text-[11px] text-faint-foreground">
+                {loadMoreError ? (
+                  <>
+                    <span role="alert">{loadMoreError}</span>
+                    <button
+                      type="button"
+                      className="cursor-pointer rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
+                      onClick={() => onRetryLoadMore?.()}
+                    >
+                      {t("files.page.retry")}
+                    </button>
+                  </>
+                ) : (
+                  <span role="status">{t("files.page.loading")}</span>
+                )}
+              </div>
+            ) : null}
           </div>
 
           {current ? (

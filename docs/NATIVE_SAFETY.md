@@ -26,4 +26,12 @@
 - `src-tauri/crates/platform/src/screen_overlay/`：可复用的全屏透明事件层、视觉卡片、数据驱动场景、显式焦点交还与 `Space` / `Tab` 物理键映射；当前取色器用它接收并消费真实键鼠事件，后续原生放大镜可复用同一层。
 - Windows helper 在创建捕获 / 覆盖层前幂等开启 Per-Monitor-V2 DPI 感知，坐标与指针移动统一使用物理设备像素；覆盖层消息线程调用 `ImmDisableIME`，避免中文输入法吞掉取色的字母与方向键。两者都只位于 helper 可使用的平台层，主进程无新增 `unsafe`。
 - `flickdash-core::color_picker`：纯格式、输入结果、冻结 / 最近颜色预览和提交状态机，平台层不自行决定取色业务规则。
-- `npm run check:native-safety`：校验 Release profile、父侧零 `unsafe`、helper 参数与早期入口、helper 同时拥有捕获和覆盖层、`catch_unwind`、主进程 `unsafe` 白名单。
+- `npm run check:native-safety`：校验 Release profile、父侧零 `unsafe`、color-picker / Windows Search / PDFKit / OCR / 视频缩略图 helper 早期入口与退出清理、helper `catch_unwind`、主进程禁止直调进程内 PDFKit 或静态链接 Vision/CoreML、主进程 `unsafe` 白名单。
+
+## 现有落地：原生文档解析、OCR 与视频缩略图隔离
+
+- `src-tauri/crates/platform/src/file_text.rs`：macOS 的 PDF 正文提取通过 `--flickdash-pdf-text-helper` 隔离到独立子进程（在 `src-tauri/src/lib.rs` 的 `tauri::generate_context!` 之前提前拦截退出，主程序退出时通过 `shutdown_pdf_text_helper()` 清理）；`extract_pdf_text_in_process` 保持模块私有，主进程只能经 `PdfTextSession` 使用版本化二进制帧协议（v1）按需惰性拉起 helper。
+- `src-tauri/crates/platform/src/screenshot_ocr.rs`：macOS 截图 OCR 通过 `--flickdash-ocr-helper` 隔离到独立子进程（Windows 侧已通过管道调用独立 `tesseract.exe`）；移除主进程对 `Vision` / `CoreML` 的静态链接，改为 helper 进程内按需 `NSBundle` 动态加载，经版本化二进制帧协议（v1）+ 独立读写线程传输有界图像字节（≤ 20 MiB），单图 20 秒超时、每 32 张自动退出回收 Vision/CoreML 内存、连续 3 次异常熔断，主程序退出时通过 `shutdown_ocr_helper()` 清理。
+- `src-tauri/crates/platform/src/thumbnails.rs`：macOS（AVFoundation / CoreMedia / CoreGraphics）与 Windows（COM `IShellItemImageFactory` 第三方 Shell 缩略图扩展）视频抽帧统一通过 `--flickdash-thumbnail-helper` 一次性隔离进程执行，版本化二进制帧协议（v1）严格校验宽高与 RGBA 字节上限（≤ 1024×1024），10 秒硬超时，单次解码完立即退出归还内存，主程序退出时通过 `shutdown_thumbnail_helper()` 清理。
+- 降级与验证边界：所有解析类 helper 均在 `tauri::generate_context!` 之前早期退出，外层包 `catch_unwind`，崩溃（如 `SIGBUS`）/ 超时 / 畸形输出均由父进程终止并回收子进程且安全降级为空结果，主进程继续存活；单测覆盖协议往返、畸形帧拒绝、信号崩溃、超时/取消立杀与熔断恢复。
+- `src-tauri/crates/platform/src/file_contents.rs`：Windows Search COM / OLE DB 查询经 `--flickdash-wsearch-helper` 隔离到独立子进程，限时 12 秒并限制输出字节上限；macOS `NSMetadataQuery` 为系统 Foundation 异步查询回调（带 `catch_unwind`、超时与取消，失败回退 `mdfind`），已评审留在平台层。
