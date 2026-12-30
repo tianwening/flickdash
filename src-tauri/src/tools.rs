@@ -572,6 +572,8 @@ pub struct Tools {
     usn_cursors: Arc<Mutex<HashMap<PathBuf, UsnCursor>>>,
     fsevent_cursors: Arc<Mutex<HashMap<PathBuf, WatchCursor>>>,
     file_index_revision: Arc<AtomicU64>,
+    #[cfg(any(target_os = "windows", test))]
+    has_pdf_cache: Arc<Mutex<Option<(u64, bool)>>>,
     file_search_generation: AtomicU64,
     doze_timer: Arc<FileIndexDozeTimer>,
     snapshot_writer: Arc<FileIndexSnapshotWriter>,
@@ -600,6 +602,8 @@ impl Default for Tools {
             usn_cursors: Arc::new(Mutex::new(HashMap::new())),
             fsevent_cursors: Arc::new(Mutex::new(HashMap::new())),
             file_index_revision: Arc::new(AtomicU64::new(0)),
+            #[cfg(any(target_os = "windows", test))]
+            has_pdf_cache: Arc::new(Mutex::new(None)),
             file_search_generation: AtomicU64::new(0),
             doze_timer: Arc::new(FileIndexDozeTimer::default()),
             snapshot_writer: Arc::new(FileIndexSnapshotWriter::default()),
@@ -751,6 +755,15 @@ impl Tools {
 
     pub(crate) fn file_index_revision(&self) -> u64 {
         self.file_index_revision.load(Ordering::Acquire)
+    }
+
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn pdf_presence_probe(&self) -> PdfPresenceProbe {
+        PdfPresenceProbe {
+            file_index: Arc::clone(&self.file_index),
+            revision: Arc::clone(&self.file_index_revision),
+            cache: Arc::clone(&self.has_pdf_cache),
+        }
     }
 
     pub(crate) fn is_file_index_refreshing(&self) -> bool {
@@ -2111,6 +2124,72 @@ pub fn layout_preview(tools: State<'_, Tools>, command: String) -> Result<Rect, 
 
 mod file_access;
 pub(crate) use file_access::*;
+
+#[cfg(any(target_os = "windows", test))]
+#[derive(Clone)]
+pub(crate) struct PdfPresenceProbe {
+    file_index: Arc<FileIndexMemory>,
+    revision: Arc<AtomicU64>,
+    cache: Arc<Mutex<Option<(u64, bool)>>>,
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl PdfPresenceProbe {
+    /// Returns whether the indexed roots may contain any PDF files. Cached per
+    /// file-index revision so steady-state searches stay O(1).
+    pub(crate) fn may_contain_pdfs(&self) -> bool {
+        let current_revision = self.revision.load(Ordering::Acquire);
+        if let Ok(cache) = self.cache.lock() {
+            if let Some((cached_revision, has_pdf)) = *cache {
+                if cached_revision == current_revision {
+                    return has_pdf;
+                }
+            }
+        }
+        if self.file_index.is_dozed() {
+            return true;
+        }
+        let Ok(index) = self.file_index.snapshot_arc() else {
+            return true;
+        };
+        let has_pdf = index.is_truncated() || index.has_file_extension(".pdf");
+        if let Ok(mut cache) = self.cache.lock() {
+            *cache = Some((current_revision, has_pdf));
+        }
+        has_pdf
+    }
+}
+
+#[cfg(test)]
+mod pdf_presence_tests {
+    use super::*;
+
+    #[test]
+    fn caches_pdf_presence_per_revision_and_invalidates_on_change() {
+        let tools = Tools::default();
+        let probe = tools.pdf_presence_probe();
+        assert!(!probe.may_contain_pdfs());
+
+        let pdf = FileEntry {
+            name: "manual.pdf".into(),
+            path: PathBuf::from("/root/manual.pdf"),
+            is_dir: false,
+            size: Some(128),
+            modified: Some(1),
+            depth: 1,
+        };
+        tools.file_index.replace(FileIndex::new(vec![pdf])).unwrap();
+        tools.file_index_revision.fetch_add(1, Ordering::Release);
+        assert!(probe.may_contain_pdfs());
+
+        tools
+            .file_index
+            .replace(FileIndex::with_truncated(Vec::new(), true))
+            .unwrap();
+        tools.file_index_revision.fetch_add(1, Ordering::Release);
+        assert!(probe.may_contain_pdfs());
+    }
+}
 
 #[cfg(test)]
 mod tests {

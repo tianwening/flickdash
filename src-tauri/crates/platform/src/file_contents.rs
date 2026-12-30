@@ -194,7 +194,7 @@ fn search_scope(root: &Path) -> Option<String> {
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn windows_query(roots: &[PathBuf], query: &str) -> Result<String, SearchError> {
+fn windows_query(roots: &[PathBuf], query: &str, pdf_only: bool) -> Result<String, SearchError> {
     let scopes: Vec<_> = roots.iter().filter_map(|root| search_scope(root)).collect();
     if scopes.is_empty() {
         return Err(SearchError::Unavailable);
@@ -202,12 +202,18 @@ fn windows_query(roots: &[PathBuf], query: &str) -> Result<String, SearchError> 
     // Double quotes toggle phrase handling in FREETEXT. The UI uses a plain
     // search string. Apostrophes must be doubled inside the SQL literal.
     let query = query.replace('"', " ").replace('\'', "''");
+    let extension_filter = if pdf_only {
+        " AND System.FileExtension = '.pdf'"
+    } else {
+        ""
+    };
     let sql = format!(
         "SELECT System.ItemUrl FROM SYSTEMINDEX \
          WHERE System.ItemUrl IS NOT NULL \
-         AND ({}) AND FREETEXT(System.Search.Contents, '{}')",
+         AND ({}) AND FREETEXT(System.Search.Contents, '{}'){}",
         scopes.join(" OR "),
-        query
+        query,
+        extension_filter
     );
     if sql.encode_utf16().count() >= 32_000 {
         return Err(SearchError::TooBroad);
@@ -485,6 +491,31 @@ fn search_with_mdfind(
     Ok(paths)
 }
 
+#[cfg(target_os = "windows")]
+fn search_windows(
+    roots: &[PathBuf],
+    query: &str,
+    pdf_only: bool,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<PathBuf>, SearchError> {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+    let sql = windows_query(roots, query, pdf_only)?;
+    let executable = std::env::current_exe().map_err(|_| SearchError::Unavailable)?;
+    let mut command = Command::new(executable);
+    command
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .arg(WINDOWS_SEARCH_HELPER_ARG);
+    let bytes = read_result_paths(
+        command,
+        Some(sql.as_bytes()),
+        Instant::now() + QUERY_TIMEOUT,
+        MAX_OUTPUT_BYTES,
+        &cancelled,
+    )?;
+    parse_null_separated_paths(&bytes)
+}
+
 /// Searches document contents under the supplied roots, with a shared deadline
 /// and output budget for all roots. The caller revalidates the result paths.
 pub fn search(
@@ -505,27 +536,33 @@ pub fn search(
     }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        use windows::Win32::System::Threading::CREATE_NO_WINDOW;
-        let sql = windows_query(roots, query)?;
-        let executable = std::env::current_exe().map_err(|_| SearchError::Unavailable)?;
-        let mut command = Command::new(executable);
-        command
-            .creation_flags(CREATE_NO_WINDOW.0)
-            .arg(WINDOWS_SEARCH_HELPER_ARG);
-        let bytes = read_result_paths(
-            command,
-            Some(sql.as_bytes()),
-            Instant::now() + QUERY_TIMEOUT,
-            MAX_OUTPUT_BYTES,
-            &cancelled,
-        )?;
-        parse_null_separated_paths(&bytes)
+        search_windows(roots, query, false, cancelled)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = cancelled;
         Err(SearchError::Unavailable)
+    }
+}
+
+/// Searches only PDF document contents via Windows Search so local FTS indexing
+/// can serve non-PDF formats at sub-millisecond latency without losing PDF hits.
+pub fn search_pdfs(
+    roots: &[PathBuf],
+    query: &str,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<PathBuf>, SearchError> {
+    if roots.is_empty() || query.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        search_windows(roots, query, true, cancelled)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (roots, query, cancelled);
+        Ok(Vec::new())
     }
 }
 
@@ -547,14 +584,17 @@ mod tests {
             PathBuf::from(r"\\?\C:\User's Files"),
             PathBuf::from(r"\\server\share"),
         ];
-        let expression = windows_query(&roots, r#"a' OR "b" 中文"#).unwrap();
+        let expression = windows_query(&roots, r#"a' OR "b" 中文"#, false).unwrap();
         assert!(expression.starts_with("SELECT System.ItemUrl FROM SYSTEMINDEX"));
         assert!(!expression.contains("ItemPathDisplay"));
         assert!(expression.contains("SCOPE='file:C:/User''s Files/'"));
         assert!(expression.contains("FREETEXT(System.Search.Contents, 'a'' OR  b  中文')"));
+        assert!(!expression.contains("System.FileExtension"));
         assert!(!expression.contains("server"));
+        let pdf_expression = windows_query(&roots, "quarterly report", true).unwrap();
+        assert!(pdf_expression.contains("AND System.FileExtension = '.pdf'"));
         assert_eq!(
-            windows_query(&roots[1..], "test"),
+            windows_query(&roots[1..], "test", false),
             Err(SearchError::Unavailable)
         );
     }

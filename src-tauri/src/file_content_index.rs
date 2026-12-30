@@ -6,44 +6,27 @@
 //! full pass after startup or root changes and small deltas after incremental
 //! refreshes, and each call returns immediately.
 
-#[cfg(any(target_os = "macos", test))]
 use flickdash_core::content_index::{
     self, ContentDocument, ContentState, ContentStore, SourceKind,
 };
 use flickdash_core::files::FileEntry;
-#[cfg(any(target_os = "macos", test))]
 use flickdash_core::store::Store;
-#[cfg(any(target_os = "macos", test))]
 use flickdash_platform::file_text::PdfTextSession;
-#[cfg(any(target_os = "macos", test))]
 use std::collections::HashMap;
-#[cfg(target_os = "macos")]
 use std::collections::HashSet;
 use std::path::PathBuf;
-#[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicU64, Ordering};
-#[cfg(not(target_os = "macos"))]
-use std::sync::Arc;
-#[cfg(target_os = "macos")]
 use std::sync::{Arc, Mutex};
-#[cfg(any(target_os = "macos", test))]
 use std::time::{Duration, Instant};
 
-#[cfg(any(target_os = "macos", test))]
 pub const CONTENT_INDEX_DB: &str = "content_index.sqlite3";
 
-#[cfg(any(target_os = "macos", test))]
 const BATCH_DOCS: usize = 64;
-#[cfg(any(target_os = "macos", test))]
 const BATCH_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
-#[cfg(any(target_os = "macos", test))]
 const DEFAULT_MAX_TOTAL_INDEXED_BYTES: u64 = 256 * 1024 * 1024;
-#[cfg(any(target_os = "macos", test))]
 const BASE_BATCH_PAUSE: Duration = Duration::from_millis(5);
-#[cfg(any(target_os = "macos", test))]
 const MAX_BATCH_PAUSE: Duration = Duration::from_millis(50);
 
-#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ContentIndexPolicy {
     pub enabled: bool,
@@ -51,7 +34,6 @@ pub(crate) struct ContentIndexPolicy {
     pub batch_pause: Duration,
 }
 
-#[cfg(any(target_os = "macos", test))]
 impl Default for ContentIndexPolicy {
     fn default() -> Self {
         Self {
@@ -62,9 +44,7 @@ impl Default for ContentIndexPolicy {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
 impl ContentIndexPolicy {
-    #[cfg(target_os = "macos")]
     pub(crate) fn from_env() -> Self {
         let mut policy = Self::default();
         if let Ok(raw) = std::env::var("FLICKDASH_CONTENT_INDEX") {
@@ -86,12 +66,10 @@ impl ContentIndexPolicy {
     }
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) fn content_index_enabled() -> bool {
     ContentIndexPolicy::from_env().enabled
 }
 
-#[cfg(target_os = "macos")]
 enum Task {
     Full {
         data_dir: PathBuf,
@@ -106,7 +84,6 @@ enum Task {
     },
 }
 
-#[cfg(target_os = "macos")]
 #[derive(Default)]
 struct Queue {
     data_dir: Option<PathBuf>,
@@ -119,40 +96,29 @@ struct Queue {
 
 #[derive(Default)]
 pub struct ContentIndexer {
-    #[cfg(target_os = "macos")]
     queue: Mutex<Queue>,
-    #[cfg(target_os = "macos")]
     full_generation: AtomicU64,
 }
 
 impl ContentIndexer {
-    #[cfg(target_os = "macos")]
     fn policy() -> ContentIndexPolicy {
         ContentIndexPolicy::from_env()
     }
 
     pub fn schedule_full(self: &Arc<Self>, data_dir: PathBuf, scopes: Vec<PathBuf>) {
-        #[cfg(not(target_os = "macos"))]
-        {
-            // Windows keeps using its native Windows Search COM helper.
-            let _ = (data_dir, scopes);
+        if !Self::policy().enabled {
+            return;
         }
-        #[cfg(target_os = "macos")]
-        {
-            if !Self::policy().enabled {
-                return;
-            }
-            self.full_generation.fetch_add(1, Ordering::AcqRel);
-            let Ok(mut queue) = self.queue.lock() else {
-                return;
-            };
-            queue.data_dir = Some(data_dir);
-            queue.scopes = Some(scopes);
-            queue.full = true;
-            queue.removed.clear();
-            queue.upserted.clear();
-            self.kick_locked(queue);
-        }
+        self.full_generation.fetch_add(1, Ordering::AcqRel);
+        let Ok(mut queue) = self.queue.lock() else {
+            return;
+        };
+        queue.data_dir = Some(data_dir);
+        queue.scopes = Some(scopes);
+        queue.full = true;
+        queue.removed.clear();
+        queue.upserted.clear();
+        self.kick_locked(queue);
     }
 
     pub fn schedule_delta(
@@ -161,44 +127,36 @@ impl ContentIndexer {
         removed: &[PathBuf],
         upserted: &[FileEntry],
     ) {
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (data_dir, removed, upserted);
+        if !Self::policy().enabled {
+            return;
         }
-        #[cfg(target_os = "macos")]
-        {
-            if !Self::policy().enabled {
-                return;
-            }
-            let Ok(mut queue) = self.queue.lock() else {
-                return;
-            };
-            if queue.full {
-                // A full pass is already queued and will read the committed file
-                // index, which already contains this diff.
-                return;
-            }
-            if queue.data_dir.is_none() {
-                queue.data_dir = Some(data_dir);
-            }
-            for path in removed {
-                let key = path.to_string_lossy().into_owned();
-                queue.upserted.remove(&key);
-                queue.removed.insert(key);
-            }
-            for entry in upserted {
-                let key = entry.path.to_string_lossy().into_owned();
-                queue.removed.remove(&key);
-                queue.upserted.insert(key, entry.clone());
-            }
-            if queue.removed.is_empty() && queue.upserted.is_empty() {
-                return;
-            }
-            self.kick_locked(queue);
+        let Ok(mut queue) = self.queue.lock() else {
+            return;
+        };
+        if queue.full {
+            // A full pass is already queued and will read the committed file
+            // index, which already contains this diff.
+            return;
         }
+        if queue.data_dir.is_none() {
+            queue.data_dir = Some(data_dir);
+        }
+        for path in removed {
+            let key = path.to_string_lossy().into_owned();
+            queue.upserted.remove(&key);
+            queue.removed.insert(key);
+        }
+        for entry in upserted {
+            let key = entry.path.to_string_lossy().into_owned();
+            queue.removed.remove(&key);
+            queue.upserted.insert(key, entry.clone());
+        }
+        if queue.removed.is_empty() && queue.upserted.is_empty() {
+            return;
+        }
+        self.kick_locked(queue);
     }
 
-    #[cfg(target_os = "macos")]
     fn kick_locked(self: &Arc<Self>, mut queue: std::sync::MutexGuard<'_, Queue>) {
         if queue.running {
             return;
@@ -216,7 +174,6 @@ impl ContentIndexer {
         }
     }
 
-    #[cfg(target_os = "macos")]
     fn next_task(&self) -> Option<Task> {
         let mut queue = self.queue.lock().ok()?;
         let data_dir = queue.data_dir.clone()?;
@@ -251,7 +208,6 @@ impl ContentIndexer {
         None
     }
 
-    #[cfg(target_os = "macos")]
     fn run(&self) {
         let policy = Self::policy();
         if !policy.enabled {
@@ -280,7 +236,6 @@ impl ContentIndexer {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn source_limit(kind: SourceKind) -> u64 {
     match kind {
         SourceKind::Text => content_index::MAX_TEXT_SOURCE_BYTES,
@@ -290,7 +245,6 @@ fn source_limit(kind: SourceKind) -> u64 {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn indexable_entry(entry: &FileEntry) -> Option<(SourceKind, i64, u64)> {
     if entry.is_dir {
         return None;
@@ -298,13 +252,18 @@ fn indexable_entry(entry: &FileEntry) -> Option<(SourceKind, i64, u64)> {
     let mtime = entry.modified?;
     let size = entry.size?;
     let kind = content_index::source_kind(&entry.path)?;
+    #[cfg(not(target_os = "macos"))]
+    if matches!(kind, SourceKind::Pdf) {
+        // Non-macOS builds do not have PDFKit; Windows supplements PDF hits via
+        // Windows Search instead of storing empty PDF records locally.
+        return None;
+    }
     if size > source_limit(kind) {
         return None;
     }
     Some((kind, mtime, size))
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn extract_document(
     entry: &FileEntry,
     kind: SourceKind,
@@ -332,7 +291,6 @@ fn extract_document(
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn adaptive_batch_pause(base: Duration, elapsed: Duration) -> Duration {
     if base.is_zero() {
         return Duration::ZERO;
@@ -346,7 +304,6 @@ fn adaptive_batch_pause(base: Duration, elapsed: Duration) -> Duration {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn run_full(
     data_dir: &std::path::Path,
     scopes: &[PathBuf],
@@ -460,7 +417,6 @@ fn run_full(
     });
 }
 
-#[cfg(target_os = "macos")]
 fn run_delta(
     data_dir: &std::path::Path,
     signature: &str,
@@ -541,7 +497,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
     fn wait_for<F: Fn() -> bool>(predicate: F) -> bool {
         for _ in 0..200 {
             if predicate() {
@@ -553,7 +508,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "macos")]
     fn full_and_delta_passes_keep_the_content_index_in_sync() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("root");

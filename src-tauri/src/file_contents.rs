@@ -1,24 +1,21 @@
 //! Searches only the authorized folders with the operating system's local
 //! document index. This command returns paths, never indexed document text.
 
+use crate::file_content_index::CONTENT_INDEX_DB;
 use crate::state::AppState;
 use crate::tools::{FileRow, Tools};
+use flickdash_core::content_index::{self, ContentStore};
 use flickdash_core::files::{
     authorized_document_hits, document_hit_matches_current_text, AuthorizedRoots,
 };
 use flickdash_platform::file_contents::{self, SearchError};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::Manager;
 use tauri::State;
-#[cfg(target_os = "macos")]
-use {
-    crate::file_content_index::CONTENT_INDEX_DB,
-    flickdash_core::content_index::{self, ContentStore},
-    std::collections::HashMap,
-};
 
 const MAX_QUERY_BYTES: usize = 2048;
 const RECHECK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -55,7 +52,6 @@ pub(crate) fn search_scopes(roots: &AuthorizedRoots) -> Vec<PathBuf> {
 /// Serves a content query from the local FTS index when it is complete for
 /// the current roots. Returns `None` when the index is unavailable or not yet
 /// built, so the caller falls back to the operating system search.
-#[cfg(target_os = "macos")]
 fn local_content_hits(
     data_dir: &std::path::Path,
     roots: &AuthorizedRoots,
@@ -103,6 +99,37 @@ fn local_content_hits(
     Some(rows)
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn is_pdf_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("pdf"))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn dedup_path_key(path: &str) -> String {
+    if cfg!(target_os = "windows") {
+        path.to_ascii_lowercase()
+    } else {
+        path.to_string()
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn merge_document_rows(local_rows: Vec<FileRow>, pdf_rows: Vec<FileRow>) -> Vec<FileRow> {
+    let mut seen: std::collections::HashSet<String> = local_rows
+        .iter()
+        .map(|row| dedup_path_key(&row.path))
+        .collect();
+    let mut merged = local_rows;
+    for row in pdf_rows {
+        if seen.insert(dedup_path_key(&row.path)) {
+            merged.push(row);
+        }
+    }
+    merged
+}
+
 #[tauri::command]
 pub async fn file_content_search(
     app: tauri::AppHandle,
@@ -120,6 +147,8 @@ pub async fn file_content_search(
     }
     let snapshot = roots.clone();
     let rules = tools.file_ignore_rules()?;
+    #[cfg(target_os = "windows")]
+    let pdf_probe = tools.pdf_presence_probe();
     let data_dir = app.state::<AppState>().data_dir.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         // The newest request stops the old subprocess. Waiting callers can
@@ -134,12 +163,36 @@ pub async fn file_content_search(
         if cancelled() {
             return Ok(Vec::new());
         }
-        #[cfg(target_os = "macos")]
         if let Some(rows) = local_content_hits(&data_dir, &snapshot, &rules, &query, &cancelled) {
+            #[cfg(target_os = "windows")]
+            if pdf_probe.may_contain_pdfs() {
+                let pdf_rows = match file_contents::search_pdfs(
+                    &search_scopes(&snapshot),
+                    &query,
+                    cancelled,
+                ) {
+                    Ok(paths) => {
+                        let candidates =
+                            authorized_document_hits(&snapshot, &rules, paths, cancelled);
+                        let lowercase_query = query.to_lowercase();
+                        candidates
+                            .into_iter()
+                            .filter(|entry| {
+                                is_pdf_path(&entry.path)
+                                    && document_hit_matches_current_text(entry, &lowercase_query)
+                            })
+                            .map(FileRow::from_entry)
+                            .collect()
+                    }
+                    Err(SearchError::Cancelled) => return Ok(Vec::new()),
+                    Err(
+                        SearchError::Unavailable | SearchError::TimedOut | SearchError::TooBroad,
+                    ) => Vec::new(),
+                };
+                return Ok(merge_document_rows(rows, pdf_rows));
+            }
             return Ok(rows);
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = &data_dir;
         let paths = match file_contents::search(&search_scopes(&snapshot), &query, cancelled) {
             Ok(paths) => paths,
             Err(SearchError::Cancelled) => return Ok(Vec::new()),
@@ -198,7 +251,6 @@ mod tests {
         assert_eq!(search_scopes(&roots), [docs, other]);
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn local_content_index_serves_fresh_hits_and_falls_back_when_incomplete() {
         use flickdash_core::content_index::{
@@ -271,5 +323,34 @@ mod tests {
             })
             .unwrap();
         assert!(local_content_hits(temp.path(), &roots, &rules, "needle", &|| false).is_none());
+    }
+
+    #[test]
+    fn merges_pdf_supplement_rows_without_duplicates() {
+        let row = |path: &str, name: &str| FileRow {
+            name: name.to_string(),
+            path: path.to_string(),
+            subtitle: "/root".to_string(),
+            is_dir: false,
+            size: Some(10),
+            modified: Some(1),
+            depth: 1,
+        };
+        assert!(is_pdf_path(std::path::Path::new("C:\\Docs\\Report.PDF")));
+        assert!(!is_pdf_path(std::path::Path::new("C:\\Docs\\notes.txt")));
+        let merged = merge_document_rows(
+            vec![row("/root/notes.txt", "notes.txt")],
+            vec![
+                row("/root/notes.txt", "notes.txt"),
+                row("/root/report.pdf", "report.pdf"),
+            ],
+        );
+        assert_eq!(
+            merged
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["notes.txt", "report.pdf"]
+        );
     }
 }

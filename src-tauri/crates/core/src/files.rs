@@ -2763,6 +2763,21 @@ impl FileIndex {
         self.live == 0
     }
 
+    /// Returns true if any live non-directory entry ends with the given file
+    /// extension (with or without a leading dot, matched ASCII case-insensitively).
+    pub fn has_file_extension(&self, extension: &str) -> bool {
+        let trimmed = extension.trim_start_matches('.').to_ascii_lowercase();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let suffix = format!(".{trimmed}");
+        self.entries.iter().any(|entry| {
+            !entry.is_deleted()
+                && !entry.is_dir()
+                && entry.key(&self.folded_names).ends_with(&suffix)
+        })
+    }
+
     pub fn iter(&self) -> FileEntries<'_> {
         FileEntries {
             index: self,
@@ -5480,5 +5495,24 @@ mod security_tests {
         assert_eq!(iter.len(), 0);
         assert_eq!(iter.size_hint(), (0, Some(0)));
         assert!(iter.next().is_none());
+    }
+
+    #[test]
+    fn detects_live_file_extensions_ignoring_directories_and_tombstones() {
+        let mut dir_named_pdf = entry("/root/folder.pdf", "folder.pdf", 1);
+        dir_named_pdf.is_dir = true;
+        let mut index = FileIndex::new(vec![
+            dir_named_pdf,
+            entry("/root/notes.txt", "notes.txt", 2),
+        ]);
+        assert!(!index.has_file_extension("pdf"));
+        assert!(index.has_file_extension(".TXT"));
+
+        index.apply_incremental(&[], &[entry("/root/Report.PDF", "Report.PDF", 3)], false);
+        assert!(index.has_file_extension("pdf"));
+        assert!(index.has_file_extension(".pdf"));
+
+        index.apply_incremental(&[PathBuf::from("/root/Report.PDF")], &[], false);
+        assert!(!index.has_file_extension("pdf"));
     }
 }
